@@ -8,6 +8,7 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
@@ -68,6 +69,83 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
+  /** The viewport measures four rows while keeping the rest and the pager available. */
+  it("scrolls My tasks after four rows with paging outside the viewport", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
+    });
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 60,
+      items: Array.from({ length: 6 }, (_, index) => ownTask({ id: `task-${index}`, name: `task-${index}` })),
+    }));
+
+    renderPage();
+
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    expect(viewport).toHaveStyle({ maxHeight: "270px" });
+    expect(viewport).toHaveAttribute("tabindex", "0");
+    expect(within(viewport).getAllByRole("row")).toHaveLength(7);
+    expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0");
+    expect(viewport).not.toContainElement(screen.getByRole("navigation", { name: "Task pages" }));
+  });
+
+  /** Credit comes from each task's contributor, including a shared namespace. */
+  it("resolves Author from the task creator rather than its organization or viewer", async () => {
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["task-creator", { name: "Ada Lovelace", role: "contributor" }],
+    ]));
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [ownTask({ org: "code-review-team", contributorId: "task-creator" })],
+    }));
+
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "My tasks" });
+    expect(await within(table).findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(names).toHaveBeenCalledWith(["task-creator"], expect.any(AbortSignal));
+    expect(within(table).queryByRole("cell", { name: "code-review-team" })).not.toBeInTheDocument();
+  });
+
+  /** A missing account name never falls back to an organization or account id. */
+  it("shows Unnamed when the creator has no saved name", async () => {
+    vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["task-creator", { name: null, role: "contributor" }],
+    ]));
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [ownTask({ org: "code-review-team", contributorId: "task-creator" })],
+    }));
+
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "My tasks" });
+    expect(await within(table).findByText("Unnamed")).toBeInTheDocument();
+    expect(within(table).queryByText("task-creator")).not.toBeInTheDocument();
+  });
+
+  /** Missing creator evidence never credits the viewer or namespace instead. */
+  it.each(["missing creator", "failed name lookup"])("shows a dash for %s", async (reason) => {
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockRejectedValue(new Error("Names unavailable"));
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [ownTask({ org: "code-review-team", contributorId: reason === "missing creator" ? undefined : "task-creator" })],
+    }));
+
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "My tasks" });
+    const author = within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[4];
+    expect(author).toHaveTextContent("—");
+    if (reason === "missing creator") expect(names).not.toHaveBeenCalled();
+    else await waitFor(() => expect(names).toHaveBeenCalledWith(["task-creator"], expect.any(AbortSignal)));
+    expect(within(table).queryByRole("cell", { name: "code-review-team" })).not.toBeInTheDocument();
+  });
+
   /** Retained generation output keeps its authoring state in the task list. */
   it("lists retained Skill2Env drafts as tasks with their actual state", async () => {
     const page = taskPage(0, "Skill2Env python-dotenv review");
@@ -661,7 +739,7 @@ describe("TasksPage", () => {
     );
   });
 
-  it("shows the org as author and offers no Fork on any row", async () => {
+  it("keeps task namespaces and offers no Fork on any row", async () => {
     mockTaskLists(() => ({
       items: [
         ownTask({
@@ -684,8 +762,8 @@ describe("TasksPage", () => {
     await screen.findByText("Research scenario 1");
     expect(screen.getByText("Page zero")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Fork/ })).not.toBeInTheDocument();
-    expect(screen.getByText("apex-agents")).toBeInTheDocument();
-    expect(screen.getByText("acme")).toBeInTheDocument();
+    expect(screen.getByText("apex-agents/")).toBeInTheDocument();
+    expect(screen.getByText("acme/")).toBeInTheDocument();
     // An imported row's wire state is an ingest default, not a review status.
     expect(screen.queryByText("draft")).not.toBeInTheDocument();
     expect(screen.getByText("accepted")).toBeInTheDocument();

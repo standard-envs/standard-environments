@@ -809,6 +809,17 @@ describe("fetchDatasetLeaderboard", () => {
 });
 
 describe("fetchCorpusTaskPage", () => {
+  /** Keep creator identity independent of the task namespace. */
+  it("preserves the API contributor id for author attribution", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(taskPageWire(1, [
+      taskWire({ org: "code-review-team", contributor_id: "task-creator" }),
+    ]))));
+
+    const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
+
+    expect(page.items[0]).toMatchObject({ org: "code-review-team", contributorId: "task-creator" });
+  });
+
   it("sends search, domain, and category as server filters", async () => {
     const fetch = vi.fn().mockResolvedValue(json(taskPageWire(480)));
     vi.stubGlobal("fetch", fetch);

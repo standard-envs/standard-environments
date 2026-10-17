@@ -863,6 +863,8 @@ export async function fetchAllDatasetLeaderboard(
 export interface CorpusTask {
   readonly id: string;
   readonly org: string;
+  /** Account that created this version; absent on locally synthesized rows. */
+  readonly contributorId?: string;
   readonly name: string;
   readonly title: string;
   readonly domain: string | null;
@@ -915,6 +917,7 @@ export function corpusTaskFromWire(
   return {
     id: wire.task_id,
     org: wire.org,
+    contributorId: wire.contributor_id,
     name: wire.name,
     title: wire.title,
     domain: wire.domain,

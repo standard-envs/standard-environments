@@ -9,6 +9,8 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import { DraftCard } from "@/components/draft-delete";
+import { FourRowScroll } from "@/components/four-row-scroll";
+import { PersonName } from "@/components/person-name";
 import { TaskDeleteMenu } from "@/components/task-delete";
 import {
   CustomBenchmarkForm,
@@ -36,6 +38,7 @@ import { customBenchmarkKeys, useCustomBenchmarks, useSharedBenchmarks } from "@
 import type { CorpusTask } from "@/data/dataset-client";
 import { useDraftList, useOwnTaskRows } from "@/data/hooks";
 import { orgKeys, useOrgs } from "@/data/orgs-hooks";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
@@ -88,6 +91,11 @@ function IdentityTasksPage({
   const { data, error, isPending } = useOwnTaskRows(identity.userId, offset, 50, {
     provenance: "contributed",
   });
+  const authors = usePersonNames(
+    capabilities.canWrite
+      ? (data?.items ?? []).flatMap((task) => task.contributorId ? [task.contributorId] : [])
+      : [],
+  );
   /* Drafts are private authoring state, never Task rows -- the task listing
      cannot surface them, so they arrive from their own endpoint. */
   const drafts = useDraftList(identity.userId);
@@ -625,26 +633,37 @@ function IdentityTasksPage({
         </p>
       ) : (
         <div className="surface-card overflow-hidden">
-          <TaskSetTable
-            rows={(data?.items ?? []).map((task) => ({ task }))}
-            taskHref={(task) => `/tasks/${task.id}`}
-            selection={selectionFor(data?.items ?? [], "Select this page of tasks")}
-            columns={[
-              domainColumn(),
-              capabilityColumn(),
-              updatedColumn(),
-              ...(capabilities.canWrite
-                ? [{ heading: "Author", cell: (row: Row) => row.task.org }]
-                : []),
-            ]}
-            actions={({ task }) => (
-              <span className="flex items-center gap-1.5">
-                <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
-                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
-              </span>
-            )}
-            ariaLabel="My tasks"
-          />
+          <FourRowScroll label="My tasks">
+            <TaskSetTable
+              rows={(data?.items ?? []).map((task) => ({ task }))}
+              taskHref={(task) => `/tasks/${task.id}`}
+              selection={selectionFor(data?.items ?? [], "Select this page of tasks")}
+              columns={[
+                domainColumn(),
+                capabilityColumn(),
+                updatedColumn(),
+                ...(capabilities.canWrite
+                  ? [{
+                      heading: "Author",
+                      cell: (row: Row) => (
+                        <PersonName
+                          person={row.task.contributorId ? authors.data?.get(row.task.contributorId) : undefined}
+                          settled={authors.isSuccess && row.task.contributorId !== undefined}
+                        />
+                      ),
+                    }]
+                  : []),
+              ]}
+              actions={({ task }) => (
+                <span className="flex items-center gap-1.5">
+                  <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                  {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
+                </span>
+              )}
+              ariaLabel="My tasks"
+              scrollContained
+            />
+          </FourRowScroll>
           {data ? (
             <nav
               aria-label="Task pages"

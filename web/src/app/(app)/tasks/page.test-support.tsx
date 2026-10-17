@@ -9,6 +9,7 @@ import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as skill2envApi from "@/data/skill2env-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -33,6 +34,7 @@ export function ownTask(overrides: Partial<CorpusTask> = {}): CorpusTask {
   return {
     id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
     org: "acme",
+    contributorId: "dev-contributor",
     name: "page-zero",
     title: "Page zero",
     domain: "finance",
@@ -68,6 +70,7 @@ export function mockTaskLists(
 /** What every My tasks render reads besides its task lists, answered as empty. */
 export function mockPageDefaults() {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
   vi.spyOn(skill2envApi, "fetchSkill2EnvConfig").mockResolvedValue({
     enabled: false,
     default_model: "gpt-5.6-sol",

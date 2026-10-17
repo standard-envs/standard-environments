@@ -103,6 +103,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   actions,
   expansion,
   ariaLabel = "Benchmark tasks",
+  scrollContained = false,
 }: {
   rows: readonly Row[];
   taskHref: (task: CorpusTask) => string;
@@ -113,12 +114,14 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   /** An extra row under this one, or null for none. */
   expansion?: (row: Row) => ReactNode;
   ariaLabel?: string;
+  /** Keep the header visible inside a scrolling viewport. */
+  scrollContained?: boolean;
 }) {
   const header = selection?.header;
   const span = leadingColumns.length + columns.length + 2;
   return (
     <table aria-label={ariaLabel} className="w-full border-collapse text-[12.5px]">
-      <thead>
+      <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
         <tr className="border-b border-border-soft text-left">
           {leadingColumns.map((column) => (
             <th key={column.heading} className="section-label px-3.5 py-2 font-semibold">
