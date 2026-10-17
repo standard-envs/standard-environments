@@ -217,6 +217,11 @@ function BenchmarkPromptsWorkspace({
       return next;
     });
   };
+  /** Ticks every listed task for the bulk edit, or clears them all. */
+  const selectAllTasks = (ticked: boolean) => {
+    setTouched(true);
+    setSelected(new Set(ticked ? (listing.data?.tasks ?? []).map(/** The task's id. */ (task) => task.taskId) : []));
+  };
 
   return (
     <div>
@@ -258,6 +263,7 @@ function BenchmarkPromptsWorkspace({
           selected={selected}
           onToggleOpen={toggleOpen}
           onToggleSelected={toggleSelected}
+          onSelectAll={selectAllTasks}
         />
         <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
           {open.length === 0 ? (
@@ -327,13 +333,18 @@ function PromptTree({
   selected,
   onToggleOpen,
   onToggleSelected,
+  onSelectAll,
 }: {
   readonly listing: PromptListing;
   readonly open: readonly string[];
   readonly selected: ReadonlySet<string>;
   readonly onToggleOpen: (path: string) => void;
   readonly onToggleSelected: (taskId: string) => void;
+  readonly onSelectAll: (ticked: boolean) => void;
 }) {
+  const total = listing.tasks.length;
+  const ticked = listing.tasks.filter(/** Ticked for the bulk edit. */ (task) => selected.has(task.taskId)).length;
+  const some = ticked > 0 && ticked < total;
   return (
     <nav aria-label="Prompts" className="border-r border-border-soft p-4 text-[13px]">
       {listing.skills.map((skill) => (
@@ -353,7 +364,21 @@ function PromptTree({
         </section>
       ) : null}
       <section>
-        <h3 className={RAIL_HEADING}>Task instructions · {listing.tasks.length}</h3>
+        <div className="mb-1 flex items-center gap-2 px-1.5">
+          <input
+            type="checkbox"
+            className="accent-accent"
+            aria-label={`Select all ${total} task instructions`}
+            aria-checked={some ? "mixed" : total > 0 && ticked === total}
+            ref={/** Shows the half-tick, which only the DOM property can set. */ (node) => {
+              if (node) node.indeterminate = some;
+            }}
+            checked={total > 0 && ticked === total}
+            disabled={total === 0}
+            onChange={/** Ticks every listed task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
+          />
+          <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
+        </div>
         {listing.tasks.map((task) => (
           <div key={task.taskId} className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
             <input
@@ -558,6 +583,7 @@ function BulkInstructionBar({
   readonly onOpen: (path: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
   const [text, setText] = useState("");
   const [replacement, setReplacement] = useState("");
   const apply = useMutation({
@@ -576,38 +602,62 @@ function BulkInstructionBar({
   const names = new Map(tasks.map((task) => [task.taskId, task.name]));
   return (
     <section aria-label="Bulk instruction edit" className={PANEL}>
-      <h3 className="mb-2 text-faint">Edit selected instructions · {tasks.length}</h3>
-      <fieldset className="flex flex-wrap items-end gap-3" disabled={apply.isPending}>
-        <label className="flex min-w-64 flex-1 flex-col gap-1">
-          Replace this text
-          <textarea className="min-h-16 bg-bg p-2" value={text} onChange={(event) => setText(event.target.value)} />
-        </label>
-        <label className="flex min-w-64 flex-1 flex-col gap-1">
-          With
-          <textarea
-            className="min-h-16 bg-bg p-2"
-            value={replacement}
-            onChange={(event) => setReplacement(event.target.value)}
-          />
-        </label>
+      <h3>
         <button
           type="button"
-          className={BUTTON}
-          disabled={tasks.length === 0 || !text}
-          onClick={() => apply.mutate()}
+          className="text-faint hover:text-text"
+          aria-expanded={expanded}
+          onClick={/** Opens or folds the bulk edit form; typed text is kept. */ () => setExpanded(!expanded)}
         >
-          Apply to {tasks.length} task{tasks.length === 1 ? "" : "s"}
+          <span aria-hidden className="mr-1.5">
+            {expanded ? "▾" : "▸"}
+          </span>
+          Edit selected instructions · {tasks.length}
         </button>
-      </fieldset>
-      {apply.error ? (
-        <p role="alert" className="mt-2 text-err">
-          {apply.error.message}
-        </p>
+      </h3>
+      {expanded ? (
+        <div className="paper mt-2 rounded-xl border p-3">
+          <fieldset className="flex flex-wrap items-end gap-3" disabled={apply.isPending}>
+            <label className="flex min-w-64 flex-1 flex-col gap-1">
+              Replace this text
+              <textarea
+                className={BULK_FIELD}
+                value={text}
+                onChange={/** Keeps the text to replace. */ (event) => setText(event.target.value)}
+              />
+            </label>
+            <label className="flex min-w-64 flex-1 flex-col gap-1">
+              With
+              <textarea
+                className={BULK_FIELD}
+                value={replacement}
+                onChange={/** Keeps the replacement text. */ (event) => setReplacement(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={tasks.length === 0 || !text}
+              onClick={/** Applies the replace to every selected task. */ () => apply.mutate()}
+            >
+              Apply to {tasks.length} task{tasks.length === 1 ? "" : "s"}
+            </button>
+          </fieldset>
+          {apply.error ? (
+            <p role="alert" className="mt-2 text-err">
+              {apply.error.message}
+            </p>
+          ) : null}
+          {apply.data ? <BulkOutcome outcomes={apply.data} names={names} onOpen={onOpen} /> : null}
+        </div>
       ) : null}
-      {apply.data ? <BulkOutcome outcomes={apply.data} names={names} onOpen={onOpen} /> : null}
     </section>
   );
 }
+
+/** A bulk edit's text box: white paper, ink text and a visible focus ring, as in the editors. */
+const BULK_FIELD =
+  "min-h-16 rounded border bg-panel px-3 py-2 font-mono text-[12.5px] leading-[1.6] text-text focus-visible:outline-2 focus-visible:outline-accent";
 
 /** What the last bulk edit did: the tasks edited and those left alone, with why. */
 function BulkOutcome({

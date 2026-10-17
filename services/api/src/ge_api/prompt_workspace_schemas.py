@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_core.repo_manifest import MAX_PROMPT_PATHS
 
 
@@ -109,7 +110,7 @@ class ReplaceInstructions(BaseModel):
     """Replace every occurrence of `old` with `new` in each selected instruction."""
 
     op: Literal["replace"]
-    task_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    task_ids: list[UUID] = Field(min_length=1, max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
     old: Annotated[str, Field(min_length=1, max_length=100_000)]
     new: Annotated[str, Field(max_length=100_000)]
 
@@ -118,7 +119,7 @@ class AppendInstructions(BaseModel):
     """Add `text` as a closing paragraph of each selected instruction."""
 
     op: Literal["append"]
-    task_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    task_ids: list[UUID] = Field(min_length=1, max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
     text: Annotated[str, Field(min_length=1, max_length=100_000)]
 
 
