@@ -19,8 +19,9 @@ _VALUED_OPTIONS = {"-b", "-B", "--reason"}
 _VALUED_GLOBALS = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 _SHELLS = {"sh", "bash", "zsh"}
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-# Words that run the command after them, so `command git …` is still git.
-_PREFIXES = {"env", "command", "exec", "nohup", "time", "builtin", "nice"}
+# Words that run the command after them, so `command git …` and `then git …` are git.
+_PREFIXES = {"env", "command", "exec", "nohup", "time", "builtin", "nice", "!", "{"}
+_PREFIXES |= {"if", "then", "else", "elif", "while", "until", "do"}
 
 
 def _command_text(event: dict[str, object]) -> str:
@@ -156,13 +157,18 @@ def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path | None, Path]]
         if rest is None:
             continue
         here: Path | None = cwd
-        while rest and rest[0].startswith("-") and here is not None:
+        while rest and rest[0].startswith("-"):
             option, rest = rest[0], rest[1:]
             if option == "-C" and rest:
-                here, rest = _resolve(rest[0], here), rest[1:]
+                here, rest = _resolve(rest[0], here) if here else None, rest[1:]
             elif option in _VALUED_GLOBALS and rest:
                 rest = rest[1:]
-        if here is None or rest[:2] != ["worktree", "add"]:
+        if rest[:2] != ["worktree", "add"]:
+            continue
+        if (
+            here is None
+        ):  # a shell-built `-C` cannot be checked, like a shell-built path
+            targets.append((None, cwd))
             continue
         arguments = iter(rest[2:])
         for word in arguments:
