@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
@@ -371,7 +371,7 @@ it("exports only the ticked model rows of a custom benchmark, adding criterion t
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
   // The export's own reports, one per ticked run (the dashboard's loads would satisfy a fetch count).
   expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
-  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [XHIGH_ROW, LOW_ROW], includeCriterionText: false }));
+  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: ["a6f63170-5bc1-4773-8131-f7fdfbb0e7d2", "2bb1c913-8002-4c1a-bafc-d2b12f5deedf"], includeCriterionText: false }));
   // The blob URL outlives click() so a browser that starts the download late still gets it.
   expect(revoke).toBeDefined();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
@@ -394,7 +394,7 @@ it("leaves an unticked row's id and report out of the export", async () => {
   expect(await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" })).not.toBeChecked();
   await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
-  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [XHIGH_ROW] }));
+  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: ["a6f63170-5bc1-4773-8131-f7fdfbb0e7d2"] }));
   expect(vi.mocked(buildExport).mock.lastCall![0]).toHaveLength(1);
   click.mockRestore();
 });
@@ -464,6 +464,18 @@ it("keeps one multi-target run's appearances in different rows separately select
   expect(screen.getByRole("checkbox", { name: `Select gpt-6-luna · codex@0.162.1 · xhigh · ${run}` })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: `Select gpt-6-luna · codex@0.162.1 · low · ${run}` })).not.toBeChecked();
   await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
+});
+
+it("pages a group with more model rows than one leaderboard page holds", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : { ...groupPage, total: 51, limit: 50 });
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  const pages = await screen.findByRole("navigation", { name: "Model row pages" });
+  expect(pages).toHaveTextContent("1–50 of 51");
+  await user.click(within(pages).getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("offset=50"))).toBe(true));
 });
 
 it("points a pooled row to its runs for GE Analyze", async () => {

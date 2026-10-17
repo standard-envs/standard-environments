@@ -314,6 +314,16 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
   </div>;
 }
 
+/** Page through a group with more model rows than one leaderboard page holds, as the Leaderboard tab does. */
+function RowPages({ page, offset, setOffset }: { page: BenchmarkLeaderboardPage; offset: number; setOffset: (offset: number) => void }) {
+  if (page.total <= page.limit && offset === 0) return null;
+  return <nav aria-label="Model row pages" className="text-sm text-muted">
+    <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - page.limit))}>Previous</button>
+    {" "}<span>{page.items.length ? `${offset + 1}–${Math.min(offset + page.limit, page.total)} of ${page.total}` : `No results on this page · ${page.total} total`}</span>{" "}
+    <button disabled={offset + page.limit >= page.total} onClick={() => setOffset(offset + page.limit)}>Next</button>
+  </nav>;
+}
+
 /** Render measured dashboards and source reports for the selected runs. */
 function MetricsWorkspace({ chosen, reports, baseline }: WorkspaceProps & {
   baseline: string | undefined;
@@ -422,7 +432,8 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
   const exporter = useMutation({
     mutationFn: async () => {
       const exported = chosen.filter((c) => c.trialIds || c.target?.kind === "run_group");
-      const ids = exported.map((c) => c.id);
+      // The manifest and row order name run groups, so a model row contributes the runs it pools.
+      const ids = [...new Set(exported.flatMap((c) => (c.children ?? [c]).flatMap((run) => run.target?.kind === "run_group" ? [run.target.groupId] : [])))];
       const reports = await Promise.all(exported.map(async (c) => {
         const query = c.trialIds ? trialObservability(userId, c) : indexedObservability(userId, c.target as Extract<AnalysisTarget, { kind: "run_group" }>);
         const report = await client.fetchQuery<MetricsReport>(query);
@@ -702,7 +713,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {workspace === "metrics" ? <p className="text-sm text-muted">Compare up to {MAX_METRICS_RUNS} {custom ? "rows or runs" : "runs"} at a time.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
     {custom ? <ModelRowSelector launchable={new Set(available.filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
-      : <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
+      : null}
+    {custom && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
+    {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
     {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
     {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /> : null}
   </section>;
