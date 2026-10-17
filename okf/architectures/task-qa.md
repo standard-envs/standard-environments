@@ -400,10 +400,16 @@ refuses activation for Prompts targets; historical active revisions can still ro
 Draft application validates the full frozen bundle and selected file boundaries
 inside one transaction, checking repository ownership, import, enabled skill roots,
 exact source mappings and draft edit revisions against preparation. Changed user
-drafts, including a file edited and restored, require a fresh refinement. An existing
-private active baseline must be reset before this draft handoff. Retained proposals
+drafts, including a file edited and restored, require a fresh refinement. The
+workspace content revision advances on skill/template saves and removal of draft
+rows, so restoring repository bytes or discarding a new edit cannot revive a stale
+review. Any such workspace save invalidates the snapshot, including template saves
+outside the selected skills. Both target discovery and snapshots use the overlay
+builder's shared source mapping; only discovery filters out ineligible prose.
+An existing private active baseline must be reset before this draft handoff. Retained proposals
 prepared before provenance snapshots remain readable but require fresh preparation
-to apply drafts. A receipt in feedback permits retries only while the saved drafts
+to apply drafts. Snapshots without a workspace content revision also require fresh
+preparation. A receipt in feedback permits retries only while the saved drafts
 remain unchanged; copied parent feedback cannot apply the next candidate implicitly.
 The handoff reuses its authorized repository snapshot and batches file edit writes;
 GitHub reads do not grow with the number of changed files.

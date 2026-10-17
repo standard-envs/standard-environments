@@ -1,24 +1,31 @@
 """Reviewed candidates become drafts without evaluation or overwriting later edits."""
 
 from dataclasses import replace
-from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from test_plugin_runs_api import ADMIN
-from test_prompt_workspaces_api import ORCHESTRATOR, REFERENCE, SECURITY, _put
+from test_prompt_workspaces_api import (
+    ORCHESTRATOR,
+    PLUGIN_FILES,
+    REFERENCE,
+    SECURITY,
+    _put,
+)
 from test_skill_refinement_prompt_scope import prompt_refinement as prompt_refinement
 from test_skill_refinement_prompt_scope import qa as qa
 from test_skill_refinement_prompt_scope import repo as repo
 
 from ge_api.db.tables import (
     CustomBenchmark,
-    PromptWorkspaceFile,
+    PromptWorkspace,
     RepoBenchmark,
     RepoImport,
 )
-from ge_api.db.tables.skill_refinements import SkillRefinement
+from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import skill_refinement as service
 from ge_api.services.task_tree import read_manifest
@@ -94,11 +101,15 @@ async def test_apply_saves_immutable_drafts_idempotently_and_reuses_them_next_lo
             await contents(client, benchmark, path) == b"Immutable reviewed candidate\n"
         )
     assert await contents(client, benchmark, REFERENCE) == b"Existing user draft\n"
+    await session.refresh(row)
+    revision = row.feedback[-1]["prompt_snapshot"]["content_revision"]
+    assert revision > row.target["prompt_snapshot"]["content_revision"]
     replay = await apply(client, base, row)
     assert replay.status_code == 200, replay.text
     await session.refresh(row)
     assert row.status == "proposed" and row.proposal_id is None
     assert len(row.feedback) == 1
+    assert row.feedback[-1]["prompt_snapshot"]["content_revision"] == revision
     prepared = await client.post(
         base + "/refinements",
         headers=as_user(ADMIN),
@@ -154,12 +165,6 @@ async def test_apply_refuses_stale_prompts_without_overwriting_any_file(
             assert (
                 await _put(client, benchmark, path, b"Existing user draft\n")
             ).status_code == 200
-            # The fixture shares transaction-start now(); real save requests do not.
-            edited = await session.scalar(
-                sa.select(PromptWorkspaceFile).where(PromptWorkspaceFile.path == path)
-            )
-            edited.updated_at += timedelta(seconds=1)
-            await session.commit()
     elif change == "picks":
         response = await client.put(
             f"/custom-benchmarks/{benchmark}/prompts/picks",
@@ -203,6 +208,182 @@ async def test_retry_after_user_edit_cannot_overwrite_drafts(client, candidate):
     assert await contents(client, benchmark, ORCHESTRATOR) == b"Later user correction\n"
 
 
+@pytest.mark.parametrize("restore", ["save", "discard", "batch"])
+async def test_removed_draft_row_still_invalidates_prepared_candidate(
+    client, session, bundle_storage, candidate, restore
+):
+    """Editing then removing a previously absent draft cannot revive a stale review."""
+    benchmark, base, _, row = candidate
+    assert (
+        await _put(client, benchmark, SECURITY, b"Temporary user edit\n")
+    ).status_code == 200
+    if restore == "discard":
+        response = await client.delete(
+            f"/custom-benchmarks/{benchmark}/prompts/files/{SECURITY}",
+            headers=as_user(ADMIN),
+        )
+        assert response.status_code == 204, response.text
+    elif restore == "batch":
+        from ge_core.github_app import TreeEntry
+        from ge_core.repo_manifest import Prompts
+
+        current = await session.scalar(
+            sa.select(PromptWorkspace).where(
+                PromptWorkspace.benchmark_id == UUID(benchmark)
+            )
+        )
+        repo = workspace.RepoPrompts(
+            "token",
+            [
+                TreeEntry(
+                    path=SECURITY,
+                    mode="100644",
+                    kind="blob",
+                    sha=workspace._blob_sha(PLUGIN_FILES[SECURITY]),
+                    size=len(PLUGIN_FILES[SECURITY]),
+                )
+            ],
+            Prompts(files=[SECURITY]),
+        )
+        await workspace.save_prompt_files(
+            session, bundle_storage, current, repo, {SECURITY: PLUGIN_FILES[SECURITY]}
+        )
+        await session.commit()
+    else:
+        response = await _put(client, benchmark, SECURITY, PLUGIN_FILES[SECURITY])
+        assert response.status_code == 200, response.text
+    assert await contents(client, benchmark, SECURITY) == PLUGIN_FILES[SECURITY]
+    result = await apply(client, base, row)
+    assert result.status_code == 409, result.text
+    assert "Prompts changed" in result.text
+    assert await contents(client, benchmark, ORCHESTRATOR) == b"Existing user draft\n"
+    await session.refresh(row)
+    assert not row.feedback
+
+
+async def test_oversized_unicode_candidate_cannot_write_drafts(
+    client, session, bundle_storage, candidate, monkeypatch
+):
+    """Retained candidate reads enforce the byte cap before reaching the save."""
+    benchmark, base, _, row = candidate
+    overlay = await session.get(service.SkillOverlay, row.candidate_overlay_id)
+    entries = await read_manifest(bundle_storage, overlay.manifest_digest)
+    data = ("😀" * 600_000).encode()
+    blob = await bundle_storage.put_bytes(data)
+    oversized = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            replace(entry, digest=blob.digest, size=len(data))
+            if entry.path == "review-security/SKILL.md"
+            else entry
+            for entry in entries
+        ],
+        "Oversized Unicode candidate",
+    )
+    row.candidate_overlay_id = oversized.overlay_id
+    await session.commit()
+    save = AsyncMock(side_effect=AssertionError("oversized candidate reached save"))
+    monkeypatch.setattr(workspace, "save_prompt_files", save)
+    before = {
+        path: await contents(client, benchmark, path)
+        for path in (ORCHESTRATOR, SECURITY, REFERENCE)
+    }
+    result = await apply(client, base, row)
+    assert result.status_code == 409, result.text
+    assert "Retained candidate files are unavailable" in result.text
+    save.assert_not_awaited()
+    for path, data in before.items():
+        assert await contents(client, benchmark, path) == data
+    await session.refresh(row)
+    assert not row.feedback
+
+
+async def test_active_private_baseline_refuses_draft_handoff(
+    client, session, candidate
+):
+    """A private activation cannot overwrite workspace drafts or append a receipt."""
+    benchmark, base, body, active = candidate
+    active.status = "active"
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=active.target["key"],
+            refinement_id=active.refinement_id,
+            history=[],
+        )
+    )
+    await session.commit()
+    prepared = await client.post(
+        base + "/refinements",
+        headers=as_user(ADMIN),
+        json={**body, "request_id": str(uuid4())},
+    )
+    assert prepared.status_code == 200, prepared.text
+    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
+    row.status, row.candidate_overlay_id = "proposed", active.candidate_overlay_id
+    await session.commit()
+    before = {
+        path: await contents(client, benchmark, path)
+        for path in (ORCHESTRATOR, SECURITY, REFERENCE)
+    }
+    current = await session.scalar(
+        sa.select(PromptWorkspace).where(
+            PromptWorkspace.benchmark_id == UUID(benchmark)
+        )
+    )
+    revision = current.content_revision
+    result = await apply(client, base, row)
+    assert result.status_code == 409, result.text
+    assert "Reset the private skill default" in result.text
+    for path, data in before.items():
+        assert await contents(client, benchmark, path) == data
+    await session.refresh(row)
+    assert not row.feedback
+    await session.refresh(current)
+    assert current.content_revision == revision
+
+
+@pytest.mark.parametrize("boundary", ["single", "batch"])
+async def test_prompt_save_caps_encoded_bytes_before_any_write(monkeypatch, boundary):
+    """Every service caller obeys the byte cap before any file or database write."""
+    from ge_core.github_app import TreeEntry
+    from ge_core.repo_manifest import Prompts
+
+    data = ("é" * (workspace.MAX_FILE_BYTES // 2 + 1)).encode()
+    db, storage = AsyncMock(), AsyncMock()
+    storage.put_bytes.return_value = SimpleNamespace(digest="sha256:" + "a" * 64)
+    load_base = AsyncMock(side_effect=AssertionError("read before validation"))
+    monkeypatch.setattr(workspace, "load_base", load_base)
+    with pytest.raises(workspace.WorkspaceInvalid, match="at most"):
+        if boundary == "single":
+            await workspace.save_prompt_file(
+                db, storage, AsyncMock(), AsyncMock(), uuid4(), SECURITY, data
+            )
+        else:
+            repo = workspace.RepoPrompts(
+                "token",
+                [
+                    TreeEntry(
+                        path=path, mode="100644", kind="blob", sha="a" * 40, size=1
+                    )
+                    for path in (ORCHESTRATOR, SECURITY)
+                ],
+                Prompts(files=[ORCHESTRATOR, SECURITY]),
+            )
+            await workspace.save_prompt_files(
+                db,
+                storage,
+                PromptWorkspace(workspace_id=uuid4(), benchmark_id=uuid4()),
+                repo,
+                {ORCHESTRATOR: b"Small first file", SECURITY: data},
+            )
+    storage.put_bytes.assert_not_awaited()
+    db.execute.assert_not_awaited()
+    load_base.assert_not_awaited()
+
+
 async def test_failure_after_batch_save_rolls_back_every_draft(
     client, session, candidate, monkeypatch
 ):
@@ -212,6 +393,12 @@ async def test_failure_after_batch_save_rolls_back_every_draft(
         path: await contents(client, benchmark, path)
         for path in (ORCHESTRATOR, SECURITY, REFERENCE)
     }
+    current = await session.scalar(
+        sa.select(PromptWorkspace).where(
+            PromptWorkspace.benchmark_id == UUID(benchmark)
+        )
+    )
+    revision = current.content_revision
     save = workspace.save_prompt_files
 
     async def refuse_after_save(*args, **kwargs):
@@ -226,6 +413,8 @@ async def test_failure_after_batch_save_rolls_back_every_draft(
         assert await contents(client, benchmark, path) == data
     await session.refresh(row)
     assert not row.feedback
+    await session.refresh(current)
+    assert current.content_revision == revision
 
 
 async def test_apply_requires_reviewed_overlay_and_only_selected_changes(

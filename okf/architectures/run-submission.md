@@ -2845,6 +2845,6 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses prompt-views head `c4d2f8a17e05`, which adds
-`prompt_workspace_views` after benchmark-sharing revision `b7e1a6c93f20`.
+Runtime schema readiness uses prompt-content revision head `d58b9e4c2a71`, which
+adds `prompt_workspaces.content_revision` after prompt-views revision `c4d2f8a17e05`.
 It changes no run execution or evidence tables.

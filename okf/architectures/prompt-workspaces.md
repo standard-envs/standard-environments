@@ -35,6 +35,8 @@ covers:
   - "services/api/src/ge_api/prompt_workspace_schemas.py"
   - "services/api/src/ge_api/db/tables/prompt_workspaces.py"
   - "services/api/migrations/versions/20261011_prompt_workspaces.py"
+  - "services/api/migrations/versions/20261017_prompt_workspace_content_revision.py"
+  - "services/api/tests/test_prompt_workspace_revision_migration.py"
   - "services/api/migrations/versions/20261011_prompt_picks.py"
   - "services/api/migrations/versions/20261011_prompt_pull_requests.py"
   - "services/api/tests/test_prompt_pull_requests_api.py"
@@ -60,6 +62,10 @@ these same drafts, preserving support files and requiring the frozen full bundle
 repository mapping, ownership, import and edit revisions to remain unchanged. All
 changed files and the retry receipt save atomically. Applying needs no evaluation
 and opens no pull request; the owner can test the drafts here before promoting them.
+Skill/template saves and removal of an edit advance `content_revision`, even when
+the file returns to repository bytes. This invalidates prepared Task QA snapshots
+across the workspace, including saves outside the selected skills. Retried draft
+application uses the revision saved in its receipt and does not advance it again.
 
 ## What is listed
 
@@ -106,7 +112,9 @@ A `prompt_workspaces` row per benchmark holds the workspace. A skill or template
 is a `prompt_workspace_files` row naming the CAS digest of the file's whole content;
 `PUT /custom-benchmarks/{id}/prompts/files/{path}` stores it, capped at the draft file
 size (2 MiB, 413 above), `GET` streams the edit or the committed blob, and `DELETE`
-discards it. An instruction has one store: the task's draft, recorded in
+discards it. Single-file and batch save services also cap encoded bytes before
+writing any file; a batch containing an oversized file writes none of its files.
+An instruction has one store: the task's draft, recorded in
 `prompt_workspace_drafts`, so the same routes on an `instruction.md` path write, read
 and reset a draft revision. When a new import moves the benchmark's members, skill and
 template edits stay, and each drafted task's draft is remade on its new version with

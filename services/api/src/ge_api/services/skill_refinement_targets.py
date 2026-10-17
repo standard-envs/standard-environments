@@ -35,12 +35,8 @@ async def prompt_sources(
     repo = await workspace.open_repo(db, base, github)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
     return {
-        path: entry.path
-        for path, entry in zip(
-            workspace.skill_overlay_paths(folders),
-            (entry for files in folders.values() for entry in files),
-            strict=True,
-        )
+        path: source
+        for path, source in workspace.skill_source_paths(folders).items()
         if editable_overlay_path(path)
     }
 

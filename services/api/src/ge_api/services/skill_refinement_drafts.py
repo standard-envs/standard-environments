@@ -57,13 +57,7 @@ async def prompt_snapshot(
     assert current is not None
     repo = await workspace.open_repo(db, base, github)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
-    paths = dict(
-        zip(
-            workspace.skill_overlay_paths(folders),
-            (entry.path for files in folders.values() for entry in files),
-            strict=True,
-        )
-    )
+    paths = workspace.skill_source_paths(folders)
     edits = await db.scalars(
         sa.select(PromptWorkspaceFile)
         .where(PromptWorkspaceFile.workspace_id == current.workspace_id)
@@ -80,6 +74,7 @@ async def prompt_snapshot(
         "manifest_path": base.imported.manifest_path,
         "skills": repo.prompts.skills,
         "picked_skills": current.picked_skills,
+        "content_revision": current.content_revision,
         "paths": paths,
         "edits": {
             path: [edit.digest, edit.base_blob_sha, edit.updated_at.isoformat()]
@@ -194,6 +189,7 @@ async def apply_prompt_draft(
                 if receipt["candidate_digest"] != candidate.manifest_digest:
                     raise HTTPException(409, "The reviewed candidate changed")
                 return
+            # Retained files are capped in encoded bytes by read_manifest_file.
             contents = {
                 path: (
                     await read_manifest_file(storage, tuple(after.values()), path)
