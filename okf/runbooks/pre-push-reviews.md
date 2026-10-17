@@ -92,6 +92,10 @@ python3 scripts/watch_pr.py PR_NUMBER --repo davidbzyk/general-environments \
   --interval 150 --timeout 3600 --stop-on-event
 ```
 
+The first poll lists existing feedback; restarts report the first API error again,
+and malformed saved state fails with a `state_error` event before polling.
+Deleted GitHub users and null check applications do not stop observation.
+
 The default state file is `~/.cache/ge-watch-pr/davidbzyk/general-environments/PR_NUMBER.json`.
 Run only one watcher per state file, retain the state when resuming, and use
 `--once` for a single snapshot rather than starting another polling agent.

@@ -79,7 +79,8 @@ def codex_states(data: dict, bot: str = BOT) -> dict:
     evidence: dict[str, dict] = {}
     head = data["head"]
     for record in data["records"]:
-        if record.get("user", {}).get("login", "").lower() != bot.lower():
+        author = (record.get("user") or {}).get("login") or ""
+        if author.lower() != bot.lower():
             continue
         url = record.get("html_url", "")
         if (
@@ -108,7 +109,8 @@ def codex_states(data: dict, bot: str = BOT) -> dict:
                         "url": url,
                     }
     for check in data["checks"]:
-        if check.get("app", {}).get("slug") != APP or check.get("head_sha") != head:
+        app = check.get("app") or {}
+        if app.get("slug") != APP or check.get("head_sha") != head:
             continue
         raw = check.get("conclusion") if check["status"] == "completed" else "running"
         source = f"check:{check['name']}"
@@ -153,7 +155,7 @@ def transition(previous: dict, data: dict, bot: str = BOT) -> tuple[dict, list[d
                 "event": "comment_edited" if key in seen else "comment_added",
                 "kind": record["kind"],
                 "id": record["id"],
-                "author": record.get("user", {}).get("login", ""),
+                "author": (record.get("user") or {}).get("login") or "",
                 "url": record.get("html_url", ""),
             }
             if event["author"].lower() == bot.lower() and re.search(
@@ -190,6 +192,48 @@ def save(path: Path, state: dict) -> None:
     temporary.replace(path)
 
 
+def validate_state(value: Any, identity: str) -> dict:
+    """Reject malformed durable state before polling or emitting transitions."""
+    if not isinstance(value, dict):
+        raise ValueError("state must be a JSON object")
+    if value and (
+        value.get("target") != identity
+        or type(value.get("version")) is not int
+        or value["version"] != 1
+    ):
+        raise ValueError("state belongs to another PR or unsupported version")
+    if "error" in value and not isinstance(value["error"], str):
+        raise ValueError("state error fingerprint must be a string")
+    initialized = value.get("initialized", False)
+    if not isinstance(initialized, bool):
+        raise ValueError("state initialized flag must be boolean")
+    if not initialized:
+        if any(key in value for key in ("head", "pr_state", "seen", "codex")):
+            raise ValueError("uninitialized state contains poll data")
+        return value
+    if not isinstance(value.get("head"), str) or not value["head"]:
+        raise ValueError("initialized state requires a head")
+    if not isinstance(value.get("pr_state"), str) or not value["pr_state"]:
+        raise ValueError("initialized state requires a PR state")
+    seen = value.get("seen")
+    if not isinstance(seen, dict) or any(
+        not isinstance(key, str) or not isinstance(digest, str)
+        for key, digest in seen.items()
+    ):
+        raise ValueError("state seen map must contain string fingerprints")
+    codex = value.get("codex")
+    if not isinstance(codex, dict) or any(
+        not isinstance(source, str)
+        or not isinstance(item, dict)
+        or not isinstance(item.get("status"), str)
+        or ("id" in item and type(item["id"]) is not int)
+        or ("url" in item and not isinstance(item["url"], str))
+        for source, item in codex.items()
+    ):
+        raise ValueError("state codex map has an invalid shape")
+    return value
+
+
 def emit(event: dict) -> None:
     """Flush one compact alert for an external output watcher."""
     print(json.dumps(event, separators=(",", ":")), flush=True)
@@ -198,14 +242,13 @@ def emit(event: dict) -> None:
 def watch(args: argparse.Namespace) -> int:
     """Poll with bounded backoff and persist only fully collected snapshots."""
     path = args.state
-    previous = json.loads(path.read_text()) if path.exists() else {}
     identity = f"{args.repo}#{args.pr}"
-    if previous and (
-        previous.get("target") != identity or previous.get("version") != 1
-    ):
-        raise ValueError("state belongs to another PR or unsupported version")
+    previous = validate_state(
+        json.loads(path.read_text()) if path.exists() else {}, identity
+    )
     deadline = time.monotonic() + args.timeout
     failures = 0
+    last_error = None
     while time.monotonic() < deadline:
         try:
             data = snapshot(args.repo, args.pr, deadline)
@@ -214,6 +257,7 @@ def watch(args: argparse.Namespace) -> int:
             if failures:
                 emit({"event": "poll_recovered"})
             failures = 0
+            last_error = None
             for event in events:
                 emit(event)
             save(path, updated)
@@ -229,7 +273,8 @@ def watch(args: argparse.Namespace) -> int:
             failures += 1
             detail = str(error)[:500]
             fingerprint = hashlib.sha256(detail.encode()).hexdigest()
-            if previous.get("error") != fingerprint:
+            if last_error != fingerprint:
+                last_error = fingerprint
                 previous["error"] = fingerprint
                 previous["target"] = identity
                 previous["version"] = 1

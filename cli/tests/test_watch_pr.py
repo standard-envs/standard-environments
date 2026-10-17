@@ -237,6 +237,23 @@ def test_errors_back_off_and_stop_without_destroying_baseline(tmp_path, monkeypa
     assert not json.loads(args.state.read_text()).get("initialized")
 
 
+def test_saved_error_is_reported_once_per_process(tmp_path, monkeypatch):
+    """A prior process's error fingerprint does not hide this process's first error."""
+    detail = "HTTP 429 quota"
+    fingerprint = watcher.hashlib.sha256(detail.encode()).hexdigest()
+    args = options(tmp_path)
+    args.state.write_text(
+        json.dumps({"version": 1, "target": "o/r#1", "error": fingerprint})
+    )
+    monkeypatch.setattr(watcher, "snapshot", Mock(side_effect=RuntimeError(detail)))
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+
+    assert watcher.watch(args) == 1
+
+    emit.assert_called_once_with({"event": "poll_error", "detail": detail})
+
+
 def test_timeout_never_turns_missing_review_into_completion(tmp_path, monkeypatch):
     """The global deadline has a distinct exit and never invents review evidence."""
     monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=[0, 11]))
@@ -255,6 +272,83 @@ def test_invalid_state_does_not_rebaseline(tmp_path):
     args.state.write_text(json.dumps({"version": 1, "target": "other/repo#1"}))
     with pytest.raises(ValueError, match="another PR"):
         watcher.watch(args)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        [],
+        {"version": 1, "target": "o/r#1", "initialized": True},
+        {
+            "version": 1,
+            "target": "o/r#1",
+            "initialized": True,
+            "head": HEAD,
+            "pr_state": "open",
+            "seen": {"issue_comment:1": []},
+            "codex": {},
+        },
+        {
+            "version": 1,
+            "target": "o/r#1",
+            "initialized": True,
+            "head": HEAD,
+            "pr_state": "open",
+            "seen": {},
+            "codex": {"review": "missing"},
+        },
+    ],
+)
+def test_invalid_state_shapes_emit_state_error_before_poll(
+    tmp_path, monkeypatch, state
+):
+    """Malformed saved state reports cleanly and never starts a GitHub poll."""
+    args = options(tmp_path)
+    args.state.write_text(json.dumps(state))
+    monkeypatch.setattr(
+        watcher.argparse._sys,
+        "argv",
+        ["watch_pr.py", "1", "--repo", "o/r", "--state", str(args.state)],
+    )
+    snapshot = Mock()
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+
+    assert watcher.main() == 1
+
+    assert emit.call_args.args[0]["event"] == "state_error"
+    snapshot.assert_not_called()
+
+
+def test_nullable_github_author_and_check_app_fields_are_safe():
+    """GitHub's nullable user and app objects do not crash evidence extraction."""
+    no_user = comment(user=None)
+    no_login = comment(
+        2,
+        kind="review",
+        user={"login": None},
+        commit_id=HEAD,
+        submitted_at="2026-10-17T12:00:00Z",
+        state="APPROVED",
+    )
+    assert watcher.codex_states(data(no_user, no_login)) == {
+        "review": {"status": "missing"}
+    }
+    check = {
+        "id": 20,
+        "name": "Codex review",
+        "head_sha": HEAD,
+        "app": None,
+        "status": "completed",
+        "conclusion": "success",
+    }
+    assert watcher.codex_states(data(checks=[check])) == {
+        "review": {"status": "missing"}
+    }
+    previous, _ = watcher.transition({}, data())
+    _, events = watcher.transition(previous, data(no_user))
+    assert events[0]["author"] == ""
 
 
 @pytest.mark.parametrize("duration", ["nan", "inf", "-1", "0"])

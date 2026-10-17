@@ -4230,7 +4230,10 @@ def test_codex_receipt_refuses_unbound_or_failed_invocations(
 )
 @pytest.mark.parametrize(
     "instructions",
-    ['Read the toolkit "code-reviewer" instructions.\nDo not delegate.'],
+    [
+        'Read the toolkit "code-reviewer" instructions.\nDo not delegate.',
+        "Review Unicode 🔍",
+    ],
 )
 def test_codex_review_runner_issues_receipts_only_for_completed_stable_reviews(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str, instructions: str
@@ -4300,6 +4303,9 @@ def test_codex_review_runner_issues_receipts_only_for_completed_stable_reviews(
             )
             receipt_data = json.loads(receipts[0].read_text())
             receipt_data["instructions"] = "different instructions"
+            receipts[0].write_text(json.dumps(receipt_data))
+            assert module.reviewed_head(receipts[0], base)[0] is None
+            del receipt_data["instructions"]
             receipts[0].write_text(json.dumps(receipt_data))
             assert module.reviewed_head(receipts[0], base)[0] is None
     elif changed == "dirty-before":

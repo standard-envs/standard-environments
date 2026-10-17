@@ -92,7 +92,10 @@ def _codex_command(
         f'model_reasoning_effort="{effort}"',
     ]
     if instructions:
-        command += ["--config", f"developer_instructions={json.dumps(instructions)}"]
+        command += [
+            "--config",
+            f"developer_instructions={json.dumps(instructions, ensure_ascii=False)}",
+        ]
     return command
 
 
@@ -146,6 +149,7 @@ def _codex_reviewed_head(
         return None, "the Codex review's base is not the merge base"
     model, effort = data.get("model"), data.get("reasoning_effort")
     # Legacy receipts omitted this field; new receipts require instructions.
+    # Removing it from a new receipt still fails its recorded-command comparison.
     instructions = data.get("instructions", "")
     if (
         not isinstance(model, str)

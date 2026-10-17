@@ -16,3 +16,9 @@
   kind: reread
   status: pass
   method: "Validated the Luna toolkit finding against review_receipt.py; four new missing/blank-instruction regressions failed before the fix and the focused Codex receipt tests pass after it; legacy receipts remain supported."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:38:09Z"
+  kind: reread
+  status: pass
+  method: "Read watcher state validation, per-process error alerts and nullable GitHub identity handling; 6 regression cases failed before and 22 watcher tests pass after; receipt Unicode regression failed before and passes after preserving Unicode in TOML overrides."
