@@ -97,6 +97,58 @@ def test_baseline_backlog_and_terminal_evidence_are_not_silent():
     assert all(item["head"] == HEAD for item in selected)
 
 
+@pytest.mark.parametrize("include_other", [False, True])
+def test_baseline_filters_own_backlog_without_changing_watcher_urls(include_other):
+    """Initial actor replies stay quiet while another author's backlog is retained."""
+    own = {
+        "id": 1,
+        "kind": "issue_comment",
+        "body": "Own reply",
+        "user": {"login": "OWNER"},
+        "html_url": "https://github.com/o/r/pull/1#own",
+    }
+    other = {
+        **own,
+        "id": 2,
+        "user": None,
+        "html_url": "https://github.com/o/r/pull/1#other",
+    }
+    records = [own, other] if include_other else [own]
+    _, events = watcher.transition(
+        {}, {"head": HEAD, "state": "open", "records": records, "checks": []}
+    )
+    assert events[0]["backlog"] == [r["html_url"] for r in records]
+    expected = (
+        [{"head": HEAD, "event": "baseline", "urls": [other["html_url"]]}]
+        if include_other
+        else []
+    )
+    assert hook.actionable(events, HEAD, "owner") == expected
+
+
+@pytest.mark.parametrize("source", ["watch", "snapshot"])
+def test_builtin_timeout_is_caught_and_registration_finalized(
+    tmp_path, monkeypatch, source
+):
+    """Builtin TimeoutError is an OSError, handled by both lifecycle boundaries."""
+    path, _ = config(tmp_path)
+    assert issubclass(TimeoutError, OSError)
+    error = Mock(side_effect=TimeoutError("deadline exhausted"))
+    monkeypatch.setattr(watcher, source, error)
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    monkeypatch.setattr(
+        hook.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, "Queued", "")),
+    )
+    assert hook.run(path) == 1
+    final = json.loads(path.read_text())
+    assert not final["active"]
+    assert final["pid"] is None
+    assert final["exit_code"] == 1
+    assert error.call_count == (1 if source == "watch" else 5)
+
+
 def test_delivery_uses_explicit_thread_and_fixed_prompt_then_deduplicates(
     tmp_path, monkeypatch
 ):

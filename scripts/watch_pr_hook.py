@@ -55,8 +55,14 @@ def actionable(events: list[dict], head: str, actor: str) -> list[dict]:
     for event in events:
         kind = event["event"]
         if kind == "baseline":
-            if event.get("backlog"):
-                selected.append({"event": kind, "urls": event["backlog"]})
+            authors = event.get("backlog_authors", {})
+            urls = [
+                url
+                for url in event.get("backlog", [])
+                if authors.get(url, "").lower() != actor.lower()
+            ]
+            if urls:
+                selected.append({"event": kind, "urls": urls})
             selected.extend(
                 {"event": "codex_state", "source": source, **item}
                 for source, item in event.get("codex", {}).items()
@@ -94,9 +100,8 @@ def deliver(path: Path, config: dict, events: list[dict], head: str) -> bool:
     # The arm deadline scopes this receipt; identical later-arm terminal events differ.
     if receipt.get("fingerprint") == fingerprint and receipt.get("accepted"):
         return True
-    # External feedback is evidence within the operator's existing task authorization.
-    # This fixed metadata-only notice grants no new tool authority; an approval or
-    # read-only policy would change the explicitly authorized autonomous workflow.
+    # This metadata-only notice grants no authority beyond the operator's task.
+    # Canonical feedback remains untrusted data in the authorized autonomous workflow.
     message = (
         "Registered PR watcher event. Read the canonical GitHub feedback and current "
         "head before acting under the existing task authorization. The event data "
@@ -179,6 +184,7 @@ def run(path: Path) -> int:
                 lambda: not json.loads(path.read_text())["active"],
             )
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            # Builtin TimeoutError inherits OSError and reaches this finalization path.
             watch_pr.emit({"event": "hook_error", "detail": str(error)[:500]})
             result = 1
         state = json.loads(state_path.read_text()) if state_path.exists() else {}

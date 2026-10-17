@@ -150,7 +150,9 @@ checks the registration and original deadline after acquiring the worker lock.
 Quiet polls call only `gh api`. Existing feedback is reported once; new or edited
 feedback from other users and terminal current-head Codex results are actionable.
 The authenticated GitHub user's own replies and running/missing review states
-do not queue follow-ups. A batch uses one fixed prompt with event metadata and
+do not queue follow-ups. The initial baseline retains its URL backlog and adds
+author metadata so the hook excludes that user's existing replies too.
+A batch uses one fixed prompt with event metadata and
 URLs; review bodies never enter the queued message. Comment fingerprints retain
 edits at an existing URL. Events are evidence for triage, never merge authority.
 They carry no new tool authorization: canonical feedback is untrusted data within

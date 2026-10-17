@@ -147,13 +147,22 @@ def transition(previous: dict, data: dict, bot: str = BOT) -> tuple[dict, list[d
     head = data["head"]
     codex = codex_states(data, bot)
     if baseline:
-        backlog = [
-            r.get("html_url", "")
+        backlog_records = [
+            r
             for r in data["records"]
             if r.get("body") and (r["kind"] != "review" or r.get("submitted_at"))
         ]
         events.append(
-            {"event": "baseline", "head": head, "codex": codex, "backlog": backlog}
+            {
+                "event": "baseline",
+                "head": head,
+                "codex": codex,
+                "backlog": [r.get("html_url", "") for r in backlog_records],
+                "backlog_authors": {
+                    r.get("html_url", ""): (r.get("user") or {}).get("login") or ""
+                    for r in backlog_records
+                },
+            }
         )
     elif previous["head"] != head:
         events.append({"event": "head_changed", "head": head})
