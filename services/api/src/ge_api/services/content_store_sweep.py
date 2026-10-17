@@ -3,7 +3,6 @@ writes; the reference registry is read off the schema's own `digest_check`s."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -27,7 +26,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.skill2env import Skill2EnvGeneration
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.cli_evidence_storage import private_storage_scope
-from ge_api.services.run_outputs import REMOTE_PHASE_LANES, handle_output_digests
+from ge_api.services.run_outputs import handle_output_digests
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
 from ge_core.ports.runner import RunStatus
@@ -450,7 +449,8 @@ async def sweep_content_store(
 async def configured_content_stores(
     settings: Settings, default_storage: ObjectStorage
 ) -> AsyncIterator[tuple[str, ObjectStorage]]:
-    """Default CAS, configured protected originals and retained pre-U9 Batch copies."""
+    """Default CAS and configured protected originals; the GCP Batch bucket holds no
+    content-addressed trees (#710), so the sweep never walks it."""
     yield "default", default_storage
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.settings import get_api_settings
@@ -463,25 +463,3 @@ async def configured_content_stores(
         scope = private_storage_scope(default_storage, protected)
         if scope != private_storage_scope(default_storage, None):
             yield "protected:" + scope, protected
-    estate = settings.gcpbatch
-    if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
-        from ge_core.adapters.factory import gcp_worker_credentials
-        from ge_core.adapters.gcs_storage import GcsStorage
-        from ge_core.gcs_http import gcs_client
-
-        credentials = await gcp_worker_credentials(settings)
-        client = await asyncio.to_thread(
-            gcs_client,
-            project=estate.project,
-            credentials=credentials,
-            http_pool_size=settings.storage.http_pool_size,
-        )
-        yield (
-            f"gcpbatch:{estate.bucket}",
-            GcsStorage(
-                estate.bucket,
-                project=estate.project,
-                client=client,
-                credentials=credentials,
-            ),
-        )

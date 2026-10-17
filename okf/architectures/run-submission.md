@@ -1109,8 +1109,8 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   leaf blob) may still physically exist until the sweep runs.
 - **`ge-ingest content-store-sweep`** (459, `content_store_sweep.py`) reclaims
   a purged run's content-store tree, which the purge step leaves in place, in every
-  store a tree can land in (`configured_content_stores`: the CAS bucket, any configured
-  protected evidence store, and the gcpbatch bucket, which keeps its pre-U9 originals after the `cp -n` copy): it walks
+  store a tree can land in (`configured_content_stores`: the CAS bucket and any configured
+  protected evidence store; the gcpbatch bucket holds no trees since #710 and is not walked): it walks
   `default_storage.iter_digests()` against every digest the schema's own
   `digest_check` columns declare as a possible CAS reference (read off
   `Base.metadata`, so a new digest column needs no edit here), plus
@@ -2110,7 +2110,7 @@ The import records that store's scope beside its private snapshot digest; the co
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
   worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
-  New code writes the hash-named files through the CAS client, never through `batch_cas`.
+  Hash-named files are written only through the CAS client; no batch-bucket store exists.
   Run-analysis reports now include `metrics.json`; comparison inputs pin source
   report manifests and copy their summary, metrics and recommendations into the
   staged CAS layer. Previous recommendations are staged alongside ordinary inputs.
@@ -2132,15 +2132,12 @@ The import records that store's scope beside its private snapshot digest; the co
   The Harbor run purge selects `harbor_run` jobs; conversion jobs are excluded.
   A conversion purge needs an explicit lifecycle and eligibility decision;
   changing its object prefix alone does not make these records purgeable.
-- **The batch bucket's `sha256/`:** only pre-U9 originals, all of them also in the
-  CAS. Issue #710 removes them, so nothing new writes there. Skill2Env PR #681
-  ships wheels through the shared CAS client; a real conversion's before/after
-  Batch-prefix check remains pending before #710 can proceed. One legacy path
-  remains in code: `gcp_batch.runner.run_phase`
-  falls back to `batch_cas` for a manifest without `tree_cas`, which only a pre-U9 job's
-  agent and grader manifests lack (`_advance_to_grader` reuses the grader one). Every
-  pre-U9 GCP Batch job was terminal on 2026-10-05, and #710's code-removal step deletes
-  the fallback.
+- **The batch bucket's `sha256/`:** empty. On 2026-10-17 all 66,077 pre-U9 originals
+  (161.5 GiB) were matched against the CAS by name, size and CRC32C and deleted (#710);
+  soft delete keeps them restorable for 90 days. Nothing reads or writes trees there:
+  `gcp_batch.runner.run_phase` refuses a manifest without `tree_cas`, and
+  `handle.tree_location` gives a pre-U9 handle (no recorded `trees`) the shared CAS. Skill2Env
+  ships its wheels through the shared CAS client too.
 
 **Nothing on the control-plane VM (2026-10-05, #733).** The hosted containers bind no
 data path, so no run file is written to or read from the VM's disk. A GCP Batch job's

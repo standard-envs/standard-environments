@@ -147,14 +147,6 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         prod_value="true",
     ),
     DeploymentSwitch(
-        "core",
-        "gcpbatch.legacy_trees_migrated",
-        "reading pre-U9 GCP Batch trees from the shared CAS, not the batch bucket",
-        SwitchIntent.OFF,
-        reason="set only after the legacy tree copy runs (two-vm-gcp-batch note); "
-        "until then pre-U9 trees exist only in the batch bucket",
-    ),
-    DeploymentSwitch(
         "api",
         "image_liveness_via_dataset_queue",
         "image liveness probes on beast's dataset worker",

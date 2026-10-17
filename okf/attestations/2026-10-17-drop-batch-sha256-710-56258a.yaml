@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: reread
+  status: pass
+  method: "Batch sha256 removal (#710, 2026-10-17): read the edited passages (content-store sweep stores, the CAS-client sentence, the batch bucket sha256 paragraph, tree_location rules and the migration paragraph, the LEGACY_TREES_MIGRATED switch row) against handle.tree_location, GcpBatchRunner._tree_store, gcp_batch.runner.run_phase, job_logs.phase_storage, content_store_sweep.configured_content_stores, factory.py and deployment_switches.py at this branch's head, and the 2026-10-17 listing comparison (66,077 matched, 0 missing, 0 differ). The rest of each note was not re-read."
+  details: "The batch bucket's sha256/ copy is deleted; trees are read only from the shared CAS; the legacy switch, batch_cas client, batch-first probes and the sweep's batch store are removed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: reread
+  status: pass
+  method: "Batch sha256 removal (#710, 2026-10-17): read the edited passages (content-store sweep stores, the CAS-client sentence, the batch bucket sha256 paragraph, tree_location rules and the migration paragraph, the LEGACY_TREES_MIGRATED switch row) against handle.tree_location, GcpBatchRunner._tree_store, gcp_batch.runner.run_phase, job_logs.phase_storage, content_store_sweep.configured_content_stores, factory.py and deployment_switches.py at this branch's head, and the 2026-10-17 listing comparison (66,077 matched, 0 missing, 0 differ). The rest of each note was not re-read."
+  details: "The batch bucket's sha256/ copy is deleted; trees are read only from the shared CAS; the legacy switch, batch_cas client, batch-first probes and the sweep's batch store are removed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: reread
+  status: pass
+  method: "Batch sha256 removal (#710, 2026-10-17): read the edited passages (content-store sweep stores, the CAS-client sentence, the batch bucket sha256 paragraph, tree_location rules and the migration paragraph, the LEGACY_TREES_MIGRATED switch row) against handle.tree_location, GcpBatchRunner._tree_store, gcp_batch.runner.run_phase, job_logs.phase_storage, content_store_sweep.configured_content_stores, factory.py and deployment_switches.py at this branch's head, and the 2026-10-17 listing comparison (66,077 matched, 0 missing, 0 differ). The rest of each note was not re-read."
+  details: "The batch bucket's sha256/ copy is deleted; trees are read only from the shared CAS; the legacy switch, batch_cas client, batch-first probes and the sweep's batch store are removed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (#710, 2026-10-17): searched each body for batch_cas, batch bucket, -batch/, legacy_trees, pre-U9 and tree_cas. The hits (named objects and jobs/ in the batch bucket, Skill2Env wheels through GcpBatchClients.tree_cas, skill2env/control/ records) still hold, since only sha256/ and the legacy tree path were removed. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (#710, 2026-10-17): searched each body for batch_cas, batch bucket, -batch/, legacy_trees, pre-U9 and tree_cas. The hits (named objects and jobs/ in the batch bucket, Skill2Env wheels through GcpBatchClients.tree_cas, skill2env/control/ records) still hold, since only sha256/ and the legacy tree path were removed. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (#710, 2026-10-17): searched each body for batch_cas, batch bucket, -batch/, legacy_trees, pre-U9 and tree_cas. The hits (named objects and jobs/ in the batch bucket, Skill2Env wheels through GcpBatchClients.tree_cas, skill2env/control/ records) still hold, since only sha256/ and the legacy tree path were removed. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (#710, 2026-10-17): searched each body for batch_cas, batch bucket, -batch/, legacy_trees, pre-U9 and tree_cas. The hits (named objects and jobs/ in the batch bucket, Skill2Env wheels through GcpBatchClients.tree_cas, skill2env/control/ records) still hold, since only sha256/ and the legacy tree path were removed. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (#710, 2026-10-17): searched each body for batch_cas, batch bucket, -batch/, legacy_trees, pre-U9 and tree_cas. The hits (named objects and jobs/ in the batch bucket, Skill2Env wheels through GcpBatchClients.tree_cas, skill2env/control/ records) still hold, since only sha256/ and the legacy tree path were removed. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/drop-batch-sha256-710"
+  at: "2026-10-17T15:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (#710, 2026-10-17): searched each body for batch_cas, batch bucket, -batch/, legacy_trees, pre-U9 and tree_cas. The hits (named objects and jobs/ in the batch bucket, Skill2Env wheels through GcpBatchClients.tree_cas, skill2env/control/ records) still hold, since only sha256/ and the legacy tree path were removed. Not re-read otherwise."
+  details: "No note text changes."

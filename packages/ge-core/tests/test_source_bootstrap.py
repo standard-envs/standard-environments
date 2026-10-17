@@ -5,6 +5,7 @@ import pytest
 import test_gcp_batch_runner_script as fixtures
 from pydantic import ValidationError
 
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.manifest import (
     TASK_PATH_SCHEME,
@@ -35,7 +36,7 @@ async def test_source_manifest_requires_pinned_bootstrap_before_staging(
         return root
 
     monkeypatch.setattr(fixtures, "_task_bundle", source_bundle)
-    named, batch_cas, task_cas, manifest = await fixtures._stage(tmp_path, phase=phase)
+    named, trees, task_cas, manifest = await fixtures._stage(tmp_path, phase=phase)
     manifest = manifest.model_copy(
         update={"images": {} if sidecar is None else {sidecar_local_name(): sidecar}}
     )
@@ -50,8 +51,7 @@ async def test_source_manifest_requires_pinned_bootstrap_before_staging(
             job_id=manifest.job_id,
             phase=phase,
             named=named,
-            batch_cas=batch_cas,
-            task_cas_for=lambda _location: task_cas,
+            task_cas_for=fixtures._stores(task_cas, trees),
             work=tmp_path / "work",
             secret=None,
             stage=staged.append,
@@ -80,7 +80,7 @@ async def test_source_images_never_use_host_daemon_staging(
         return root
 
     monkeypatch.setattr(fixtures, "_task_bundle", source_bundle)
-    named, batch_cas, task_cas, manifest = await fixtures._stage(
+    named, trees, task_cas, manifest = await fixtures._stage(
         tmp_path, phase=BatchPhase.AGENT
     )
     manifest = manifest.model_copy(
@@ -109,8 +109,7 @@ async def test_source_images_never_use_host_daemon_staging(
         job_id=manifest.job_id,
         phase=manifest.phase,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _location: task_cas,
+        task_cas_for=fixtures._stores(task_cas, trees),
         work=tmp_path / "work",
         secret=SecretPayload(),
         harbor_bin=str(fixtures._fake_harbor(tmp_path)),
@@ -129,7 +128,7 @@ async def test_source_images_never_use_host_daemon_staging(
         assert staged == [{sidecar_local_name(): sidecar}]
         assert inspected == [sidecar_local_name()]
         restored = tmp_path / "receipt"
-        await batch_cas.materialise_dir(done.output_digest, restored)
+        await trees.materialise_dir(done.output_digest, restored)
         result = json.loads(
             (restored / "jobs" / str(manifest.job_id) / "result.json").read_text()
         )
@@ -164,7 +163,9 @@ async def test_source_auth_uses_configured_gcp_registry_with_public_bootstrap(
     assert done.status is RunStatus.SUCCEEDED
     assert staged == [{sidecar_local_name(): public_sidecar}]
     restored = tmp_path / "receipt"
-    await options["batch_cas"].materialise_dir(done.output_digest, restored)
+    await LocalFileStorage(tmp_path / "tree-cas").materialise_dir(
+        done.output_digest, restored
+    )
     config = json.loads(
         (restored / "jobs" / str(options["job_id"]) / "result.json").read_text()
     )["config"]

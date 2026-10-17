@@ -100,7 +100,6 @@ async def image_case(case, tmp_path, monkeypatch):
         images=images,
         secrets=FakeSecrets(),
         named=LocalNamedObjectStore(tmp_path / "named"),
-        batch_cas=LocalFileStorage(tmp_path / "batch-cas"),
         tree_cas=LocalFileStorage(tmp_path / "cas"),
     )
     root = build_runner(settings, channels.tree_cas, AsyncMock(return_value=channels))

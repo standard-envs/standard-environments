@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 import textwrap
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -97,11 +98,19 @@ def _task_bundle(tmp_path: Path) -> Path:
     return bundle
 
 
+def _stores(
+    task_cas: LocalFileStorage, trees: LocalFileStorage
+) -> Callable[[CasLocation], LocalFileStorage]:
+    """`task_cas_for` over the two local stores, by the bucket a manifest names."""
+    stores = {"task-cas": task_cas, "tree-cas": trees}
+    return lambda location: stores[location.bucket]
+
+
 async def _stage(
     tmp_path: Path, *, phase: BatchPhase, source_digest: str | None = None
 ) -> tuple[LocalNamedObjectStore, LocalFileStorage, LocalFileStorage, PhaseManifest]:
     task_cas = LocalFileStorage(tmp_path / "task-cas")
-    batch_cas = LocalFileStorage(tmp_path / "batch-cas")
+    trees = LocalFileStorage(tmp_path / "tree-cas")
     named = LocalNamedObjectStore(tmp_path / "named")
     stored = await task_cas.put_dir_layered(_task_bundle(tmp_path))
     config: dict = {
@@ -121,13 +130,14 @@ async def _stage(
         harbor_job_config=config,
         task_archive_digests=[stored.digest],
         task_cas=CasLocation(bucket="task-cas", project="p"),
+        tree_cas=CasLocation(bucket="tree-cas", project="p"),
         source_output_digest=source_digest,
         extra_env={"REWARDKIT_JUDGE": "codex"},
     )
     await named.write(
         manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
     )
-    return named, batch_cas, task_cas, manifest
+    return named, trees, task_cas, manifest
 
 
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
@@ -136,7 +146,7 @@ async def test_source_manifest_replacement_is_refused_before_staging(tmp_path, p
 
     from ge_core.harbor.image_sources import ImageSourceError
 
-    named, batch_cas, task_cas, manifest = await _stage(tmp_path, phase=phase)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=phase)
     stored = await task_cas.put_dir_layered(source_task(tmp_path / "source-task"))
     manifest.task_archive_digests = [stored.digest]
     manifest.images = {
@@ -154,8 +164,7 @@ async def test_source_manifest_replacement_is_refused_before_staging(tmp_path, p
             job_id=manifest.job_id,
             phase=phase,
             named=named,
-            batch_cas=batch_cas,
-            task_cas_for=lambda _: task_cas,
+            task_cas_for=_stores(task_cas, trees),
             work=tmp_path / "work",
             secret=None,
             stage=forbidden_stage,
@@ -167,9 +176,7 @@ async def test_agent_phase_runs_harbor_and_reports_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protocol
 ) -> None:
     harbor = _fake_harbor(tmp_path)
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     manifest.source_build_protocol = protocol
     remote = "us-east1-docker.pkg.dev/p/ge/ge-minimal@sha256:" + "d" * 64
     manifest = manifest.model_copy(update={"images": {"ge-minimal:0.1.0": remote}})
@@ -187,8 +194,7 @@ async def test_agent_phase_runs_harbor_and_reports_done(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work",
         secret=secret,
         harbor_bin=str(harbor),
@@ -207,7 +213,7 @@ async def test_agent_phase_runs_harbor_and_reports_done(
 
     # The whole runner job dir round-trips through the batch CAS.
     restored = tmp_path / "restored"
-    await batch_cas.materialise_dir(done.output_digest, restored)
+    await trees.materialise_dir(done.output_digest, restored)
     job_out = restored / "jobs" / str(manifest.job_id)
     result = json.loads((job_out / "result.json").read_text())
     assert result["config"]["verifier"]["disable"] is True
@@ -232,15 +238,14 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
 ) -> None:
     harbor = _fake_harbor(tmp_path)
     # Stage an agent output tree the way the agent phase ships it.
-    named, batch_cas, task_cas, agent_manifest = await _stage(
+    named, trees, task_cas, agent_manifest = await _stage(
         tmp_path, phase=BatchPhase.AGENT
     )
     agent_done = await run_phase(
         job_id=agent_manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work-agent",
         secret=None,
         harbor_bin=str(harbor),
@@ -258,6 +263,7 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
         },
         task_archive_digests=agent_manifest.task_archive_digests,
         task_cas=agent_manifest.task_cas,
+        tree_cas=agent_manifest.tree_cas,
         source_output_digest=agent_done.output_digest,
     )
     await named.write(
@@ -268,8 +274,7 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
         job_id=grader_manifest.job_id,
         phase=BatchPhase.GRADER,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work-grader",
         # The same per-job payload the agent phase received: the grader must
         # drop the agent credential rather than fail its launch on it.
@@ -288,7 +293,7 @@ async def test_grader_phase_materialises_agent_output_as_regrade_source(
     )
     assert done.status is RunStatus.SUCCEEDED
     restored = tmp_path / "restored"
-    await batch_cas.materialise_dir(done.output_digest, restored)
+    await trees.materialise_dir(done.output_digest, restored)
     result = json.loads(
         (restored / "jobs" / str(grader_manifest.job_id) / "result.json").read_text()
     )
@@ -306,15 +311,14 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
     `run_phase` to the job that archived the tree, not this job's own id
     (Macroscope PR 244 review)."""
     harbor = _fake_harbor(tmp_path)
-    named, batch_cas, task_cas, agent_manifest = await _stage(
+    named, trees, task_cas, agent_manifest = await _stage(
         tmp_path, phase=BatchPhase.AGENT
     )
     agent_done = await run_phase(
         job_id=agent_manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work-agent",
         secret=None,
         harbor_bin=str(harbor),
@@ -334,6 +338,7 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
         },
         task_archive_digests=agent_manifest.task_archive_digests,
         task_cas=agent_manifest.task_cas,
+        tree_cas=agent_manifest.tree_cas,
         source_output_digest=agent_done.output_digest,
         source_job_id=agent_manifest.job_id,
     )
@@ -345,8 +350,7 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
         job_id=grader_manifest.job_id,
         phase=BatchPhase.GRADER,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work-grader",
         secret=SecretPayload(
             judge_credential=CredentialMaterial(
@@ -360,7 +364,7 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
     )
     assert done.status is RunStatus.SUCCEEDED
     restored = tmp_path / "restored"
-    await batch_cas.materialise_dir(done.output_digest, restored)
+    await trees.materialise_dir(done.output_digest, restored)
     result = json.loads(
         (restored / "jobs" / str(grader_manifest.job_id) / "result.json").read_text()
     )
@@ -375,15 +379,12 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
 
 async def test_harbor_failure_is_reported_not_raised(tmp_path: Path) -> None:
     harbor = _fake_harbor(tmp_path, exit_code=3)
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     done = await run_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work",
         secret=None,
         harbor_bin=str(harbor),
@@ -397,16 +398,13 @@ async def test_harbor_failure_is_reported_not_raised(tmp_path: Path) -> None:
 
 async def test_grader_without_source_digest_is_a_setup_error(tmp_path: Path) -> None:
     harbor = _fake_harbor(tmp_path)
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.GRADER
-    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.GRADER)
     with pytest.raises(PhaseSetupError):
         await run_phase(
             job_id=manifest.job_id,
             phase=BatchPhase.GRADER,
             named=named,
-            batch_cas=batch_cas,
-            task_cas_for=lambda _loc: task_cas,
+            task_cas_for=_stores(task_cas, trees),
             work=tmp_path / "work",
             secret=None,
             harbor_bin=str(harbor),
@@ -523,9 +521,7 @@ async def test_stop_event_cancels_a_running_phase(
     harbor = tmp_path / "harbor"
     harbor.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
     harbor.chmod(0o755)
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     stop = asyncio.Event()
 
     async def _trip() -> None:
@@ -537,8 +533,7 @@ async def test_stop_event_cancels_a_running_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work",
         secret=None,
         harbor_bin=str(harbor),
@@ -570,9 +565,7 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
 async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
     tmp_path, monkeypatch, exit_code
 ):
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
 
     async def broken_cleanup(state):
         raise RuntimeError("builder is still live")
@@ -582,8 +575,7 @@ async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work",
         secret=None,
         harbor_bin=str(_fake_harbor(tmp_path, exit_code=exit_code)),
@@ -607,7 +599,7 @@ async def test_legacy_protocol_source_is_refused_before_staging(
 ):
     from test_image_sources import source_task
 
-    named, batch_cas, task_cas, manifest = await _stage(tmp_path, phase=phase)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=phase)
     stored = await task_cas.put_dir_layered(source_task(tmp_path / "source-task"))
     manifest.task_archive_digests = [stored.digest]
     manifest.source_build_protocol = protocol
@@ -619,114 +611,18 @@ async def test_legacy_protocol_source_is_refused_before_staging(
             job_id=manifest.job_id,
             phase=phase,
             named=named,
-            batch_cas=batch_cas,
-            task_cas_for=lambda _: task_cas,
+            task_cas_for=_stores(task_cas, trees),
             work=tmp_path / "work",
             secret=None,
             stage=lambda _: pytest.fail("legacy source reached staging"),
         )
 
 
-async def test_a_phase_writes_its_tree_where_the_manifest_names(tmp_path: Path) -> None:
-    """U9: a manifest naming `tree_cas` sends the phase tree to the shared CAS
-    bucket, never the batch bucket; the done record names the same digest."""
-    harbor = _fake_harbor(tmp_path)
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
-    tree_cas = LocalFileStorage(tmp_path / "tree-cas")
-    manifest = manifest.model_copy(
-        update={"tree_cas": CasLocation(bucket="tree-cas", project="p")}
-    )
-    await named.write(
-        manifest_object(manifest.job_id, BatchPhase.AGENT),
-        manifest.model_dump_json().encode(),
-    )
-    stores = {"task-cas": task_cas, "tree-cas": tree_cas}
-
-    done = await run_phase(
-        job_id=manifest.job_id,
-        phase=BatchPhase.AGENT,
-        named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda location: stores[location.bucket],
-        work=tmp_path / "work",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
-    )
-
-    assert await tree_cas.exists(done.output_digest)
-    assert not await batch_cas.exists(done.output_digest)
-
-
-async def test_a_grader_reads_a_legacy_source_from_the_batch_bucket(
-    tmp_path: Path,
-) -> None:
-    """U9: a regrade's source may be a pre-U9 agent tree still in the batch bucket;
-    the grader reads it from whichever store holds it and writes to `tree_cas`."""
-    harbor = _fake_harbor(tmp_path)
-    named, batch_cas, task_cas, agent_manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
-    legacy = await run_phase(
-        job_id=agent_manifest.job_id,
-        phase=BatchPhase.AGENT,
-        named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
-        work=tmp_path / "work-agent",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
-    )
-    tree_cas = LocalFileStorage(tmp_path / "tree-cas")
-    grader_manifest = PhaseManifest(
-        job_id=agent_manifest.job_id,
-        phase=BatchPhase.GRADER,
-        harbor_job_config={
-            "tasks": list(agent_manifest.harbor_job_config["tasks"]),
-            "source_jobs": [
-                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
-            ],
-        },
-        task_archive_digests=agent_manifest.task_archive_digests,
-        task_cas=agent_manifest.task_cas,
-        tree_cas=CasLocation(bucket="tree-cas", project="p"),
-        source_output_digest=legacy.output_digest,
-    )
-    await named.write(
-        manifest_object(grader_manifest.job_id, BatchPhase.GRADER),
-        grader_manifest.model_dump_json().encode(),
-    )
-    stores = {"task-cas": task_cas, "tree-cas": tree_cas}
-
-    done = await run_phase(
-        job_id=grader_manifest.job_id,
-        phase=BatchPhase.GRADER,
-        named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda location: stores[location.bucket],
-        work=tmp_path / "work-grader",
-        secret=None,
-        harbor_bin=str(harbor),
-        poll_seconds=0.05,
-        collect_image_digests=lambda _dir, _refs: {},
-    )
-
-    assert done.status is RunStatus.SUCCEEDED
-    assert await tree_cas.exists(done.output_digest)
-
-
 async def _overlay_manifest(
     tmp_path: Path, *, declared: bool
 ) -> tuple[LocalNamedObjectStore, LocalFileStorage, LocalFileStorage, PhaseManifest]:
     """An agent manifest whose agent names one folder of a stored skill overlay."""
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     overlay = tmp_path / "overlay" / "review-security"
     overlay.mkdir(parents=True)
     (overlay / "SKILL.md").write_text("# Security reviewer, edited\n")
@@ -748,7 +644,7 @@ async def _overlay_manifest(
         manifest_object(manifest.job_id, BatchPhase.AGENT),
         manifest.model_dump_json().encode(),
     )
-    return named, batch_cas, task_cas, manifest
+    return named, trees, task_cas, manifest
 
 
 async def test_a_skill_overlay_is_written_to_disk_and_handed_to_harbor(
@@ -756,15 +652,12 @@ async def test_a_skill_overlay_is_written_to_disk_and_handed_to_harbor(
 ) -> None:
     """Skill overlays (2026-10-08): the agent's overlay entry reaches Harbor as the
     folder the VM materialised, holding the uploaded files."""
-    named, batch_cas, task_cas, manifest = await _overlay_manifest(
-        tmp_path, declared=True
-    )
+    named, trees, task_cas, manifest = await _overlay_manifest(tmp_path, declared=True)
     done = await run_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work",
         secret=None,
         harbor_bin=str(_fake_harbor(tmp_path)),
@@ -774,7 +667,7 @@ async def test_a_skill_overlay_is_written_to_disk_and_handed_to_harbor(
     )
 
     restored = tmp_path / "restored"
-    await batch_cas.materialise_dir(done.output_digest, restored)
+    await trees.materialise_dir(done.output_digest, restored)
     result = json.loads(
         (restored / "jobs" / str(manifest.job_id) / "result.json").read_text()
     )
@@ -790,17 +683,14 @@ async def test_a_skill_overlay_the_manifest_does_not_declare_is_refused(
     tmp_path: Path,
 ) -> None:
     """Only overlays the control plane declared are fetched, as for task digests."""
-    named, batch_cas, task_cas, manifest = await _overlay_manifest(
-        tmp_path, declared=False
-    )
+    named, trees, task_cas, manifest = await _overlay_manifest(tmp_path, declared=False)
 
     with pytest.raises(PhaseSetupError, match="undeclared skill overlay"):
         await run_phase(
             job_id=manifest.job_id,
             phase=BatchPhase.AGENT,
             named=named,
-            batch_cas=batch_cas,
-            task_cas_for=lambda _loc: task_cas,
+            task_cas_for=_stores(task_cas, trees),
             work=tmp_path / "work",
             secret=None,
             harbor_bin=str(_fake_harbor(tmp_path)),
@@ -841,3 +731,24 @@ def test_runner_fetches_role_payload_from_version_reference(monkeypatch):
     assert env == {"PATH": "/bin"}
     read.assert_called_once_with(name=version)
     close.assert_called_once_with()
+
+
+async def test_a_manifest_naming_no_tree_cas_is_refused(tmp_path: Path) -> None:
+    """#710: trees live only in the shared CAS, so a manifest that names none is
+    refused before Harbor runs, never sent to the batch bucket."""
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    manifest = manifest.model_copy(update={"tree_cas": None})
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    with pytest.raises(PhaseSetupError, match="no shared CAS"):
+        await run_phase(
+            job_id=manifest.job_id,
+            phase=BatchPhase.AGENT,
+            named=named,
+            task_cas_for=_stores(task_cas, trees),
+            work=tmp_path / "work",
+            secret=None,
+            stage=lambda _: pytest.fail("a tree-less manifest reached staging"),
+        )
