@@ -378,6 +378,25 @@ async def test_operator_issue_and_revoke_are_audited(isolated_engine):
     ]
 
 
+async def _until_a_backend_waits_on_a_lock(engine, timeout: float = 10.0) -> None:
+    """Return once some backend in this database is blocked on a lock, as Postgres
+    reports it; a fresh connection per poll, since a transaction caches the view."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        async with engine.connect() as conn:
+            waiting = await conn.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity"
+                    " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+        if waiting:
+            return
+        assert loop.time() < deadline, "no backend reached a lock wait"
+        await asyncio.sleep(0.01)
+
+
 async def test_operator_revoke_waits_for_a_concurrent_revoke(isolated_engine):
     """Two revokes of one key give one revocation and one audit row."""
     from ge_api.db.tables.identity import ApiKeyEvent
@@ -391,7 +410,7 @@ async def test_operator_revoke_waits_for_a_concurrent_revoke(isolated_engine):
             sa.select(ApiKey).where(ApiKey.prefix == prefix).with_for_update()
         )
         racing = asyncio.create_task(repo.revoke(prefix))
-        await asyncio.sleep(0.5)
+        await _until_a_backend_waits_on_a_lock(isolated_engine)
         row.revoked_at = datetime.now(UTC)
     assert await racing is False
     async with sessions() as session:
