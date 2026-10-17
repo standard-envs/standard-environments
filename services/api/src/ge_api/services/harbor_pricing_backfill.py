@@ -32,6 +32,9 @@ AGGREGATE_PRICED_AGENTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 def fetch_runner_price_map() -> dict[str, Any]:
     """LiteLLM's published price map, the one Harbor loads at import on a Batch runner;
     GE's own imports use the bundled copy, which lacks newer models."""
+    # Not pinned or digest-checked by design: every Batch run's Harbor loads this same
+    # map unverified to price itself, and new rates must apply without a GE release.
+    # Operators preview with --dry-run before writing.
     response = httpx.get(litellm.model_cost_map_url, timeout=30)
     response.raise_for_status()
     return dict(response.json())
