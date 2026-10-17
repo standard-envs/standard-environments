@@ -16,6 +16,24 @@ from typing import Any
 BOT = "chatgpt-codex-connector[bot]"
 APP = "chatgpt-codex-connector"
 SUMMARY = re.compile(r"<!-- codex-review-state:v1 (.*?) -->", re.DOTALL)
+QUOTA_NOTICE = re.compile(
+    r"\b(?:"
+    r"(?:usage|rate)\s+limits?\s+(?:(?:have|has)\s+been\s+)?"
+    r"(?:reached|exceeded|exhausted)"
+    r"|(?:have|has)\s+(?:now\s+)?(?:reached|exceeded|exhausted)"
+    r"\b[^.!?\n]{0,80}\b(?:usage|rate)\s+limits?"
+    r"|quota(?:\s+limit)?\s+(?:(?:has|have)\s+been\s+)?"
+    r"(?:reached|exceeded|exhausted)"
+    r"|(?:have|has)\s+(?:now\s+)?(?:reached|exceeded|exhausted)"
+    r"\b[^.!?\n]{0,80}\bquota(?:\s+limit)?"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_quota_notice(body: str) -> bool:
+    """Recognize concrete usage, rate-limit and quota exhaustion notices."""
+    return QUOTA_NOTICE.search(body) is not None
 
 
 def api(endpoint: str, deadline: float, *, pages: bool = False) -> Any:
@@ -90,7 +108,9 @@ def codex_states(data: dict, bot: str = BOT) -> dict:
             and record.get("state") in {"APPROVED", "COMMENTED", "CHANGES_REQUESTED"}
         ):
             evidence["submitted_review"] = {
-                "status": "completed",
+                "status": "quota"
+                if is_quota_notice(record.get("body") or "")
+                else "completed",
                 "id": record["id"],
                 "url": url,
             }
@@ -158,9 +178,7 @@ def transition(previous: dict, data: dict, bot: str = BOT) -> tuple[dict, list[d
                 "author": (record.get("user") or {}).get("login") or "",
                 "url": record.get("html_url", ""),
             }
-            if event["author"].lower() == bot.lower() and re.search(
-                r"usage limits?|quota|rate limit", body, re.IGNORECASE
-            ):
+            if event["author"].lower() == bot.lower() and is_quota_notice(body):
                 event["diagnostic"] = "quota (comment does not prove head coverage)"
             events.append(event)
         seen[key] = digest

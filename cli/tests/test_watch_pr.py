@@ -97,6 +97,46 @@ def test_submitted_review_is_bound_to_current_head_and_known_bot():
     assert watcher.codex_states(data(review)) == {"review": {"status": "missing"}}
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Codex usage limits have been reached for code reviews.",
+        "The account paying for this security review has reached "
+        "its Codex usage limits.",
+    ],
+)
+def test_submitted_quota_notice_is_not_reported_as_completed(body):
+    """A current-head review that reports unavailable quota has quota status."""
+    review = comment(
+        kind="review",
+        body=body,
+        commit_id=HEAD,
+        submitted_at="2026-10-17T12:00:00Z",
+        state="COMMENTED",
+    )
+
+    assert watcher.codex_states(data(review))["submitted_review"]["status"] == "quota"
+
+
+def test_quota_bug_finding_is_completed_without_quota_diagnostic():
+    """Review findings about quota behavior are ordinary completed feedback."""
+    body = "The quota check is buggy when a request exceeds the configured limit."
+    review = comment(
+        kind="review",
+        body=body,
+        commit_id=HEAD,
+        submitted_at="2026-10-17T12:00:00Z",
+        state="CHANGES_REQUESTED",
+    )
+    previous, _ = watcher.transition({}, data())
+
+    assert (
+        watcher.codex_states(data(review))["submitted_review"]["status"] == "completed"
+    )
+    _, events = watcher.transition(previous, data(review))
+    assert "diagnostic" not in events[0]
+
+
 def test_edited_summary_has_independent_head_bound_lane_states():
     """Structured summary edits preserve failures and exclude stale lane results."""
     lanes = {

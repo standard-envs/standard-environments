@@ -22,3 +22,9 @@
   kind: reread
   status: pass
   method: "Read watcher state validation, per-process error alerts and nullable GitHub identity handling; 6 regression cases failed before and 22 watcher tests pass after; receipt Unicode regression failed before and passes after preserving Unicode in TOML overrides."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:40:16Z"
+  kind: reread
+  status: pass
+  method: "Read centralized quota-notice recognition and submitted-review evidence; three regressions failed before and all 25 watcher tests pass after; actual usage-limit reviews report quota, ordinary findings about quota remain completed."
