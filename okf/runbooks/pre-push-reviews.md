@@ -166,11 +166,31 @@ The watcher uses `codex queue --remote unix:// --thread ORCHESTRATOR_UUID` to
 target the existing local daemon thread, retaining a delivery outbox before the
 request and a receipt afterward. It does not create an independent Codex session.
 `notification_accepted` proves that the CLI accepted the queue request; it does
-not prove that an idle thread started a turn. Automatic idle-thread continuation
-has not yet been established by a live test. Do not claim wakeup acceptance from unit
-tests or a successful queue exit. Native background-hook output alone cannot
-start a new turn; the documented synchronous Stop `decision: block` mechanism
-is a possible fallback requiring a separate implementation and live test.
+not alone prove that an idle thread started a turn. A controlled live check on
+2026-10-17 established idle continuation with Codex 0.163.0 and the local daemon
+online. Native Stop discovery from the common checkout remains the separate
+fixture result described above; other runtimes and an offline daemon were not tested.
+
+To reproduce, use a bounded external observer to call `thread/read` with
+`includeTurns: false` every two seconds. After two consecutive `idle` snapshots,
+send one uniquely tagged message through `codex queue --remote unix:// --thread
+ORCHESTRATOR_UUID --message MESSAGE`. Record the queue response, subsequent
+`active` status and arrival of that exact token as a new user turn. The observer
+uses status reads and one queue request.
+
+The live target was `01a13555-7309-7411-9548-ebac857675f4`; all times below are UTC
+on 2026-10-17, recorded in `idle-wakeup-proof.jsonl` during PR #1034:
+
+| Time | Observation |
+| --- | --- |
+| 22:38:38.758364 | First idle snapshot |
+| 22:38:40.795856 | Second idle snapshot |
+| 22:38:40.833529 | Queue accepted message `01a14c04-6caf-7280-bb5b-e60a8dd713b2` |
+| 22:38:42.869405 | Target thread active |
+
+The resumed orchestrator received the exact token `hook-idle-20261017` as a new
+user turn. This combines observed idle state, queue acceptance and actual turn
+delivery; unit tests and a successful CLI exit alone do not establish that chain.
 
 Registration, JSONL events and delivery receipts live together under
 `~/.cache/ge-watch-pr/hooks/CHECKOUT_HASH/ORCHESTRATOR_UUID.*`.
