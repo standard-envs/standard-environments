@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/run-group-task-names"
+  at: "2026-10-17T18:17:09Z"
+  kind: reread
+  status: pass
+  method: "Run-group task names (2026-10-17): read the new sentence against run-groups-table.tsx taskLabel and its three uses, and run_groups.py, which fills RunGroupChildRead.task_name from each child's task org and name; run-groups-table.test.tsx covers names and the short-id fallback. The rest of the note was not re-read."
+  details: "Run-group details label tasks by org/name instead of a short id."

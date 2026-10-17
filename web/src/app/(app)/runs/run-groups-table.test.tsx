@@ -66,6 +66,7 @@ function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
     children: [
       {
         task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        task_name: "acme/fix-login",
         job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "pending",
@@ -73,6 +74,7 @@ function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
       },
       {
         task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        task_name: "acme/add-cache",
         job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         current_job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "running",
@@ -80,6 +82,7 @@ function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
       },
       {
         task_id: "338920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        task_name: "acme/parse-csv",
         job_id: "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         current_job_id: "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
         status: "succeeded",
@@ -819,7 +822,7 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
     "href",
     "/tasks/238920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
-  expect(screen.getAllByRole("link", { name: "task 138920ac" })[0]).toHaveAttribute(
+  expect(screen.getAllByRole("link", { name: "acme/fix-login" })[0]).toHaveAttribute(
     "href",
     "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
@@ -891,7 +894,7 @@ it("opens a durable group target and links every compact child to its task and r
     "href",
     `/benchmarks/${DATASET_ID}?view=runs&group=${GROUP_ID}`,
   );
-  expect(screen.getByRole("link", { name: "task 138920ac" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "acme/fix-login" })).toHaveAttribute(
     "href",
     "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
@@ -1706,16 +1709,19 @@ it("exposes retained Harbor metrics only for a terminal group", async () => {
           children: [
             {
               task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              task_name: "acme/fix-login",
               job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
               status: "succeeded",
             },
             {
               task_id: "238920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              task_name: "acme/add-cache",
               job_id: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
               status: "failed",
             },
             {
               task_id: "338920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+              task_name: "acme/parse-csv",
               job_id: "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
               status: "cancelled",
             },
@@ -1758,12 +1764,12 @@ it("exposes retained Harbor metrics only for a terminal group", async () => {
   expect(screen.getByText("pass@4 0.875")).toBeInTheDocument();
   expect(
     screen.getByLabelText(
-      "Harbor aggregate for task 138920ac, eval grok-build__benchmark, job 3990fc52",
+      "Harbor aggregate for acme/fix-login, eval grok-build__benchmark, job 3990fc52",
     ),
   ).toBeInTheDocument();
   expect(
     screen.getByLabelText(
-      "Harbor aggregate for task 238920ac, eval deerflow__benchmark, job 4990fc52",
+      "Harbor aggregate for acme/add-cache, eval deerflow__benchmark, job 4990fc52",
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("reward 0.25")).toBeInTheDocument();
@@ -2138,4 +2144,26 @@ it.each([["contributor", false], ["admin", false], ["contributor", true], ["admi
   else expect(screen.getByRole("button", { name: "Run again" })).toBeDisabled();
   if (canRunAgain) expect(screen.getByRole("button", { name: "Retry failed" })).toBeEnabled();
   else expect(screen.queryByRole("button", { name: "Retry failed" })).not.toBeInTheDocument();
+});
+
+it("labels a child with no recorded name by its short task id", async () => {
+  const wire = groupWire({
+    children: [
+      {
+        task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        task_name: null,
+        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        status: "running",
+        error: null,
+      },
+    ],
+  });
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(pageResponse(wire))));
+  renderTable(undefined, GROUP_ID);
+
+  expect(await screen.findByRole("link", { name: "task 138920ac" })).toHaveAttribute(
+    "href",
+    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+  );
 });

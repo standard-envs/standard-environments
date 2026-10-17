@@ -224,6 +224,9 @@ function GroupRow({
   const hasNonterminalChild = group.children.some((child) =>
     isActiveRunStatus(child.status),
   );
+  const taskNames = new Map(group.children.map((child) => [child.taskId, child.taskName]));
+  /** The task's org/name as the group ran it, else its short id. */
+  const taskLabel = (taskId: string) => taskNames.get(taskId) ?? `task ${taskId.slice(0, 8)}`;
   const cohort = useRunGroupCohort(
     devUserId,
     group.groupId,
@@ -440,13 +443,13 @@ function GroupRow({
                 <div key={`${aggregate.jobId}:${aggregate.evalName}`}>
                   <div
                     className="flex flex-wrap gap-2 text-muted"
-                    aria-label={`Harbor aggregate for task ${aggregate.taskId.slice(0, 8)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
+                    aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
                   >
                     <Link
                       href={`/tasks/${aggregate.taskId}`}
                       className="hover:underline"
                     >
-                      task {aggregate.taskId.slice(0, 8)}
+                      {taskLabel(aggregate.taskId)}
                     </Link>
                     <span>{aggregate.evalName}</span>
                     <span>job {aggregate.jobId.slice(0, 8)}</span>
@@ -693,7 +696,7 @@ function GroupRow({
             {group.children.map((child) => (
               <li key={child.jobId} className="flex flex-wrap gap-2">
                 <Link href={`/tasks/${child.taskId}`} className="hover:underline">
-                  task {child.taskId.slice(0, 8)}
+                  {taskLabel(child.taskId)}
                 </Link>
                 {child.currentJobId === null ? (
                   <Link href={`/tasks/${child.taskId}`} className="hover:underline">
@@ -749,7 +752,7 @@ function GroupRow({
                             href={`/tasks/${execution.taskId}`}
                             className="hover:underline"
                           >
-                            task {execution.taskId.slice(0, 8)}
+                            {taskLabel(execution.taskId)}
                           </Link>{" "}
                           · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                         </span>
