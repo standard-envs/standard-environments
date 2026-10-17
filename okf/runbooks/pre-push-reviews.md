@@ -152,6 +152,8 @@ feedback from other users and terminal current-head Codex results are actionable
 The authenticated GitHub user's own replies and running/missing review states
 do not queue follow-ups. The initial baseline retains its URL backlog and adds
 author metadata so the hook excludes that user's existing replies too.
+Other current-head statuses remain actionable with their normalized label,
+including `skipped`, `stale`, `action_required` and `unknown`.
 A first snapshot of an already closed PR also emits a closure notification.
 A batch uses one fixed prompt with event metadata and
 URLs; review bodies never enter the queued message. Comment fingerprints retain

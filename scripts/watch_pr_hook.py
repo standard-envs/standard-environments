@@ -20,7 +20,7 @@ from pathlib import Path
 import watch_pr
 
 ROOT = Path(__file__).resolve().parents[1]
-TERMINAL = {"completed", "failed", "quota"}
+QUIET_STATES = {"running", "missing"}
 
 
 def registration(thread: str) -> Path:
@@ -74,12 +74,14 @@ def actionable(events: list[dict], head: str, actor: str) -> list[dict]:
             selected.extend(
                 {"event": "codex_state", "source": source, **item}
                 for source, item in event.get("codex", {}).items()
-                if item["status"] in TERMINAL
+                if item["status"] not in QUIET_STATES
             )
         elif kind in {"comment_added", "comment_edited"}:
             if event.get("author", "").lower() != actor.lower():
                 selected.append(event)
-        elif (kind == "codex_state" and event.get("status") in TERMINAL) or kind in {
+        elif (
+            kind == "codex_state" and event.get("status") not in QUIET_STATES
+        ) or kind in {
             "pr_state",
             "watch_timeout",
             "watch_failed",

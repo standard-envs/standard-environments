@@ -80,6 +80,53 @@ def test_terminal_current_head_evidence_is_actionable(status):
     assert hook.actionable([event], HEAD, "owner") == [{"head": HEAD, **event}]
 
 
+@pytest.mark.parametrize("baseline", [True, False])
+@pytest.mark.parametrize(
+    "check_status,conclusion,expected",
+    [
+        ("completed", "skipped", "skipped"),
+        ("completed", "stale", "stale"),
+        ("completed", "action_required", "action_required"),
+        ("completed", None, "unknown"),
+        ("in_progress", None, None),
+        ("missing", None, None),
+    ],
+)
+def test_check_conclusions_reach_hook_in_baseline_and_incremental_snapshots(
+    baseline, check_status, conclusion, expected
+):
+    """Ended checks remain visible while running and absent evidence stays quiet."""
+    snapshot: dict = {"head": HEAD, "state": "open", "records": [], "checks": []}
+    previous = {} if baseline else watcher.transition({}, snapshot)[0]
+    if check_status != "missing":
+        snapshot["checks"] = [
+            {
+                "id": 20,
+                "name": "Codex review",
+                "head_sha": HEAD,
+                "app": {"slug": watcher.APP},
+                "status": check_status,
+                "conclusion": conclusion,
+                "html_url": "https://github.com/o/r/check/20",
+            }
+        ]
+    _, events = watcher.transition(previous, snapshot)
+    selected = hook.actionable(events, HEAD, "owner")
+    if expected is None:
+        assert selected == []
+    else:
+        assert selected == [
+            {
+                "head": HEAD,
+                "event": "codex_state",
+                "source": "check:Codex review",
+                "status": expected,
+                "id": 20,
+                "url": "https://github.com/o/r/check/20",
+            }
+        ]
+
+
 def test_baseline_backlog_and_terminal_evidence_are_not_silent():
     """First-snapshot feedback and completed review coverage get explicit alerts."""
     selected = hook.actionable(

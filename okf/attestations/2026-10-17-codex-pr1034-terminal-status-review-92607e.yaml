@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-terminal-status-review"
+  at: "2026-10-17T22:30:21Z"
+  kind: reread
+  status: pass
+  method: "Read status normalization, current-head check evidence and baseline/incremental hook filtering against the registered watcher event-selection section; checked source-shaped regression results; other runbook sections were not reread."
+  details: "Suppress only running/missing evidence while retaining every other current-head status, including unavailable or unknown completed-check conclusions."
