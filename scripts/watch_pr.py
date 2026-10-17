@@ -16,24 +16,18 @@ from typing import Any
 BOT = "chatgpt-codex-connector[bot]"
 APP = "chatgpt-codex-connector"
 SUMMARY = re.compile(r"<!-- codex-review-state:v1 (.*?) -->", re.DOTALL)
-QUOTA_NOTICE = re.compile(
-    r"\b(?:"
-    r"(?:usage|rate)\s+limits?\s+(?:(?:have|has)\s+been\s+)?"
-    r"(?:reached|exceeded|exhausted)"
-    r"|(?:have|has)\s+(?:now\s+)?(?:reached|exceeded|exhausted)"
-    r"\b[^.!?\n]{0,80}\b(?:usage|rate)\s+limits?"
-    r"|quota(?:\s+limit)?\s+(?:(?:has|have)\s+been\s+)?"
-    r"(?:reached|exceeded|exhausted)"
-    r"|(?:have|has)\s+(?:now\s+)?(?:reached|exceeded|exhausted)"
-    r"\b[^.!?\n]{0,80}\bquota(?:\s+limit)?"
-    r")\b",
-    re.IGNORECASE,
+QUOTA_NOTICE_PREFIXES = (
+    "Codex usage limits have been reached for code reviews.",
+    "The account paying for this security review has reached its Codex usage limits.",
 )
+REVIEW_FINDINGS = re.compile(r"(?im)^\s*#{1,6}\s+findings?\b")
 
 
 def is_quota_notice(body: str) -> bool:
-    """Recognize concrete usage, rate-limit and quota exhaustion notices."""
-    return QUOTA_NOTICE.search(body) is not None
+    """Recognize the standalone Codex exhaustion notices used by review bots."""
+    return body.lstrip().startswith(
+        QUOTA_NOTICE_PREFIXES
+    ) and not REVIEW_FINDINGS.search(body)
 
 
 def api(endpoint: str, deadline: float, *, pages: bool = False) -> Any:

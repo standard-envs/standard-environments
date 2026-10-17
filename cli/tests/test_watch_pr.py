@@ -33,9 +33,9 @@ def comment(number=1, body="Please fix this", *, kind="issue_comment", **fields)
     }
 
 
-def data(*records, head=HEAD, checks=()):
+def data(*records, head=HEAD, state="open", checks=()):
     """Build one completely collected poll response."""
-    return {"head": head, "state": "open", "records": list(records), "checks": checks}
+    return {"head": head, "state": state, "records": list(records), "checks": checks}
 
 
 def options(tmp_path, **changes):
@@ -100,9 +100,10 @@ def test_submitted_review_is_bound_to_current_head_and_known_bot():
 @pytest.mark.parametrize(
     "body",
     [
-        "Codex usage limits have been reached for code reviews.",
-        "The account paying for this security review has reached "
-        "its Codex usage limits.",
+        "Codex usage limits have been reached for code reviews. "
+        "Please check with the admins about access.",
+        "The account paying for this security review has reached its Codex usage "
+        "limits. The payer can check the account settings.",
     ],
 )
 def test_submitted_quota_notice_is_not_reported_as_completed(body):
@@ -116,6 +117,40 @@ def test_submitted_quota_notice_is_not_reported_as_completed(body):
     )
 
     assert watcher.codex_states(data(review))["submitted_review"]["status"] == "quota"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "When an account has reached its rate limit, the handler returns 500.",
+        'This reproduces the notice: "Codex usage limits have been reached for '
+        'code reviews. Please check with the admins."',
+        "> Codex usage limits have been reached for code reviews. "
+        "Please check with the admins.",
+        "Codex usage limits have been reached for code reviews.\n\n"
+        "## Findings\n\n- The handler returns 500.",
+        "## Findings\n\n### [P1] Return a retryable error\n\n"
+        'The route returns 500 when the account message says: "The account '
+        "paying for this security review has reached its Codex usage limits. "
+        'The payer can check the account settings."',
+    ],
+)
+def test_review_prose_and_quoted_quota_notices_remain_completed(body):
+    """Review prose that mentions quota does not masquerade as an outage notice."""
+    review = comment(
+        kind="review",
+        body=body,
+        commit_id=HEAD,
+        submitted_at="2026-10-17T12:00:00Z",
+        state="CHANGES_REQUESTED",
+    )
+    previous, _ = watcher.transition({}, data())
+
+    assert watcher.codex_states(data(review))["submitted_review"]["status"] == (
+        "completed"
+    )
+    _, events = watcher.transition(previous, data(review))
+    assert "diagnostic" not in events[0]
 
 
 def test_quota_bug_finding_is_completed_without_quota_diagnostic():
@@ -159,12 +194,14 @@ def test_edited_summary_has_independent_head_bound_lane_states():
 
 def test_quota_comment_is_alerted_without_claiming_head_coverage():
     """Unscoped usage-limit comments remain diagnostic feedback, not completion."""
-    previous, _ = watcher.transition({}, data())
-    _, events = watcher.transition(
-        previous, data(comment(body="Codex usage limit reached"))
+    body = (
+        "Codex usage limits have been reached for code reviews. "
+        "Please check with the admins."
     )
+    previous, _ = watcher.transition({}, data())
+    _, events = watcher.transition(previous, data(comment(body=body)))
     assert events[0]["diagnostic"].startswith("quota")
-    assert watcher.codex_states(data(comment(body="Codex usage limit reached"))) == {
+    assert watcher.codex_states(data(comment(body=body))) == {
         "review": {"status": "missing"}
     }
 
@@ -258,6 +295,59 @@ def test_watch_persists_baseline_then_alerts_only_once_on_restart(
     assert json.loads(args.state.read_text())["target"] == "o/r#1"
     assert watcher.watch(args) == 0
     assert emit.call_count == 1
+
+
+def test_stop_on_event_exits_after_a_new_event(tmp_path, monkeypatch):
+    """A non-baseline alert ends a persistent watch immediately."""
+    snapshot = Mock(side_effect=[data(), data(comment())])
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+    args = options(tmp_path, once=False, stop_on_event=True)
+
+    assert watcher.watch(args) == 0
+
+    assert snapshot.call_count == 2
+    assert [call.args[0]["event"] for call in emit.call_args_list] == [
+        "baseline",
+        "comment_added",
+    ]
+
+
+def test_stop_on_event_continues_after_a_quiet_poll(tmp_path, monkeypatch):
+    """An empty baseline and a quiet poll keep the watcher alive."""
+    snapshot = Mock(side_effect=[data(), data(), data(state="closed")])
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+    args = options(tmp_path, once=False, stop_on_event=True)
+
+    assert watcher.watch(args) == 0
+
+    assert snapshot.call_count == 3
+    assert [call.args[0]["event"] for call in emit.call_args_list] == [
+        "baseline",
+        "pr_state",
+    ]
+
+
+def test_stop_on_event_exits_for_baseline_backlog(tmp_path, monkeypatch):
+    """Existing feedback in the first baseline is actionable and ends the watch."""
+    snapshot = Mock(side_effect=[data(comment())])
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+    args = options(tmp_path, once=False, stop_on_event=True)
+
+    assert watcher.watch(args) == 0
+
+    snapshot.assert_called_once()
+    emit.assert_called_once()
+    assert emit.call_args.args[0]["event"] == "baseline"
+    assert emit.call_args.args[0]["backlog"]
 
 
 def test_errors_back_off_and_stop_without_destroying_baseline(tmp_path, monkeypatch):

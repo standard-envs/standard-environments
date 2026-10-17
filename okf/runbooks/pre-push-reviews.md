@@ -107,6 +107,8 @@ A submitted Codex review or a completed Codex check must name the current head;
 structured Codex summaries retain their lane-specific status and commit scope.
 Unscoped reactions, including a thumbs-up, cannot prove current-head completion.
 Missing evidence, quota exhaustion and review failure remain separate from success.
+Quota text classification recognizes standalone Codex exhaustion notices, not
+findings or quoted examples that discuss usage limits.
 The orchestrator reads the linked feedback before deciding whether to fix anything.
 
 Exit status 0 means an event, a single snapshot or PR closure; 1 means an error;
