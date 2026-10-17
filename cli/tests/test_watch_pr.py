@@ -350,6 +350,33 @@ def test_stop_on_event_exits_for_baseline_backlog(tmp_path, monkeypatch):
     assert emit.call_args.args[0]["backlog"]
 
 
+def test_callback_failures_are_bounded_without_consuming_the_snapshot(
+    tmp_path, monkeypatch
+):
+    """Successful collection cannot reset consecutive failed notification attempts."""
+    snapshot = Mock(side_effect=[data(comment()), data(comment())])
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    sleep = Mock()
+    monkeypatch.setattr(watcher.time, "sleep", sleep)
+    notify = Mock(
+        side_effect=[
+            RuntimeError("queue unavailable"),
+            RuntimeError("queue unavailable"),
+            True,
+        ]
+    )
+    args = options(tmp_path, once=False, stop_on_event=True)
+
+    assert watcher.watch(args, notify) == 1
+
+    assert snapshot.call_count == 2
+    assert notify.call_count == 3
+    assert notify.call_args.args[0] == [{"event": "watch_failed"}]
+    assert notify.call_args_list[0].args == notify.call_args_list[1].args
+    assert not json.loads(args.state.read_text()).get("initialized")
+    sleep.assert_called_once_with(2)
+
+
 def test_errors_back_off_and_stop_without_destroying_baseline(tmp_path, monkeypatch):
     """Repeated API failures deduplicate alerts and stop at a bounded error count."""
     monkeypatch.setattr(

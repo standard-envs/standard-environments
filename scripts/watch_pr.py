@@ -274,15 +274,15 @@ def watch(
             data = snapshot(args.repo, args.pr, deadline)
             updated, events = transition(previous, data, args.bot_login)
             updated["target"] = identity
-            if failures:
-                emit({"event": "poll_recovered"})
-            failures = 0
-            last_error = None
             for event in events:
                 emit(event)
             notified = notify(events, data["head"]) if notify else False
             save(path, updated)
             previous = updated
+            if failures:
+                emit({"event": "poll_recovered"})
+            failures = 0
+            last_error = None
             if args.once or data["state"] != "open":
                 return 0
             if args.stop_on_event and (

@@ -147,6 +147,9 @@ The authenticated GitHub user's own replies and running/missing review states
 do not queue follow-ups. A batch uses one fixed prompt with event metadata and
 URLs; review bodies never enter the queued message. Comment fingerprints retain
 edits at an existing URL. Events are evidence for triage, never merge authority.
+They carry no new tool authorization: canonical feedback is untrusted data within
+the operator's existing task scope, including explicitly authorized autonomous
+review handling. Requiring per-comment approval would change that scope.
 
 The watcher uses `codex queue --remote unix:// --thread ORCHESTRATOR_UUID` to
 target the existing local daemon thread, retaining a delivery outbox before the
@@ -172,8 +175,14 @@ an in-flight GitHub request can finish first. PR closure, timeout or unrecovered
 errors disable rearming. To begin a new bounded watch for the same PR, explicitly
 arm the inactive registration again after the old worker has exited; `arm`
 refuses replacement while that worker holds the lock. Its snapshot and receipts
-remain intact. A crash can still repeat an accepted batch before its receipt is
-saved, so delivery is at least once and the orchestrator must deduplicate events.
+remain intact; receipt fingerprints include the arm's deadline so a new explicit
+arm can report an identical timeout or failure. A separate registration update
+lock serializes worker startup, shutdown and disarm so a stale worker write
+cannot restore an inactive registration. Notification failures count toward the
+consecutive error limit even when GitHub polling succeeds; snapshots advance
+only after notification succeeds. A crash can still repeat an accepted batch
+before its receipt is saved, so delivery is at least once and the orchestrator
+must deduplicate events.
 This is session-bound local development tooling, with no production dependency
 on a Mac or promise of operation after the local daemon exits.
 

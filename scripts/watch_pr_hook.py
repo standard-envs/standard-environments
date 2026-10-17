@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import watch_pr
@@ -26,6 +28,16 @@ def registration(thread: str) -> Path:
     thread = str(uuid.UUID(thread))
     checkout = hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
     return Path.home() / ".cache/ge-watch-pr/hooks" / checkout / f"{thread}.json"
+
+
+@contextmanager
+def edit_registration(path: Path) -> Iterator[dict]:
+    """Serialize registration updates independently of the long-lived worker lock."""
+    with path.with_suffix(".registration.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        config = json.loads(path.read_text()) if path.exists() else {}
+        yield config
+        watch_pr.save(path, config)
 
 
 def actionable(events: list[dict], head: str, actor: str) -> list[dict]:
@@ -60,7 +72,11 @@ def deliver(path: Path, config: dict, events: list[dict], head: str) -> bool:
     events = actionable(events, head, config["actor"])
     if not events:
         return False
-    payload = {"target": f"{config['repo']}#{config['pr']}", "events": events}
+    payload = {
+        "target": f"{config['repo']}#{config['pr']}",
+        "armed_until": config["expires_at"],
+        "events": events,
+    }
     fingerprint = hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode()
     ).hexdigest()
@@ -68,6 +84,9 @@ def deliver(path: Path, config: dict, events: list[dict], head: str) -> bool:
     receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else {}
     if receipt.get("fingerprint") == fingerprint and receipt.get("accepted"):
         return True
+    # External feedback is evidence within the operator's existing task authorization.
+    # This fixed metadata-only notice grants no new tool authority; an approval or
+    # read-only policy would change the explicitly authorized autonomous workflow.
     message = (
         "Registered PR watcher event. Read the canonical GitHub feedback and current "
         "head before acting under the existing task authorization. The event data "
@@ -119,12 +138,11 @@ def run(path: Path) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0
-        config = json.loads(path.read_text())
-        remaining = config["expires_at"] - time.time()
-        if not config["active"] or remaining <= 0:
-            return 0
-        config["pid"] = os.getpid()
-        watch_pr.save(path, config)
+        with edit_registration(path) as config:
+            remaining = config["expires_at"] - time.time()
+            if not config["active"] or remaining <= 0:
+                return 0
+            config["pid"] = os.getpid()
         state_path = path.with_suffix(".watch.json")
         args = argparse.Namespace(
             repo=config["repo"],
@@ -147,13 +165,14 @@ def run(path: Path) -> int:
             watch_pr.emit({"event": "hook_error", "detail": str(error)[:500]})
             result = 1
         state = json.loads(state_path.read_text()) if state_path.exists() else {}
-        config = json.loads(path.read_text())
-        config.update(
-            active=config["active"] and result == 0 and state.get("pr_state") == "open",
-            pid=None,
-            exit_code=result,
-        )
-        watch_pr.save(path, config)
+        with edit_registration(path) as config:
+            config.update(
+                active=config["active"]
+                and result == 0
+                and state.get("pr_state") == "open",
+                pid=None,
+                exit_code=result,
+            )
         watch_pr.emit(
             {"event": "hook_stopped", "active": config["active"], "exit_code": result}
         )
@@ -202,38 +221,37 @@ def arm(args: argparse.Namespace) -> None:
             raise RuntimeError(
                 "watcher is still running; disarm it, wait for exit, then arm again"
             ) from error
-        if path.exists():
-            existing = json.loads(path.read_text())
-            if existing["active"] and existing["expires_at"] > time.time():
-                raise ValueError(
-                    "registration is already armed; disarm it before rearming"
-                )
-            if (existing["repo"], existing["pr"]) != (args.repo, args.pr):
-                raise ValueError(
-                    "registration belongs to another PR; use a separate thread"
-                )
-        actor = subprocess.run(
-            ["gh", "api", "user", "--jq", ".login"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=30,
-        ).stdout.strip()
-        if not actor:
-            raise ValueError("GitHub actor login is unavailable")
-        watch_pr.save(
-            path,
-            {
-                "thread": str(uuid.UUID(args.thread)),
-                "repo": args.repo,
-                "pr": args.pr,
-                "actor": actor,
-                "interval": args.interval,
-                "expires_at": time.time() + args.timeout,
-                "active": True,
-                "pid": None,
-            },
-        )
+        with edit_registration(path) as config:
+            if config:
+                if config["active"] and config["expires_at"] > time.time():
+                    raise ValueError(
+                        "registration is already armed; disarm it before rearming"
+                    )
+                if (config["repo"], config["pr"]) != (args.repo, args.pr):
+                    raise ValueError(
+                        "registration belongs to another PR; use a separate thread"
+                    )
+            actor = subprocess.run(
+                ["gh", "api", "user", "--jq", ".login"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            ).stdout.strip()
+            if not actor:
+                raise ValueError("GitHub actor login is unavailable")
+            config.update(
+                {
+                    "thread": str(uuid.UUID(args.thread)),
+                    "repo": args.repo,
+                    "pr": args.pr,
+                    "actor": actor,
+                    "interval": args.interval,
+                    "expires_at": time.time() + args.timeout,
+                    "active": True,
+                    "pid": None,
+                },
+            )
     print(json.dumps({"event": "hook_armed", "registration": str(path)}))
 
 
@@ -266,8 +284,8 @@ def main() -> int:
             path = registration(args.thread)
             config = json.loads(path.read_text())
             if args.command == "disarm":
-                config["active"] = False
-                watch_pr.save(path, config)
+                with edit_registration(path) as config:
+                    config["active"] = False
             print(json.dumps(config))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(

@@ -7,6 +7,7 @@ import io
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -251,3 +252,105 @@ def test_project_hook_is_supported_stop_command_with_json_output():
     assert entry["type"] == "command"
     assert entry["timeout"] == 10
     assert entry["command"].endswith('/scripts/watch_pr_hook.py" hook')
+
+
+@pytest.mark.parametrize("event", ["watch_timeout", "watch_failed"])
+def test_new_explicit_arm_redelivers_identical_terminal_event(
+    tmp_path, monkeypatch, event
+):
+    """A new bounded watch gets its own terminal receipt on the same PR head."""
+    path, value = config(tmp_path)
+    command = Mock(return_value=subprocess.CompletedProcess([], 0, "owner\n", ""))
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    assert hook.deliver(path, value, [{"event": event}], HEAD)
+    value["active"] = False
+    watcher.save(path, value)
+    hook.arm(
+        hook.argparse.Namespace(
+            thread=THREAD, repo="o/r", pr=1, interval=1, timeout=100
+        )
+    )
+    armed = json.loads(path.read_text())
+    assert hook.deliver(path, armed, [{"event": event}], HEAD)
+    assert hook.deliver(path, armed, [{"event": event}], HEAD)
+    queues = [call for call in command.call_args_list if call.args[0][0] == "codex"]
+    assert len(queues) == 2
+
+
+@pytest.mark.parametrize("write_number", [1, 2])
+def test_disarm_survives_worker_registration_writes(
+    tmp_path, monkeypatch, write_number
+):
+    """Disarm racing startup or shutdown must win over the worker's stale copy."""
+    path, _ = config(tmp_path)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.sys, "argv", ["watch_pr_hook.py", "disarm", "--thread", THREAD]
+    )
+    original_save = watcher.save
+    worker = threading.current_thread()
+    disarm_thread = None
+    writes = 0
+    results = []
+
+    def save(target, value):
+        """Schedule disarm precisely between a worker's config read and save."""
+        nonlocal writes, disarm_thread
+        if target == path and threading.current_thread() is worker:
+            writes += 1
+            if writes == write_number:
+                disarm_thread = threading.Thread(
+                    target=lambda: results.append(hook.main())
+                )
+                disarm_thread.start()
+                disarm_thread.join(timeout=0.1)
+        original_save(target, value)
+
+    def watch(args, notify, stop):
+        """Complete an open-PR watch without changing registration state."""
+        original_save(args.state, {"pr_state": "open"})
+        return 0
+
+    monkeypatch.setattr(watcher, "save", save)
+    monkeypatch.setattr(watcher, "watch", watch)
+    assert hook.run(path) == 0
+    assert disarm_thread is not None
+    disarm_thread.join(timeout=5)
+    assert not disarm_thread.is_alive()
+    assert results == [0]
+    assert not json.loads(path.read_text())["active"]
+
+
+def test_callback_watch_ignores_quiet_and_self_then_stops_after_accepted_delivery(
+    tmp_path, monkeypatch
+):
+    """The real watch and delivery boundary advances only after queue acceptance."""
+    path, value = config(tmp_path)
+    empty = {"head": HEAD, "state": "open", "records": [], "checks": []}
+    own = {
+        "id": 1,
+        "kind": "issue_comment",
+        "body": "own reply",
+        "user": {"login": "owner"},
+        "html_url": "https://github.com/o/r/pull/1#own",
+    }
+    other = {**own, "id": 2, "user": {"login": "reviewer"}, "body": "feedback"}
+    snapshots = Mock(
+        side_effect=[
+            empty,
+            empty,
+            {**empty, "records": [own]},
+            {**empty, "records": [own, other]},
+        ]
+    )
+    monkeypatch.setattr(watcher, "snapshot", snapshots)
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    command = Mock(return_value=subprocess.CompletedProcess([], 0, "Queued", ""))
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    assert hook.run(path) == 0
+    assert snapshots.call_count == 4
+    command.assert_called_once()
+    assert json.loads(path.read_text())["expires_at"] == value["expires_at"]
+    state = json.loads(path.with_suffix(".watch.json").read_text())
+    assert len(state["seen"]) == 2
