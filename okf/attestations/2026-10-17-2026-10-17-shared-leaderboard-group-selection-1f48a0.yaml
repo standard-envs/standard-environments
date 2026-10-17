@@ -47,3 +47,17 @@
   status: pass
   method: "Read the picker retained-identity guard, blank-draft action and matching Task QA note paragraph; unrelated sections were not reread."
   details: "Offer explicit active-group staging for blank drafts and label retained group, job or trial identities even when selected_jobs is omitted."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T23:16:59Z"
+  kind: reread
+  status: pass
+  method: "Read the shared navigation and evidence paragraphs against history-event ownership, effective group transitions and canonical catalog query dependencies; unrelated sections were not reread."
+  details: "Refresh private evidence choices across tabs through canonical group definitions, preserve retained drafts and partitions, and keep unavailable group transitions pending."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T23:16:59Z"
+  kind: reread
+  status: pass
+  method: "Read the shared navigation and evidence paragraphs against history-event ownership, effective group transitions and canonical catalog query dependencies; unrelated sections were not reread."
+  details: "Refresh private evidence choices across tabs through canonical group definitions, preserve retained drafts and partitions, and keep unavailable group transitions pending."

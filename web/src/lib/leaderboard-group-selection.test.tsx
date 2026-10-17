@@ -78,3 +78,31 @@ it("keeps a cleared default when Forward follows a removed explicit group", asyn
   });
   expect(screen.getByLabelText("group")).toHaveTextContent("default/all");
 });
+
+
+it("follows shared preferences after Back restores an implicit entry and after remount", async () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["original", null]));
+  const mounted = render(<Screen />);
+  fireEvent.click(screen.getByText("Choose group"));
+  await act(async () => {
+    const returned = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history.back(); await returned;
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("original/all");
+  act(() => {
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["external", null]));
+    window.dispatchEvent(new StorageEvent("storage"));
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("external/all");
+  mounted.unmount();
+  render(<Screen />);
+  expect(screen.getByLabelText("group")).toHaveTextContent("external/all");
+});
+
+
+it("ignores a restored implicit entry marker on a fresh mount", () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["latest", null]));
+  window.history.replaceState({ geLeaderboardSelection: { "ge.leaderboard-group:owner:benchmark": ["historic", null] } }, "", "/?view=qa");
+  render(<Screen />);
+  expect(screen.getByLabelText("group")).toHaveTextContent("latest/all");
+});

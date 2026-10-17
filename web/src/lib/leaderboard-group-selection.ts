@@ -1,21 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 /** Scope active comparison navigation to the signed-in user and benchmark. */
 function storageKey(userId: string, benchmarkId: string) { return `ge.leaderboard-group:${userId}:${benchmarkId}`; }
-
-/** Observe browser history and group choices made by other mounted screens or tabs. */
-function subscribe(listener: () => void) {
-  window.addEventListener("storage", listener);
-  window.addEventListener("popstate", listener);
-  window.addEventListener("ge-leaderboard-group", listener);
-  return () => {
-    window.removeEventListener("storage", listener);
-    window.removeEventListener("popstate", listener);
-    window.removeEventListener("ge-leaderboard-group", listener);
-  };
-}
 
 /** Defer browser navigation until hydration. */
 function serverSnapshot() { return null; }
@@ -23,12 +11,27 @@ function serverSnapshot() { return null; }
 /** Preserve explicit shared links before falling back to this user's benchmark preference. */
 export function useLeaderboardGroupSelection(userId: string, benchmarkId: string, enabled = true) {
   const key = storageKey(userId, benchmarkId);
+  const restoringHistory = useRef(false);
+  const subscribe = useCallback((listener: () => void) => {
+    /** Restore entry-specific choices only for an actual history traversal. */
+    const restore = () => { restoringHistory.current = true; listener(); };
+    /** Let subsequent shared choices supersede a restored implicit entry. */
+    const shared = () => { restoringHistory.current = false; listener(); };
+    window.addEventListener("storage", shared);
+    window.addEventListener("popstate", restore);
+    window.addEventListener("ge-leaderboard-group", shared);
+    return () => {
+      window.removeEventListener("storage", shared);
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("ge-leaderboard-group", shared);
+    };
+  }, []);
   const read = useCallback(() => {
     if (!enabled) return "";
     const params = new URLSearchParams(window.location.search);
     if (params.has("leaderboard_group")) return JSON.stringify([params.get("leaderboard_group"), params.get("leaderboard_partition")]);
     const restored = window.history.state?.geLeaderboardSelection?.[key];
-    if (Array.isArray(restored)) return JSON.stringify(restored);
+    if (restoringHistory.current && Array.isArray(restored)) return JSON.stringify(restored);
     try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
   }, [key, enabled]);
   const saved = useSyncExternalStore(subscribe, read, serverSnapshot);
