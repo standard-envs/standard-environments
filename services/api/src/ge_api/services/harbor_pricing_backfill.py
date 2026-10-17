@@ -67,31 +67,34 @@ async def backfill_harbor_pricing(
         .order_by(Trial.ingested_at, Trial.trial_id)
     )
     trials = list(await session.scalars(statement))
-    report = HarborPricingBackfillReport(scanned=len(trials))
-    # The swap is synchronous: no await runs before the restore, so no task sees it.
-    bundled = litellm.model_cost
-    litellm.model_cost = {**bundled, **price_map}
-    try:
-        costs = [
-            aggregate_cost_usd(
+    report = HarborPricingBackfillReport()
+    published = {**litellm.model_cost, **price_map}
+
+    def price(trial: Trial) -> float | None:
+        """The trial's cost at published rates; the swap never spans an await."""
+        bundled = litellm.model_cost
+        litellm.model_cost = published
+        try:
+            return aggregate_cost_usd(
                 trial.model_name,
                 trial.n_input_tokens,
                 trial.n_output_tokens,
                 trial.n_cache_tokens,
                 decorations,
             )
-            for trial in trials
-        ]
-    finally:
-        litellm.model_cost = bundled
-    for trial, cost in zip(trials, costs, strict=True):
+        finally:
+            litellm.model_cost = bundled
+
+    for trial in trials:
+        # The limit counts priced trials, so unpriceable rows never fill the window.
+        if limit is not None and report.would_update + report.updated >= limit:
+            break
+        report.scanned += 1
+        cost = price(trial)
         # A zero-rate entry is no price: ingestion nulls a $0 harbor_context cost too.
         if not cost:
             report.skipped_unpriced += 1
             continue
-        # The limit counts priced trials, so unpriceable rows never fill the window.
-        if limit is not None and report.would_update + report.updated >= limit:
-            break
         if dry_run:
             report.would_update += 1
             continue

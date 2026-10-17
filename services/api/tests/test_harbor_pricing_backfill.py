@@ -141,3 +141,20 @@ async def test_limit_counts_priced_trials_not_unpriceable_ones(session, users) -
 
     assert report.updated == 1
     assert (await session.get(Trial, ARGON_ID)).cost_usd is not None
+
+
+async def test_limit_stops_inspecting_once_reached(session, users) -> None:
+    """With two priceable trials and `--limit 1`, only one is inspected and priced."""
+    first = _trial(ARGON_ID, "gemini-4-argon")
+    first.ingested_at = datetime(2026, 10, 16, tzinfo=UTC)
+    second = _trial(ZERO_RATE_ID, "gemini-4-argon")
+    second.ingested_at = datetime(2026, 10, 17, tzinfo=UTC)
+    session.add_all([first, second])
+    await session.commit()
+
+    report = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP, limit=1
+    )
+
+    assert (report.scanned, report.updated) == (1, 1)
+    assert (await session.get(Trial, ZERO_RATE_ID)).cost_usd is None
