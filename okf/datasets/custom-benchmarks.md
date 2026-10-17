@@ -529,6 +529,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
 
 ## Where it shows
 
+The private benchmark detail header shows its name and privacy badge without a subtitle.
+
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
   selection controls; a whole-benchmark selection pages its ids in 500 at a time
@@ -689,6 +691,13 @@ judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.
 
 ## Overall leaderboard
+
+Private list/detail reads, leaderboard pages and saved group summaries use the
+[shared browser benchmark cache](../architectures/run-outcome-classification.md#browser-benchmark-cache).
+Revision, group, partition and offset remain part of each query key. Settings
+choices, concurrency tokens and editor drafts are not persisted. Background
+score refresh errors retain the last result with its timestamp and a retry action.
+
 
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.

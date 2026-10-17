@@ -203,7 +203,6 @@ function CustomBenchmarkDetailView({
           </Link>
         }
         title={data?.name ?? "Custom benchmark"}
-        description={data?.description || "A private benchmark of your forks."}
         meta={
           <>
             <Chip>private</Chip>

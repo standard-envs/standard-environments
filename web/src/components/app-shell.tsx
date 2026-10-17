@@ -13,6 +13,7 @@ import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
+import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -88,7 +89,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Button>}
 
         {/* No name here: a person's name shows on the runs and tasks they own. */}
-        {isDevelopment === false && <form action={signOutAccount} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
+        {isDevelopment === false && <form action={async () => { await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
 
         <Button
           variant="ghost"

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +21,23 @@ import * as identityStore from "@/lib/identity-store";
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
 
+/** Provide independent score/progress endpoints from the same benchmark fixture. */
+function mockLeaderboard() {
+  const read = vi.fn<typeof datasetApi.fetchDatasetLeaderboard>();
+  let initial: datasetApi.DatasetLeaderboardPage | undefined;
+  let initialProgress = true;
+  vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(async (id, signal) => {
+    initial = await read(id, signal, { limit: 1000, offset: 0 });
+    return initial ? { ...initial, nearestIncompleteRound: null, incompleteRoundTotal: 0 } : initial;
+  });
+  vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async (id, signal, query) => {
+    if (initialProgress) { initialProgress = false; return initial; }
+    return read(id, signal, query);
+  });
+  return read;
+}
+
+/** Render the benchmark index with an inspectable query client. */
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -28,7 +45,7 @@ function renderPage() {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<BenchmarksPage />, { wrapper: Wrapper });
+  return { ...render(<BenchmarksPage />, { wrapper: Wrapper }), client };
 }
 
 const APEX_AGENTS: DatasetSummary = {
@@ -278,7 +295,7 @@ describe("BenchmarksPage", () => {
         latestAnalysisId: "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
       }],
     };
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(
+    const leaderboard = mockLeaderboard().mockImplementation(
       async (_datasetId, _signal, query) => ({
         ...leaderboardPage,
         incompleteRoundOffset: query?.incompleteOffset ?? 0,
@@ -293,7 +310,7 @@ describe("BenchmarksPage", () => {
     expect(leaderboard).toHaveBeenCalledWith(
       APEX_AGENTS.id,
       expect.any(AbortSignal),
-      expect.objectContaining({ limit: 500, offset: 0 }),
+      expect.objectContaining({ limit: 1000, offset: 0 }),
     );
     expect(screen.queryByRole("table", { name: "Completed graded run activity" })).not.toBeInTheDocument();
     expect(screen.getByText("0.730")).toBeInTheDocument();
@@ -369,6 +386,119 @@ describe("BenchmarksPage", () => {
     expect(activity).not.toHaveBeenCalled();
   });
 
+  it("keeps completed scores when progress fails and retries only round progress", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const configuration: datasetApi.DatasetLeaderboardProgressConfiguration = {
+      digest: `sha256:${"a".repeat(64)}`, modelProvider: "openai", modelName: "gpt-6.1-sol",
+      modelQuantization: null, harness: "codex", harnessVersion: "0.159.2",
+      reasoningEffort: "high", agentOptions: {}, credentialSource: "byo_oauth", judges: [],
+    };
+    const completed: datasetApi.DatasetLeaderboardPage = {
+      total: 1, limit: 1000, offset: 0, taskCount: 480,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+      items: [{
+        configuration, contributors: [], roundNumber: 1, score: 0.73,
+        completedAt: "2026-10-01T10:00:00Z", taskCount: 480, costUsd: 18.5,
+        costCoveredTasks: 480, runtimeSeconds: 3600, runtimeCoveredTasks: 480,
+        attemptCount: 480, importedTaskCount: 0, olderVersionTaskCount: 0,
+        roundId: null, latestAnalysisId: null,
+      }],
+    };
+    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(completed);
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard")
+      .mockRejectedValueOnce(new Error("Progress service unavailable"))
+      .mockResolvedValue({
+        ...completed, total: 0, items: [], incompleteRoundTotal: 1,
+        nearestIncompleteRound: {
+          configuration, contributors: [], roundNumber: 2, coveredTaskCount: 479,
+          olderVersionTaskCount: 0, taskCount: 480, latestCompletedAt: "2026-10-02T10:00:00Z",
+          missingTaskTotal: 1, missingTaskLimit: 20, missingTaskOffset: 0,
+          missingTasks: [{ taskId: "remaining-task", name: "Remaining task", taskVersion: 1 }],
+        },
+      });
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    const retry = await screen.findByRole("button", { name: "Retry progress" });
+    expect(screen.getByRole("status")).toHaveTextContent("Could not refresh round progress.");
+    expect(within(screen.getByRole("table", { name: "Benchmark leaderboard" })).getByText("0.730")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument();
+    expect(progress).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenLastCalledWith(APEX_AGENTS.id, expect.any(AbortSignal), expect.objectContaining({ section: "progress" }));
+
+    await user.click(retry);
+    expect(await screen.findByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
+    expect(screen.getByRole("link", { name: "Remaining task" })).toHaveAttribute("href", "/tasks/remaining-task");
+    expect(screen.queryByRole("button", { name: "Retry progress" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Benchmark leaderboard" })).getByText("0.730")).toBeInTheDocument();
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+
+    snapshot.mockResolvedValue({ ...completed, items: completed.items.map((row) => ({ ...row, score: 0.81 })) });
+    progress.mockResolvedValue({
+      ...completed, items: [], total: 0, incompleteRoundTotal: 1,
+      nearestIncompleteRound: {
+        configuration, contributors: [], roundNumber: 3, coveredTaskCount: 476,
+        olderVersionTaskCount: 0, taskCount: 480, latestCompletedAt: "2026-10-03T10:00:00Z",
+        missingTaskTotal: 4, missingTaskLimit: 20, missingTaskOffset: 0, missingTasks: [],
+      },
+    });
+    await user.click(within(screen.getByRole("region", { name: "Completed benchmark rounds" })).getByRole("button", { name: "Refresh now" }));
+    expect(await screen.findByText("0.810")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("476/480 tasks complete · 4 remaining"));
+    expect(progress).toHaveBeenCalledTimes(3);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { button: "Next incomplete round", incompleteOffset: 1, missingOffset: 0 },
+    { button: "Next missing tasks", incompleteOffset: 0, missingOffset: 20 },
+  ])("keeps the failed page selected after $button and retries that page", async ({ button, incompleteOffset, missingOffset }) => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const snapshot: datasetApi.DatasetLeaderboardPage = {
+      total: 0, limit: 1000, offset: 0, taskCount: 480, items: [],
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+    };
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(snapshot);
+    let rejectPage = true;
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async (_id, _signal, query) => {
+      const roundOffset = query?.incompleteOffset ?? 0;
+      const taskOffset = query?.missingOffset ?? 0;
+      if ((roundOffset || taskOffset) && rejectPage) { rejectPage = false; throw new Error("Progress page unavailable"); }
+      return {
+        ...snapshot, incompleteRoundTotal: 2, incompleteRoundOffset: roundOffset,
+        nearestIncompleteRound: {
+          configuration: {
+            digest: `sha256:${"a".repeat(64)}`, modelProvider: "openai", modelName: "gpt-6.1-sol",
+            modelQuantization: null, harness: "codex", harnessVersion: "0.159.2",
+            reasoningEffort: "high", agentOptions: {}, credentialSource: "byo_oauth", judges: [],
+          },
+          contributors: [], roundNumber: roundOffset + 1, coveredTaskCount: 459, olderVersionTaskCount: 0,
+          taskCount: 480, latestCompletedAt: "2026-10-02T10:00:00Z", missingTaskTotal: 21,
+          missingTaskLimit: 20, missingTaskOffset: taskOffset,
+          missingTasks: [{ taskId: `missing-${taskOffset}`, name: `Missing task ${taskOffset}`, taskVersion: 1 }],
+        },
+      };
+    });
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    await user.click(await screen.findByRole("button", { name: button }));
+    const retry = await screen.findByRole("button", { name: "Retry progress" });
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith(APEX_AGENTS.id, expect.any(AbortSignal), expect.objectContaining({ incompleteOffset, missingOffset }));
+    await user.click(retry);
+    const region = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+    expect(region).toHaveTextContent(`${incompleteOffset + 1} of 2 incomplete rounds`);
+    expect(within(region).getByRole("link", { name: `Missing task ${missingOffset}` })).toBeInTheDocument();
+    expect(progress).toHaveBeenCalledTimes(3);
+    expect(progress).toHaveBeenLastCalledWith(APEX_AGENTS.id, expect.any(AbortSignal), expect.objectContaining({ incompleteOffset, missingOffset }));
+    expect(screen.queryByRole("button", { name: "Retry progress" })).not.toBeInTheDocument();
+  });
+
   it("recovers when the selected incomplete round completes during a refetch", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
@@ -409,7 +539,7 @@ describe("BenchmarksPage", () => {
         taskVersion: 1,
       }],
     };
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+    const leaderboard = mockLeaderboard()
       .mockResolvedValueOnce({
         total: 0, limit: 500, offset: 0, taskCount: 480, items: [],
         incompleteRoundTotal: 2, incompleteRoundOffset: 0,
@@ -479,7 +609,7 @@ describe("BenchmarksPage", () => {
       progress: datasetApi.DatasetLeaderboardProgress = completionProgress(),
     ) => {
       vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-      vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({
+      mockLeaderboard().mockResolvedValue({
         total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
         incompleteRoundTotal: 1, incompleteRoundOffset: 0,
         nearestIncompleteRound: progress,
@@ -992,7 +1122,7 @@ describe("BenchmarksPage", () => {
       incompleteRoundOffset: 0,
       nearestIncompleteRound,
     });
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+    const leaderboard = mockLeaderboard()
       .mockResolvedValueOnce(page(progress(1, 0, [missingTask])))
       .mockResolvedValueOnce(page(progress(2, 20, [])))
       .mockResolvedValue(page(progress(2, 0, [missingTask])));
@@ -1065,7 +1195,7 @@ describe("BenchmarksPage", () => {
       incompleteRoundOffset: 0,
       nearestIncompleteRound,
     });
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+    const leaderboard = mockLeaderboard()
       .mockResolvedValueOnce(page(progress(21, 0, [missingTask])))
       .mockResolvedValueOnce(page(progress(20, 20, [])))
       .mockResolvedValue(page(progress(20, 0, [missingTask])));
@@ -1086,7 +1216,7 @@ describe("BenchmarksPage", () => {
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(undefined);
+    mockLeaderboard().mockResolvedValue(undefined);
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
@@ -1097,7 +1227,7 @@ describe("BenchmarksPage", () => {
   it("shows a leaderboard request error inline", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockRejectedValue(
+    mockLeaderboard().mockRejectedValue(
       new Error("leaderboard failed"),
     );
 
@@ -1264,6 +1394,25 @@ describe("BenchmarksPage", () => {
     expect(await screen.findByText("GET /datasets")).toBeInTheDocument();
     expect(screen.getByText("derived")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show leaderboard" })).not.toBeInTheDocument();
+  });
+
+  it("keeps cached benchmark cards visible after a refresh failure and allows recovery", async () => {
+    const user = userEvent.setup();
+    const read = vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(collection(APEX_AGENTS))
+      .mockRejectedValueOnce(new Error("Benchmark refresh unavailable"))
+      .mockResolvedValue(collection(APEX_AGENTS, AGENCY_BENCH));
+    const { client } = renderPage();
+    expect(await screen.findByRole("heading", { name: "Apex Agents" })).toBeInTheDocument();
+    await act(async () => { await client.refetchQueries({ queryKey: ["datasets"] }); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark refresh unavailable Showing saved results.");
+    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeInTheDocument();
+    expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh now" }));
+    expect(await screen.findByRole("heading", { name: "Agency Bench" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("2 benchmarks")).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
   it("reports a failure as an alert rather than an empty index", async () => {

@@ -1,6 +1,9 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useBenchmarkQuery, accessFailure } from "@/lib/benchmark-cache/provider";
+import { BenchmarkFreshness } from "@/components/benchmark-freshness";
+
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -76,7 +79,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const [editorSettings, setEditorSettings] = useState<LeaderboardGroups>();
   const [editorLoading, setEditorLoading] = useState(false);
   const [editorError, setEditorError] = useState<string>();
-  const groupsQuery = useQuery({
+  const groupsQuery = useBenchmarkQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary"],
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
     refetchOnWindowFocus: false,
@@ -156,7 +159,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   }
 
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
-  const query = useQuery({
+  const query = useBenchmarkQuery({
     enabled: navigationRestored && !groupsQuery.isPending,
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), effectiveGroupId, partitionId, revision, offset],
     queryFn: /** Read scores for the named comparison and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId }),
@@ -193,7 +196,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     </>}
   </div>;
   if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
-  if (query.isError) {
+  if (query.isError && (!query.data || accessFailure(query.error))) {
     return (
       <section aria-label="Overall leaderboard" className="space-y-4 p-4">
         {settings}
@@ -208,7 +211,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       </section>
     );
   }
-  const data = query.data;
+  const data = query.data!;
   const displayedRanks = new Map<string, Set<number | null>>();
   for (const row of data.items) {
     const label = row.mean_score?.toFixed(4) ?? "";
@@ -223,6 +226,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
       {settings}
+      <BenchmarkFreshness query={query} />
       {data.partitions.length > 1 && <label>Comparison partition <select aria-label="Comparison partition" value={partitionId ?? data.partition_id ?? ""} onChange={/** Select a partition and reset its page. */ (e) => chooseComparison(effectiveGroupId, e.target.value)}>{data.partitions.map(/** Render each independent comparison partition. */ (part) => <option key={part.partition_id} value={part.partition_id}>{part.label} · {part.covered_tasks}/{part.task_count} tasks · {part.run_group_ids.length} runs</option>)}</select></label>}
       {data.partitions.length === 1 && <p className="text-sm text-muted">Tasks: {data.partitions[0].covered_tasks}/{data.partitions[0].task_count} · Contributing runs: {data.partitions[0].run_group_ids.length}</p>}
       {Object.entries(data.exclusions).some(/** Show exclusions only when some evidence was excluded. */ ([, count]) => count > 0) && <details><summary>Evidence exclusions</summary>{Object.entries(data.exclusions).map(/** Render each evidence exclusion count. */ ([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</details>}

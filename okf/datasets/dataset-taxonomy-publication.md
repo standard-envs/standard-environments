@@ -668,6 +668,12 @@ The list and detail share the same eligibility predicate; ordering digests and
 filtered totals retain their existing meaning. Query-work tests bound examined
 rows across all scan executions, including filtered rows and empty probes.
 
+The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
+which returns at most 1,000 rows and a generation timestamp. Progress is a separate
+`section=progress` read; changing its offset does not refetch completed scores.
+The original endpoint defaults to the combined response for existing API callers.
+Both public and private browser reads use the [bounded persistent cache](../architectures/run-outcome-classification.md#browser-benchmark-cache).
+
 Community leaderboards materialize retry ancestry, root ordering and attempt
 counts once per query. These intermediate results live only for the statement;
 they are not a persistent cache. Retry authority, exact task versions, communal

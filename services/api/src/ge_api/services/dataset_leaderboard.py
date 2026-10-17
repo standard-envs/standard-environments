@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -297,6 +297,7 @@ def eligible_round_trials(
         )
         .group_by(receipts.c.root_trial_id)
         .cte("agent_lineage_metrics")
+        .prefix_with("MATERIALIZED")
     )
     agent_roots = (
         sa.select(
@@ -423,48 +424,56 @@ def eligible_round_trials(
             Trial.evaluation_config_digest.is_not(None),
             _valid_evaluation_configuration(Trial.evaluation_config),
         )
-    numbered = scope.restrict_rounds(
-        sa.select(
-            Trial.trial_id,
-            roots.c.root_trial_id,
-            *(
-                [sa.func.row_number().over(order_by=sample_order).label("sample_rank")]
-                if rank_samples
-                else []
+    numbered = (
+        scope.restrict_rounds(
+            sa.select(
+                Trial.trial_id,
+                roots.c.root_trial_id,
+                *(
+                    [
+                        sa.func.row_number()
+                        .over(order_by=sample_order)
+                        .label("sample_rank")
+                    ]
+                    if rank_samples
+                    else []
+                ),
+                Trial.evaluation_config_digest.label("config_digest"),
+                # The model half is the same for every trial of a digest; the judge may
+                # differ per task, so it travels beside it.
+                Trial.evaluation_config.op("-")(sa.literal("judge", sa.Text)).label(
+                    "config"
+                ),
+                Trial.evaluation_config["judge"].label("judge"),
+                round_pool.label("round_pool"),
+                root_agent_job.submitted_by.label("contributor_user_id"),
+                scope.slot_task_id.label("task_id"),
+                scope.task_version.label("task_version"),
+                scope.is_outdated.label("is_outdated"),
+                ordinal.label("round_number"),
+            )
+            .select_from(Trial)
+            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+            .join(roots, roots.c.leaf_trial_id == Trial.trial_id)
+            .join(root_trial, root_trial.trial_id == roots.c.root_trial_id)
+            .join(agent_roots, agent_roots.c.root_trial_id == roots.c.root_trial_id)
+            .join(
+                agent_root_order,
+                agent_root_order.c.root_trial_id == roots.c.root_trial_id,
+            )
+            .join(root_agent_job, root_agent_job.job_id == agent_roots.c.root_job_id)
+            .where(
+                authoritative_trial(Trial),
+                ~superseded_by_successful_retry,
+                JobSubmission.purged_at.is_(None),
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                *outcome_filters,
             ),
-            Trial.evaluation_config_digest.label("config_digest"),
-            # The model half is the same for every trial of a digest; the judge may
-            # differ per task, so it travels beside it.
-            Trial.evaluation_config.op("-")(sa.literal("judge", sa.Text)).label(
-                "config"
-            ),
-            Trial.evaluation_config["judge"].label("judge"),
-            round_pool.label("round_pool"),
-            root_agent_job.submitted_by.label("contributor_user_id"),
-            scope.slot_task_id.label("task_id"),
-            scope.task_version.label("task_version"),
-            scope.is_outdated.label("is_outdated"),
-            ordinal.label("round_number"),
+            root_agent_job,
         )
-        .select_from(Trial)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .join(roots, roots.c.leaf_trial_id == Trial.trial_id)
-        .join(root_trial, root_trial.trial_id == roots.c.root_trial_id)
-        .join(agent_roots, agent_roots.c.root_trial_id == roots.c.root_trial_id)
-        .join(
-            agent_root_order,
-            agent_root_order.c.root_trial_id == roots.c.root_trial_id,
-        )
-        .join(root_agent_job, root_agent_job.job_id == agent_roots.c.root_job_id)
-        .where(
-            authoritative_trial(Trial),
-            ~superseded_by_successful_retry,
-            JobSubmission.purged_at.is_(None),
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            *outcome_filters,
-        ),
-        root_agent_job,
-    ).cte("numbered_community_trials")
+        .cte("numbered_community_trials")
+        .prefix_with("MATERIALIZED")
+    )
     # A task run on several versions is one trial per round: the newest version's.
     represented = sa.select(
         numbered,
@@ -484,6 +493,7 @@ def eligible_round_trials(
         sa.select(represented)
         .where(represented.c.version_rank == 1)
         .cte("numbered_round_representatives")
+        .prefix_with("MATERIALIZED")
     )
     imported = sa.exists().where(
         CliJobImport.source_trial_id == numbered.c.root_trial_id,
@@ -504,11 +514,10 @@ def eligible_round_trials(
             numbered.c.task_id,
             numbered.c.task_version,
             numbered.c.is_outdated,
+            Trial.finished_at.label("finished_at"),
             *(
                 [
-                    Trial.finished_at.label("finished_at"),
                     Trial.cost_usd.label("cost_usd"),
-                    lineage_metrics.c.retained_metrics,
                     Trial.n_input_tokens.label("n_input_tokens"),
                     Trial.n_cache_tokens.label("n_cache_tokens"),
                     Trial.n_output_tokens.label("n_output_tokens"),
@@ -516,7 +525,6 @@ def eligible_round_trials(
                         "timeout_zero"
                     ),
                     duration.label("runtime_seconds"),
-                    attempt_counts.c.attempt_count,
                     sa.cast(imported, sa.Integer).label("is_imported"),
                 ]
                 if include_run_metrics
@@ -528,13 +536,6 @@ def eligible_round_trials(
         .select_from(numbered)
         .join(Trial, Trial.trial_id == numbered.c.trial_id)
     )
-    if include_run_metrics:
-        statement = statement.join(
-            lineage_metrics, lineage_metrics.c.root_trial_id == numbered.c.root_trial_id
-        ).join(
-            attempt_counts,
-            attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
-        )
     if not ungraded:
         statement = statement.join(
             TrialReward,
@@ -543,6 +544,23 @@ def eligible_round_trials(
                 TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
                 TrialReward.status == RewardStatus.SCORED,
             ),
+        )
+    if include_run_metrics:
+        measured = statement.cte("measured_round_trials").prefix_with("MATERIALIZED")
+        statement = (
+            sa.select(
+                measured,
+                lineage_metrics.c.retained_metrics,
+                attempt_counts.c.attempt_count,
+            )
+            .join(
+                lineage_metrics,
+                lineage_metrics.c.root_trial_id == measured.c.root_trial_id,
+            )
+            .join(
+                attempt_counts,
+                attempt_counts.c.root_trial_id == measured.c.root_trial_id,
+            )
         )
     eligible = statement.cte(
         "ungraded_trials" if ungraded else "eligible_community_trials"
@@ -576,6 +594,7 @@ async def dataset_leaderboard(
     incomplete_offset: int,
     missing_limit: int,
     missing_offset: int,
+    section: Literal["all", "completed", "progress"] = "all",
 ) -> DatasetLeaderboard:
     """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
     task_count = int(
@@ -589,15 +608,29 @@ async def dataset_leaderboard(
     if task_count == 0:
         return DatasetLeaderboard([], 0, 0, None)
 
-    eligible = eligible_round_trials(community_scope(dataset_id))
+    eligible = eligible_round_trials(
+        community_scope(dataset_id), include_run_metrics=section != "progress"
+    )
     round_scores = (
         sa.select(
             eligible.c.config_digest,
             eligible.c.config,
             eligible.c.round_pool,
             eligible.c.round_number,
-            *round_score_columns(eligible),
-            sa.func.sum(eligible.c.is_imported).label("imported_task_count"),
+            *(
+                round_score_columns(eligible)
+                if section != "progress"
+                else [
+                    sa.func.avg(eligible.c.reward).label("score"),
+                    sa.func.max(eligible.c.finished_at).label("completed_at"),
+                    sa.func.count().label("covered_tasks"),
+                ]
+            ),
+            *(
+                (sa.func.sum(eligible.c.is_imported).label("imported_task_count"),)
+                if section != "progress"
+                else ()
+            ),
             sa.func.sum(eligible.c.is_outdated).label("older_version_task_count"),
         )
         .group_by(
@@ -608,117 +641,7 @@ async def dataset_leaderboard(
         )
         .cte("community_round_scores")
     )
-    contributor_shares = (
-        sa.select(
-            eligible.c.config_digest,
-            eligible.c.round_pool,
-            eligible.c.round_number,
-            eligible.c.contributor_user_id,
-            User.display_name,
-            sa.func.count().label("task_count"),
-        )
-        .select_from(eligible)
-        .outerjoin(User, User.user_id == eligible.c.contributor_user_id)
-        .group_by(
-            eligible.c.config_digest,
-            eligible.c.round_pool,
-            eligible.c.round_number,
-            eligible.c.contributor_user_id,
-            User.display_name,
-        )
-        .cte("round_contributor_shares")
-    )
-    round_contributors = (
-        sa.select(
-            contributor_shares.c.config_digest,
-            contributor_shares.c.round_pool,
-            contributor_shares.c.round_number,
-            sa.func.jsonb_agg(
-                aggregate_order_by(
-                    sa.func.jsonb_build_object(
-                        "display_name",
-                        contributor_shares.c.display_name,
-                        "attributed",
-                        contributor_shares.c.contributor_user_id.is_not(None),
-                        "task_count",
-                        contributor_shares.c.task_count,
-                    ),
-                    contributor_shares.c.task_count.desc(),
-                    contributor_shares.c.contributor_user_id.asc().nulls_last(),
-                )
-            ).label("contributors"),
-        )
-        .group_by(
-            contributor_shares.c.config_digest,
-            contributor_shares.c.round_pool,
-            contributor_shares.c.round_number,
-        )
-        .cte("round_contributors")
-    )
-    judge_shares = (
-        sa.select(
-            eligible.c.config_digest,
-            eligible.c.round_pool,
-            eligible.c.round_number,
-            eligible.c.judge,
-            sa.func.count().label("trial_count"),
-        )
-        .group_by(
-            eligible.c.config_digest,
-            eligible.c.round_pool,
-            eligible.c.round_number,
-            eligible.c.judge,
-        )
-        .cte("round_judge_shares")
-    )
-    round_judges = (
-        sa.select(
-            judge_shares.c.config_digest,
-            judge_shares.c.round_pool,
-            judge_shares.c.round_number,
-            sa.func.jsonb_agg(
-                aggregate_order_by(
-                    sa.func.jsonb_build_object(
-                        "judge",
-                        judge_shares.c.judge,
-                        "trial_count",
-                        judge_shares.c.trial_count,
-                    ),
-                    judge_shares.c.trial_count.desc(),
-                    sa.cast(judge_shares.c.judge, sa.Text),
-                )
-            ).label("judges"),
-        )
-        .group_by(
-            judge_shares.c.config_digest,
-            judge_shares.c.round_pool,
-            judge_shares.c.round_number,
-        )
-        .cte("round_judges")
-    )
-    rounds = (
-        sa.select(
-            *round_scores.c, round_contributors.c.contributors, round_judges.c.judges
-        )
-        .select_from(round_scores)
-        .join(
-            round_contributors,
-            sa.and_(
-                round_contributors.c.config_digest == round_scores.c.config_digest,
-                round_contributors.c.round_pool == round_scores.c.round_pool,
-                round_contributors.c.round_number == round_scores.c.round_number,
-            ),
-        )
-        .join(
-            round_judges,
-            sa.and_(
-                round_judges.c.config_digest == round_scores.c.config_digest,
-                round_judges.c.round_pool == round_scores.c.round_pool,
-                round_judges.c.round_number == round_scores.c.round_number,
-            ),
-        )
-        .cte("community_rounds")
-    )
+    rounds = round_scores
     complete_rounds = (
         sa.select(rounds)
         .where(rounds.c.covered_tasks == task_count)
@@ -740,13 +663,12 @@ async def dataset_leaderboard(
         )
         .limit(limit)
         .offset(offset)
-        .lateral("community_round_page")
+        .where(sa.true() if section != "progress" else sa.false())
+        .cte("community_round_page")
     )
     candidate_eligible = eligible.alias("candidate_eligible_trial")
-    # CanonicalDatasetTask.environment_type records bundle topology, not the
-    # evaluation_config environment. The runner chooses environment.type and
-    # source_build for the lane, so comparing the fields would hide rounds that
-    # a fresh launch on the same lane can complete.
+    # Bundle topology differs from the runner's environment.type/source_build;
+    # comparing them would hide rounds a fresh launch on that lane can complete.
     blocking_missing_task = (
         sa.select(1)
         .select_from(CanonicalDatasetTask)
@@ -798,8 +720,112 @@ async def dataset_leaderboard(
         )
         .limit(1)
         .offset(incomplete_offset)
+        .where(sa.true() if section != "completed" else sa.false())
         .cte("nearest_incomplete_community_round")
     )
+    round_keys = ("config_digest", "round_pool", "round_number")
+    selected = sa.union(
+        sa.select(*(page.c[key] for key in round_keys)),
+        sa.select(*(nearest.c[key] for key in round_keys)),
+    ).cte("selected_community_rounds")
+
+    def matches(left: Any, right: Any) -> sa.ColumnElement[bool]:
+        """Join one selected round by its full identity."""
+        return sa.and_(*(left.c[key] == right.c[key] for key in round_keys))
+
+    contributor_shares = (
+        sa.select(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.contributor_user_id,
+            User.display_name,
+            sa.func.count().label("task_count"),
+        )
+        .select_from(eligible)
+        .join(selected, matches(eligible, selected))
+        .outerjoin(User, User.user_id == eligible.c.contributor_user_id)
+        .group_by(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.contributor_user_id,
+            User.display_name,
+        )
+        .cte("round_contributor_shares")
+    )
+    round_contributors = (
+        sa.select(
+            contributor_shares.c.config_digest,
+            contributor_shares.c.round_pool,
+            contributor_shares.c.round_number,
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_object(
+                        "display_name",
+                        contributor_shares.c.display_name,
+                        "attributed",
+                        contributor_shares.c.contributor_user_id.is_not(None),
+                        "task_count",
+                        contributor_shares.c.task_count,
+                    ),
+                    contributor_shares.c.task_count.desc(),
+                    contributor_shares.c.contributor_user_id.asc().nulls_last(),
+                )
+            ).label("contributors"),
+        )
+        .group_by(
+            contributor_shares.c.config_digest,
+            contributor_shares.c.round_pool,
+            contributor_shares.c.round_number,
+        )
+        .cte("round_contributors")
+    )
+    judge_shares = (
+        sa.select(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.judge,
+            sa.func.count().label("trial_count"),
+        )
+        .select_from(eligible)
+        .join(selected, matches(eligible, selected))
+        .group_by(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.judge,
+        )
+        .cte("round_judge_shares")
+    )
+    round_judges = (
+        sa.select(
+            judge_shares.c.config_digest,
+            judge_shares.c.round_pool,
+            judge_shares.c.round_number,
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_object(
+                        "judge",
+                        judge_shares.c.judge,
+                        "trial_count",
+                        judge_shares.c.trial_count,
+                    ),
+                    judge_shares.c.trial_count.desc(),
+                    sa.cast(judge_shares.c.judge, sa.Text),
+                )
+            ).label("judges"),
+        )
+        .group_by(
+            judge_shares.c.config_digest,
+            judge_shares.c.round_pool,
+            judge_shares.c.round_number,
+        )
+        .cte("round_judges")
+    )
+    progress_judges = round_judges.alias("progress_judges")
+    progress_contributors = round_contributors.alias("progress_contributors")
     missing_eligible = eligible.alias("missing_eligible_trial")
     missing_window = (
         sa.select(
@@ -882,18 +908,22 @@ async def dataset_leaderboard(
         sa.select(
             round_total.c.total,
             *page.c,
+            round_judges.c.judges,
+            round_contributors.c.contributors,
             CompletedRound.round_id,
             latest_analysis.label("latest_analysis_id"),
             nearest.c.config_digest.label("progress_config_digest"),
             nearest.c.config.label("progress_config"),
-            nearest.c.judges.label("progress_judges"),
+            progress_judges.c.judges.label("progress_judges"),
             nearest.c.round_number.label("progress_round_number"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
             nearest.c.older_version_task_count.label("progress_older_version_tasks"),
             nearest.c.completed_at.label("progress_completed_at"),
-            nearest.c.contributors.label("progress_contributors"),
+            progress_contributors.c.contributors.label("progress_contributors"),
             missing_tasks.label("progress_missing_tasks"),
-            incomplete_round_total.label("progress_total"),
+            (incomplete_round_total if section != "completed" else sa.literal(0)).label(
+                "progress_total"
+            ),
         )
         .select_from(round_total)
         .outerjoin(page, sa.true())
@@ -907,6 +937,10 @@ async def dataset_leaderboard(
             ),
         )
         .outerjoin(nearest, sa.true())
+        .outerjoin(round_judges, matches(page, round_judges))
+        .outerjoin(round_contributors, matches(page, round_contributors))
+        .outerjoin(progress_judges, matches(nearest, progress_judges))
+        .outerjoin(progress_contributors, matches(nearest, progress_contributors))
         .order_by(
             page.c.score.desc(),
             page.c.completed_at.desc(),

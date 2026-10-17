@@ -1,3 +1,4 @@
+import { BenchmarkCacheProvider } from "@/lib/benchmark-cache/provider";
 import { ProfileGate } from "./profile-gate";
 
 import type { ReactNode } from "react";
@@ -15,6 +16,6 @@ import { authenticatedIdentity } from "@/lib/auth-session";
  * (SPEC §6.2).
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  if (!workosEnabled()) return <AppShell>{children}</AppShell>;
-  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><AppShell>{children}</AppShell></ProfileGate></IdentityProvider>;
+  if (!workosEnabled()) return <AppShell><BenchmarkCacheProvider>{children}</BenchmarkCacheProvider></AppShell>;
+  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><AppShell><BenchmarkCacheProvider>{children}</BenchmarkCacheProvider></AppShell></ProfileGate></IdentityProvider>;
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
@@ -546,21 +548,21 @@ export function useOwnTaskRows(
 /* ── corpus browsing ──────────────────────────────────────────────────── */
 
 export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
-  return useQuery({
+  return useBenchmarkQuery({
     queryKey: [...queryKeys.datasets(devUserId), "facets", filters],
     queryFn: ({ signal }) => datasetApi.fetchDatasetFacets(filters, signal),
   });
 }
 
 export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
-  return useQuery({
+  return useBenchmarkQuery({
     queryKey: [...queryKeys.datasets(devUserId), filters],
     queryFn: ({ signal }) => datasetApi.fetchDatasets(signal, filters),
   });
 }
 
 export function useDataset(datasetId: string, devUserId: string) {
-  return useQuery({
+  return useBenchmarkQuery({
     queryKey: queryKeys.dataset(datasetId, devUserId),
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
     // resolution as a bug and throws, and "the route is not deployed" is a
@@ -570,6 +572,7 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
+/** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
   devUserId: string,
@@ -577,25 +580,48 @@ export function useDatasetLeaderboard(
   query: datasetApi.DatasetLeaderboardQuery = {},
   allCompleted = false,
 ) {
-  return useQuery({
-    queryKey: [
-      ...queryKeys.dataset(datasetId, devUserId),
-      "leaderboard",
-      query.limit ?? 20,
-      query.offset ?? 0,
-      query.incompleteOffset ?? 0,
-      query.missingLimit ?? 20,
-      query.missingOffset ?? 0,
-      allCompleted,
-    ],
-    queryFn: async ({ signal }) =>
-      (await (allCompleted
-        ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal, query)
-        : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null,
+  const completed = useBenchmarkQuery({
+    queryKey: [...queryKeys.dataset(datasetId, devUserId), "leaderboard", allCompleted ? "snapshot" : query],
+    queryFn: async ({ signal }) => (await (allCompleted
+      ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal)
+      : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null,
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
+  const progress = useBenchmarkQuery({
+    queryKey: [...queryKeys.dataset(datasetId, devUserId), "leaderboard", "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0],
+    queryFn: async ({ signal }) => {
+      const page = await datasetApi.fetchDatasetLeaderboard(datasetId, signal, { ...query, section: "progress" });
+      if (page && !page.nearestIncompleteRound && (query.incompleteOffset ?? 0) > 0) {
+        const offset = Math.max(0, page.incompleteRoundTotal - 1);
+        if (offset !== query.incompleteOffset) return (await datasetApi.fetchDatasetLeaderboard(datasetId, signal,
+          { ...query, section: "progress", incompleteOffset: offset, missingOffset: 0 })) ?? null;
+      }
+      return page ?? null;
+    },
+    enabled: enabled && allCompleted && !!completed.data,
+  });
+  /** Refresh both sections, retaining the completed query result and caller refetch options. */
+  const refetch: typeof completed.refetch = async (options) => {
+    const result = await completed.refetch(options);
+    if (allCompleted && result.data) await progress.refetch(options);
+    return result;
+  };
+  return {
+    ...completed,
+    refetch,
+    isFetching: completed.isFetching || (allCompleted && progress.isFetching),
+    data: allCompleted && completed.data && progress.data ? {
+      ...completed.data,
+      nearestIncompleteRound: progress.data.nearestIncompleteRound,
+      incompleteRoundTotal: progress.data.incompleteRoundTotal,
+      incompleteRoundOffset: progress.data.incompleteRoundOffset,
+    } : completed.data,
+    progressError: allCompleted ? progress.error : null,
+    progressPending: allCompleted && progress.isPending,
+    refreshProgress: progress.refetch,
+  };
 }
 
 export function useCorpusTasks(

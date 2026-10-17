@@ -234,6 +234,10 @@ and spoofed internal/legacy return headers; this does not prove a real-provider 
 The callback
 uses AuthKit's state/PKCE verification and returns to local setup without launching work.
 The account menu displays safe profile information and offers server-action sign-out.
+Benchmark read caching starts beneath the verified identity boundary, scoped by user,
+role and review capability. Identity changes and sign-out clear its IndexedDB data;
+401, 403 and 404 responses also discard saved results. The worker uses the same-origin
+bridge and stores no credentials. See the [browser cache contract](../architectures/run-outcome-classification.md#browser-benchmark-cache).
 
 Browser data clients use `/api/ge/...` in OIDC mode. The bridge authenticates with
 AuthKit, forwards only approved request headers and a server-resolved bearer token,

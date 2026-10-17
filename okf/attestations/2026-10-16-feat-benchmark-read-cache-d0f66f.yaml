@@ -1,0 +1,112 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T16:18:31Z"
+  kind: reread
+  status: pass
+  method: "Read the community leaderboard and overall leaderboard sections against the modified routes, query, browser worker, cache provider and UI. The other outcome and benchmark sections were not reverified."
+  details: "Document bounded completed snapshots, separate progress reads, materialized trial joins and the shared browser cache."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T16:18:31Z"
+  kind: reread
+  status: pass
+  method: "Read the community leaderboard and overall leaderboard sections against the modified routes, query, browser worker, cache provider and UI. The other outcome and benchmark sections were not reverified."
+  details: "Document bounded completed snapshots, separate progress reads, materialized trial joins and the shared browser cache."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T16:25:56Z"
+  kind: reread
+  status: pass
+  method: "Read the modified user/request flow and catalog query sections against the app layout, logout action, cache provider, dataset route and browser hooks. Other sections were not reverified."
+  details: "Document identity-scoped browser persistence and split completed snapshot/progress reads."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T16:25:56Z"
+  kind: reread
+  status: pass
+  method: "Read the modified user/request flow and catalog query sections against the app layout, logout action, cache provider, dataset route and browser hooks. Other sections were not reverified."
+  details: "Document identity-scoped browser persistence and split completed snapshot/progress reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T16:59:31Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache section against the provider and worker after the cross-tab invalidation, purge-state and identity-change regressions. Other sections were not reverified."
+  details: "An old tab hides cached benchmark content and requires reload when another account takes over the browser cache."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:16:02Z"
+  kind: reread
+  status: pass
+  method: "Read the detail header against WorkspaceHeader and the Where it shows paragraph; other sections were not reverified."
+  details: "Remove the private benchmark detail subtitle."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:21:07Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache paragraph against worker response completion and shared route admission; remaining sections were not reverified."
+  details: "Reject network responses that span invalidation; share leaderboard admission without copying settings."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:22:19Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache invalidation paragraph against provider invalidation interception and worker completion; other sections were not reverified."
+  details: "Scope mutation-driven clearing to benchmark invalidations while retaining absent-key eviction."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:29:56Z"
+  kind: reread
+  status: pass
+  method: "Read provider 404 handling and worker persistence completion against the browser cache section; other sections were not reverified."
+  details: "Preserve comparison recovery data on missing resources and successful API responses on cache-write failures."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:31:01Z"
+  kind: reread
+  status: pass
+  method: "Read logout client tracking, independent worker logout, IndexedDB fallback and the browser cache paragraph; other sections were not reverified."
+  details: "Clear persisted results during pending setup and after worker fallback, reject closed-client writes, and notify other tabs."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:43:36Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache section against provider invalidation and purge, worker storage-read classification and constant diagnostics; other sections were not reverified."
+  details: "Keep refresh and authorization purge working after cache failure and classify storage faults for direct API fallback."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:58:54Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache access-failure paragraph against the provider subscription and cross-tab purge predicate; other sections were not reverified."
+  details: "Honor access failures from uncached benchmark queries and purge the missing benchmark family without dropping unrelated displayed benchmarks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:03:38Z"
+  kind: reread
+  status: pass
+  method: "Read the worker scheduling paragraph against client fetch timeout classification and its regression test; other sections were not reverified."
+  details: "Treat queued fetch deadlines as request errors without disabling the cache or duplicating direct API reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:22:36Z"
+  kind: reread
+  status: pass
+  method: "Read browser cache access and fallback paragraphs against provider startup, query subscription, purge and identity-change predicates; other sections were not reverified."
+  details: "Install access cleanup independently of persistence and clear nonpersistent private queries on authorization or identity changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:23:11Z"
+  kind: reread
+  status: pass
+  method: "Read refresh-failure sentences against benchmark list rendering and progress offset reconciliation; other sections were not reverified."
+  details: "Retain saved list cards and failed progress-page selections during transient refresh errors."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:46:23Z"
+  kind: reread
+  status: pass
+  method: "Read browser cache scheduling and invalidation sentences against the combined refetch hook and worker synchronization operation; other sections were not reverified."
+  details: "Refresh scores and progress together, advance dedicated memory-worker generations remotely, and preserve shared fresh results."

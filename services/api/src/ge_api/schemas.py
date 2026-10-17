@@ -3814,6 +3814,9 @@ class RoundCompletionRead(BaseModel):
 
 
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
+    """A bounded leaderboard read and its server generation time."""
+
+    generated_at: datetime | None = None
     dataset_id: UUID
     task_count: int = Field(ge=0)
     nearest_incomplete_round: DatasetLeaderboardProgressRead | None = None

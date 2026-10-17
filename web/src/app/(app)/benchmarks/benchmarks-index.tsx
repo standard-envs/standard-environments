@@ -1,5 +1,8 @@
 "use client";
 
+import { BenchmarkFreshness } from "@/components/benchmark-freshness";
+import { accessFailure } from "@/lib/benchmark-cache/provider";
+
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
@@ -87,7 +90,8 @@ export function BenchmarksIndex() {
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
-        {benchmarks.error ? (
+        {benchmarks.data && !accessFailure(benchmarks.error) ? <BenchmarkFreshness query={benchmarks} /> : null}
+        {benchmarks.error && (!benchmarks.data || accessFailure(benchmarks.error)) ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
             {benchmarks.error.message}
           </p>
@@ -266,7 +270,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
-  if (page) {
+  if (page && !leaderboard.progressPending && !leaderboard.progressError) {
     const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
     const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
     const progress = page.nearestIncompleteRound;
@@ -282,7 +286,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   if (leaderboard.isPending) {
     return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
   }
-  if (leaderboard.error) {
+  if (leaderboard.error && (!page || accessFailure(leaderboard.error))) {
     return <p role="alert" className="mb-4 py-3 text-err">{leaderboard.error.message}</p>;
   }
   if (!page) {
@@ -293,6 +297,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     <>
       <section aria-label="Completed benchmark rounds" className="mb-6">
       <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
+      <BenchmarkFreshness query={leaderboard} />
       {shown > 0 ? (
         <div>
           {shown < page.total ? (
@@ -365,6 +370,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
         <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
       )}
       </section>
+      {leaderboard.progressPending && <p role="status">Loading round progress…</p>}
+      {leaderboard.progressError && <p role="status">Could not refresh round progress. <button onClick={() => void leaderboard.refreshProgress()}>Retry progress</button></p>}
       {page.nearestIncompleteRound ? (
         <IncompleteRoundProgress
           datasetId={datasetId}

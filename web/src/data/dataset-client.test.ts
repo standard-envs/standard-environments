@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
+  type DatasetLeaderboardQuery,
   DERIVED_CORPUS_ID,
   DatasetRequestError,
   MAX_INLINE_COMPLETED_ROUNDS,
@@ -591,6 +592,10 @@ describe("fetchRoundCompletion", () => {
 });
 
 describe("fetchDatasetLeaderboard", () => {
+  it("keeps endpoint selection out of paginated query options", () => {
+    expectTypeOf<DatasetLeaderboardQuery>().not.toHaveProperty("snapshot");
+  });
+
   it("maps strict configuration, contributors and partial metadata coverage", async () => {
     const fetch = vi.fn().mockResolvedValue(json({
       items: [{
@@ -730,67 +735,7 @@ describe("fetchDatasetLeaderboard", () => {
     );
   });
 
-  it("loads every completed round across server-clamped pages", async () => {
-    const row = (roundNumber: number) => ({
-      configuration: {
-        digest: DIGEST,
-        model_provider: "openai",
-        model_name: "gpt-5.5",
-        model_quantization: null,
-        harness: "codex",
-        harness_version: "1.2.3",
-        reasoning_effort: "high",
-        agent_options: {},
-        judges: [{
-          backend: "codex",
-          model: "gpt-5.2",
-          effort: "high",
-          model_quantization: null,
-          trial_count: 1,
-        }],
-      },
-      round_number: roundNumber,
-      score: 0.5,
-      completed_at: `2026-09-2${roundNumber}T10:00:00Z`,
-      task_count: 240,
-      cost_usd: null,
-      cost_covered_tasks: 0,
-      runtime_seconds: null,
-      runtime_covered_tasks: 0,
-      attempt_count: 240,
-      imported_task_count: 0,
-    });
-    const page = (item: ReturnType<typeof row>, offset: number) => json({
-      items: [item],
-      total: 2,
-      limit: 1,
-      offset,
-      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      task_count: 240,
-      incomplete_round_total: 0,
-      incomplete_round_offset: 0,
-      nearest_incomplete_round: null,
-    });
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(page(row(1), 0))
-      .mockResolvedValueOnce(page(row(2), 1))
-      .mockResolvedValueOnce(page(row(1), 0))
-      .mockResolvedValueOnce(page(row(2), 1));
-    vi.stubGlobal("fetch", fetch);
-
-    const result = await fetchAllDatasetLeaderboard(
-      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      undefined,
-      { limit: 500, offset: 0 },
-    );
-
-    expect(result?.items.map((item) => item.roundNumber)).toEqual([1, 2]);
-    expect(fetch.mock.calls[0]?.[0]).toContain("limit=500&offset=0");
-    expect(fetch.mock.calls[1]?.[0]).toContain("limit=500&offset=1");
-    expect(fetch).toHaveBeenCalledTimes(4);
-  });
-
-  it("caps inline completed rounds and the automatic request budget", async () => {
+  it("reads every inline round from one bounded snapshot request", async () => {
     const row = (roundNumber: number) => ({
       configuration: {
         digest: DIGEST,
@@ -820,129 +765,30 @@ describe("fetchDatasetLeaderboard", () => {
       attempt_count: 240,
       imported_task_count: 0,
     });
-    const rows = Array.from(
-      { length: MAX_INLINE_COMPLETED_ROUNDS },
-      (_, index) => row(index + 1),
-    );
-    const page = (items: typeof rows, offset: number) => json({
-      items,
-      total: MAX_INLINE_COMPLETED_ROUNDS + 1,
-      limit: 500,
-      offset,
-      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      task_count: 240,
-      incomplete_round_total: 0,
-      incomplete_round_offset: 0,
-      nearest_incomplete_round: null,
-    });
-    const first = rows.slice(0, 500);
-    const second = rows.slice(500);
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(page(first, 0))
-      .mockResolvedValueOnce(page(second, 500))
-      .mockResolvedValueOnce(page(first, 0))
-      .mockResolvedValueOnce(page(second, 500));
+    const items = Array.from({ length: MAX_INLINE_COMPLETED_ROUNDS }, (_, index) => row(index + 1));
+    const fetch = vi.fn().mockResolvedValue(json({
+      items, total: MAX_INLINE_COMPLETED_ROUNDS + 1, limit: MAX_INLINE_COMPLETED_ROUNDS,
+      offset: 0, dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", task_count: 240,
+      nearest_incomplete_round: null, incomplete_round_total: 0, incomplete_round_offset: 0,
+    }));
     vi.stubGlobal("fetch", fetch);
-
-    const result = await fetchAllDatasetLeaderboard(
-      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      undefined,
-      { limit: 500, offset: 0 },
-    );
-
-    expect(result?.items).toHaveLength(MAX_INLINE_COMPLETED_ROUNDS);
+    const result = await fetchAllDatasetLeaderboard("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11");
+    expect(result?.items.map((item) => item.roundNumber)).toEqual(items.map((item) => item.round_number));
     expect(result?.total).toBe(MAX_INLINE_COMPLETED_ROUNDS + 1);
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/ge/datasets/6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11/leaderboard/snapshot");
   });
 
-  it("resets missing-task pagination when a completed round clamps the selection", async () => {
-    const page = (incompleteOffset: number) => json({
-      items: [],
-      total: 0,
-      limit: 500,
-      offset: 0,
-      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      task_count: 240,
-      incomplete_round_total: 1,
-      incomplete_round_offset: incompleteOffset,
-      nearest_incomplete_round: null,
-    });
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(page(1))
-      .mockResolvedValueOnce(page(0));
+  it("requests progress independently from the completed snapshot", async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ items: [], total: 0, limit: 20, offset: 0,
+      task_count: 240, dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", nearest_incomplete_round: null }));
     vi.stubGlobal("fetch", fetch);
-
-    await fetchAllDatasetLeaderboard(
-      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      undefined,
-      { incompleteOffset: 1, missingLimit: 20, missingOffset: 40 },
-    );
-
-    expect(fetch.mock.calls[1]?.[0]).toContain("incomplete_offset=0");
-    expect(fetch.mock.calls[1]?.[0]).toContain("missing_offset=0");
-  });
-
-  it("restarts multi-page aggregation when completed-round ordering changes", async () => {
-    const row = (roundNumber: number) => ({
-      configuration: {
-        digest: DIGEST,
-        model_provider: "openai",
-        model_name: "gpt-5.5",
-        model_quantization: null,
-        harness: "codex",
-        harness_version: "1.2.3",
-        reasoning_effort: "high",
-        agent_options: {},
-        judges: [{
-          backend: "codex",
-          model: "gpt-5.2",
-          effort: "high",
-          model_quantization: null,
-          trial_count: 1,
-        }],
-      },
-      round_number: roundNumber,
-      score: 0.5,
-      completed_at: `2026-09-2${roundNumber}T10:00:00Z`,
-      task_count: 240,
-      cost_usd: null,
-      cost_covered_tasks: 0,
-      runtime_seconds: null,
-      runtime_covered_tasks: 0,
-      attempt_count: 240,
-      imported_task_count: 0,
-    });
-    const page = (item: ReturnType<typeof row>, offset: number) => json({
-      items: [item],
-      total: 2,
-      limit: 1,
-      offset,
-      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      task_count: 240,
-      incomplete_round_total: 0,
-      incomplete_round_offset: 0,
-      nearest_incomplete_round: null,
-    });
-    const fetch = vi.fn()
-      // First read sees the old ordering.
-      .mockResolvedValueOnce(page(row(1), 0))
-      .mockResolvedValueOnce(page(row(2), 1))
-      // The confirmation sees a newly ordered result and triggers a restart.
-      .mockResolvedValueOnce(page(row(3), 0))
-      .mockResolvedValueOnce(page(row(1), 1))
-      // The next read confirms that the new ordering is stable.
-      .mockResolvedValueOnce(page(row(3), 0))
-      .mockResolvedValueOnce(page(row(1), 1));
-    vi.stubGlobal("fetch", fetch);
-
-    const result = await fetchAllDatasetLeaderboard(
-      "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-      undefined,
-      { limit: 500, offset: 0 },
-    );
-
-    expect(result?.items.map((item) => item.roundNumber)).toEqual([3, 1]);
-    expect(fetch).toHaveBeenCalledTimes(6);
+    await fetchDatasetLeaderboard("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", undefined,
+      { section: "progress", incompleteOffset: 1, missingOffset: 40 });
+    expect(fetch.mock.calls[0]?.[0]).toContain("section=progress");
+    expect(fetch.mock.calls[0]?.[0]).toContain("incomplete_offset=1");
+    expect(fetch.mock.calls[0]?.[0]).toContain("missing_offset=40");
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("returns undefined without fetching for the derived corpus", async () => {

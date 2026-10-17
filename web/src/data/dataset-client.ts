@@ -1,3 +1,4 @@
+import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
@@ -94,7 +95,7 @@ export async function datasetJson(
   path: string,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await benchmarkFetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     signal,
   });
@@ -262,6 +263,7 @@ export interface DatasetLeaderboardPage {
 }
 
 export interface DatasetLeaderboardQuery {
+  readonly section?: "all" | "completed" | "progress";
   readonly limit?: number;
   readonly offset?: number;
   readonly incompleteOffset?: number;
@@ -684,6 +686,7 @@ export async function fetchDataset(
   };
 }
 
+/** Read a paginated completed/progress section; absent routes return undefined. */
 export async function fetchDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,
@@ -697,10 +700,13 @@ export async function fetchDatasetLeaderboard(
     missing_limit: String(query.missingLimit ?? 20),
     missing_offset: String(query.missingOffset ?? 0),
   });
-  const payload = await proposedJson(
-    `/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`,
-    signal,
-  );
+  if (query.section) params.set("section", query.section);
+  return readDatasetLeaderboard(`/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`, signal);
+}
+
+/** Parse either leaderboard endpoint through the same wire contract. */
+async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promise<DatasetLeaderboardPage | undefined> {
+  const payload = await proposedJson(path, signal);
   if (payload === undefined) return undefined;
   const page = datasetLeaderboardWireSchema.parse(payload);
   return {
@@ -841,83 +847,15 @@ export async function fetchRoundCompletion(
   };
 }
 
-class LeaderboardSnapshotChangedError extends Error {}
 export const MAX_INLINE_COMPLETED_ROUNDS = 1_000;
 
-/** Fetch every completed round while preserving one inline leaderboard table. */
+/** Read completed rounds once from a bounded database snapshot. */
 export async function fetchAllDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,
-  query: DatasetLeaderboardQuery = {},
 ): Promise<DatasetLeaderboardPage | undefined> {
-  const readAllPages = async (): Promise<DatasetLeaderboardPage | undefined> => {
-    let first = await fetchDatasetLeaderboard(datasetId, signal, query);
-    const requestedIncompleteOffset = query.incompleteOffset ?? 0;
-    if (first && !first.nearestIncompleteRound && requestedIncompleteOffset > 0) {
-      const nextIncompleteOffset = Math.max(0, first.incompleteRoundTotal - 1);
-      if (nextIncompleteOffset !== requestedIncompleteOffset) {
-        first = first.incompleteRoundTotal === 0
-          ? { ...first, incompleteRoundOffset: 0 }
-          : await fetchDatasetLeaderboard(datasetId, signal, {
-              ...query,
-              incompleteOffset: nextIncompleteOffset,
-              missingOffset: 0,
-            });
-      }
-    }
-    if (!first) return first;
-    const targetTotal = Math.min(first.total, MAX_INLINE_COMPLETED_ROUNDS);
-    if (first.items.length >= targetTotal) {
-      return { ...first, items: first.items.slice(0, targetTotal) };
-    }
-
-    const items = [...first.items];
-    while (items.length < targetTotal) {
-      const page = await fetchDatasetLeaderboard(datasetId, signal, {
-        ...query,
-        offset: first.offset + items.length,
-      });
-      if (
-        !page
-        || page.items.length === 0
-        || page.total !== first.total
-        || page.offset !== first.offset + items.length
-      ) {
-        throw new LeaderboardSnapshotChangedError();
-      }
-      items.push(...page.items);
-    }
-    if (items.length < targetTotal) {
-      throw new LeaderboardSnapshotChangedError();
-    }
-    return { ...first, items: items.slice(0, targetTotal) };
-  };
-
-  // Offset pages can move; accept only two consecutive matching full reads,
-  // and restart the aggregation when their ordered public rows differ.
-  let previous: DatasetLeaderboardPage | undefined;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    let current: DatasetLeaderboardPage | undefined;
-    try {
-      current = await readAllPages();
-    } catch (error) {
-      if (!(error instanceof LeaderboardSnapshotChangedError)) throw error;
-      previous = undefined;
-      continue;
-    }
-    if (!current || current.items.length <= current.limit) return current;
-    const prior = previous;
-    if (
-      current
-      && prior
-      && current.total === prior.total
-      && JSON.stringify(current.items) === JSON.stringify(prior.items)
-    ) {
-      return current;
-    }
-    previous = current;
-  }
-  throw new Error("Leaderboard changed while loading completed rounds; retry the request.");
+  if (datasetId === DERIVED_CORPUS_ID) return undefined;
+  return readDatasetLeaderboard(`/datasets/${encodeURIComponent(datasetId)}/leaderboard/snapshot`, signal);
 }
 
 /* ── the corpus task list ─────────────────────────────────────────────── */
