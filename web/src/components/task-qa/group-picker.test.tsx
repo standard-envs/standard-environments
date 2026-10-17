@@ -354,3 +354,22 @@ it("stages a real shared group change made while the first inventory is loading"
   await act(async () => { finish(data); });
   await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter?.comparison_id).toBe("second"));
 });
+
+
+it("offers the shared active group without automatically replacing an empty draft", async () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  const useActive = await screen.findByRole("button", { name: "Use active group · Second group" });
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(context);
+  fireEvent.click(useActive);
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter.comparison_id).toBe("second");
+});
+
+it("labels retained legacy run identities without an explicit selected job map", async () => {
+  const initial = { ...context, group_ids: ["old-run"], evidence_filter: { comparison_id: "group", model: "", harness: "", version: "", run_id: "" } };
+  render(<QueryClientProvider client={new QueryClient()}><Harness initial={initial} /></QueryClientProvider>);
+  expect(await screen.findByRole("option", { name: "Code review (retained evidence)" })).toBeInTheDocument();
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
+  fireEvent.click(screen.getByRole("button", { name: "Update from group" }));
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-a", "run-b"]);
+});

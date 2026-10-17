@@ -183,7 +183,9 @@ group stages evidence in Task QA after the picker opens; opening it preserves re
 drafts, including All and narrower choices. A changed group missing from the cached
 catalog triggers an inventory read before staging. If current group membership differs
 from the exact draft, the picker labels it retained evidence and offers Update from group;
-Apply retains those displayed sources. Apply is required to change a retained chat.
+Apply retains those displayed sources, including older contexts without an explicit job map.
+Empty drafts offer Use active group without staging evidence automatically.
+Apply is required to change a retained chat.
 
 Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
 rows, individual runs and baseline into new Task QA chats. The server reuses canonical
