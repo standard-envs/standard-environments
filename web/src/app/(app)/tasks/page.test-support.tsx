@@ -56,7 +56,7 @@ export const EMPTY_PAGE: CorpusTaskPage = { items: [], total: 0, limit: 50, offs
 
 /** Answers the own-tasks listing with `mine` and the forks listing with `forks`. */
 export function mockTaskLists(
-  mine: (offset: number) => CorpusTaskPage,
+  mine: (offset: number) => CorpusTaskPage | Promise<CorpusTaskPage>,
   forks: CorpusTaskPage | (() => Promise<CorpusTaskPage>) = EMPTY_PAGE,
 ) {
   return vi

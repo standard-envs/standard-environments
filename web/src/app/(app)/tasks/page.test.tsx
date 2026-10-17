@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +17,25 @@ import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from
 
 const routerPush = vi.hoisted(() => vi.fn());
 const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+/** Move the viewport near its bottom without changing the document scroll position. */
+function scrollTasks(viewport: HTMLElement) {
+  Object.defineProperties(viewport, {
+    clientHeight: { configurable: true, value: 270 },
+    scrollHeight: { configurable: true, value: 3_000 },
+  });
+  fireEvent.scroll(viewport, { target: { scrollTop: 2_700 } });
+}
+
+/** A task list large enough to continue beyond its initial request. */
+function manyTasks(count = 60): readonly datasetApi.CorpusTask[] {
+  return Array.from({ length: count }, (_, index) => ownTask({
+    id: `task-${index}`,
+    name: `task-${index}`,
+    title: `Task ${index}`,
+    contributorId: index < 50 ? "first-creator" : "second-creator",
+  }));
+}
+
 /** A connected repository with no benchmark yet, as `GET /repo-sources` returns it. */
 const REPO_SOURCE: repoSourcesApi.RepoSource = {
   source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
@@ -69,8 +88,8 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
-  /** The viewport measures four rows while keeping the rest and the pager available. */
-  it("scrolls My tasks after four rows with paging outside the viewport", async () => {
+  /** The viewport measures four rows while retaining the remaining rows for scrolling. */
+  it("scrolls My tasks after four rows without paging controls", async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
     });
@@ -87,7 +106,7 @@ describe("TasksPage", () => {
     expect(viewport).toHaveAttribute("tabindex", "0");
     expect(within(viewport).getAllByRole("row")).toHaveLength(7);
     expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0");
-    expect(viewport).not.toContainElement(screen.getByRole("navigation", { name: "Task pages" }));
+    expect(screen.queryByRole("navigation", { name: "Task pages" })).not.toBeInTheDocument();
   });
 
   /** Credit comes from each task's contributor, including a shared namespace. */
@@ -164,20 +183,122 @@ describe("TasksPage", () => {
     expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
   });
 
-  it("keeps only the current bounded visible page", async () => {
-    mockTaskLists((offset) =>
-      offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),
-    );
+  /** Scrolling appends a bounded request and retains the selection and creator names. */
+  it("loads beyond 50 tasks on scroll without replacing existing rows", async () => {
+    const rows = manyTasks();
+    let resolveNext!: (page: CorpusTaskPage) => void;
+    const next = new Promise<CorpusTaskPage>((resolve) => { resolveNext = resolve; });
+    const fetch = mockTaskLists((offset) => offset === 0
+      ? { items: rows.slice(0, 50), total: 60, limit: 50, offset }
+      : next);
+    vi.mocked(personNamesApi.fetchPersonNames).mockImplementation(async (ids) => new Map(ids.map((id) => [
+      id, { name: id === "first-creator" ? "Ada Lovelace" : "Grace Hopper", role: "contributor" as const },
+    ])));
     const user = userEvent.setup();
-
     renderPage();
 
-    expect(await screen.findByText("Page zero")).toBeInTheDocument();
-    expect(screen.queryByText("Page one")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Next page" }));
-    expect(await screen.findByText("Page one")).toBeInTheDocument();
-    expect(screen.queryByText("Page zero")).not.toBeInTheDocument();
-    expect(screen.getByText("2 tasks")).toBeInTheDocument();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    expect(within(viewport).getAllByRole("row")).toHaveLength(51);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0]);
+    await user.click(within(viewport).getByRole("checkbox", { name: "Select Task 0" }));
+    scrollTasks(viewport);
+    scrollTasks(viewport);
+    await screen.findByRole("status");
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => [query.offset, query.limit])).toEqual([[0, 50], [50, 50]]);
+    await act(async () => resolveNext({ items: rows.slice(50), total: 60, limit: 50, offset: 50 }));
+
+    expect(await within(viewport).findByText("Task 59")).toBeInTheDocument();
+    expect(within(viewport).getAllByRole("row")).toHaveLength(61);
+    expect(within(viewport).getByRole("checkbox", { name: "Select Task 0" })).toBeChecked();
+    expect(viewport.scrollTop).toBe(2_700);
+    expect(await within(viewport).findAllByText("Grace Hopper")).toHaveLength(10);
+    expect(within(viewport).getAllByText("Ada Lovelace")).toHaveLength(50);
+    expect(screen.queryByRole("button", { name: /^(Previous|Next) page$/ })).not.toBeInTheDocument();
+    scrollTasks(viewport);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked)).toHaveLength(2);
+  });
+
+  /** A failed continuation leaves loaded tasks usable and waits for an explicit retry. */
+  it("retains loaded rows on a continuation failure and retries the same offset", async () => {
+    const rows = manyTasks();
+    let attempts = 0;
+    const fetch = mockTaskLists((offset) => {
+      if (offset > 0 && attempts++ === 0) return Promise.reject(new Error("More tasks unavailable"));
+      return { items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset };
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    scrollTasks(viewport);
+    expect(await screen.findByRole("alert")).toHaveTextContent("More tasks unavailable");
+    expect(within(viewport).getByText("Task 0")).toBeInTheDocument();
+    expect(within(viewport).getAllByRole("row")).toHaveLength(51);
+    scrollTasks(viewport);
+    expect(attempts).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Retry tasks" }));
+    expect(await within(viewport).findByText("Task 59")).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50, 50]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  /** Failed first reads offer the same recovery as a failed continuation. */
+  it("retries the initial task list after a failed read", async () => {
+    let failed = true;
+    mockTaskLists(() => {
+      if (failed) return Promise.reject(new Error("Tasks unavailable"));
+      return taskPage(0, "Mine");
+    });
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tasks unavailable");
+    failed = false;
+    await user.click(screen.getByRole("button", { name: "Retry tasks" }));
+    expect(await screen.findByText("Mine")).toBeInTheDocument();
+  });
+
+  /** Task invalidations reread every retained page rather than keeping stale appended rows. */
+  it("refreshes loaded pages after invalidation without duplicate rows", async () => {
+    let rows = [...manyTasks()];
+    const fetch = mockTaskLists((offset) => ({ items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset }));
+    const { client } = renderPage();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    scrollTasks(viewport);
+    await within(viewport).findByText("Task 59");
+    rows = rows.filter((row) => row.name !== "task-0").map((row) => row.name === "task-59" ? { ...row, title: "Updated last task" } : row);
+    await act(async () => { await client.invalidateQueries({ queryKey: ["tasks", "dev-contributor"] }); });
+
+    expect(await within(viewport).findByText("Updated last task")).toBeInTheDocument();
+    expect(within(viewport).queryByText("Task 0")).not.toBeInTheDocument();
+    expect(within(viewport).getAllByRole("row")).toHaveLength(60);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50, 0, 50]);
+  });
+
+  /** A delayed continuation from another viewer cannot append into the new viewer's table. */
+  it("isolates appended rows and selection when the identity changes", async () => {
+    const rows = manyTasks();
+    let resolveNext!: (page: CorpusTaskPage) => void;
+    const fetch = vi.spyOn(datasetApi, "fetchOwnTaskPage").mockImplementation(async (query) => {
+      if (query.forked) return EMPTY_PAGE;
+      if (query.contributorId === "dev-admin") return { ...EMPTY_PAGE, items: [ownTask({ title: "Admin task" })], total: 1 };
+      if (query.offset > 0) return new Promise<CorpusTaskPage>((resolve) => { resolveNext = resolve; });
+      return { items: rows.slice(0, 50), total: 60, limit: 50, offset: 0 };
+    });
+    const user = userEvent.setup();
+    renderPage();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    await user.click(within(viewport).getByRole("checkbox", { name: "Select Task 0" }));
+    scrollTasks(viewport);
+    await waitFor(() => expect(resolveNext).toBeDefined());
+    const previousSignal = fetch.mock.calls.find(([query]) => query.offset === 50)?.[1];
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+    expect(await screen.findByText("Admin task")).toBeInTheDocument();
+    expect(previousSignal?.aborted).toBe(true);
+    await act(async () => resolveNext({ items: rows.slice(50), total: 60, limit: 50, offset: 50 }));
+    expect(screen.queryByText("Task 59")).not.toBeInTheDocument();
+    expect(screen.queryByText("Task 0")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Run selection" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "My tasks" }).scrollTop).toBe(0);
   });
 
   it("creates a blank draft and opens its workbench", async () => {
@@ -975,8 +1096,8 @@ describe("TasksPage", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Run selection" })).toBeNull());
   });
 
-  // Review (PR 890): deleting the only task on page 2 left "no tasks" with no way back.
-  it("steps back a page when a delete empties a later one", async () => {
+  // An appended last page may disappear when its final task is deleted.
+  it("keeps earlier rows when a delete empties the final loaded page", async () => {
     let secondDeleted = false;
     mockTaskLists((offset) =>
       offset === 0
@@ -1001,12 +1122,12 @@ describe("TasksPage", () => {
 
     renderPage();
     await screen.findByText("Mine");
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    scrollTasks(await screen.findByRole("region", { name: "My tasks" }));
     await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
     await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
     await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
-    // The delete rereads the list, finds page 2 empty, and steps back to page 1.
+    // The delete refreshes the retained pages and drops the now-empty final page.
     expect(await screen.findByText("Mine")).toBeInTheDocument();
     expect(screen.queryByText("Second")).toBeNull();
     expect(screen.queryByText(/You haven't authored any tasks yet/)).toBeNull();

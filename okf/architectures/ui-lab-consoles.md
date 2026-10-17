@@ -286,8 +286,12 @@ show Domain, Capability, Updated and, on My tasks with write access, Author, wit
 state chip in the Task cell; the old Category, Criteria and Last score columns are
 gone (Capability shows the category, and the list API never filled the other two).
 My tasks uses the same measured four-row viewport as completed graded runs, with a
-sticky header and paging controls outside the scroll area; all fetched rows remain
-available by scrolling. Author resolves each version's `contributor_id` through
+sticky header. Scrolling near the end requests the next 50 task versions and appends
+them without replacing loaded rows or selection; My tasks has no paging controls.
+Only one request runs at a time, and an empty page or the reported total ends the
+list. A failed read keeps loaded rows and offers Retry tasks; task invalidations
+refresh every loaded page, and changing identity starts a separate list and selection.
+Author resolves each version's `contributor_id` through
 `/identity/names` and shows the saved account name and role. An unnamed account
 shows Unnamed, and a missing creator id or an unfinished or failed name lookup
 shows a dash; the task's organization never supplies the author label.

@@ -16,6 +16,7 @@ import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 import {
   type QueryClient,
+  useInfiniteQuery,
   useMutation,
   useQueries,
   useQuery,
@@ -543,6 +544,37 @@ export function useOwnTaskRows(
     staleTime: 30_000,
     placeholderData: (previous) => previous,
   });
+}
+
+/** Append the caller's task pages under the shared task-list invalidation prefix. */
+export function useInfiniteOwnTaskRows(
+  devUserId: string,
+  limit: number,
+  filters: { readonly provenance: TaskProvenance; readonly forked?: boolean },
+) {
+  const { provenance, forked } = filters;
+  const query = useInfiniteQuery({
+    queryKey: ["tasks", devUserId, "rows-scroll", limit, provenance, forked] as const,
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => datasetApi.fetchOwnTaskPage(
+      { contributorId: devUserId, provenance, forked, limit, offset: pageParam },
+      signal,
+    ),
+    /** Stop on an empty page or once the response's total has been reached. */
+    getNextPageParam: (page) => page.items.length > 0 && page.offset + page.limit < page.total
+      ? page.offset + page.limit
+      : undefined,
+    staleTime: 30_000,
+  });
+  const data = useMemo(() => {
+    const pages = query.data?.pages;
+    if (!pages?.[0]) return undefined;
+    return {
+      ...pages[0],
+      items: Array.from(new Map(pages.flatMap((page) => page.items).map((task) => [task.id, task])).values()),
+    };
+  }, [query.data]);
+  return { ...query, data };
 }
 
 /* ── corpus browsing ──────────────────────────────────────────────────── */
