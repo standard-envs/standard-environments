@@ -8,6 +8,7 @@ import {
   applyConfigOperations,
   objectValue,
   setOperation,
+  stageOperation,
   valueAt,
 } from "@/components/harbor-config-fields";
 import { Button } from "@/components/ui/button";
@@ -161,12 +162,12 @@ function compileEdits(
   edits: readonly AuthoringConfigOperation[],
 ): { operations: AuthoringConfigOperation[]; staged: Record<string, JsonValue> } {
   let staged = config as Record<string, JsonValue>;
-  const operations: AuthoringConfigOperation[] = [];
+  let operations: AuthoringConfigOperation[] = [];
   for (const fieldEdit of edits) {
     if (fieldEdit.op === "remove" && valueAt(staged, fieldEdit.path) === undefined) continue;
     const operation =
       fieldEdit.op === "set" ? setOperation(staged, fieldEdit.path, fieldEdit.value ?? null) : fieldEdit;
-    operations.push(operation);
+    operations = stageOperation(operations, operation);
     staged = applyConfigOperations(staged, [operation]);
   }
   return { operations, staged };

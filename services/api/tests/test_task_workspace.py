@@ -593,6 +593,45 @@ async def test_workspace_survives_a_task_toml_harbor_no_longer_accepts(
         assert body["config"] is None
 
 
+async def test_workspace_serves_toml_dates_as_iso_strings(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TOML dates and times have no JSON form, so the read sends their ISO text."""
+    root = write_bundle(tmp_path / "toml-dates")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+    task_toml = (
+        '[task]\nname = "acme/widget"\n[metadata]\nreleased = 2026-10-17\n'
+        "reviewed = [2026-10-17T09:30:00, 09:30:00]\n"
+    )
+    real_read = authoring_router.load_task_workspace
+
+    async def dated_read(*args, **kwargs):  # type: ignore[no-untyped-def]
+        """The real read with a task.toml whose metadata holds TOML dates."""
+        workspace = await real_read(*args, **kwargs)
+        return dataclasses.replace(workspace, task_toml=task_toml)
+
+    monkeypatch.setattr(authoring_router, "load_task_workspace", dated_read)
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["config"]["metadata"] == {
+        "released": "2026-10-17",
+        "reviewed": ["2026-10-17T09:30:00", "09:30:00"],
+    }
+
+
 async def test_a_steps_rubric_is_listed_under_its_step(
     client,
     session,

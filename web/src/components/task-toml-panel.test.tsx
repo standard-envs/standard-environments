@@ -11,7 +11,7 @@ import codeReviewTask from "@/data/__fixtures__/code-review-team-task-toml.json"
 
 import type { AuthoringTaskSchema } from "@/data/authoring-client";
 
-import { ConfigSection, setOperation } from "./harbor-config-fields";
+import { ConfigSection, setOperation, stageOperation } from "./harbor-config-fields";
 import { TaskTomlPanel } from "./task-toml-panel";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -60,6 +60,31 @@ describe("setOperation", () => {
       path: ["steps", VALIDATOR, "verifier", "environment_mode"],
       value: "shared",
     });
+  });
+});
+
+describe("stageOperation", () => {
+  const verifier = ["steps", SECURITY, "verifier"];
+
+  it("folds a field edit into a staged set of its table, so no two paths overlap", () => {
+    const staged = stageOperation([], { op: "set", path: verifier, value: { environment_mode: "separate" } });
+    expect(stageOperation(staged, { op: "set", path: [...verifier, "timeout_sec"], value: 300 })).toEqual([
+      { op: "set", path: verifier, value: { environment_mode: "separate", timeout_sec: 300 } },
+    ]);
+    expect(stageOperation(staged, { op: "remove", path: [...verifier, "environment_mode"] })).toEqual([
+      { op: "set", path: verifier, value: {} },
+    ]);
+  });
+
+  it("replaces the same path and drops edits beneath a table that is set whole", () => {
+    const staged = [
+      { op: "set" as const, path: [...verifier, "timeout_sec"], value: 300 },
+      { op: "set" as const, path: ["verifier", "environment_mode"], value: "shared" },
+    ];
+    expect(stageOperation(staged, { op: "set", path: verifier, value: { environment_mode: "shared" } })).toEqual([
+      { op: "set", path: ["verifier", "environment_mode"], value: "shared" },
+      { op: "set", path: verifier, value: { environment_mode: "shared" } },
+    ]);
   });
 });
 
@@ -179,9 +204,9 @@ describe("TaskTomlPanel", () => {
     await user.tab();
     await user.click(screen.getByRole("button", { name: "Save as new version" }));
 
+    // The compiler refuses overlapping paths, so the second edit joins the new table's set.
     expect(onSave).toHaveBeenCalledWith(schemaWire.schema_digest, [
-      { op: "set", path: ["steps", SECURITY, "verifier"], value: { environment_mode: "separate" } },
-      { op: "set", path: ["steps", SECURITY, "verifier", "timeout_sec"], value: 300 },
+      { op: "set", path: ["steps", SECURITY, "verifier"], value: { environment_mode: "separate", timeout_sec: 300 } },
     ]);
   });
 

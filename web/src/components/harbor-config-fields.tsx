@@ -95,6 +95,28 @@ export function setOperation(
   return { op: "set", path: path.slice(0, depth + 1), value: nested };
 }
 
+/**
+ * Adds one operation to the staged list without overlapping paths, which the compiler
+ * refuses: an edit beneath a staged set of its table joins that set's value.
+ */
+export function stageOperation(
+  staged: readonly AuthoringConfigOperation[],
+  operation: AuthoringConfigOperation,
+): AuthoringConfigOperation[] {
+  const within = (inner: ConfigPath, outer: ConfigPath) =>
+    inner.length >= outer.length && outer.every((part, index) => inner[index] === part);
+  const ancestor = staged.find(
+    (item) => item.op === "set" && item.path.length < operation.path.length && within(operation.path, item.path),
+  );
+  if (ancestor) {
+    const value = applyConfigOperations({ value: ancestor.value ?? null } as JsonObject, [
+      { ...operation, path: ["value", ...operation.path.slice(ancestor.path.length)] },
+    ]).value;
+    return staged.map((item) => (item === ancestor ? { ...ancestor, value } : item));
+  }
+  return [...staged.filter((item) => !within(item.path, operation.path)), operation];
+}
+
 /** The staged operations applied locally, so a panel shows what Save will write. */
 export function applyConfigOperations(
   config: JsonObject,

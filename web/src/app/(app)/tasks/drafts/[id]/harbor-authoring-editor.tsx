@@ -4,7 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parse, stringify } from "yaml";
 
-import { ConfigSection, applyConfigOperations, objectValue } from "@/components/harbor-config-fields";
+import {
+  ConfigSection,
+  applyConfigOperations,
+  objectValue,
+  stageOperation,
+} from "@/components/harbor-config-fields";
 import { Button } from "@/components/ui/button";
 import type { JsonValue } from "@/contracts";
 import {
@@ -134,7 +139,7 @@ export function HarborAuthoringEditor({
 
   const properties = useMemo(() => objectValue(schema.data?.root.properties), [schema.data]);
   const stage = (operation: AuthoringConfigOperation) => {
-    setOperations((current) => [...current.filter((item) => item.path.join(".") !== operation.path.join(".")), operation]);
+    setOperations((current) => stageOperation(current, operation));
   };
   const importYaml = async (file: File) => {
     try {
