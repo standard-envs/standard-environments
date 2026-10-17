@@ -109,7 +109,7 @@ class ReplaceInstructions(BaseModel):
     """Replace every occurrence of `old` with `new` in each selected instruction."""
 
     op: Literal["replace"]
-    task_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    task_ids: list[UUID] = Field(min_length=1)
     old: Annotated[str, Field(min_length=1, max_length=100_000)]
     new: Annotated[str, Field(max_length=100_000)]
 
@@ -118,7 +118,7 @@ class AppendInstructions(BaseModel):
     """Add `text` as a closing paragraph of each selected instruction."""
 
     op: Literal["append"]
-    task_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    task_ids: list[UUID] = Field(min_length=1)
     text: Annotated[str, Field(min_length=1, max_length=100_000)]
 
 

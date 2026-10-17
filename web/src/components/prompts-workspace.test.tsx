@@ -276,7 +276,7 @@ it("brings back ticked task instructions from the last visit", async () => {
   expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).not.toBeChecked();
 });
 
-it("selects every task instruction at once, and clears them the same way", async () => {
+it("selects every task instruction at once, and clears them the same way", /** Half-tick, select all, then clear, each saved. */ async () => {
   const user = userEvent.setup();
   renderWorkspace();
   const all = await screen.findByRole("checkbox", { name: "Select all 2 task instructions" });
@@ -774,7 +774,7 @@ it("rereads an open file when the window regains focus, so a newer save warns", 
   expect(await screen.findByText(/This file changed since you started editing/)).toBeInTheDocument();
 });
 
-it("keeps the bulk edit folded until asked, then opens it on paper", async () => {
+it("keeps the bulk edit folded until asked, then opens it on paper", /** Folded start, text kept across a close, paper card. */ async () => {
   const user = userEvent.setup();
   renderWorkspace();
   const toggle = await screen.findByRole("button", { name: "Edit selected instructions · 0" });

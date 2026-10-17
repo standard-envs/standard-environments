@@ -1550,3 +1550,20 @@ async def test_deleting_the_benchmark_takes_its_remembered_ticks(
         sa.select(sa.func.count()).select_from(PromptWorkspaceView)
     )
     assert left == 0
+
+
+def test_a_bulk_edit_takes_every_task_a_select_all_ticks() -> None:
+    """A select-all past 1,000 tasks validates: the request sets no task count cap."""
+    from uuid import uuid4
+
+    from pydantic import TypeAdapter
+
+    from ge_api.prompt_workspace_schemas import InstructionsEdit
+
+    ids = [str(uuid4()) for _ in range(1001)]
+    adapter = TypeAdapter(InstructionsEdit)
+    replace = adapter.validate_python(
+        {"op": "replace", "task_ids": ids, "old": "a", "new": "b"}
+    )
+    append = adapter.validate_python({"op": "append", "task_ids": ids, "text": "a"})
+    assert len(replace.task_ids) == len(append.task_ids) == 1001
