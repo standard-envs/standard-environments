@@ -8,7 +8,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from test_gcp_batch_runner_script import _fake_harbor, _stage
+from test_gcp_batch_runner_script import _fake_harbor, _stage, _stores
 
 from ge_core.gcp_batch.manifest import (
     BatchPhase,
@@ -66,9 +66,7 @@ async def test_agent_phase_pushes_scrubbed_live_batches_before_done(
     secret = "sk-byo-0123456789abcdefghijklmnopqrstuv"
     release = tmp_path / "release"
     harbor = _fake_live_harbor(tmp_path, release=release, secret=secret)
-    named, batch_cas, task_cas, manifest = await _stage(
-        tmp_path, phase=BatchPhase.AGENT
-    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     secret_payload = SecretPayload(
         credential=CredentialMaterial(
             env={"OPENAI_API_KEY": secret}, source=CredentialSource.BYO_API_KEY
@@ -91,8 +89,7 @@ async def test_agent_phase_pushes_scrubbed_live_batches_before_done(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work",
         secret=secret_payload,
         harbor_bin=str(harbor),
@@ -119,7 +116,7 @@ async def test_agent_phase_pushes_scrubbed_live_batches_before_done(
     assert b"harbor started" in await named.read(f"{prefix}harbor.log.tail")
     # The VM's own .ge-live ships inside the phase tree, unsealed.
     restored = tmp_path / "restored"
-    await batch_cas.materialise_dir(done.output_digest, restored)
+    await trees.materialise_dir(done.output_digest, restored)
     live_dir = restored / "jobs" / str(manifest.job_id) / "trial-1" / ".ge-live"
     assert (live_dir / "steps.jsonl").is_file()
     assert json.loads((live_dir / "meta.json").read_text())["state"] == "running"
@@ -128,15 +125,14 @@ async def test_agent_phase_pushes_scrubbed_live_batches_before_done(
 async def test_grader_phase_pushes_no_live_objects(tmp_path: Path) -> None:
     harbor = _fake_harbor(tmp_path)
     (tmp_path / "grader").mkdir()
-    agent_named, batch_cas, task_cas, agent_manifest = await _stage(
+    agent_named, trees, task_cas, agent_manifest = await _stage(
         tmp_path, phase=BatchPhase.AGENT
     )
     agent_done = await run_phase(
         job_id=agent_manifest.job_id,
         phase=BatchPhase.AGENT,
         named=agent_named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work-agent",
         secret=None,
         harbor_bin=str(harbor),
@@ -144,7 +140,7 @@ async def test_grader_phase_pushes_no_live_objects(tmp_path: Path) -> None:
         collect_image_digests=lambda _dir, _refs: {},
         stage=lambda _images: None,
     )
-    named, _batch_cas, _task_cas, manifest = await _stage(
+    named, _trees, _task_cas, manifest = await _stage(
         tmp_path / "grader",
         phase=BatchPhase.GRADER,
         source_digest=agent_done.output_digest,
@@ -158,8 +154,7 @@ async def test_grader_phase_pushes_no_live_objects(tmp_path: Path) -> None:
         job_id=manifest.job_id,
         phase=BatchPhase.GRADER,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _loc: task_cas,
+        task_cas_for=_stores(task_cas, trees),
         work=tmp_path / "work-grader",
         secret=None,
         harbor_bin=str(harbor),

@@ -125,7 +125,7 @@ class GcpBatchHandle(BaseModel):
     agent: PhaseRecord
     grader: PhaseRecord | None = None
     #: U9: where this job's phase trees are (the shared CAS); None for a job begun
-    #: before it, whose trees are in `bucket` (`tree_location`).
+    #: before it, whose trees were copied into the shared CAS (`tree_location`).
     trees: CasLocation | None = None
     #: Set once both phase trees are materialised on the worker.
     materialised: bool = False
@@ -203,18 +203,11 @@ def secret_id_for(job_id: UUID) -> str:
     return f"ge-job-{job_id}"
 
 
-def tree_location(
-    bucket: str,
-    project: str,
-    trees: CasLocation | None,
-    *,
-    cas: CasLocation | None,
-    migrated: bool,
-) -> CasLocation:
-    """Where a job's phase trees are: its recorded `trees`; else, for a job begun
-    before U9, its batch bucket until the legacy copy is recorded, then the CAS."""
+def tree_location(trees: CasLocation | None, *, cas: CasLocation | None) -> CasLocation:
+    """Where a job's phase trees are: its recorded `trees`, else (a job begun before
+    U9, whose trees were copied in) the shared CAS; ValueError when neither is known."""
     if trees is not None:
         return trees
-    if migrated and cas is not None:
+    if cas is not None:
         return cas
-    return CasLocation(bucket=bucket, project=project)
+    raise ValueError("job records no tree store and no shared CAS is configured")

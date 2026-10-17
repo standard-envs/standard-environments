@@ -64,8 +64,8 @@ class PhaseManifest(BaseModel):
     #: the VM materialises only these, from `task_cas`.
     skill_overlay_digests: list[str] = Field(default_factory=list)
     task_cas: CasLocation
-    #: U9: where this phase writes its tree (the shared CAS); None for a job begun
-    #: before it, whose trees stay in the batch bucket the VM is started with.
+    #: U9: where this phase writes its tree (the shared CAS); None only on a manifest
+    #: written before U9, which the runner now refuses (#710).
     tree_cas: CasLocation | None = None
     #: Layer-manifest digest of the agent phase's runner job dir (grader only).
     source_output_digest: str | None = None
@@ -135,7 +135,7 @@ class PhaseDone(BaseModel):
     status: RunStatus
     harbor_exit_code: int | None = None
     error: str | None = None
-    #: Layer-manifest digest of the whole runner job dir in the batch bucket.
+    #: Layer-manifest digest of the whole runner job dir in the manifest's `tree_cas`.
     output_digest: str
     started_at: datetime
     finished_at: datetime

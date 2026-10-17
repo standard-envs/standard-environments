@@ -189,16 +189,6 @@ def build_gcp_batch_runner(
                 http_pool_size=settings.storage.http_pool_size,
             ),
         )
-        batch_cas = GcsStorage(
-            bucket,
-            project=project,
-            client=gcs_client(
-                credentials=credentials,
-                project=project,
-                http_pool_size=settings.storage.http_pool_size,
-            ),
-            credentials=credentials,
-        )
         # U9: new jobs' trees and wheels go to the shared CAS the VM reads tasks from.
         tree_cas = (
             GcsStorage(
@@ -228,7 +218,6 @@ def build_gcp_batch_runner(
                 batch_client.close(),
                 secret_client.close(),
                 named.close(),
-                batch_cas.close(),
                 *(tree_cas.close(),) if tree_cas is not None else (),
                 capacity.close(),
                 *(reservations.close(),) if reservations is not None else (),
@@ -242,7 +231,6 @@ def build_gcp_batch_runner(
             batch=batch_client,
             secrets=secret_client,
             named=named,
-            batch_cas=batch_cas,
             tree_cas=tree_cas,
             reservations=reservations,
             capacity=capacity,

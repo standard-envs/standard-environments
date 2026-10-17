@@ -568,12 +568,11 @@ async def test_a_cli_imports_path_and_projection_roots_protect_their_leaves(
     assert purged.digest in report.deleted
 
 
-@pytest.mark.parametrize(("migrated", "stores"), [(False, 2), (True, 2)])
-async def test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated(
-    monkeypatch: pytest.MonkeyPatch, migrated: bool, stores: int
+async def test_the_sweep_never_walks_the_batch_bucket(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Codex PR 620: the migration copies pre-U9 trees without deleting them, so a
-    purged legacy run still has its batch-bucket copy, and the sweep keeps visiting."""
+    """#710: the batch bucket's `sha256/` copy is gone and nothing writes trees there,
+    so a GCP Batch estate adds no store; the sweep walks only the default CAS."""
     from unittest.mock import Mock
 
     from ge_api.services.content_store_sweep import configured_content_stores
@@ -590,16 +589,13 @@ async def test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated(
             "project": "project",
             "bucket": "project-batch",
             "worker_service_account": "ge-batch-worker@project.iam.gserviceaccount.com",
-            "legacy_trees_migrated": migrated,
         },
     )
 
     names = [name async for name, _ in configured_content_stores(settings, Mock())]
 
-    assert len(names) == stores and names[0] == "default"
-    prefix, adapter = client._http.mount.call_args.args
-    assert prefix == "https://"
-    assert adapter.poolmanager.connection_pool_kw["maxsize"] == 1000
+    assert names == ["default"]
+    client.bucket.assert_not_called()
 
 
 def _report_row(manifest_digest: str, status: str = "ready") -> Analysis:

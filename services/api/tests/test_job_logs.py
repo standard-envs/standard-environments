@@ -1355,7 +1355,7 @@ async def test_a_large_log_and_its_diagnostics_combine_as_the_whole_text_does(
     assert secret not in (log.content or "")
 
 
-def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
+def _u9_settings() -> SimpleNamespace:
     """Settings shaped as `Settings` carries them: the batch estate and a GCS CAS."""
     from ge_core.config import StorageBackend, StorageSettings
 
@@ -1364,7 +1364,6 @@ def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
             project="project",
             bucket="project-batch",
             worker_service_account="ge-batch-worker@project.iam.gserviceaccount.com",
-            legacy_trees_migrated=migrated,
         ),
         storage=StorageSettings(
             backend=StorageBackend.GCS,
@@ -1399,19 +1398,12 @@ def _u9_job(trees_bucket: str | None) -> SimpleNamespace:
     )
 
 
-@pytest.mark.parametrize(
-    ("trees_bucket", "migrated", "opened"),
-    [
-        ("project-cas", False, "project-cas"),
-        (None, False, "project-batch"),
-        (None, True, "project-cas"),
-    ],
-)
-async def test_phase_trees_open_where_the_handle_says(
-    monkeypatch: pytest.MonkeyPatch, trees_bucket, migrated, opened
+@pytest.mark.parametrize("trees_bucket", ["project-cas", None])
+async def test_phase_trees_open_in_the_shared_cas(
+    monkeypatch: pytest.MonkeyPatch, trees_bucket
 ) -> None:
-    """U9: a run's trees are in the shared CAS once its handle records it; a pre-U9
-    run's stay in the batch bucket until the legacy copy is recorded."""
+    """U9: a run's trees are in the shared CAS whether its handle records it or (a
+    pre-U9 run, copied in) not; #710 removed the batch-bucket fallback."""
     from unittest.mock import Mock
 
     from ge_api.services.job_logs import phase_storage
@@ -1422,12 +1414,12 @@ async def test_phase_trees_open_where_the_handle_says(
     client = Mock()
     monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
 
-    settings = _u9_settings(migrated=migrated)
+    settings = _u9_settings()
     settings.storage.http_pool_size = 1000
     storage = await phase_storage(settings, _u9_job(trees_bucket), "agent")
     await storage.close()
 
-    client.bucket.assert_called_with(opened)
+    client.bucket.assert_called_with("project-cas")
     prefix, adapter = client._http.mount.call_args.args
     assert prefix == "https://"
     assert adapter.poolmanager.connection_pool_kw["maxsize"] == 1000
@@ -1450,74 +1442,6 @@ async def test_phase_trees_outside_this_estate_are_refused(
         await phase_storage(_u9_settings(), _u9_job("someone-elses-cas"), "agent")
 
 
-async def test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """U9: a regrade handle records the CAS, but its agent record names a pre-U9
-    source tree the CAS lacks; that phase's logs open in the batch bucket."""
-    import json
-    from unittest.mock import Mock
-
-    from ge_api.services.job_logs import phase_storage
-
-    monkeypatch.setattr(
-        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
-    )
-    client = Mock()
-    buckets: dict[str, Mock] = {}
-    client.bucket.side_effect = lambda name: buckets.setdefault(name, Mock())
-    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
-
-    async def present(self, digest: str) -> bool:
-        """The batch bucket holds the whole legacy source tree."""
-        return True
-
-    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", present)
-    job = _u9_job("project-cas")
-    reference = json.loads(job.external_ref)
-    reference["agent"]["output_digest"] = "sha256:" + "a" * 64
-    job.external_ref = json.dumps(reference)
-
-    storage = await phase_storage(_u9_settings(), job, "agent")
-
-    # Codex PR 620: the fallback store reuses the client, so it must still be open.
-    client.close.assert_not_called()
-    assert storage._bucket is buckets["project-batch"]  # noqa: SLF001
-    await storage.close()
-
-
-async def test_a_failed_batch_probe_closes_the_client_it_opened(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Codex PR 620: when the batch-bucket probe raises, no store is returned, so
-    phase_storage closes the client itself instead of leaking its session."""
-    import json
-    from unittest.mock import Mock
-
-    from ge_api.services.job_logs import phase_storage
-
-    monkeypatch.setattr(
-        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
-    )
-    client = Mock()
-    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
-
-    async def unreachable(self, digest: str) -> bool:
-        """The batch bucket probe fails, as during an IAM rollout."""
-        raise OSError("bucket unreachable")
-
-    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", unreachable)
-    job = _u9_job("project-cas")
-    reference = json.loads(job.external_ref)
-    reference["agent"]["output_digest"] = "sha256:" + "a" * 64
-    job.external_ref = json.dumps(reference)
-
-    with pytest.raises(OSError, match="unreachable"):
-        await phase_storage(_u9_settings(), job, "agent")
-
-    client.close.assert_called_once()
-
-
 async def test_trees_outside_this_estate_close_the_client_they_opened(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1538,11 +1462,11 @@ async def test_trees_outside_this_estate_close_the_client_they_opened(
     client.close.assert_called_once()
 
 
-async def test_a_migrated_estate_opens_legacy_trees_only_in_the_cas(
+async def test_a_legacy_job_opens_its_trees_only_in_the_cas(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Once `legacy_trees_migrated` records a complete copy, the CAS is the one source:
-    the batch bucket is not probed even though its original is still there."""
+    """#710: with no migration flag, a pre-U9 run's trees open in the CAS and the
+    batch bucket is never probed, even when it would report the digest present."""
     import json
     from unittest.mock import Mock
 
@@ -1557,7 +1481,7 @@ async def test_a_migrated_estate_opens_legacy_trees_only_in_the_cas(
     monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
 
     async def present(self, digest: str) -> bool:
-        """The batch bucket keeps every original after the `cp -n` copy."""
+        """Any probe would find the digest; none must be made of the batch bucket."""
         return True
 
     monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", present)
@@ -1566,7 +1490,7 @@ async def test_a_migrated_estate_opens_legacy_trees_only_in_the_cas(
     reference["agent"]["output_digest"] = "sha256:" + "a" * 64
     job.external_ref = json.dumps(reference)
 
-    storage = await phase_storage(_u9_settings(migrated=True), job, "agent")
+    storage = await phase_storage(_u9_settings(), job, "agent")
 
     assert storage._bucket is buckets["project-cas"]  # noqa: SLF001
     assert "project-batch" not in buckets

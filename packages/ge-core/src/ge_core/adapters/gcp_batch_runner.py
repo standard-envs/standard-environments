@@ -204,7 +204,6 @@ class GcpBatchClients:
     batch: BatchClient
     secrets: SecretClient
     named: NamedObjectStore
-    batch_cas: ObjectStorage
     #: U9: the shared CAS bucket (`task_cas`), where new jobs' trees and wheels go.
     tree_cas: ObjectStorage | None = None
     reservations: ReservationClient | None = None
@@ -1011,20 +1010,12 @@ class GcpBatchRunner:
             "objects.write", lambda clients: clients.named.write(name, data)
         )
 
-    async def _tree_store(
-        self, clients: GcpBatchClients, typed: GcpBatchHandle, digest: str
+    def _tree_store(
+        self, clients: GcpBatchClients, typed: GcpBatchHandle
     ) -> ObjectStorage:
-        """The handle's tree store, or (before the legacy copy is recorded) the batch
-        bucket for a pre-U9 regrade source that never left it."""
-        location = tree_location(
-            typed.bucket,
-            typed.project,
-            typed.trees,
-            cas=self._task_cas,
-            migrated=self._settings.legacy_trees_migrated,
-        )
-        if location.bucket == typed.bucket:
-            return clients.batch_cas
+        """The shared CAS holding the handle's trees; a pre-U9 job's trees were copied
+        into it, so no job reads trees from the batch bucket."""
+        location = tree_location(typed.trees, cas=self._task_cas)
         if clients.tree_cas is None:
             raise RuntimeError(
                 f"job {typed.job_id} keeps its trees in the shared CAS "
@@ -1036,12 +1027,6 @@ class GcpBatchRunner:
                 f"job {typed.job_id} keeps its trees in {location.bucket}, not this "
                 f"worker's CAS ({self._task_cas.bucket if self._task_cas else None})"
             )
-        # Until the copy is recorded complete, the batch bucket first: a legacy tree
-        # there is whole, while a mid-copy CAS can hold its root before its leaves.
-        if not self._settings.legacy_trees_migrated and await clients.batch_cas.exists(
-            digest
-        ):
-            return clients.batch_cas
         return clients.tree_cas
 
     async def _ensure_secret(
@@ -3279,7 +3264,7 @@ class GcpBatchRunner:
             phases = [
                 (
                     phase,
-                    await self._tree_store(clients, typed, record.output_digest),
+                    self._tree_store(clients, typed),
                     record.output_digest,
                 )
                 for phase, record in records

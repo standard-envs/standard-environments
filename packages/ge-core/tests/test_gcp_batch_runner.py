@@ -274,7 +274,6 @@ class RecoveryHarness:
             batch=batch,
             secrets=self.secrets,
             named=named,
-            batch_cas=self.cas,
             tree_cas=self.cas,
             close=close,
         )
@@ -1599,11 +1598,10 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
     await runner.ensure_ready()
     await runner.close()
 
-    # U9: the batch bucket's store and the shared CAS's tree store both close.
+    # The shared CAS's tree store closes; #710 removed the batch-bucket store.
     assert sorted(closed) == [
         "batch",
         "capacity",
-        "gcs:proj-batch",
         "gcs:task-cas",
         "named",
         "reservations",
@@ -1618,7 +1616,7 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
     assert (
         storage_kwargs
         == [{"project": PROJECT, "credentials": worker, "http_pool_size": pool_size}]
-        * 3
+        * 2
     )
 
 

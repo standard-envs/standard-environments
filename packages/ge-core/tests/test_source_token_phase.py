@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 import test_gcp_batch_runner_script as fixtures
 
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload, manifest_object
 from ge_core.gcp_batch.runner import run_phase
@@ -42,7 +43,7 @@ async def setup(tmp_path, monkeypatch, *, kind="private", phase=BatchPhase.AGENT
         return root
 
     monkeypatch.setattr(fixtures, "_task_bundle", bundle)
-    named, batch_cas, task_cas, manifest = await fixtures._stage(tmp_path, phase=phase)
+    named, trees, task_cas, manifest = await fixtures._stage(tmp_path, phase=phase)
     images = {sidecar_local_name(): SIDECAR}
     if kind in {"private", "public"}:
         images["base:1"] = (
@@ -54,7 +55,7 @@ async def setup(tmp_path, monkeypatch, *, kind="private", phase=BatchPhase.AGENT
         job = source / "jobs" / str(manifest.job_id)
         job.mkdir(parents=True)
         (job / "result.json").write_text("{}")
-        manifest.source_output_digest = (await batch_cas.put_dir_layered(source)).digest
+        manifest.source_output_digest = (await trees.put_dir_layered(source)).digest
     await named.write(
         manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
     )
@@ -63,8 +64,7 @@ async def setup(tmp_path, monkeypatch, *, kind="private", phase=BatchPhase.AGENT
         job_id=manifest.job_id,
         phase=phase,
         named=named,
-        batch_cas=batch_cas,
-        task_cas_for=lambda _: task_cas,
+        task_cas_for=fixtures._stores(task_cas, trees),
         work=tmp_path / "work",
         secret=SecretPayload(),
         harbor_bin=str(fixtures._fake_harbor(tmp_path)),
@@ -181,7 +181,9 @@ async def test_private_source_phase_owns_token_and_failure_lifecycle(
         )
         assert done.status is (RunStatus.FAILED if failure else RunStatus.SUCCEEDED)
         restored = tmp_path / "receipt"
-        await options["batch_cas"].materialise_dir(done.output_digest, restored)
+        await LocalFileStorage(tmp_path / "tree-cas").materialise_dir(
+            done.output_digest, restored
+        )
         if failure:
             assert "source registry authentication renewal failed" in done.error
             assert cancellations == [options["job_id"]]

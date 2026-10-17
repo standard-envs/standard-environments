@@ -504,9 +504,8 @@ install that cannot prove its pin (the chain is in `okf/architectures/harbor-for
 manifest `/opt/ge/harbor-wheels.json`); lanes and platform catalogs follow from a background
 task. `GET /health/capabilities` (admins only) returns the same list plus harness-registry
 admission; `/health/ready` stays generic. On the VM, docker is `off_by_design`.
-`GE_GCPBATCH__LEGACY_TREES_MIGRATED` is an `off` row (U9, 2026-10-02): neither template sets
-it until the pre-U9 tree copy in the two-vm-gcp-batch note has run, when it becomes a
-`required` row at `true`.
+`GE_GCPBATCH__LEGACY_TREES_MIGRATED` is gone (#710, 2026-10-17): pre-U9 trees are read only
+from the shared CAS, and a VM env file that still sets it is ignored.
 
 `skill2env.enabled` is registered as `off` by design. Deploying this change does
 not enable conversion. Conversion reuses the ordinary Batch runner image and account;

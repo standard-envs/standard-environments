@@ -177,7 +177,6 @@ async def run_phase(
     job_id: UUID,
     phase: BatchPhase,
     named: NamedObjectStore,
-    batch_cas: ObjectStorage,
     task_cas_for: Callable[[CasLocation], ObjectStorage],
     work: Path,
     secret: SecretPayload | None,
@@ -205,9 +204,9 @@ async def run_phase(
     bundle_root = work / "bundles"
     source_root = work / "source"
     task_cas = task_cas_for(manifest.task_cas)
-    tree_cas = (
-        task_cas_for(manifest.tree_cas) if manifest.tree_cas is not None else batch_cas
-    )
+    if manifest.tree_cas is None:
+        raise PhaseSetupError("manifest names no shared CAS for its trees")
+    tree_cas = task_cas_for(manifest.tree_cas)
     from ge_core.gcp_batch.egress import sidecar_local_name
     from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
     from ge_core.harbor.source_approval import (
@@ -258,14 +257,7 @@ async def run_phase(
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
-        # A regrade's source may be a pre-U9 tree, whole in the batch bucket while a
-        # mid-copy CAS may hold only its root, so the batch bucket is read first.
-        source_cas = (
-            batch_cas
-            if await batch_cas.exists(manifest.source_output_digest)
-            else tree_cas
-        )
-        await source_cas.materialise_dir(manifest.source_output_digest, source_root)
+        await tree_cas.materialise_dir(manifest.source_output_digest, source_root)
         source_job = (
             source_root / LOCAL_JOBS_SUBDIR / str(manifest.source_job_id or job_id)
         )
@@ -462,7 +454,6 @@ def main(argv: list[str] | None = None) -> int:
         _docker_login_artifact_registry(args.registry_host)
 
     named = GcsNamedObjectStore(args.bucket, project=args.project)
-    batch_cas = GcsStorage(args.bucket, project=args.project)
 
     def task_cas_for(location: CasLocation) -> ObjectStorage:
         return GcsStorage(location.bucket, project=location.project)
@@ -477,7 +468,6 @@ def main(argv: list[str] | None = None) -> int:
             job_id=args.job_id,
             phase=BatchPhase(args.phase),
             named=named,
-            batch_cas=batch_cas,
             task_cas_for=task_cas_for,
             work=args.work,
             secret=secret,

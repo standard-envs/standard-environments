@@ -57,7 +57,6 @@ async def rotation_runtime(tmp_path, api_app):
         batch=batch,
         secrets=secrets,
         named=named,
-        batch_cas=LocalFileStorage(tmp_path / "batch-cas"),
         tree_cas=LocalFileStorage(tmp_path / "shared-cas"),
     )
 

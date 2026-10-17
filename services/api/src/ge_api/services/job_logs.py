@@ -300,8 +300,8 @@ async def _phase_bucket(
 async def phase_storage(
     settings: Settings, job: JobSubmission, phase: str
 ) -> GcsStorage:
-    """Where a GCP Batch job's phase trees are (U9: the shared CAS once its handle
-    records it, else its batch bucket), checked against this estate."""
+    """The shared CAS holding a GCP Batch job's phase trees (a pre-U9 job's were
+    copied into it), checked against this estate."""
     located = await _phase_bucket(settings, job, phase)
     try:
         reference = json.loads(job.external_ref or "{}")
@@ -313,33 +313,16 @@ async def phase_storage(
         )
         recorded = reference.get("trees")
         location = tree_location(
-            located.bucket,
-            located.project,
-            CasLocation.model_validate(recorded) if recorded else None,
-            cas=cas,
-            migrated=settings.gcpbatch.legacy_trees_migrated,
+            CasLocation.model_validate(recorded) if recorded else None, cas=cas
         )
-        if location.bucket != located.bucket and location != cas:
+        if location != cas:
             raise ValueError("phase trees do not match configured estate")
-        trees = GcsStorage(
+        return GcsStorage(
             location.bucket,
             project=location.project,
             client=located.client,
             credentials=located.credentials,
         )
-        digest = (reference.get(phase) or {}).get("output_digest")
-        if location == cas and digest and not settings.gcpbatch.legacy_trees_migrated:
-            # Until the copy is recorded complete, a pre-U9 tree is whole only in the
-            # batch bucket, so that bucket is read first; afterwards the CAS is the one.
-            batch = GcsStorage(
-                located.bucket,
-                project=located.project,
-                client=located.client,
-                credentials=located.credentials,
-            )
-            if await batch.exists(digest):
-                return batch
-        return trees
     except BaseException:
         # No store is returned, so nothing else will close this client (Codex PR 620).
         await asyncio.to_thread(located.client.close)

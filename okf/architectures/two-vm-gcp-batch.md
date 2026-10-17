@@ -590,20 +590,19 @@ as `tree_cas`, so the VM writes its tree there and ingest reads its manifests fr
 (`GcpBatchRunner.phase_tree`, through `_tree_store`).
 `tree_location` is the one rule the runner and `job_logs.phase_storage` share:
 - the recorded `trees` wins (a worker whose CAS is another bucket refuses the job);
-- a pre-U9 handle (`trees` is None) reads its own `bucket`;
-- once `GE_GCPBATCH__LEGACY_TREES_MIGRATED=true`, a pre-U9 handle reads the CAS; the purge
-  sweep keeps visiting `-batch`, since the copy deletes no original there.
+- a pre-U9 handle (`trees` is None) reads the shared CAS, where its trees were copied;
+- with neither, it raises; no path reads trees from `-batch`.
 
-A regrade's source tree may be a pre-U9 one that never left `-batch`, so until the flag is set the
-worker's ingest and the log reader read a digest from the batch bucket whenever it holds it: a legacy
-tree there is whole, while a CAS mid-copy can hold its root before its leaves. Once the flag is set
-they read only the CAS; the grader VM still prefers `-batch` for a regrade source (identical bytes). The `-cas` bucket has
+The VM runner refuses a manifest without `tree_cas`, and a regrade's source tree is read from
+the CAS like any other. #710 (2026-10-17) matched all 66,077 objects under `-batch/sha256/`
+against the CAS by name, size and CRC32C, deleted them, and removed the
+`legacy_trees_migrated` switch, the `batch_cas` client and the batch-first probes; the content
+sweep no longer walks `-batch`. Soft delete keeps the deleted originals for 90 days. The `-cas` bucket has
 versioning on and no lifecycle rule (read live 2026-10-02), so a deleted or overwritten tree
 stays restorable as a noncurrent version: 454's protection with no 90-day limit. Migration,
 run once no non-terminal pre-U9 handle remains:
 `gcloud storage cp -n -r gs://<project>-batch/sha256 gs://<project>-cas/`. The objects are
-digest-named, so the copy is idempotent. Then set the flag. Nothing is deleted from `-batch`
-by this.
+digest-named, so the copy was idempotent. It deleted nothing; #710 did that afterwards.
 
 Before U9:
 

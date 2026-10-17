@@ -78,7 +78,6 @@ def harness(tmp_path):
         batch=batch,
         secrets=secrets,
         named=named,
-        batch_cas=LocalFileStorage(tmp_path / "batch-cas"),
         tree_cas=LocalFileStorage(tmp_path / "cas"),
     )
 
@@ -188,7 +187,6 @@ async def test_phase_transition_recovers_remote_state_without_validation_credent
                 await channels.tree_cas.get_bytes(digest)
                 == b"PK\x03\x04 a built ge-core wheel"
             )
-            assert not await channels.batch_cas.exists(digest)
     await resumed.discard_secrets(request.job_id)
     assert not secrets.payloads
 
