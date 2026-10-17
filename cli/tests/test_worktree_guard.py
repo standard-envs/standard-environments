@@ -93,6 +93,8 @@ def test_allows_worktrees_under_dot_worktrees_and_other_commands(
         "git worktree add $(echo ../ge-stray)",
         "command git worktree add ../ge-stray",
         "exec git worktree add ../ge-stray",
+        "(git worktree add ../ge-stray)",
+        "(cd .worktrees/a && git worktree add ../../../ge-stray)",
         "git worktree add ~nouser-xyz/x",
     ],
 )

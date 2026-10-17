@@ -77,9 +77,9 @@ def _git_arguments(words: list[str]) -> list[str] | None:
 
 
 def _segments(command: str) -> list[list[str]]:
-    """The simple commands in *command*, split at shell operators outside quotes."""
+    """The simple commands in *command*, split at operators and ( ) outside quotes."""
     lexer = shlex.shlex(
-        command.replace("\n", " ; "), posix=True, punctuation_chars=";&|"
+        command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()"
     )
     lexer.whitespace_split = True
     # A word starting with `#` begins a comment that ends at the line break, as in bash.
@@ -88,7 +88,7 @@ def _segments(command: str) -> list[list[str]]:
     in_comment = False
     try:
         for token in lexer:
-            if token and set(token) <= set(";&|"):
+            if token and set(token) <= set(";&|()"):
                 segments.append([])
                 in_comment = False
             elif in_comment or token.startswith("#"):
@@ -100,6 +100,9 @@ def _segments(command: str) -> list[list[str]]:
     return [words for words in segments if words]
 
 
+# This catches an agent's mistaken placement, not deliberate evasion: forms no one
+# writes by mistake (`--git-dir` from outside the repo, a `cd` into a missing
+# `.worktrees/`) are left to the rule itself (review of PR 1028).
 def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path | None, Path]]:
     """Each `git worktree add` target in *command*: (resolved path, git's directory)."""
     targets: list[tuple[Path | None, Path]] = []
