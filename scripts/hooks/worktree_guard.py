@@ -19,6 +19,7 @@ _VALUED_OPTIONS = {"-b", "-B", "--reason"}
 _VALUED_GLOBALS = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 _SHELLS = {"sh", "bash", "zsh"}
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+_HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z0-9_.-]+)\2")
 # Words that run the command after them, so `command git …` and `then git …` are git.
 _PREFIXES = {"env", "command", "exec", "nohup", "time", "builtin", "nice", "!", "{"}
 _PREFIXES |= {"if", "then", "else", "elif", "while", "until", "do"}
@@ -77,13 +78,37 @@ def _git_arguments(words: list[str]) -> list[str] | None:
     return None
 
 
+def _skip_heredocs(command: str, index: int, pending: list[tuple[bool, str]]) -> int:
+    """The index past the heredoc bodies that start at the line break at *index*."""
+    for strip_tabs, delimiter in pending:
+        while index < len(command):
+            end = command.find("\n", index + 1)
+            line = command[index + 1 : len(command) if end < 0 else end]
+            index = len(command) if end < 0 else end
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                break
+    pending.clear()
+    return index
+
+
 def _strip_comments(command: str) -> str:
-    """*command* without comments: an unquoted word starting `#`, to the line end."""
+    """*command* without comments or heredoc bodies, which bash never runs."""
     kept: list[str] = []
     quote = ""
+    heredocs: list[tuple[bool, str]] = []
     index = 0
     while index < len(command):
         char = command[index]
+        if char == "\n" and not quote and heredocs:
+            index = _skip_heredocs(command, index, heredocs)
+            kept.append("\n")
+            index += 1
+            continue
+        heredoc = None if quote else _HEREDOC.match(command, index)
+        if heredoc and not command.startswith("<<<", index):
+            heredocs.append((heredoc.group(1) == "-", heredoc.group(3)))
+            index = heredoc.end()
+            continue
         if char == "\\" and quote != "'" and index + 1 < len(command):
             # A backslash-newline joins the lines, as bash does outside single quotes.
             if command[index + 1] != "\n":

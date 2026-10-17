@@ -66,6 +66,8 @@ def event(command: object, cwd: Path) -> dict[str, object]:
         "git worktree add --orphan -b nb .worktrees/b",
         "git status # git worktree add ../x",
         "git worktree add -b feat \\\n  .worktrees/b",
+        "cat > notes.md <<'EOF'\ngit worktree add ../x\nEOF",
+        "cat <<-EOF > notes.md\n\tgit worktree add ../x\n\tEOF\ngit status",
     ],
 )
 def test_allows_worktrees_under_dot_worktrees_and_other_commands(
@@ -96,6 +98,7 @@ def test_allows_worktrees_under_dot_worktrees_and_other_commands(
         "exec git worktree add ../ge-stray",
         "(git worktree add ../ge-stray)",
         "(cd .worktrees/a); git worktree add ../ge-stray",
+        "cat > notes.md <<EOF\ntext\nEOF\ngit worktree add ../ge-stray",
         "git \\\nworktree add ../ge-stray",
         "if [ ! -e ../ge-stray ]; then git worktree add ../ge-stray; fi",
         "for b in x; do git worktree add ../ge-stray; done",
