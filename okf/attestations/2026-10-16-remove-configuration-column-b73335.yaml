@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/remove-configuration-column"
+  at: "2026-10-16T16:47:19Z"
+  kind: reread
+  status: pass
+  method: "Read the completed-runs paragraph and the self-hosted paragraph against completed-runs-table.tsx (headings, Harness cell) and its updated test."
+  details: "Completed-runs view: the Configuration column is removed on every lane; continuation and skill-overlay notes show under the Harness cell."

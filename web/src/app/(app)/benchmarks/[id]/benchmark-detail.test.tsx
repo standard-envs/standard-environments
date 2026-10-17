@@ -1411,12 +1411,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
     expect(within(table).getByText("claude-code")).toBeInTheDocument();
     expect(within(table).getByText("Not recorded")).toBeInTheDocument();
-    expect(
-      within(table).getByText("Not comparable", { selector: "span" }),
-    ).toHaveAttribute(
-      "aria-label",
-      "Evaluation configuration unresolved; not comparable",
-    );
+    expect(within(table).queryByText("Not comparable")).not.toBeInTheDocument();
     expect(within(table).getByText("openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();
     expect(within(table).queryByText(/openai\/openrouter/)).not.toBeInTheDocument();
     expect(within(table).getByText("codex 1.2.3 + claude-code 2.0.0 + agy")).toBeInTheDocument();
