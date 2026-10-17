@@ -6,6 +6,10 @@ import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
 
 import "./globals.css";
 
+// The build has no deployed origin, so a prerendered page (the 404) would bake localhost
+// into its preview tags; every page renders per request instead.
+export const dynamic = "force-dynamic";
+
 /** Link previews need absolute image URLs, and the deployed origin is known only at runtime. */
 export function generateMetadata(): Metadata {
   return {
