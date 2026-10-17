@@ -200,7 +200,9 @@ export function GroupPicker({
   function evidenceKey(context: QaContext) {
     return JSON.stringify([context.group_ids.toSorted(), context.job_ids.toSorted(), Object.entries(context.selected_jobs ?? {}).map(([id, jobs]) => [id, jobs.toSorted()]).sort(), (context.trial_ids ?? []).toSorted()]);
   }
-  const retained = Boolean(filter.comparison_id && draft.selected_jobs != null && evidenceKey(draft) !== evidenceKey(current));
+  const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
+  const retained = Boolean(filter.comparison_id && hasFrozenEvidence && evidenceKey(draft) !== evidenceKey(current));
+  const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
   const oversized =
     new Set(matching.map((row) => row.run_id)).size >
     (data.max_selected_runs ?? MAX_SELECTED_RUNS) ||
@@ -255,6 +257,7 @@ export function GroupPicker({
         </select>
       </label>
       {clear}
+      {!hasFrozenEvidence && !filter.comparison_id && activeGroup ? <button onClick={() => change({ ...emptyFilter, comparison_id: activeGroup.id })}>Use active group · {activeGroup.name}</button> : null}
       {retained ? <p role="status">Current group evidence differs. Apply keeps the retained sources shown below. <button disabled={!matching.length} onClick={() => change({})}>Update from group</button></p> : null}
       <p>
         {count(draft.group_ids.length, "run")} ·{" "}
