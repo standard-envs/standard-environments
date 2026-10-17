@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""SessionStart hook for Codex: put this checkout's CLAUDE.md in the session context.
+
+Codex loads AGENTS.md, which only points at CLAUDE.md; this inserts the rules.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+from pathlib import Path
+
+# Codex 0.163 keeps ~10,000 characters of one hook's output and drops the middle
+# (probe of 2026-10-17); each part stays under that, with room for its header.
+PART_CHARS = 9_000
+
+
+def rules_file(directory: Path) -> Path | None:
+    """The CLAUDE.md of the checkout holding *directory*, or None without one."""
+    result = subprocess.run(
+        ["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    rules = Path(result.stdout.strip()) / "CLAUDE.md"
+    return rules if result.returncode == 0 and rules.is_file() else None
+
+
+def split_parts(text: str, limit: int = PART_CHARS) -> list[str]:
+    """*text* in order, cut at `##` headings, or at lines in an oversized section."""
+    pieces: list[str] = []
+    for section in re.split(r"(?m)^(?=## )", text):
+        while len(section) > limit:
+            cut = section.rfind("\n", 0, limit) + 1 or limit
+            pieces.append(section[:cut])
+            section = section[cut:]
+        pieces.append(section)
+    parts: list[str] = []
+    for piece in pieces:
+        if parts and len(parts[-1]) + len(piece) <= limit:
+            parts[-1] += piece
+        elif piece:
+            parts.append(piece)
+    return parts
+
+
+def rules_part(directory: Path, number: int) -> str | None:
+    """Part *number* (from 1) of the checkout's rules with a header; None past it."""
+    rules = rules_file(directory)
+    if rules is None:
+        return None
+    parts = split_parts(rules.read_text(encoding="utf-8"))
+    if not 1 <= number <= len(parts):
+        return None
+    header = (
+        f"Rules from {rules}, part {number} of {len(parts)}; they bind this session."
+    )
+    return f"{header}\n\n{parts[number - 1]}"
+
+
+def main() -> int:
+    """Print one part as plain text, which Codex adds as developer context."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--part", type=int, default=1)
+    context = rules_part(Path.cwd(), parser.parse_args().part)
+    if context:
+        print(context)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""PreToolUse hook for Claude Code and Codex: refuse worktrees outside `.worktrees/`.
+
+Reads the hook event on stdin and prints a deny decision, or nothing to allow.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+# `git worktree add` options that take a value, so their value is not the path.
+_VALUED_OPTIONS = {"-b", "-B", "--reason", "--orphan"}
+_SHELLS = {"sh", "bash", "zsh"}
+
+
+def _command_text(event: dict[str, object]) -> str:
+    """The shell command an event runs, whichever tool sent it; empty if none."""
+    tool_input = event.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return ""
+    command = tool_input.get("command", tool_input.get("cmd"))
+    if isinstance(command, list):
+        return shlex.join(str(part) for part in command)
+    return command if isinstance(command, str) else ""
+
+
+def _main_checkout(directory: Path) -> Path | None:
+    """The repository's main checkout for *directory*, or None outside a repo."""
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(directory),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return Path(result.stdout.strip()).parent if result.returncode == 0 else None
+
+
+def _segments(command: str) -> list[list[str]]:
+    """The simple commands in *command*, split at shell operators outside quotes."""
+    lexer = shlex.shlex(
+        command.replace("\n", " ; "), posix=True, punctuation_chars=";&|"
+    )
+    lexer.whitespace_split = True
+    segments: list[list[str]] = [[]]
+    try:
+        for token in lexer:
+            if token and set(token) <= set(";&|"):
+                segments.append([])
+            else:
+                segments[-1].append(token)
+    except ValueError:
+        return []
+    return [words for words in segments if words]
+
+
+def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path, Path]]:
+    """Each `git worktree add` target in *command*: (resolved path, git's directory)."""
+    targets: list[tuple[Path, Path]] = []
+    for words in _segments(command):
+        # A `bash -lc '<script>'` wrapper (how Codex runs commands) is its script.
+        if (
+            len(words) >= 3
+            and Path(words[0]).name in _SHELLS
+            and words[1].startswith("-")
+            and "c" in words[1]
+        ):
+            targets.extend(_worktree_targets(words[2], cwd))
+            continue
+        if words[:1] == ["cd"] and len(words) > 1:
+            cwd = (cwd / Path(words[1]).expanduser()).resolve()
+            continue
+        if "git" not in words:
+            continue
+        rest = words[words.index("git") + 1 :]
+        here = cwd
+        while len(rest) >= 2 and rest[0] == "-C":
+            here = (here / Path(rest[1]).expanduser()).resolve()
+            rest = rest[2:]
+        if rest[:2] != ["worktree", "add"]:
+            continue
+        arguments = iter(rest[2:])
+        for word in arguments:
+            if word in _VALUED_OPTIONS:
+                next(arguments, None)
+            elif not word.startswith("-"):
+                targets.append(((here / Path(word).expanduser()).resolve(), here))
+                break
+    return targets
+
+
+def decide(event: dict[str, object]) -> str | None:
+    """The refusal reason for a misplaced `git worktree add`, or None to allow it."""
+    cwd = Path(str(event.get("cwd") or Path.cwd()))
+    for target, here in _worktree_targets(_command_text(event), cwd):
+        checkout = _main_checkout(here)
+        if checkout is None:
+            continue
+        allowed = (checkout / ".worktrees").resolve()
+        if target != allowed and allowed not in target.parents:
+            return (
+                f"Worktrees go only under {allowed}/ (CLAUDE.md Git rule 1); "
+                f"use {allowed}/{target.name} instead of {target}."
+            )
+    return None
+
+
+def main() -> int:
+    """Read one hook event from stdin and print a deny decision when it is refused."""
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    reason = decide(event) if isinstance(event, dict) else None
+    if reason:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason,
+                    }
+                }
+            )
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

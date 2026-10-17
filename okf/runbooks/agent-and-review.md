@@ -82,6 +82,19 @@ The rules are in `CLAUDE.md`:
 14. A merge starts its own release chain (CI, Build images, Migrate database, Deploy); each
     stage is reported from its run's logs tied to the merge commit, as the
     [main VM runbook](main-vm.md) describes (`CLAUDE.md` After merge).
+15. A worktree an agent creates goes only under this repo's `.worktrees/`; Claude Code
+    isolation (`.claude/worktrees/`) and Codex `--worktree` (`~/.codex/worktrees/`) keep their
+    own folders (`CLAUDE.md` Git rule 1). `scripts/hooks/worktree_guard.py`, a PreToolUse
+    hook on `Bash`, refuses a `git worktree add` anywhere else: Claude Code runs it from the
+    committed `.claude/settings.json`; Codex runs it from the principal's `~/.codex/hooks.json`.
+16. Codex loads only `AGENTS.md`, which points at `CLAUDE.md`, so `scripts/hooks/session_rules.py`
+    inserts the rules at Codex `SessionStart` (startup, resume, clear, compact). Codex keeps
+    about 10,000 characters of one hook's output and drops the middle, so the script prints
+    `CLAUDE.md` in parts split at `##` sections (`--part 1` to `4`, one hook command each).
+    Codex trusts project hooks by exact path and every worktree is a new path, so both Codex
+    hooks live in `~/.codex/hooks.json`; each command finds the script from git (main checkout
+    first, then the session's checkout) and does nothing in other repos, and Codex runs a new
+    or changed hook only after it is trusted in `/hooks`.
 
 ## Verifier Invocation Protocol
 

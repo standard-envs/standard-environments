@@ -64,7 +64,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## Git and pull requests
 
-1. Do all task work in a dedicated git worktree and branch, keep the root checkout on `main`, and never edit or commit task changes in the root checkout.
+1. Do all task work in a dedicated git worktree and branch, keep the root checkout on `main`, and never edit or commit task changes in the root checkout; create a worktree only under this repo's `.worktrees/` (Claude Code and Codex keep their own managed worktree folders), never in `~/Projects` or any other directory, which `scripts/hooks/worktree_guard.py` refuses.
 2. Fast-forward the root `main` to `origin/main` before creating a worktree or reporting status.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
 4. Claude Code sessions enter `/compound-engineering:ce-babysit-pr` for every opened non-draft PR; Codex sessions use the read-only watcher in the Codex workflow below unless the principal requests babysitting.

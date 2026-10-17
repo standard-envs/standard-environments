@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parents[2] / "scripts" / "hooks" / "worktree_guard.py"
+SPEC = importlib.util.spec_from_file_location("worktree_guard", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+guard = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(guard)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A real repository with one commit and a linked worktree under `.worktrees/`."""
+    root = tmp_path / "general-environments"
+    root.mkdir()
+
+    def run(*args: str) -> None:
+        """Run git in the new repository."""
+        subprocess.run(args, cwd=root, check=True, capture_output=True)
+
+    run("git", "init", "-q", "-b", "main")
+    run(
+        "git",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "seed",
+    )
+    run("git", "worktree", "add", "-q", "-b", "feat/a", ".worktrees/a")
+    return root
+
+
+def event(command: object, cwd: Path) -> dict[str, object]:
+    """A PreToolUse event shaped as Claude Code and Codex send a Bash call."""
+    return {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "cwd": str(cwd),
+    }
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git worktree add .worktrees/b",
+        "git worktree add -b feat/b .worktrees/b origin/main",
+        "git -C {root} worktree add --detach {root}/.worktrees/b",
+        "git worktree list",
+        "git status && ls ..",
+        "echo 'git worktree add ../x'",
+    ],
+)
+def test_allows_worktrees_under_dot_worktrees_and_other_commands(
+    repo: Path, command: str
+) -> None:
+    """A worktree inside `.worktrees/`, or no worktree at all, passes."""
+    assert guard.decide(event(command.format(root=repo), repo)) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git worktree add ../ge-stray",
+        "git worktree add -b fix/x ../ge-stray origin/main",
+        "git worktree add .worktree/singular",
+        "git -C {root} worktree add {root}/../elsewhere",
+        "cd .worktrees/a && git worktree add ../../../ge-stray",
+        "bash -lc 'cd .worktrees/a && git worktree add ../../../ge-stray'",
+    ],
+)
+def test_refuses_a_worktree_anywhere_else(repo: Path, command: str) -> None:
+    """Every other location is refused, and the reason names `.worktrees/`."""
+    reason = guard.decide(event(command.format(root=repo), repo))
+    assert reason is not None and f"{repo.resolve()}/.worktrees/" in reason
+
+
+def test_a_linked_worktree_resolves_to_the_main_checkout(repo: Path) -> None:
+    """From inside a linked worktree, `.worktrees/` still means the main checkout's."""
+    inside = repo / ".worktrees" / "a"
+    assert guard.decide(event("git worktree add ../c", inside)) is None
+    assert guard.decide(event("git worktree add ../../ge-stray", inside)) is not None
+
+
+def test_codex_list_command_is_read_as_its_script(repo: Path) -> None:
+    """A command sent as `["bash", "-lc", script]` is judged by its script."""
+    assert (
+        guard.decide(event(["bash", "-lc", "git worktree add ../ge-stray"], repo))
+        is not None
+    )
+
+
+def test_hook_prints_a_deny_decision(repo: Path) -> None:
+    """Run as the hook, a refusal is the PreToolUse deny both tools read."""
+    out = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        input=json.dumps(event("git worktree add ../ge-stray", repo)),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    decision = json.loads(out)["hookSpecificOutput"]
+    assert decision["hookEventName"] == "PreToolUse"
+    assert decision["permissionDecision"] == "deny"
+
+
+def test_hook_stays_silent_when_allowed_or_unreadable(repo: Path) -> None:
+    """An allowed call or a non-JSON body prints nothing, so the call proceeds."""
+    for body in (json.dumps(event("git worktree add .worktrees/b", repo)), "not json"):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT)],
+            input=body,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout == ""
+
+
+RULES = Path(__file__).parents[2] / "scripts" / "hooks" / "session_rules.py"
+RULES_SPEC = importlib.util.spec_from_file_location("session_rules", RULES)
+assert RULES_SPEC is not None and RULES_SPEC.loader is not None
+session_rules = importlib.util.module_from_spec(RULES_SPEC)
+RULES_SPEC.loader.exec_module(session_rules)
+
+
+def test_session_start_carries_the_checkouts_claude_md(repo: Path) -> None:
+    """Run inside a worktree, the hook hands Codex that checkout's CLAUDE.md itself."""
+    inside = repo / ".worktrees" / "a"
+    (inside / "CLAUDE.md").write_text("1. Worktrees go under `.worktrees/`.\n")
+    out = subprocess.run(
+        [sys.executable, str(RULES)],
+        cwd=inside,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert out.startswith("Rules from ")
+    assert "1. Worktrees go under `.worktrees/`." in out
+
+
+def test_session_start_is_silent_without_rules(repo: Path, tmp_path: Path) -> None:
+    """Outside a repository, or in one with no CLAUDE.md, the hook adds nothing."""
+    assert session_rules.rules_part(repo, 1) is None
+    assert session_rules.rules_part(tmp_path, 1) is None
+
+
+def test_rules_split_into_parts_codex_keeps_whole(repo: Path) -> None:
+    """Long rules split at section breaks into parts under the limit, none lost."""
+    inside = repo / ".worktrees" / "a"
+    sections = [f"## Section {n}\n\n" + f"{n}. rule text\n" * 600 for n in range(4)]
+    rules = "# Rules\n\n" + "\n".join(sections)
+    (inside / "CLAUDE.md").write_text(rules)
+    parts = [
+        subprocess.run(
+            [sys.executable, str(RULES), "--part", str(n)],
+            cwd=inside,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for n in (1, 2, 3, 4, 5, 6)
+    ]
+    printed = [part for part in parts if part]
+    assert len(printed) > 1 and all(len(part) <= 9_500 for part in printed)
+    assert all(f"## Section {n}\n" in "".join(printed) for n in range(4))
+    assert parts[-1] == ""
