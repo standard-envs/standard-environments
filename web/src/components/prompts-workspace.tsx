@@ -116,9 +116,9 @@ interface PromptsWorkspaceProps {
 /** A repository benchmark's prompts: tick files to edit them side by side, edit many
  * instructions at once, and run the edits against the committed prompts. */
 export function PromptsWorkspace(props: PromptsWorkspaceProps) {
-  // Keyed by benchmark: another benchmark remounts it, so no open file, draft or
-  // selection carries over from the last one.
-  return <BenchmarkPromptsWorkspace key={props.benchmarkId} {...props} />;
+  // Keyed by benchmark and user: either changing remounts it, so no open file, draft or
+  // tick carries over to another benchmark or into another user's saved view.
+  return <BenchmarkPromptsWorkspace key={`${props.devUserId}:${props.benchmarkId}`} {...props} />;
 }
 
 /** One benchmark's workspace, mounted afresh for each benchmark. */

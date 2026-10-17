@@ -263,6 +263,27 @@ it("sends quick ticks in order, only the latest after the save in flight", async
   ]);
 });
 
+it("starts afresh from the next user's ticks when the identity switches", async () => {
+  // The workspace stays mounted across a dev identity switch, so state kept for the first
+  // user would otherwise be shown, and saved, as the second user's view.
+  remember([SKILL]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The workspace as *devUserId* sees it, on one shared query client. */
+  const view = (devUserId: string) => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId={devUserId} onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view("dev-contributor"));
+  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  views.clear();
+
+  rerender(view("dev-admin-2"));
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).not.toBeChecked();
+  expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).toBeNull();
+});
+
 it("never imports a browser's old ticks, which no user owns", async () => {
   // The old key held only the benchmark id, so the first identity to open
   // the tab on that origin would have taken another user's ticks as its own.
