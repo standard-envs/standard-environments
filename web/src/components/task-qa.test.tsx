@@ -649,3 +649,53 @@ it("explains a send that races the evidence-save render", async () => {
     await act(async () => { finish(); });
   }
 });
+
+it("names empty conversations without session IDs and preserves meaningful titles", async () => {
+  row = { ...row, title: "Task QA", turns: [] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  expect(await screen.findByRole("option", { name: "New conversation" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /session/ })).not.toBeInTheDocument();
+  row = { ...row, title: "Review\nprompt  costs" };
+  await act(() => queryClient.invalidateQueries({ queryKey: ["task-qa-history"] }));
+  expect(await screen.findByRole("option", { name: "Review prompt costs" })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Conversation history" })).toHaveAttribute("title", "Review prompt costs");
+});
+
+it("refreshes the conversation name as soon as its first message is accepted", async () => {
+  row = { ...row, title: "Task QA", turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    const result = await previous(path, ...args);
+    if (path.endsWith("/messages")) row = { ...row, title: "Compare the prompt costs" };
+    return result;
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByRole("option", { name: "New conversation" });
+  await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), "Compare the prompt costs{Enter}");
+  expect(await screen.findByRole("option", { name: "Compare the prompt costs" })).toBeInTheDocument();
+});
+
+
+it("distinguishes duplicate untitled and named conversations without session IDs", async () => {
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  const items = [
+    { ...row, session_id: "session", title: "Task QA" },
+    { ...row, session_id: "other-session", title: "Task QA" },
+    { ...row, session_id: "named-one", title: "Review prompt costs" },
+    { ...row, session_id: "named-two", title: "Review prompt costs" },
+  ];
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path === "/sessions" ? Promise.resolve({ items, next_offset: null }) : previous(path, ...args),
+  );
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  for (const label of ["New conversation · 1", "New conversation · 2", "Review prompt costs · 1", "Review prompt costs · 2"]) {
+    expect(await screen.findByRole("option", { name: label })).toBeInTheDocument();
+  }
+  expect(screen.queryByRole("option", { name: /session|named-one|named-two/ })).not.toBeInTheDocument();
+});

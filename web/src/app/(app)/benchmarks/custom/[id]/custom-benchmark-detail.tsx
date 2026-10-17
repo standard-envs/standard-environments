@@ -1,12 +1,13 @@
 "use client";
 
+import { BenchmarkDetails } from "@/components/benchmark-details";
 import { BenchmarkSharing } from "@/components/benchmark-sharing";
 import { TaskQa } from "@/components/task-qa";
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   BenchmarkDeleteConfirm,
@@ -111,6 +112,7 @@ function CustomBenchmarkDetailView({
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
   // Shares the repository panel's query: a benchmark a repository keeps has prompts.
   const keptByRepository = repoSetOf(useRepoSources().data, benchmarkId) !== undefined;
+  const qaWorkspace = useRef<HTMLDivElement>(null);
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
@@ -199,7 +201,7 @@ function CustomBenchmarkDetailView({
   const editable = capabilities.canWrite && (data?.canEdit ?? (capabilities.isAdmin || data?.ownerId === identity.userId)) && !archived;
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className={view === "qa" ? "flex h-full min-h-0 flex-col overflow-hidden [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
         eyebrow={
           <Link href="/tasks" className="hover:text-text">
@@ -301,6 +303,7 @@ function CustomBenchmarkDetailView({
             </p>
           ) : null}
 
+          <BenchmarkDetails key={`${identity.userId}:${benchmarkId}`} storageKey={`ge.benchmark-details:${identity.userId}:${benchmarkId}`} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
           {editing ? (
             <section aria-label="Edit benchmark" className="surface-card m-4 max-w-xl p-4">
               <CustomBenchmarkForm
@@ -347,10 +350,12 @@ function CustomBenchmarkDetailView({
           />
           </div>
 
+          </BenchmarkDetails>
+
           <div
             role="tablist"
             aria-label="Benchmark views"
-            className="flex items-center gap-1 border-b border-border-soft bg-panel/55 px-4 py-2 backdrop-blur"
+            className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-soft bg-panel/55 px-4 py-2 backdrop-blur"
           >
             {(
               [
@@ -382,7 +387,7 @@ function CustomBenchmarkDetailView({
           </div>
 
           {qaOpened && capabilities.isAdmin ? (
-            <div hidden={view !== "qa"} data-view="qa">
+            <div ref={qaWorkspace} hidden={view !== "qa"} data-view="qa" className={view === "qa" ? "min-h-0 flex-1" : undefined}>
               <TaskQa
                 inline
                 benchmarkId={benchmarkId}

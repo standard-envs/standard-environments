@@ -89,6 +89,8 @@ covers:
   - "web/src/app/(app)/tasks/page.tsx"
   - "web/src/app/(app)/tasks/selection-run.tsx"
   - "web/src/components/task-qa.tsx"
+  - "web/src/components/benchmark-details.tsx"
+  - "web/src/components/task-qa/conversation-title.ts"
   - "web/src/components/task-qa/workspace.tsx"
   - "web/src/components/task-qa/conversation.tsx"
   - "web/src/components/task-qa/transcript.tsx"
@@ -124,6 +126,11 @@ use their tasks' drafts and do not require a GitHub connection.
 ## Conversation and evidence
 
 The resizable assistant-ui panel keeps GE-owned messages and ordered SSE events.
+In private benchmark tabs, chat fills the remaining workspace height. The divider above
+the tabs resizes benchmark details with pointer or arrow keys; Expand workspace hides
+them, Show details restores them, and Reset layout clears the per-user, per-benchmark
+height preference. The masthead stays visible. Public benchmarks have no equivalent
+repository-details panel or Task QA tab, so this resize control is private-only.
 Message bubbles and the message input use white paper with dark text in both themes.
 The empty suggestions, conversation status, evidence and proposal details, export
 links, and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
@@ -147,7 +154,10 @@ pages support both directions and preserve checked runs across pages.
 
 Only the conversation owner may read or change it, including when the caller is
 another admin. The history picker returns only the owner's session IDs and titles;
-older pages remain reachable through Load older conversations. Opening a
+older pages remain reachable through Load older conversations. The picker omits session
+identifiers, shows New conversation for the default untitled name, and refreshes the
+server-generated first-message title after acceptance; meaningful saved titles remain visible.
+Repeated names receive numbered labels in retained history order, including unsent chats. Opening a
 conversation rechecks all current and historical evidence scopes.
 SSE rechecks those scopes before every event batch and every 15 seconds while idle.
 An idle runtime poll checks the owner and credential; claiming or returning a turn
