@@ -272,6 +272,71 @@ it("carries the files this browser remembered into the database once", async () 
   expect(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`)).toBeNull();
 });
 
+it("keeps the browser's old copy when its first save fails", async () => {
+  // Review (2026-10-17): the copy was removed when the save was sent, so a failed PUT lost it.
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/prompts/view")
+        ? Response.json({ detail: "database unavailable" }, { status: 503 })
+        : base(input, init),
+    ),
+  );
+  renderWorkspace();
+
+  expect(await screen.findByText(/Your ticks were not saved/)).toBeInTheDocument();
+  expect(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`)).toBe(JSON.stringify([SKILL]));
+});
+
+it("comes back to the saved ticks while this visit's listing is still loading", async () => {
+  // Review (2026-10-17): a save left the cached listing's old view, so a return visit seeded
+  // stale ticks and a tick made before the refetch landed overwrote the saved ones.
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The workspace on the one shared query client, as on a return to the tab. */
+  const view = () => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const first = render(view());
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
+  first.unmount();
+  stubListing(() => new Promise<Response>(() => {}));
+
+  render(view());
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).toBeChecked();
+  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+});
+
+it("never prunes against the cached listing when a save lands before this visit's fetch", async () => {
+  const ADDED = "src/plugin/skills/review-orchestrator/NEW.md";
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  remember([ADDED, SKILL]);
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  stubListing(() => new Promise<Response>(() => {}));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK]));
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK, TASK]));
+  expect(savedOpen()).toEqual([ADDED, SKILL]);
+});
+
 it("never saves the ticks it only loaded", async () => {
   remember([SKILL]);
   renderWorkspace();

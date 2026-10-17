@@ -1535,12 +1535,17 @@ async def test_deleting_the_benchmark_takes_its_remembered_ticks(
     assert (
         await _view(client, benchmark_id, {"open_paths": [SECURITY]})
     ).status_code == 200
-    await session.execute(
-        sa.delete(CustomBenchmark).where(
-            CustomBenchmark.benchmark_id == UUID(benchmark_id)
-        )
+    preview = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/delete/preview", headers=as_user(OWNER)
     )
-    await session.commit()
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert await session.get(CustomBenchmark, UUID(benchmark_id)) is None
     left = await session.scalar(
         sa.select(sa.func.count()).select_from(PromptWorkspaceView)
     )

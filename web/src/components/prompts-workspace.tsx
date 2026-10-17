@@ -67,10 +67,31 @@ const viewKey = (view: PromptView) => JSON.stringify([view.openPaths, view.selec
 
 /** Saves the caller's ticks in order: one PUT in flight, then only the latest state, so
  * quick clicks cannot land out of order. Reports the last failure until a save succeeds. */
-function useViewSaver(benchmarkId: string) {
+function useViewSaver(benchmarkId: string, devUserId: string) {
+  const queryClient = useQueryClient();
   const pending = useRef<PromptView | null>(null);
   const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const saved = useRef<PromptView | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  /** Puts *view* in the cached listing, which the next visit seeds from before its fetch. */
+  const cache = useCallback(
+    (view: PromptView) =>
+      queryClient.setQueryData<PromptListing>(
+        promptWorkspaceKeys.listing(devUserId, benchmarkId),
+        (listing) => listing && { ...listing, view: { ...view, saved: true } },
+      ),
+    [benchmarkId, devUserId, queryClient],
+  );
+  useEffect(() => {
+    mounted.current = true;
+    // Written on leaving, not per save: a cache write mid-visit counts as this visit's
+    // fetch and would prune against the cached listing.
+    return () => {
+      mounted.current = false;
+      if (saved.current) cache(saved.current);
+    };
+  }, [cache]);
   const save = useCallback(
     (view: PromptView) => {
       pending.current = view;
@@ -83,6 +104,10 @@ function useViewSaver(benchmarkId: string) {
             try {
               await savePromptView(benchmarkId, next);
               setFailure(null);
+              saved.current = next;
+              if (!mounted.current) cache(next);
+              // The browser's old copy goes only once the database holds the ticks.
+              forgetLegacyOpen(benchmarkId);
             } catch (error) {
               setFailure(error instanceof Error ? error.message : String(error));
             }
@@ -92,7 +117,7 @@ function useViewSaver(benchmarkId: string) {
         }
       })();
     },
-    [benchmarkId],
+    [benchmarkId, cache],
   );
   return { save, failure };
 }
@@ -183,7 +208,7 @@ function BenchmarkPromptsWorkspace({
     );
     setSelected((ids) => new Set([...(reseed ? reseed.selectedTaskIds : ids)].filter((id) => tasks.has(id))));
   }
-  const viewSaver = useViewSaver(benchmarkId);
+  const viewSaver = useViewSaver(benchmarkId, devUserId);
   const saveView = viewSaver.save;
   const lastSent = useRef<string | null>(null);
   useEffect(
@@ -195,9 +220,8 @@ function BenchmarkPromptsWorkspace({
       if (key === (lastSent.current ?? baseline)) return;
       lastSent.current = key;
       saveView(view);
-      forgetLegacyOpen(benchmarkId);
     },
-    [baseline, benchmarkId, open, saveView, selected],
+    [baseline, open, saveView, selected],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;

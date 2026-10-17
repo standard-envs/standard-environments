@@ -1,0 +1,25 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/feat-prompts-sticky-paper"
+  at: "2026-10-17T16:51:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Prompts-tab paragraph against web/src/components/prompts-workspace.tsx (startingView, useViewSaver, the seed and prune blocks), services/prompt_workspaces.py (_view_read, save_view), routers/prompt_workspaces.py (put_view) and the new migration; the rest of the note was not re-read."
+  details: "Persistence sentence rewritten: ticks (open files and bulk-edit tasks) live in prompt_workspace_views per (user_id, benchmark_id), returned as the listing's view and replaced by PUT /prompts/view; the old localStorage key is carried over once."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-prompts-sticky-paper"
+  at: "2026-10-17T16:51:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py gained the PromptWorkspaceView export (and task-qa links prompt-workspaces.md). Searched each note for prompt_workspace, PromptWorkspace, ge.prompts.open and ticked: task-qa names services/prompt_workspaces.py as a source only, run-submission names prompt_workspace_drafts in the draft delete, skill2env-authoring names the router in an old attestation; none describes the new table. Checked benchmark_deletion.py: it removes the row through session.delete with no generic reference check, so the new rows cascade (test_deleting_the_benchmark_takes_its_remembered_ticks). Bodies not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-prompts-sticky-paper"
+  at: "2026-10-17T16:51:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py gained the PromptWorkspaceView export (and task-qa links prompt-workspaces.md). Searched each note for prompt_workspace, PromptWorkspace, ge.prompts.open and ticked: task-qa names services/prompt_workspaces.py as a source only, run-submission names prompt_workspace_drafts in the draft delete, skill2env-authoring names the router in an old attestation; none describes the new table. Checked benchmark_deletion.py: it removes the row through session.delete with no generic reference check, so the new rows cascade (test_deleting_the_benchmark_takes_its_remembered_ticks). Bodies not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-prompts-sticky-paper"
+  at: "2026-10-17T16:51:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py gained the PromptWorkspaceView export (and task-qa links prompt-workspaces.md). Searched each note for prompt_workspace, PromptWorkspace, ge.prompts.open and ticked: task-qa names services/prompt_workspaces.py as a source only, run-submission names prompt_workspace_drafts in the draft delete, skill2env-authoring names the router in an old attestation; none describes the new table. Checked benchmark_deletion.py: it removes the row through session.delete with no generic reference check, so the new rows cascade (test_deleting_the_benchmark_takes_its_remembered_ticks). Bodies not re-read."
