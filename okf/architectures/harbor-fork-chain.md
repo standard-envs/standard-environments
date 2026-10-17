@@ -130,7 +130,10 @@ To change the pin:
    0.2.1; see "Harbor 0.24 pin" in harbor-harness-matrix.md), and the 2026-10-14 move to
    `59a06495`, harbor-patches#31 (antigravity-cli runs every step of a multi-step task), and the
    2026-10-15 move to `c507634d`, harbor-patches#32 (a shared-mode verifier regrades in a
-   container rebuilt from the trial's container state records).)
+   container rebuilt from the trial's container state records), and the
+   2026-10-17 move to `06b5908f`, harbor-patches#34 rewritten as patch `agy-native-effort-check`
+   (antigravity-cli passes the chosen effort to `agy --effort` without guessing support from
+   the model name, so `gemini-4-argon` at `medium` runs).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

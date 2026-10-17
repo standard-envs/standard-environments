@@ -72,8 +72,8 @@ dependencies = [
     "google-auth==2.57.0",
     # The fork pin is adopted when its harbor-patches PR merges (104d81c8 the same day,
     # 2026-09-09), not after 14 days: it moves daily (principal, 2026-09-30).
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@c507634d5c1477ea97666c0d46bed4e7173c170d",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@c507634d5c1477ea97666c0d46bed4e7173c170d#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@06b5908f6f5183c1764cf898ef8a35da4bca1228",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@06b5908f6f5183c1764cf898ef8a35da4bca1228#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",

@@ -364,9 +364,14 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `c507634d`
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `06b5908f`
 (fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
-2026-10-15). What moved:
+2026-10-15, `c507634d` until 2026-10-17). What moved:
+
+- 2026-10-17, harbor-patches#34: antigravity-cli no longer refuses an effort by model
+  name. Upstream allowed `minimal` and `medium` only on names containing `flash`, so
+  `gemini-4-argon` at `medium`, which `agy models` lists and agy 1.4.0 runs, failed at
+  agent setup after its VM booted; agy's own `--effort` check now decides.
 
 - 2026-10-14, harbor-patches#31: antigravity-cli runs every step of a multi-step task.
   A multi-step trial installs the agent once and calls `run()` per step; step one's
