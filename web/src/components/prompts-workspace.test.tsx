@@ -298,6 +298,27 @@ it("brings back ticked task instructions from the last visit", async () => {
   expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).not.toBeChecked();
 });
 
+it("selects every task instruction at once, and clears them the same way", /** Half-tick, select all, then clear, each saved. */ async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  const all = await screen.findByRole("checkbox", { name: "Select all 2 task instructions" });
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  expect(all).not.toBeChecked();
+  expect(all).toHaveAttribute("aria-checked", "mixed");
+  expect((all as HTMLInputElement).indeterminate).toBe(true);
+
+  await user.click(all);
+
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeChecked();
+  expect(all).toBeChecked();
+  await waitFor(/** The server holds both tasks. */ () =>
+    expect(new Set(views.get(BENCHMARK)?.selected_task_ids)).toEqual(new Set([TASK, OTHER_TASK])),
+  );
+  await user.click(all);
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" })).not.toBeChecked();
+  await waitFor(/** The server holds none. */ () => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([]));
+});
+
 it("sends quick ticks in order, only the latest after the save in flight", async () => {
   const user = userEvent.setup();
   let release: () => void = () => {};
@@ -777,6 +798,24 @@ it("rereads an open file when the window regains focus, so a newer save warns", 
   expect(await screen.findByText(/This file changed since you started editing/)).toBeInTheDocument();
 });
 
+it("keeps the bulk edit folded until asked, then opens it on paper", /** Folded start, text kept across a close, paper card. */ async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  const toggle = await screen.findByRole("button", { name: "Edit selected instructions · 0" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("textbox", { name: "Replace this text" })).toBeNull();
+
+  await user.click(toggle);
+  await user.type(screen.getByRole("textbox", { name: "Replace this text" }), "kept");
+  await user.click(toggle);
+  await user.click(toggle);
+
+  const replace = screen.getByRole("textbox", { name: "Replace this text" });
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(replace).toHaveValue("kept");
+  expect(replace.closest(".paper")).not.toBeNull();
+});
+
 it("replaces text in the selected tasks and lists the ones left alone", async () => {
   const user = userEvent.setup();
   renderWorkspace();
@@ -784,6 +823,7 @@ it("replaces text in the selected tasks and lists the ones left alone", async ()
   await user.click(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
   await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
   expect(screen.queryByRole("radio", { name: "Append" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit selected instructions · 2" }));
   await user.type(screen.getByRole("textbox", { name: "Replace this text" }), "Review the diff.");
   await user.type(screen.getByRole("textbox", { name: "With" }), "Review with the plugin.");
   await user.click(screen.getByRole("button", { name: "Apply to 2 tasks" }));
@@ -956,6 +996,7 @@ it("warns when the file changed under an unsaved draft", async () => {
   await user.type(editor, "mine");
   fileText = "# Changed by a bulk edit\n";
   await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+  await user.click(screen.getByRole("button", { name: "Edit selected instructions · 1" }));
   await user.type(screen.getByRole("textbox", { name: "Replace this text" }), "a");
   await user.click(screen.getByRole("button", { name: "Apply to 1 task" }));
 

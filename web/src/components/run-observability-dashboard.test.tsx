@@ -512,3 +512,15 @@ it("caps the criterion and tool panels' height and scrolls the rest, like the ru
     expect(within(panel).getByTestId("panel-scroll")).toHaveClass("max-h-[min(26rem,55vh)]", "overflow-y-auto");
   }
 });
+
+it("labels model rows, which have no submission time, by name instead of an invalid date", async () => {
+  const user = userEvent.setup();
+  const runs: ObservedRun[] = [
+    { id: "row:high", label: "gpt-6-luna · codex@0.162.1 · high", date: "", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("one", .2)] } },
+    { id: "row:xhigh", label: "gpt-6-luna · codex@0.162.1 · xhigh", date: "", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("two", .3)] } },
+  ];
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="row:high" /></QueryClientProvider>);
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.getByRole("img", { name: "reward across selected runs" })).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/Invalid Date/);
+});

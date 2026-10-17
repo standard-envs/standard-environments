@@ -1,0 +1,21 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-worktree-guard"
+  at: "2026-10-17T18:26:21Z"
+  kind: reread
+  status: pass
+  method: "Read items 15 and 16 against CLAUDE.md Git rule 1, scripts/hooks/worktree_guard.py, scripts/hooks/session_rules.py, .claude/settings.json and the live ~/.codex/hooks.json; probed both CLIs live. The rest of the note was not re-read."
+  details: "Worktree guard (2026-10-17): adds Implementation Protocol items 15 and 16, the .worktrees/ placement rule with its PreToolUse guard, and the Codex SessionStart rules hook with its part split and user-level wiring."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-worktree-guard"
+  at: "2026-10-17T18:26:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for 'Git rule 1', 'worktree' and 'AGENTS.md'; it mentions none of the changed text. The note body was not re-read."
+  details: "Dependency-only (2026-10-17): CLAUDE.md Git rule 1 gains the .worktrees/ placement clause; this note cites Git rules 6, 7, 9 and 11 and the Codex workflow, none of which changed."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-worktree-guard"
+  at: "2026-10-17T18:39:48Z"
+  kind: reread
+  status: pass
+  method: "Read item 16 against the live ~/.codex/hooks.json commands and ran the guard command from another repository (no output). The rest of the note was not re-read."
+  details: "Review round (2026-10-17): item 16 now says the Codex hook commands run only in this repository's main checkout and only its copy of the scripts."

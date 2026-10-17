@@ -4365,6 +4365,12 @@ class TraceProjectionRead(BaseModel):
     step_metrics: dict[str, TraceStepMetricsRead] = Field(default_factory=dict)
 
 
+class ObservabilityTrialSetWrite(BaseModel):
+    """An explicit set of trials to observe, such as one leaderboard row's evidence."""
+
+    trial_ids: list[UUID] = Field(min_length=1)
+
+
 class ObservabilitySnapshotRead(BaseModel):
     """Authorized indexed records and current numeric trace projections."""
 

@@ -54,7 +54,7 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     request_job_cancellation,
 )
-from ge_api.testing import local_trial_dir, ship_local_run
+from ge_api.testing import SuiteSession, local_trial_dir, ship_local_run
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
@@ -603,7 +603,8 @@ class _NonClosingSession:
         self._session = session
 
     async def __aenter__(self):
-        return self._session
+        """Hand out the suite's session, kept open across the service's close()."""
+        return SuiteSession(self._session)
 
     async def __aexit__(self, *exc) -> None:
         return None
@@ -3380,7 +3381,8 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
 
     assert touched == 2
     assert len(calls) == 1
-    assert calls[0][0] is session
+    # The service hands the suite session through its non-closing wrapper.
+    assert calls[0][0]._session is session
     assert calls[0][2] == 7
     assert calls[0][3] is service._services.gateway_route_lifecycle
     # The liveness checker is threaded to the scheduler (PR 230); None here only

@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,7 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
+import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
@@ -16,6 +17,25 @@ import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from
 
 const routerPush = vi.hoisted(() => vi.fn());
 const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+/** Move the viewport near its bottom without changing the document scroll position. */
+function scrollTasks(viewport: HTMLElement) {
+  Object.defineProperties(viewport, {
+    clientHeight: { configurable: true, value: 270 },
+    scrollHeight: { configurable: true, value: 3_000 },
+  });
+  fireEvent.scroll(viewport, { target: { scrollTop: 2_700 } });
+}
+
+/** A task list large enough to continue beyond its initial request. */
+function manyTasks(count = 60): readonly datasetApi.CorpusTask[] {
+  return Array.from({ length: count }, (_, index) => ownTask({
+    id: `task-${index}`,
+    name: `task-${index}`,
+    title: `Task ${index}`,
+    contributorId: "dev-contributor",
+  }));
+}
+
 /** A connected repository with no benchmark yet, as `GET /repo-sources` returns it. */
 const REPO_SOURCE: repoSourcesApi.RepoSource = {
   source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
@@ -79,6 +99,83 @@ describe("TasksPage", () => {
     expect(screen.queryByRole("complementary", { name: "Task QA" })).not.toBeInTheDocument();
   });
 
+  /** The viewport measures four rows while retaining the remaining rows for scrolling. */
+  it("scrolls My tasks after four rows without paging controls", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
+    });
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 60,
+      items: Array.from({ length: 6 }, (_, index) => ownTask({ id: `task-${index}`, name: `task-${index}` })),
+    }));
+
+    renderPage();
+
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    expect(viewport).toHaveStyle({ maxHeight: "270px" });
+    expect(viewport).toHaveAttribute("tabindex", "0");
+    expect(within(viewport).getAllByRole("row")).toHaveLength(7);
+    expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0");
+    expect(screen.queryByRole("navigation", { name: "Task pages" })).not.toBeInTheDocument();
+  });
+
+  /** Credit comes from each task's contributor, including a shared namespace. */
+  it("resolves Author from the task creator rather than its organization or viewer", async () => {
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["task-creator", { name: "Ada Lovelace", role: "contributor" }],
+    ]));
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [ownTask({ org: "code-review-team", contributorId: "task-creator" })],
+    }));
+
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "My tasks" });
+    expect(await within(table).findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(names).toHaveBeenCalledWith(["task-creator"], expect.any(AbortSignal));
+    expect(within(table).queryByRole("cell", { name: "code-review-team" })).not.toBeInTheDocument();
+  });
+
+  /** A missing account name never falls back to an organization or account id. */
+  it("shows Unnamed when the creator has no saved name", async () => {
+    vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["task-creator", { name: null, role: "contributor" }],
+    ]));
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [ownTask({ org: "code-review-team", contributorId: "task-creator" })],
+    }));
+
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "My tasks" });
+    expect(await within(table).findByText("Unnamed")).toBeInTheDocument();
+    expect(within(table).queryByText("task-creator")).not.toBeInTheDocument();
+  });
+
+  /** Missing creator evidence never credits the viewer or namespace instead. */
+  it.each(["missing creator", "failed name lookup"])("shows a dash for %s", async (reason) => {
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockRejectedValue(new Error("Names unavailable"));
+    mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [ownTask({ org: "code-review-team", contributorId: reason === "missing creator" ? undefined : "task-creator" })],
+    }));
+
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: "My tasks" });
+    const author = within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[4];
+    expect(author).toHaveTextContent("—");
+    if (reason === "missing creator") expect(names).not.toHaveBeenCalled();
+    else await waitFor(() => expect(names).toHaveBeenCalledWith(["task-creator"], expect.any(AbortSignal)));
+    expect(within(table).queryByRole("cell", { name: "code-review-team" })).not.toBeInTheDocument();
+  });
+
   /** Retained generation output keeps its authoring state in the task list. */
   it("lists retained Skill2Env drafts as tasks with their actual state", async () => {
     const page = taskPage(0, "Skill2Env python-dotenv review");
@@ -97,20 +194,162 @@ describe("TasksPage", () => {
     expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
   });
 
-  it("keeps only the current bounded visible page", async () => {
-    mockTaskLists((offset) =>
-      offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),
-    );
+  /** Scrolling appends a bounded request and retains the selection and creator names. */
+  it("loads beyond 50 tasks on scroll without replacing existing rows", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const rows = manyTasks();
+    let resolveNext!: (page: CorpusTaskPage) => void;
+    const next = new Promise<CorpusTaskPage>((resolve) => { resolveNext = resolve; });
+    const fetch = mockTaskLists((offset) => offset === 0
+      ? { items: rows.slice(0, 50), total: 60, limit: 50, offset }
+      : next);
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["dev-contributor", { name: "Ada Lovelace", role: "contributor" }],
+    ]));
     const user = userEvent.setup();
-
     renderPage();
 
-    expect(await screen.findByText("Page zero")).toBeInTheDocument();
-    expect(screen.queryByText("Page one")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Next page" }));
-    expect(await screen.findByText("Page one")).toBeInTheDocument();
-    expect(screen.queryByText("Page zero")).not.toBeInTheDocument();
-    expect(screen.getByText("2 tasks")).toBeInTheDocument();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    expect(within(viewport).getAllByRole("row")).toHaveLength(51);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0]);
+    await user.click(within(viewport).getByRole("checkbox", { name: "Select Task 0" }));
+    scrollTasks(viewport);
+    scrollTasks(viewport);
+    await screen.findByRole("status");
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => [query.offset, query.limit])).toEqual([[0, 50], [50, 50]]);
+    await act(async () => resolveNext({ items: rows.slice(50), total: 60, limit: 50, offset: 50 }));
+
+    expect(await within(viewport).findByText("Task 59")).toBeInTheDocument();
+    expect(within(viewport).getAllByRole("row")).toHaveLength(61);
+    expect(within(viewport).getByRole("checkbox", { name: "Select Task 0" })).toBeChecked();
+    expect(viewport.scrollTop).toBe(2_700);
+    expect(await within(viewport).findAllByText("Ada Lovelace")).toHaveLength(60);
+    expect(names).toHaveBeenCalledTimes(1);
+    expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
+    expect(screen.queryByRole("button", { name: /^(Previous|Next) page$/ })).not.toBeInTheDocument();
+    scrollTasks(viewport);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked)).toHaveLength(2);
+  });
+
+  /** Browsers with observer support continue only from the sentinel, never from scroll events. */
+  it("uses only the intersection observer when supported and keeps one creator lookup across pages", async () => {
+    let notify!: IntersectionObserverCallback;
+    let observerOptions: IntersectionObserverInit | undefined;
+    vi.stubGlobal("IntersectionObserver", class {
+      /** Retain the latest observer callback so the test controls intersection timing. */
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        notify = callback;
+        observerOptions = options;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    });
+    const rows = manyTasks(120);
+    const fetch = mockTaskLists((offset) => ({ items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset }));
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["dev-contributor", { name: "Ada Lovelace", role: "contributor" }],
+    ]));
+    renderPage();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    expect(observerOptions?.root).toBe(viewport);
+    expect(observerOptions?.rootMargin).toBe("0px 0px 100px 0px");
+    scrollTasks(viewport);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0]);
+    act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(await within(viewport).findByText("Task 99")).toBeInTheDocument();
+    scrollTasks(viewport);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50]);
+    act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(await within(viewport).findByText("Task 119")).toBeInTheDocument();
+
+    expect(within(viewport).getAllByRole("row")).toHaveLength(121);
+    expect(await within(viewport).findAllByText("Ada Lovelace")).toHaveLength(120);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50, 100]);
+    expect(names).toHaveBeenCalledTimes(1);
+    expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
+  });
+
+  /** A failed continuation leaves loaded tasks usable and waits for an explicit retry. */
+  it("retains loaded rows on a continuation failure and retries the same offset", async () => {
+    const rows = manyTasks();
+    let attempts = 0;
+    const fetch = mockTaskLists((offset) => {
+      if (offset > 0 && attempts++ === 0) return Promise.reject(new Error("More tasks unavailable"));
+      return { items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset };
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    scrollTasks(viewport);
+    expect(await screen.findByRole("alert")).toHaveTextContent("More tasks unavailable");
+    expect(within(viewport).getByText("Task 0")).toBeInTheDocument();
+    expect(within(viewport).getAllByRole("row")).toHaveLength(51);
+    scrollTasks(viewport);
+    expect(attempts).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Retry tasks" }));
+    expect(await within(viewport).findByText("Task 59")).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50, 50]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  /** Failed first reads offer the same recovery as a failed continuation. */
+  it("retries the initial task list after a failed read", async () => {
+    let failed = true;
+    mockTaskLists(() => {
+      if (failed) return Promise.reject(new Error("Tasks unavailable"));
+      return taskPage(0, "Mine");
+    });
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tasks unavailable");
+    failed = false;
+    await user.click(screen.getByRole("button", { name: "Retry tasks" }));
+    expect(await screen.findByText("Mine")).toBeInTheDocument();
+  });
+
+  /** Task invalidations reread every retained page rather than keeping stale appended rows. */
+  it("refreshes loaded pages after invalidation without duplicate rows", async () => {
+    let rows = [...manyTasks()];
+    const fetch = mockTaskLists((offset) => ({ items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset }));
+    const { client } = renderPage();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    scrollTasks(viewport);
+    await within(viewport).findByText("Task 59");
+    rows = rows.filter((row) => row.name !== "task-0").map((row) => row.name === "task-59" ? { ...row, title: "Updated last task" } : row);
+    await act(async () => { await client.invalidateQueries({ queryKey: ["tasks", "dev-contributor"] }); });
+
+    expect(await within(viewport).findByText("Updated last task")).toBeInTheDocument();
+    expect(within(viewport).queryByText("Task 0")).not.toBeInTheDocument();
+    expect(within(viewport).getAllByRole("row")).toHaveLength(60);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50, 0, 50]);
+  });
+
+  /** A delayed continuation from another viewer cannot append into the new viewer's table. */
+  it("isolates appended rows and selection when the identity changes", async () => {
+    const rows = manyTasks();
+    let resolveNext!: (page: CorpusTaskPage) => void;
+    const fetch = vi.spyOn(datasetApi, "fetchOwnTaskPage").mockImplementation(async (query) => {
+      if (query.forked) return EMPTY_PAGE;
+      if (query.contributorId === "dev-admin") return { ...EMPTY_PAGE, items: [ownTask({ title: "Admin task" })], total: 1 };
+      if (query.offset > 0) return new Promise<CorpusTaskPage>((resolve) => { resolveNext = resolve; });
+      return { items: rows.slice(0, 50), total: 60, limit: 50, offset: 0 };
+    });
+    const user = userEvent.setup();
+    renderPage();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    await user.click(within(viewport).getByRole("checkbox", { name: "Select Task 0" }));
+    scrollTasks(viewport);
+    await waitFor(() => expect(resolveNext).toBeDefined());
+    const previousSignal = fetch.mock.calls.find(([query]) => query.offset === 50)?.[1];
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+    expect(await screen.findByText("Admin task")).toBeInTheDocument();
+    expect(previousSignal?.aborted).toBe(true);
+    await act(async () => resolveNext({ items: rows.slice(50), total: 60, limit: 50, offset: 50 }));
+    expect(screen.queryByText("Task 59")).not.toBeInTheDocument();
+    expect(screen.queryByText("Task 0")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Run selection" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "My tasks" }).scrollTop).toBe(0);
   });
 
   it("creates a blank draft and opens its workbench", async () => {
@@ -672,7 +911,7 @@ describe("TasksPage", () => {
     );
   });
 
-  it("shows the org as author and offers no Fork on any row", async () => {
+  it("keeps task namespaces and offers no Fork on any row", async () => {
     mockTaskLists(() => ({
       items: [
         ownTask({
@@ -695,8 +934,8 @@ describe("TasksPage", () => {
     await screen.findByText("Research scenario 1");
     expect(screen.getByText("Page zero")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Fork/ })).not.toBeInTheDocument();
-    expect(screen.getByText("apex-agents")).toBeInTheDocument();
-    expect(screen.getByText("acme")).toBeInTheDocument();
+    expect(screen.getByText("apex-agents/")).toBeInTheDocument();
+    expect(screen.getByText("acme/")).toBeInTheDocument();
     // An imported row's wire state is an ingest default, not a review status.
     expect(screen.queryByText("draft")).not.toBeInTheDocument();
     expect(screen.getByText("accepted")).toBeInTheDocument();
@@ -908,8 +1147,8 @@ describe("TasksPage", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Run selection" })).toBeNull());
   });
 
-  // Review (PR 890): deleting the only task on page 2 left "no tasks" with no way back.
-  it("steps back a page when a delete empties a later one", async () => {
+  // An appended last page may disappear when its final task is deleted.
+  it("keeps earlier rows when a delete empties the final loaded page", async () => {
     let secondDeleted = false;
     mockTaskLists((offset) =>
       offset === 0
@@ -934,12 +1173,12 @@ describe("TasksPage", () => {
 
     renderPage();
     await screen.findByText("Mine");
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    scrollTasks(await screen.findByRole("region", { name: "My tasks" }));
     await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
     await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
     await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
-    // The delete rereads the list, finds page 2 empty, and steps back to page 1.
+    // The delete refreshes the retained pages and drops the now-empty final page.
     expect(await screen.findByText("Mine")).toBeInTheDocument();
     expect(screen.queryByText("Second")).toBeNull();
     expect(screen.queryByText(/You haven't authored any tasks yet/)).toBeNull();

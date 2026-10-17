@@ -16,8 +16,8 @@ export class ObservabilitySizeError extends Error {
 }
 
 /** Read existing authorized APIs; observability never launches or changes an analysis. */
-async function read(path: string, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch(`${API_BASE_URL}${path}`, { signal });
+async function read(path: string, signal: AbortSignal, body?: unknown): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, body === undefined ? { signal } : { signal, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (response.status === 413) throw new ObservabilitySizeError();
   if (!response.ok) throw new Error(`Observability read failed (${response.status}): ${path}`);
   return response.json();
@@ -149,10 +149,20 @@ const NO_DETAIL: Detail = { credential_source: null, reported_agent: null, repor
 
 /** Load an authorized run-group or round snapshot and enrich its indexed executions with warm traces. */
 export async function fetchRunObservability(groupId: string, signal: AbortSignal, kind: "run_group" | "round" = "run_group"): Promise<MetricsReport> {
+  return snapshotReport(await read(`/observability/${kind}/${groupId}`, signal), groupId, kind, signal);
+}
+
+/** Load one explicit trial set, such as a leaderboard row's evidence, read as a round is. */
+export async function fetchTrialSetObservability(id: string, trialIds: readonly string[], signal: AbortSignal): Promise<MetricsReport> {
+  return snapshotReport(await read("/observability/trials", signal, { trial_ids: trialIds }), id, "round", signal);
+}
+
+/** Project an authorized snapshot; a round or trial set carries no run group or lineage. */
+async function snapshotReport(raw: unknown, groupId: string, kind: "run_group" | "round", signal: AbortSignal): Promise<MetricsReport> {
   const snapshot = z.object({ group: z.unknown().nullable(), lineage: z.array(lineageWireSchema),
     projections: z.record(z.string(), z.unknown()).default({}),
     jobs: z.record(z.string(), z.unknown()), trials: z.record(z.string(), z.unknown()), tasks: z.record(z.string(), z.unknown()),
-  }).parse(await read(`/observability/${kind}/${groupId}`, signal));
+  }).parse(raw);
   const group = snapshot.group ? fromWire(groupWireSchema.parse(snapshot.group)) : { targets: [] };
   const rows = snapshot.lineage.map((row) => ({ jobId: row.job_id, taskId: row.task_id, targetOrdinal: row.target_ordinal,
     taskOrdinal: row.task_ordinal, sampleOrdinal: row.sample_ordinal, attemptNumber: row.attempt_number, failureReason: row.failure_reason, reasonCode: row.reason_code }));

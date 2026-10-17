@@ -1,0 +1,56 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:43:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the instructions-route paragraph against web/src/components/prompts-workspace.tsx (PromptTree's select-all checkbox with indeterminate state; BulkInstructionBar's aria-expanded toggle and .paper card); prompts-workspace.test.tsx 'selects every task instruction at once' and 'keeps the bulk edit folded until asked' fail on the prior source and pass now. Rest of the note not re-read."
+  details: "Bulk-edit paragraph: the select-all heading checkbox and the folded edit toggle on a paper card."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:44:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa links prompt-workspaces.md, whose bulk-edit paragraph gained the select-all checkbox and folded toggle. Searched task-qa for bulk, select all, Edit selected and prompt-workspaces: it lists prompt-workspaces.md only in its frontmatter dependencies (line 9) and describes no task selection or bulk edit. Body not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:50:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:50:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:50:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:50:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:50:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:50:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T19:00:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the instructions-route paragraph against services/api/src/ge_api/prompt_workspace_schemas.py (ReplaceInstructions and AppendInstructions task_ids: min_length=1, max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT), custom_benchmark_limits.py (100_000) and services/prompt_workspaces.py edit_instructions (membership check over dict.fromkeys(edit.task_ids)); test_a_bulk_edit_takes_every_task_a_select_all_ticks and test_a_bulk_edit_never_names_more_tasks_than_a_benchmark_can_hold pass. Rest of the note not re-read."
+  details: "Instructions-route paragraph: task_ids takes 1 to CUSTOM_BENCHMARK_MEMBER_LIMIT (100,000) ids, up from a 1,000 cap."

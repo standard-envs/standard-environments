@@ -69,7 +69,7 @@ from ge_api.services.jobs import (
     submit_task_job,
     task_job_config,
 )
-from ge_api.testing import write_bundle
+from ge_api.testing import SuiteSession, write_bundle
 from ge_core.bundle import resolve_task_references, task_reference
 from ge_core.config import RunnerEnvironment, Settings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
@@ -207,7 +207,8 @@ class _NonClosingSession:
         self._session = session
 
     async def __aenter__(self):
-        return self._session
+        """Hand out the suite's session, kept open across the service's close()."""
+        return SuiteSession(self._session)
 
     async def __aexit__(self, *exc) -> None:
         return None

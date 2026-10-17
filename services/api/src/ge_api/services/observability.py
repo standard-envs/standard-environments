@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -56,10 +58,19 @@ from ge_core.ports.identity import Principal
 MAX_SNAPSHOT_ENTRIES = 50_000
 MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 
+type SnapshotTarget = UUID | frozenset[UUID]
+
 
 def _reject_oversized_snapshot() -> None:
     """Reject an entire selection rather than silently truncating comparisons."""
     raise HTTPException(413, "Comparison exceeds the snapshot size limit")
+
+
+def trial_set(trial_ids: Sequence[UUID]) -> frozenset[UUID]:
+    """The posted ids as a set; the entry limit counts the list, repeats included."""
+    if len(trial_ids) > MAX_SNAPSHOT_ENTRIES:
+        _reject_oversized_snapshot()
+    return frozenset(trial_ids)
 
 
 type SnapshotSources = tuple[
@@ -104,19 +115,10 @@ async def _run_group_snapshot_sources(
     return sources, job_ids, task_ids, trial_condition
 
 
-async def _round_snapshot_sources(
-    session: AsyncSession, principal: Principal, target_id: UUID
+async def _member_snapshot_sources(
+    session: AsyncSession, principal: Principal, members: sa.Subquery, missing: str
 ) -> SnapshotSources:
-    """Authorize all round members without materializing their stored payloads."""
-    sources: list[tuple[Any, Any]] = []
-    members = (
-        sa.select(sa.func.unnest(CompletedRound.member_trial_ids).label("trial_id"))
-        .where(CompletedRound.round_id == target_id)
-        .subquery()
-    )
-    exists = await session.scalar(
-        sa.select(CompletedRound.round_id).where(CompletedRound.round_id == target_id)
-    )
+    """Authorize every listed trial without materializing their stored payloads."""
     inaccessible = await session.scalar(
         sa.select(
             sa.exists()
@@ -129,25 +131,63 @@ async def _round_snapshot_sources(
             .select_from(members)
         )
     )
-    if exists is None or inaccessible:
-        raise HTTPException(404, "Round unavailable")
+    if inaccessible:
+        raise HTTPException(404, missing)
     trial_condition = Trial.trial_id.in_(sa.select(members.c.trial_id))
     job_ids = sa.select(Trial.job_id).where(trial_condition)
     task_ids = sa.select(Trial.task_id).where(trial_condition)
+    return [], job_ids, task_ids, trial_condition
+
+
+async def _round_snapshot_sources(
+    session: AsyncSession, principal: Principal, target_id: UUID
+) -> SnapshotSources:
+    """Authorize all round members as one trial set beside the round row."""
+    exists = await session.scalar(
+        sa.select(CompletedRound.round_id).where(CompletedRound.round_id == target_id)
+    )
+    if exists is None:
+        raise HTTPException(404, "Round unavailable")
+    members = (
+        sa.select(sa.func.unnest(CompletedRound.member_trial_ids).label("trial_id"))
+        .where(CompletedRound.round_id == target_id)
+        .subquery()
+    )
+    sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
+        session, principal, members, "Round unavailable"
+    )
     sources.append((CompletedRound, CompletedRound.round_id == target_id))
     return sources, job_ids, task_ids, trial_condition
 
 
+def _trial_set_members(trial_ids: frozenset[UUID]) -> sa.Subquery:
+    """List requested trial ids as rows so the round authorization applies to them."""
+    return sa.select(
+        sa.func.unnest(
+            sa.literal(sorted(trial_ids), type_=postgresql.ARRAY(sa.Uuid))
+        ).label("trial_id")
+    ).subquery()
+
+
 async def _admit_snapshot(
-    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+    session: AsyncSession, principal: Principal, kind: str, target: SnapshotTarget
 ) -> None:
     """Measure authorized source rows in SQL before loading their bodies."""
-    resolve = (
-        _run_group_snapshot_sources if kind == "run_group" else _round_snapshot_sources
-    )
-    sources, job_ids, task_ids, trial_condition = await resolve(
-        session, principal, target_id
-    )
+    if isinstance(target, frozenset):
+        if len(target) > MAX_SNAPSHOT_ENTRIES:
+            _reject_oversized_snapshot()
+        sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
+            session, principal, _trial_set_members(target), "Trials unavailable"
+        )
+    else:
+        resolve = (
+            _run_group_snapshot_sources
+            if kind == "run_group"
+            else _round_snapshot_sources
+        )
+        sources, job_ids, task_ids, trial_condition = await resolve(
+            session, principal, target
+        )
     trial_ids = sa.select(Trial.trial_id).where(trial_condition)
     sources.extend(
         [
@@ -189,19 +229,24 @@ async def _admit_snapshot(
 
 
 async def _resolve_target(
-    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+    session: AsyncSession, principal: Principal, kind: str, target: SnapshotTarget
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[Trial]]:
-    """Resolve visible run members and reject partially visible rounds."""
+    """Resolve visible run members and reject partially visible trial sets."""
     group = None
     lineage: list[dict[str, Any]] = []
     member_ids: set[UUID] = set()
-    if kind == "run_group":
+    missing = "Round unavailable"
+    if isinstance(target, frozenset):
+        member_ids = set(target)
+        missing = "Trials unavailable"
+        condition = Trial.trial_id.in_(member_ids)
+    elif kind == "run_group":
         try:
-            group = await read_run_group(session, target_id, principal)
+            group = await read_run_group(session, target, principal)
             cursor = None
             while True:
                 rows, _, cursor = await list_run_group_attempt_execution_history(
-                    session, target_id, principal, limit=200, cursor=cursor
+                    session, target, principal, limit=200, cursor=cursor
                 )
                 lineage.extend(
                     RunGroupAttemptExecutionRead.model_validate(
@@ -217,7 +262,7 @@ async def _resolve_target(
             raise HTTPException(404, "Run unavailable") from exc
         condition = Trial.job_id.in_({UUID(row["job_id"]) for row in lineage})
     else:
-        round_row = await session.get(CompletedRound, target_id)
+        round_row = await session.get(CompletedRound, target)
         if round_row is None:
             raise HTTPException(404, "Round unavailable")
         member_ids = set(round_row.member_trial_ids)
@@ -232,8 +277,8 @@ async def _resolve_target(
     )
     if len(trials) > MAX_SNAPSHOT_ENTRIES:
         _reject_oversized_snapshot()
-    if kind == "round" and len(trials) != len(member_ids):
-        raise HTTPException(404, "Round unavailable")
+    if kind != "run_group" and len(trials) != len(member_ids):
+        raise HTTPException(404, missing)
     return group.model_dump(mode="json") if group else None, lineage, trials
 
 
@@ -372,11 +417,11 @@ async def _cached_projections(
 
 
 async def indexed_snapshot(
-    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+    session: AsyncSession, principal: Principal, kind: str, target: SnapshotTarget
 ) -> dict[str, Any]:
-    """Batch an authorized selection without eligibility or artifact I/O."""
-    await _admit_snapshot(session, principal, kind, target_id)
-    group, lineage, trials = await _resolve_target(session, principal, kind, target_id)
+    """Batch an authorized run, round or explicit trial set without artifact I/O."""
+    await _admit_snapshot(session, principal, kind, target)
+    group, lineage, trials = await _resolve_target(session, principal, kind, target)
     job_ids = {t.job_id for t in trials if t.job_id} | {
         UUID(row["job_id"]) for row in lineage
     }

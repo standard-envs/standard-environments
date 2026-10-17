@@ -412,7 +412,7 @@ function CustomBenchmarkDetailView({
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
           ) : null}
-          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={keptByRepository} /> : null}
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={keptByRepository} canEdit={editable} /> : null}
       {view === "runs" ? (
             <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
           ) : null}

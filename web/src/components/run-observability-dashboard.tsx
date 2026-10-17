@@ -5,7 +5,7 @@ import { runTracesQuery } from "@/data/run-traces-query";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
-import { runColors, runLabel, configurationLabels } from "@/data/observability-labels";
+import { runColors, runLabel, configurationLabels, submittedAt } from "@/data/observability-labels";
 import { useState } from "react";
 import Link from "next/link";
 import { cacheHitRate, completeValue, configurationKey, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
@@ -35,7 +35,7 @@ function Trend({ runs, metric }: { runs: LabeledRun[]; metric: string }) {
   const y = (value: number) => 185 - (value - min) / span * 150;
   return <><svg viewBox="0 0 560 240" role="img" aria-label={`${metric} across selected runs`} className="w-full text-muted">
     {[0, .5, 1].map((v) => <g key={v}><line x1="45" x2="530" y1={185 - v * 150} y2={185 - v * 150} stroke="var(--border-soft)" /><text x="35" y={189 - v * 150} textAnchor="end" fill="currentColor" fontSize="10">{format(min + v * span, metric === "cost_usd")}</text></g>)}
-    {values.map((v, i) => v != null ? <g key={ordered[i].id}>{i > 0 && values[i - 1] != null ? <line x1={x(i - 1)} y1={y(values[i - 1]!)} x2={x(i)} y2={y(v)} stroke={COLORS[0]} strokeWidth="2" /> : null}<circle cx={x(i)} cy={y(v)} r="5" fill={ordered[i].color}><title>{`${ordered[i].displayLabel}: ${v} · ${metric === "reward" ? `${ordered[i].report.executions.filter((e) => e.outcome === "scored" && e.reward != null).length}/${ordered[i].report.executions.length} scored` : `${metricTotal(ordered[i].report.executions, metric).covered}/${metricTotal(ordered[i].report.executions, metric).eligible} complete`}`}</title></circle><text x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="11">{new Date(ordered[i].date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</text><text x={x(i)} y="226" textAnchor="middle" fill="currentColor" fontSize="10">{new Date(ordered[i].date).toLocaleDateString()}</text></g> : <text key={ordered[i].id} x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="10">No data</text>)}
+    {values.map((v, i) => v != null ? <g key={ordered[i].id}>{i > 0 && values[i - 1] != null ? <line x1={x(i - 1)} y1={y(values[i - 1]!)} x2={x(i)} y2={y(v)} stroke={COLORS[0]} strokeWidth="2" /> : null}<circle cx={x(i)} cy={y(v)} r="5" fill={ordered[i].color}><title>{`${ordered[i].displayLabel}: ${v} · ${metric === "reward" ? `${ordered[i].report.executions.filter((e) => e.outcome === "scored" && e.reward != null).length}/${ordered[i].report.executions.length} scored` : `${metricTotal(ordered[i].report.executions, metric).covered}/${metricTotal(ordered[i].report.executions, metric).eligible} complete`}`}</title></circle><text x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="11">{submittedAt(ordered[i].date, "time") ?? ordered[i].label.split(" · ")[0]}</text><text x={x(i)} y="226" textAnchor="middle" fill="currentColor" fontSize="10">{submittedAt(ordered[i].date, "date") ?? ordered[i].label.split(" · ").slice(1).join(" · ")}</text></g> : <text key={ordered[i].id} x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="10">No data</text>)}
   </svg><div className="mt-3 grid gap-3 sm:grid-cols-2">{ordered.map((run) => <div key={run.id} className="flex min-w-0 gap-2 text-xs"><span aria-hidden="true" className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: run.color }} /><ObservabilityLabel label={run.displayLabel} /></div>)}</div></>;
 }
 
@@ -133,7 +133,7 @@ function byRunConfiguration(runs: ObservedRun[], labels: ReadonlyMap<string, str
       if (rows) rows.push(execution); else configurations.set(key, [execution]);
     }
     return [...configurations].map(([key, executions]) => ({
-      id: `${run.id}:${key}`, label: `${labels.get(key)} · ${new Date(run.date).toLocaleString()}`,
+      id: `${run.id}:${key}`, label: [labels.get(key), submittedAt(run.date)].filter(Boolean).join(" · "),
       executions, color: run.color,
     }));
   });
