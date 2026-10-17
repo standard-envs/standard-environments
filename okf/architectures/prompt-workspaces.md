@@ -43,6 +43,7 @@ covers:
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
+  - "web/src/data/prompt-workspaces-selection.ts"
   - "web/src/data/prompt-workspaces.test-support.ts"
 ---
 
@@ -202,9 +203,12 @@ operations for import rebasing and revision/change inspection. Workspace routes
 use those same operations; synchronization and file comparison remain in one place.
 
 Benchmark Task QA skill refinement uses the same enabled skill roots and current
-workspace edits. It defaults to all editable prose across those skills, with optional
-narrowing, and freezes whole folders through the existing overlay builder. Opening
-or closing a prompt editor does not change refinement scope. Other standalone prompt
+workspace edits. Its editable-file defaults follow the files checked in Prompts,
+using the same browser-local selection and the API's exact source-to-overlay path
+mapping. An explicit empty selection stays empty; with no saved preference it selects
+all eligible prose. Changes in the mounted workspace or another browser tab refresh
+these defaults. Users can adjust the files in refinement before preparation; whole
+enabled folders, including unchecked support files, stay in the frozen bundle. Other standalone prompt
 files and task instructions remain in their existing prompt-edit workflow.
 
 Refinement discovery and bundle construction share canonical skill basename

@@ -88,6 +88,13 @@ async def test_targets_follow_enabled_prompt_skills_not_global_plugins_or_upload
                 "review-orchestrator/references/checklist.md",
                 "review-security/SKILL.md",
             ],
+            "source_paths": {
+                "review-orchestrator/SKILL.md": ORCHESTRATOR,
+                "review-orchestrator/references/checklist.md": (
+                    f"{SKILLS}/review-orchestrator/references/checklist.md"
+                ),
+                "review-security/SKILL.md": f"{SKILLS}/review-security/SKILL.md",
+            },
         }
     ]
     changed = await client.put(

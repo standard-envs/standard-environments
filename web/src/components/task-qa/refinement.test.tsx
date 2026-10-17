@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { qaRequest, type QaSession } from "@/data/task-qa-client";
 import { Refinement } from "./refinement";
 import { forkedCopy } from "@/data/test-support";
 import { fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
+import { writePromptSelection } from "@/data/prompt-workspaces-selection";
+
+beforeEach(() => window.localStorage.clear());
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 vi.mock("@/data/plugin-settings-client", () => ({
@@ -338,7 +341,7 @@ it("pages saved revisions and explicitly opens active history", async () => {
 });
 
 
-it("defaults to every enabled Prompts skill and permits narrowing before preparation", async () => {
+it("defaults to every enabled Prompts skill without saved file choices and permits narrowing", async () => {
   const user = userEvent.setup();
   vi.mocked(qaRequest).mockImplementation(async (path, method) => {
     if (path.endsWith("refinement-targets")) return [{
@@ -365,6 +368,71 @@ it("defaults to every enabled Prompts skill and permits narrowing before prepara
       editable_paths: ["review-orchestrator/SKILL.md"],
     }),
   ));
+});
+
+it.each(["SKILL.md", "references/checklist.md"])("uses the sticky Prompts selection for editable %s while retaining all enabled skills", async (file) => {
+  const user = userEvent.setup();
+  const selected = `review-orchestrator/${file}`;
+  window.localStorage.setItem("ge.prompts.open.benchmark", JSON.stringify([
+    `src/plugin/skills/${selected}`,
+    "disabled/SKILL.md",
+    "src/templates/prompt.md",
+  ]));
+  window.localStorage.setItem("ge.prompts.open.other", JSON.stringify(["src/plugin/skills/review-security/SKILL.md"]));
+  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+    if (path.endsWith("refinement-targets")) return [{
+      key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+      paths: ["review-orchestrator/SKILL.md", "review-orchestrator/references/checklist.md", "review-security/SKILL.md"],
+      source_paths: {
+        "review-orchestrator/SKILL.md": "src/plugin/skills/review-orchestrator/SKILL.md",
+        "review-orchestrator/references/checklist.md": "src/plugin/skills/review-orchestrator/references/checklist.md",
+        "review-security/SKILL.md": "src/plugin/skills/review-security/SKILL.md",
+      },
+    }];
+    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    return [];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  expect(await screen.findByLabelText(selected)).toBeChecked();
+  expect(screen.getByLabelText("review-security/SKILL.md")).not.toBeChecked();
+  const other = file === "SKILL.md" ? "references/checklist.md" : "SKILL.md";
+  expect(screen.getByLabelText(`review-orchestrator/${other}`)).not.toBeChecked();
+  expect(screen.getByText("Skills from Prompts · 2 enabled")).toBeInTheDocument();
+  await user.type(screen.getByLabelText("What should improve?"), "Check cited evidence");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements", "POST", expect.objectContaining({ editable_paths: [selected] }),
+  ));
+});
+
+it.each(["workspace", "another tab"])("updates refinement defaults when Prompts choices change in %s", async (surface) => {
+  const user = userEvent.setup();
+  writePromptSelection("benchmark", []);
+  vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [{
+    key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+    paths: ["review-orchestrator/SKILL.md"],
+    source_paths: { "review-orchestrator/SKILL.md": "src/skills/review-orchestrator/SKILL.md" },
+  }] : []);
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  const skill = await screen.findByLabelText("review-orchestrator/SKILL.md");
+  expect(skill).not.toBeChecked();
+  await user.type(screen.getByLabelText("What should improve?"), "Check evidence");
+  expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeDisabled();
+  await act(async () => {
+    if (surface === "workspace") writePromptSelection("benchmark", ["src/skills/review-orchestrator/SKILL.md"]);
+    else {
+      window.localStorage.setItem("ge.prompts.open.benchmark", JSON.stringify(["src/skills/review-orchestrator/SKILL.md"]));
+      window.dispatchEvent(new StorageEvent("storage", { key: "ge.prompts.open.benchmark" }));
+    }
+  });
+  expect(skill).toBeChecked();
+  await user.click(skill);
+  expect(skill).not.toBeChecked();
+  await act(async () => writePromptSelection("benchmark", []));
+  await act(async () => writePromptSelection("benchmark", ["src/skills/review-orchestrator/SKILL.md"]));
+  expect(skill).toBeChecked();
 });
 
 it("reconciles a narrowed file selection when Prompt targets refresh", async () => {

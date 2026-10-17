@@ -364,9 +364,12 @@ plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
-`ge.toml` or saved Pick prompts selection. Open-editor checkboxes do not define
-this scope. The target includes all editable prose across the enabled skills;
-users can narrow editable files while retaining the complete bundle and support
+`ge.toml` or saved Pick prompts selection. All eligible prose remains available,
+and saved file checkboxes in Prompts define the initial editable selection through
+exact repository-to-overlay path mappings. Explicit empty choices stay empty;
+without a saved preference, all eligible prose starts selected. Changes from the
+mounted workspace or another browser tab refresh these defaults. Users can adjust
+editable files while the complete enabled skill bundle retains unchecked support
 files. Standalone prompt files, task instructions and unrelated plugin/uploaded
 overlays are not skill targets. A benchmark without enabled repository skills
 returns an empty target list with guidance to Pick prompts. Attached analyst

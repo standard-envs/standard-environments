@@ -27,30 +27,9 @@ import {
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
+import { readPromptSelection, writePromptSelection } from "@/data/prompt-workspaces-selection";
 
 const PANEL = "border-b border-border-soft p-4 font-mono text-[11.5px]";
-
-/** Where one benchmark's open prompt files are kept between visits, in this browser. */
-const openSlot = (benchmarkId: string) => `ge.prompts.open.${benchmarkId}`;
-
-/** The files left open on this benchmark at the last visit; storage may be off. */
-function readOpen(benchmarkId: string): string[] {
-  try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(openSlot(benchmarkId)) ?? "[]");
-    return Array.isArray(stored) ? stored.filter((path): path is string => typeof path === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Remembers the open files; without storage they reset on the next visit. */
-function writeOpen(benchmarkId: string, paths: readonly string[]): void {
-  try {
-    window.localStorage.setItem(openSlot(benchmarkId), JSON.stringify(paths));
-  } catch {
-    // Storage off or full: the editors stay open for this visit only.
-  }
-}
 
 /** Every path the listing lets an editor open: skill files, templates and instructions. */
 function openablePaths(listing: PromptListing): Set<string> {
@@ -89,7 +68,7 @@ function BenchmarkPromptsWorkspace({
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
   // Remembered per benchmark, so the prompts picked to edit stay open on the next visit.
-  const [open, setOpen] = useState<readonly string[]>(() => readOpen(benchmarkId));
+  const [open, setOpen] = useState<readonly string[]>(() => readPromptSelection(benchmarkId) ?? []);
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
   const markDirty = useCallback((path: string, unsaved: boolean) => {
@@ -116,7 +95,7 @@ function BenchmarkPromptsWorkspace({
   }
   useEffect(
     /** Saves the open files on every change; the prune only ever narrows them. */
-    () => writeOpen(benchmarkId, open),
+    () => writePromptSelection(benchmarkId, open),
     [benchmarkId, open],
   );
 

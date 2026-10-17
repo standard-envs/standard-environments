@@ -27,7 +27,7 @@ from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.skill_refinement_targets import (
     editable_overlay_path,
-    prompt_paths,
+    prompt_sources,
     prompt_workspace_baseline,
 )
 from ge_api.services.task_qa import authorize_context, validate_execution_capacity
@@ -230,17 +230,18 @@ async def target_options(
             raise HTTPException(
                 503, "GitHub repositories are not configured on this deployment"
             )
-        paths = await prompt_paths(db, principal, benchmark_id, github)
+        sources = await prompt_sources(db, principal, benchmark_id, github)
         return (
             [
                 {
                     "key": "benchmark:" + str(benchmark_id),
                     "label": "Benchmark Prompts skills",
                     "prompt_workspace": True,
-                    "paths": paths,
+                    "paths": list(sources),
+                    "source_paths": sources,
                 }
             ]
-            if paths
+            if sources
             else []
         )
     root = plugins_root()

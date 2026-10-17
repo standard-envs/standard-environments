@@ -12,6 +12,7 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { fetchPluginSettings } from "@/data/plugin-settings-client";
+import { usePromptSelection } from "@/data/prompt-workspaces-selection";
 import { Experiment } from "./experiment";
 
 type Target = {
@@ -21,6 +22,7 @@ type Target = {
   overlay_id?: string;
   prompt_workspace?: boolean;
   paths: string[];
+  source_paths?: Record<string, string>;
 };
 type Revision = {
   refinement_id: string;
@@ -83,6 +85,7 @@ export function Refinement({
   const [targetKey, setTargetKey] = useState("");
   const [pathSelection, setPathSelection] = useState<{
     targetKey: string;
+    promptSelection: string;
     paths: string[];
   } | null>(null);
   const [objective, setObjective] = useState("");
@@ -127,9 +130,15 @@ export function Refinement({
     ? targetKey
     : targets.data?.find((value) => value.prompt_workspace)?.key || "";
   const target = targets.data?.find((value) => value.key === selectedKey);
-  const selectedPaths = pathSelection?.targetKey === selectedKey
-    ? pathSelection.paths.filter((path) => target?.paths.includes(path))
+  const promptSelection = usePromptSelection(benchmarkId);
+  const promptSelectionKey = target?.prompt_workspace ? JSON.stringify(promptSelection) : "";
+  if (pathSelection && pathSelection.promptSelection !== promptSelectionKey) setPathSelection(null);
+  const defaultPaths = target?.prompt_workspace && promptSelection !== null
+    ? target.paths.filter((path) => promptSelection.includes(target.source_paths?.[path] ?? path))
     : target?.paths ?? [];
+  const selectedPaths = pathSelection?.targetKey === selectedKey && pathSelection.promptSelection === promptSelectionKey
+    ? pathSelection.paths.filter((path) => target?.paths.includes(path))
+    : defaultPaths;
   const parentRevision = parentId
     ? revisions.data?.find((revision) => revision.refinement_id === parentId)
     : undefined;
@@ -222,7 +231,7 @@ export function Refinement({
           )}
           <p className="text-xs text-muted">
             {benchmarkId
-              ? "Starts with all skills enabled in Prompts. Optionally narrow the files below. Pick prompts controls which skills are available; open editors do not change this scope."
+              ? "All skills enabled in Prompts are available. Files checked in Prompts start selected for editing here; adjust them below. Unchecked support files remain in the skill bundle."
               : "Select a registered plugin to refine its editable skill files."}
           </p>
           {targets.data?.length === 0 && benchmarkId ? (
@@ -238,6 +247,7 @@ export function Refinement({
                     <input type="checkbox" checked={allSelected}
                       onChange={() => setPathSelection({
                         targetKey: selectedKey,
+                        promptSelection: promptSelectionKey,
                         paths: allSelected
                           ? selectedPaths.filter((path) => !files.includes(path))
                           : [...new Set([...selectedPaths, ...files])],
@@ -254,6 +264,7 @@ export function Refinement({
                         checked={selectedPaths.includes(path)}
                         onChange={() => setPathSelection({
                           targetKey: selectedKey,
+                          promptSelection: promptSelectionKey,
                           paths: selectedPaths.includes(path)
                             ? selectedPaths.filter((value) => value !== path)
                             : [...selectedPaths, path],
@@ -348,7 +359,7 @@ export function Refinement({
                 );
                 if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
                   setTargetKey(selected.key);
-                  setPathSelection({ targetKey: selected.key, paths: revision.target.paths });
+                  setPathSelection({ targetKey: selected.key, promptSelection: selected.prompt_workspace ? JSON.stringify(promptSelection) : "", paths: revision.target.paths });
                   setObjective(revision.objective);
                   setParentId(revision.refinement_id);
                   setError("");
