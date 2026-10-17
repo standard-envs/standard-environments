@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix-benchmark-best-trial-summary"
+  at: "2026-10-17T16:48:27Z"
+  kind: reread
+  status: pass
+  method: "Read the inline trial history paragraph against completed-runs-table.tsx and its tests. Verified the ten-column rate window, navigation through the final k, page clamping, and groupable-row partial-history condition. Other sections were not re-read."
+  details: "Bound parent pass-rate columns to ten while retaining every rate through navigation; reserve partial-history labels for configuration groups that can gain older rounds."

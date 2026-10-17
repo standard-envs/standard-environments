@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix-benchmark-best-trial-summary"
+  at: "2026-10-17T14:57:46Z"
+  kind: reread
+  status: pass
+  method: "Read the changed completed-run configuration, continuation, usage, and deferred-detail paragraphs against completed-runs-table.tsx and runs-hooks.ts. Checked focused tests and the custom benchmark browser parent and child metrics. Other sections were not re-read."
+  details: "Remove Configuration; select best-trial usage while collapsed; display all eligible binary pass rates with partial-history labels."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix-benchmark-best-trial-summary"
+  at: "2026-10-17T16:11:56Z"
+  kind: reread
+  status: pass
+  method: "Read the inline trial history and deferred summary paragraphs against completed-runs-table.tsx, runs-hooks.ts and run-trial-summary-loader.ts; inspected the pinned Harbor fixture and focused loader test output. Other sections were not re-read."
+  details: "Share serial viewer-isolated batches across tables, prioritize parent evidence, span child pass cells and preserve all parent rates with pinned Harbor parity coverage."

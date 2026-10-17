@@ -799,24 +799,40 @@ publishes; persisted environment and judge-provider values cannot be recovered
 from the public digest, and hidden-only variants collapse to one public identity.
 
 Inline trial history uses one table header and the existing outer
-four-row viewport. A collapsed summary keeps aggregate tokens and costs; its
-Trials count and chevron expand one sibling row per unique retained trial,
+four-row viewport. A collapsed summary shows the highest graded trial's tokens and
+cost, breaking score ties by trial ID, without falling back to job aggregates.
+The best trial summary loads while collapsed; missing evidence stays unavailable.
+Parent rows show pass@1 through pass@n over unique graded trials (reward >= 1 is
+success), with two-decimal percentages. Tables with more than ten rates show ten
+columns at a time; Previous/Next pass rates controls reach every k, including n.
+The visible rate window clamps when loaded history shrinks. Partial-history labels
+apply only to rows grouped by task version and one resolved configuration while
+older pages remain; standalone jobs keep their complete-history labels.
+Null grades are excluded; unsupported k shows a dash.
+Each child uses one spanning dash cell for the parent-only pass rates, keeping
+expanded cell counts linear. Loaded-cohort estimates follow the pinned Harbor
+formula; they do not replace retained per-job metrics.
+The Trials count and chevron expand one sibling row per unique retained trial,
 with the same columns, a contrasting background and an indented left border.
 Each group opens independently and keeps its count while open. An expanded singleton
 remains collapsible after the last history page arrives. Configuration
 and task-version grouping keeps its stable identity as older jobs load serially.
 Children link to their own trial and show its grade, timing, model, harness,
-reasoning and usage; Configuration and task metadata remain the owning run's.
+reasoning and usage; task metadata remains the owning run's.
 Grouped histories place each job's menu on its first trial row; single-job histories
 keep the menu on the summary. Ownership rules still apply, and no trial deletion
 action is synthesized.
 
 Ordinary run reads retain the trial IDs and set `trial_summaries_deferred` without
-hydrating individual details. Expanding a group requests lightweight retained
-evidence from `POST /runs/trial-summaries`, at most 100 IDs per request, serially.
+hydrating individual details. Displaying the best trial or expanding a group requests
+lightweight retained evidence from `POST /runs/trial-summaries`, at most 100 IDs per
+request, serially across tables sharing the query cache. Queued reads batch only
+within one viewer; cancelling one caller leaves other subscribers active.
+Within each table, best-trial IDs precede expansion-only IDs.
 The endpoint applies job visibility and authoritative-trial visibility on every lane.
 Loaded details remain visible during later chunks or errors; collapsing cancels
-pending requests, and reopening reuses details cached for that viewer.
+pending expanded-only requests while retaining the best-trial request; reopening
+reuses details cached for that viewer.
 Restricted trial IDs retain the existing ID-only contract;
 their summaries and rewards are withheld. A child without a summary says
 "Trial details unavailable" and shows no trial link or individual grade, including
@@ -828,12 +844,10 @@ costs are recorded, while zero is recorded only from explicit ATIF final metrics
 stored tokens the cost its Harbor adapter's `aggregate_cost_usd` computes today, labelled
 `harbor_context`; a model LiteLLM does not list stays unknown.
 Missing individual usage stays unknown:
-job totals are never allocated to children. Historical promoted job and trial token counters
-remain visible when no retained trajectory projection exists, without invented
-trajectory coverage; job counters remain on summaries. Mixed groups add historical
-job counters to retained subtotals once and report their run coverage separately
-from retained trajectory coverage. Summary token totals sum input plus output once, preserve
-partial inventory and coverage, and do not add cached or reasoning tokens again.
+job totals are never allocated to trial rows or best-trial summaries. Historical
+promoted trial counters remain visible when no retained trajectory projection
+exists. Rows without trial IDs retain their job usage. Token totals sum input plus
+output once, preserve partial coverage, and do not add cached or reasoning tokens again.
 Standard and custom benchmark task memberships add `graded_trial_count` beside
 the unchanged job `run_count`; task toggles label that explicit count as graded
 trials. Both counts use completed-grade eligibility and job visibility; the trial
@@ -1483,8 +1497,8 @@ true` instead of those kwargs, so continuation and single-turn runs are separate
 comparable configurations and the leaderboard prints the label. Any other
 `continue_*` value leaves the configuration unresolved. Single-turn identities are
 unchanged. `RunRead.continuation` projects the job config's record (`applied`,
-`unsupported`; null for a single-turn run), and the completed-runs table adds
-"continuation" or "continuation unsupported: <harness>" under Configuration.
+`unsupported`; null for a single-turn run), and the completed-runs table retains it
+for grouping and displays its note under Harness without a Configuration column.
 
 ## Skill overlay runs (2026-10-08)
 
