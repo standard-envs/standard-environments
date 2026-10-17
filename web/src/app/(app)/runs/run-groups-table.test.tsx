@@ -822,10 +822,10 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
     "href",
     "/tasks/238920ac-ccea-4887-b7f7-d8e53cd0d2f3?job=4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
   );
-  expect(screen.getAllByRole("link", { name: "acme/fix-login" })[0]).toHaveAttribute(
-    "href",
-    "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-  );
+  const lineageSection = screen.getByText("execution lineage").parentElement!;
+  expect(
+    within(lineageSection).getAllByRole("link", { name: "acme/fix-login" })[0],
+  ).toHaveAttribute("href", "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3");
   expect(
     screen.getByText("automatic retry decision: scheduled"),
   ).toBeInTheDocument();
