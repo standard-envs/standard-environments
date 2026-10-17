@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1032-round3"
+  at: "2026-10-17T19:55:21Z"
+  kind: reread
+  status: pass
+  method: "Read the reviewed draft handoff, workspace saves and runtime schema head passages against prompt_snapshot, apply_prompt_draft, skill_source_paths, save_prompt_file/save_prompt_files, _forget_file, the content_revision model and additive migration; other passages were not reread."
+  details: "Shared source mappings feed discovery, snapshots and archives. Single and batch services cap encoded bytes before writes. Workspace revision detects removed draft rows, conservatively invalidates snapshots on all skill/template saves, and rolls back with drafts and receipts. Runtime readiness names d58b9e4c2a71 after c4d2f8a17e05."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1032-round3"
+  at: "2026-10-17T19:55:21Z"
+  kind: reread
+  status: pass
+  method: "Read the reviewed draft handoff, workspace saves and runtime schema head passages against prompt_snapshot, apply_prompt_draft, skill_source_paths, save_prompt_file/save_prompt_files, _forget_file, the content_revision model and additive migration; other passages were not reread."
+  details: "Shared source mappings feed discovery, snapshots and archives. Single and batch services cap encoded bytes before writes. Workspace revision detects removed draft rows, conservatively invalidates snapshots on all skill/template saves, and rolls back with drafts and receipts. Runtime readiness names d58b9e4c2a71 after c4d2f8a17e05."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr1032-round3"
+  at: "2026-10-17T19:55:21Z"
+  kind: reread
+  status: pass
+  method: "Read the reviewed draft handoff, workspace saves and runtime schema head passages against prompt_snapshot, apply_prompt_draft, skill_source_paths, save_prompt_file/save_prompt_files, _forget_file, the content_revision model and additive migration; other passages were not reread."
+  details: "Shared source mappings feed discovery, snapshots and archives. Single and batch services cap encoded bytes before writes. Workspace revision detects removed draft rows, conservatively invalidates snapshots on all skill/template saves, and rolls back with drafts and receipts. Runtime readiness names d58b9e4c2a71 after c4d2f8a17e05."
