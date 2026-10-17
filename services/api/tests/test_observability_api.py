@@ -1,6 +1,7 @@
 """Comparison reads authorize every cache hit and avoid retained I/O once warm."""
 
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import Response
@@ -305,6 +306,52 @@ async def test_cold_read_populates_cache_and_next_read_skips_artifacts(
     second = await client.get(url, headers=as_user(RUNNER))
     assert second.status_code == 200, second.text
     assert second.json() == first.json()
+
+
+async def test_saved_metrics_need_no_viewer_and_reach_trial_set_snapshots(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Metrics saved at finish are what a row's snapshot and trace reads return."""
+    from ge_api.services.trace_metrics import (
+        save_trial_metrics,
+        trials_missing_metrics,
+    )
+
+    task = await _task(
+        session, name="saved-metrics", visibility=TaskVisibility.BENCHMARK
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial_id = trial.trial_id
+    await session.flush()
+    # The worker's own session holds committed rows; a request's session close is a
+    # no-op here for the same reason, so the suite's savepoint must not roll back.
+    monkeypatch.setattr(session, "close", AsyncMock())
+    assert trial_id in await trials_missing_metrics(session)
+    saved = await save_trial_metrics(session, trial_id)
+    assert saved is not None and saved["state"] == "available"
+    assert trial_id not in await trials_missing_metrics(session)
+    assert await session.get(TrialMetricProjection, trial_id) is not None
+
+    async def no_artifacts(*args, **kwargs):
+        """Viewers read the saved projection, never the trace tree."""
+        raise AssertionError("read touched artifacts after metrics were saved")
+
+    monkeypatch.setattr(
+        "ge_api.services.trace_metrics.resolve_trial_artifacts", no_artifacts
+    )
+    snapshot = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(trial_id)]},
+        headers=as_user(STRANGER),
+    )
+    assert snapshot.status_code == 200, snapshot.text
+    assert snapshot.json()["projections"][str(trial_id)]["trace_status"] == "available"
+    read = await client.get(
+        f"/observability/trials/{trial_id}/trace-metrics", headers=as_user(STRANGER)
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["state"] == "available"
 
 
 async def test_round_snapshot_filters_stale_and_purged_projections(

@@ -140,6 +140,7 @@ from ge_api.services.temporal_control import (
     images_workflow_id,
     runner_workflow_client,
 )
+from ge_api.services.trace_metrics import save_trial_metrics
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
@@ -3694,8 +3695,34 @@ class JobService:
         # irreversible cleanup begins. A crash after this boundary re-enters
         # terminalization and converges idempotently; it never reopens launch.
         await session.commit()
+        await self._save_trial_metrics(job)
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
+
+    async def _save_trial_metrics(self, job: JobSubmission) -> None:
+        """Save each finished trial's trace metrics before cleanup removes local output;
+        a failure only leaves the first viewer to extract them."""
+        if job.kind != HARBOR_RUN_KIND:
+            return
+        async with self._sessionmaker() as session:
+            trial_ids = list(
+                await session.scalars(
+                    sa.select(Trial.trial_id).where(
+                        Trial.job_id == job.job_id, Trial.finished_at.is_not(None)
+                    )
+                )
+            )
+            for trial_id in trial_ids:
+                try:
+                    await save_trial_metrics(
+                        session,
+                        trial_id,
+                        storage=self._services.storage,
+                        lane_output_storage=self._lane_output_storage,
+                    )
+                except Exception:  # noqa: BLE001 -- the saved cache is derived data
+                    logger.exception("could not save trace metrics for %s", trial_id)
+                    await session.rollback()
 
     async def _record_retained_evidence_digests(
         self, session: AsyncSession, job: JobSubmission

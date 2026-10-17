@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -28,6 +29,7 @@ from ge_api.services.trace_tool_metrics import (
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
+    locate_trial_artifacts,
     project_single_step_transcript,
     projection_eligible,
     read_trajectory_metrics_source,
@@ -40,7 +42,6 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
 EXTRACTOR_VERSION = 4
-METRIC_SLOTS = asyncio.Semaphore(2)
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 _PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
@@ -385,8 +386,103 @@ async def _read_metrics_locked(
     original_artifact_storage: ObjectStorage,
     lane_outputs: LaneOutputStorage,
 ) -> dict[str, Any] | None:
-    """Cache terminal extraction outcomes while source identity and visibility agree."""
-    authorized = await authorized_trial(session, principal, trial_id)
+    """Authorize the viewer for the cache read and for the trace tree alike."""
+    return await _project_metrics(
+        session,
+        trial_id,
+        lambda lock: authorized_trial(session, principal, trial_id, lock=lock),
+        lambda: resolve_trial_artifacts(
+            session,
+            principal,
+            trial_id,
+            storage=artifact_storage,
+            original_storage=original_artifact_storage,
+            lane_output_storage=lane_outputs,
+        ),
+    )
+
+
+async def finished_trial(
+    session: AsyncSession, trial_id: UUID, *, lock: bool = False
+) -> tuple[Trial, JobSubmission] | None:
+    """A trial and its unpurged job with no viewer, for saving metrics at finish."""
+    query = (
+        sa.select(Trial, JobSubmission)
+        .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
+        .where(Trial.trial_id == trial_id, JobSubmission.purged_at.is_(None))
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        query = query.with_for_update(of=JobSubmission)
+    row = (await session.execute(query)).first()
+    return (row[0], row[1]) if row else None
+
+
+async def save_trial_metrics(
+    session: AsyncSession,
+    trial_id: UUID,
+    *,
+    storage: ObjectStorage | None = None,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+) -> dict[str, Any] | None:
+    """Extract and save a finished trial's metrics so no viewer waits for them."""
+
+    async def locate() -> ResolvedTrialArtifacts | None:
+        """Locate the trace tree of the trial loaded without a viewer."""
+        loaded = await finished_trial(session, trial_id)
+        if loaded is None:
+            return None
+        return await locate_trial_artifacts(
+            session,
+            loaded[0],
+            storage=storage,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+        )
+
+    async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
+        return await _project_metrics(
+            session,
+            trial_id,
+            lambda lock: finished_trial(session, trial_id, lock=lock),
+            locate,
+        )
+
+
+async def trials_missing_metrics(
+    session: AsyncSession, *, limit: int | None = None
+) -> list[UUID]:
+    """Finished harbor-run trials with no saved metrics from this extractor version."""
+    from ge_api.services.run_visibility import HARBOR_RUN_KIND
+
+    current = sa.exists().where(
+        TrialMetricProjection.trial_id == Trial.trial_id,
+        TrialMetricProjection.extractor_version == EXTRACTOR_VERSION,
+    )
+    query = (
+        sa.select(Trial.trial_id)
+        .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.purged_at.is_(None),
+            Trial.finished_at.is_not(None),
+            ~current,
+        )
+        .order_by(Trial.finished_at.desc())
+        .limit(limit)
+    )
+    return list(await session.scalars(query))
+
+
+async def _project_metrics(
+    session: AsyncSession,
+    trial_id: UUID,
+    load: Callable[[bool], Awaitable[tuple[Trial, JobSubmission] | None]],
+    resolve: Callable[[], Awaitable[ResolvedTrialArtifacts | None]],
+) -> dict[str, Any] | None:
+    """Cache terminal extraction outcomes while source identity and access agree."""
+    authorized = await load(False)
     if authorized is None:
         return None
     trial, job = authorized
@@ -416,31 +512,23 @@ async def _read_metrics_locked(
         return {"state": "available", "revision": revision, "projection": projection}
     # Release DB connections during artifact I/O; reauthorize after extraction.
     await session.close()
-    async with METRIC_SLOTS:
-        resolved = await resolve_trial_artifacts(
-            session,
-            principal,
-            trial_id,
-            storage=artifact_storage,
-            original_storage=original_artifact_storage,
-            lane_output_storage=lane_outputs,
-        )
-        if resolved is None:
-            return {"state": "unavailable", "revision": revision}
-        limit_refused = False
-        try:
-            await session.close()
-            extracted = await extract_async(resolved, step_names)
-            document = extracted.document
-            limit_refused = extracted.terminal_refusal
-            if document is not None:
-                check_projection_limits(document)
-        except TraceProjectionLimitExceeded:
-            document = None
-            limit_refused = True
-        finally:
-            await resolved.aclose()
-    current = await authorized_trial(session, principal, trial_id, lock=True)
+    resolved = await resolve()
+    if resolved is None:
+        return {"state": "unavailable", "revision": revision}
+    limit_refused = False
+    try:
+        await session.close()
+        extracted = await extract_async(resolved, step_names)
+        document = extracted.document
+        limit_refused = extracted.terminal_refusal
+        if document is not None:
+            check_projection_limits(document)
+    except TraceProjectionLimitExceeded:
+        document = None
+        limit_refused = True
+    finally:
+        await resolved.aclose()
+    current = await load(True)
     if current is None:
         return None
     if revision != source_revision(*current):

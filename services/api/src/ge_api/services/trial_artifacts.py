@@ -574,7 +574,28 @@ async def resolve_trial_artifacts(
             Trial.trial_id == trial_id, trial_traces_visible_to(principal)
         )
     )
-    if trial is None or trial.job_id is None:
+    if trial is None:
+        return None
+    return await locate_trial_artifacts(
+        session,
+        trial,
+        storage=storage,
+        original_storage=original_storage,
+        lane_output_storage=lane_output_storage,
+    )
+
+
+async def locate_trial_artifacts(
+    session: AsyncSession,
+    trial: Trial,
+    *,
+    storage: ObjectStorage | None = None,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+) -> ResolvedTrialArtifacts | None:
+    """Locate an already authorized trial's traces' tree; the caller owns access."""
+    trial_id = trial.trial_id
+    if trial.job_id is None:
         return None
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:

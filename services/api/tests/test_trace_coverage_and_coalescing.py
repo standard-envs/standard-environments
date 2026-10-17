@@ -86,7 +86,6 @@ async def test_concurrent_completed_reads_reuse_committed_cache(
     monkeypatch.setattr(
         trace_metrics, "_TRACE_READ_LOCKS", tuple(asyncio.Lock() for _ in range(64))
     )
-    monkeypatch.setattr(trace_metrics, "METRIC_SLOTS", asyncio.Semaphore(2))
     trial_id = uuid4()
     trial = SimpleNamespace(harbor_payload={}, finished_at=datetime.now(UTC))
     authorized = AsyncMock(return_value=(trial, SimpleNamespace()))
@@ -164,7 +163,6 @@ async def test_artifact_closes_when_second_session_close_is_interrupted(
     monkeypatch.setattr(
         trace_metrics, "_TRACE_READ_LOCKS", tuple(asyncio.Lock() for _ in range(64))
     )
-    monkeypatch.setattr(trace_metrics, "METRIC_SLOTS", asyncio.Semaphore(1))
     trial_id = uuid4()
     trial = SimpleNamespace(harbor_payload={}, finished_at=datetime.now(UTC))
     monkeypatch.setattr(
@@ -203,4 +201,3 @@ async def test_artifact_closes_when_second_session_close_is_interrupted(
     resolved.aclose.assert_awaited_once()
     extractor.assert_not_awaited()
     assert not trace_metrics._TRACE_READ_LOCKS[trial_id.int % 64].locked()
-    assert not trace_metrics.METRIC_SLOTS.locked()
