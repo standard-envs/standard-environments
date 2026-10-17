@@ -478,6 +478,21 @@ it("pages a group with more model rows than one leaderboard page holds", async (
   await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("offset=50"))).toBe(true));
 });
 
+it("keeps a row ticked on one page selected after paging to the next", async () => {
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  const nextRow = { ...low, configuration_id: "page-two-row", configuration: { ...low.configuration, reasoning_effort: "max" } };
+  const pageTwo = { ...groupPage, items: [nextRow], incomplete: [], offset: 50, total: 51, limit: 50 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : path.includes("offset=50") ? pageTwo : { ...groupPage, total: 51, limit: 50 });
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · xhigh" }));
+  await user.click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
+  await user.click(await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · max" }));
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, "row:page-two-row"]));
+});
+
 it("points a pooled row to its runs for GE Analyze", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();

@@ -3792,6 +3792,9 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
                 )
                 outcomes["failed"] += 1
 
+    # One task per trial, as the other backfills do: the backlog is historical (the
+    # worker saves each new trial at finish), and the full 3,280-trial run on
+    # 2026-10-17 finished in one pass; the semaphore bounds the work in flight.
     await asyncio.gather(*(save(trial_id) for trial_id in trial_ids))
     for state, count in sorted(outcomes.items()):
         print(f"{state:20s} {count}")

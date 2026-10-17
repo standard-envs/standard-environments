@@ -105,7 +105,10 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
     const comparison = { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion };
     const label = configurationName(comparison);
     const runs = new Map<string, typeof row.evidence>();
-    for (const item of row.evidence) runs.set(item.group_id, [...(runs.get(item.group_id) ?? []), item]);
+    for (const item of row.evidence) {
+      const evidence = runs.get(item.group_id);
+      if (evidence) evidence.push(item); else runs.set(item.group_id, [item]);
+    }
     // A run that launched several targets pools into several rows, so its id is scoped to the row.
     const children = [...runs].map(([groupId, evidence]): Candidate => ({
       id: `row:${row.configuration_id}/run:${groupId}`, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison,
@@ -538,7 +541,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom });
   const groupRows = useMemo(() => group.query.data ? rowCandidates(group.query.data) : undefined, [group.query.data]);
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
-  const flat = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
+  const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
+  // Rows from pages already read in this comparison stay selectable after paging away from them.
+  const comparisonKey = JSON.stringify([group.effectiveGroupId, group.partitionId, group.revision]);
+  const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; rows: ReadonlyMap<string, Candidate> }>({ key: "", shown: [], rows: new Map() });
+  if (custom && groupRows && (paged.key !== comparisonKey || paged.shown !== shown)) {
+    const rows = new Map(paged.key === comparisonKey ? paged.rows : []);
+    for (const c of shown) rows.set(c.id, c);
+    setPaged({ key: comparisonKey, shown, rows });
+  }
+  const flat = custom ? [...new Map([...paged.rows, ...shown.map((c) => [c.id, c] as const)]).values()] : shown;
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && selected.includes(c.id)).flatMap((c) => runId(c) ?? []))].map((groupId) => ({
