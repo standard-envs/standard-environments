@@ -50,6 +50,7 @@ class _NonClosingSession:
         self._turn = turn
 
     async def __aenter__(self):
+        """Take this turn and hand out the suite's session, kept open across close()."""
         if self._turn is not None:
             await self._turn.acquire()
         return SuiteSession(self._session)

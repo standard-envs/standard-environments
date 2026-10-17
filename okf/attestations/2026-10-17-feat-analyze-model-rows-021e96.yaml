@@ -96,3 +96,24 @@
   status: pass
   method: "Re-read the backfill sentence against trials_missing_metrics and _revision in trace_metrics.py after the revision check was added; did not re-read other sections."
   details: "The backfill also requeues trials whose saved projection names an older source revision."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-model-rows"
+  at: "2026-10-17T19:14:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against service.py finish and _save_trial_metrics after the save moved to the end of finish; did not re-read untouched sections."
+  details: "The worker's trace-metric save now runs at the end of finish, the job workflow's last step, so no earlier step waits on extraction."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-model-rows"
+  at: "2026-10-17T19:14:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against service.py finish and _save_trial_metrics after the save moved to the end of finish; did not re-read untouched sections."
+  details: "The worker's trace-metric save now runs at the end of finish, the job workflow's last step, so no earlier step waits on extraction."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-model-rows"
+  at: "2026-10-17T19:14:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against service.py finish and _save_trial_metrics after the save moved to the end of finish; did not re-read untouched sections."
+  details: "The worker's trace-metric save now runs at the end of finish, the job workflow's last step, so no earlier step waits on extraction."

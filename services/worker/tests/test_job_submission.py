@@ -207,6 +207,7 @@ class _NonClosingSession:
         self._session = session
 
     async def __aenter__(self):
+        """Hand out the suite's session, kept open across the service's close()."""
         return SuiteSession(self._session)
 
     async def __aexit__(self, *exc) -> None:

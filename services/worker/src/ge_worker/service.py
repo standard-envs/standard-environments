@@ -3699,8 +3699,8 @@ class JobService:
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
 
     async def _save_trial_metrics(self, job_id: UUID) -> None:
-        """Save a run's finished trials' trace metrics from its shipped output once the
-        ack is committed; a failure only leaves the first viewer to extract them."""
+        """Save a run's finished trials' trace metrics from its shipped output, as the
+        workflow's last work; a failure only leaves the first viewer to extract them."""
         async with self._sessionmaker() as session:
             trial_ids = list(
                 await session.scalars(
@@ -5077,7 +5077,6 @@ class JobService:
             # terminal job: its own durable boundary.
             await session.commit()
             if outcome.status is not RunStatus.RUNNING:
-                await self._save_trial_metrics(job_id)
                 return False
             # A fresh read: a poll that rolled back has expired `row`.
             current = (
@@ -5120,8 +5119,6 @@ class JobService:
             outcome = await self._finish_terminal(session, terminal, handle, current)
             self._retire_live_if_terminal(terminal, outcome)
             await session.commit()
-        if outcome.status is not RunStatus.RUNNING:
-            await self._save_trial_metrics(job_id)
 
     async def cancel(self, job_id: UUID, run_id: str) -> None:
         """Prove shutdown, destroy credentials, and terminalize a request."""
@@ -5143,8 +5140,6 @@ class JobService:
             outcome = await self._finish_cancellation(session, job)
             self._retire_live_if_terminal(job, outcome)
             await session.commit()
-        if outcome.status is not RunStatus.RUNNING:
-            await self._save_trial_metrics(job_id)
 
     async def finish(self, job_id: UUID, run_id: str) -> None:
         """After a terminal status: release a route the terminal path could not,
@@ -5158,6 +5153,8 @@ class JobService:
             if row.status is RunStatus.FAILED:
                 await self._schedule_automatic_retries(session, source_job_ids=[job_id])
             await session.commit()
+        # Last, so no step before the workflow's end waits on trace extraction.
+        await self._save_trial_metrics(job_id)
 
     # -- housekeeping, each run by a Temporal Schedule --------------------------
 

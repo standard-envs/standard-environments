@@ -274,8 +274,8 @@ rotation cursor and the stash around `_materialise` are deleted
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
 shipped manifests through the bucket and extracts nothing, so a remote lane keeps
 nothing on the worker host and the bucket is the record
-(`test_a_batch_jobs_ingest_writes_nothing_to_disk`). Once a step's commit has acked
-a job terminal (2026-10-17: `poll_once`, `terminalize` and `cancel`),
+(`test_a_batch_jobs_ingest_writes_nothing_to_disk`). At the end of `finish`, the
+workflow's last step and after its route release and retry commits (2026-10-17),
 `_save_trial_metrics` saves each finished harbor-run trial's trace-metric projection
 through `save_trial_metrics` in its own session, reading the shipped output as the API
 does; a failure is logged, never holds the ack or cleanup, and leaves the first Analyze

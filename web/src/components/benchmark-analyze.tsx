@@ -100,7 +100,9 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** One candidate per model row of the selected leaderboard group, each holding the runs it pools. */
+/** One candidate per model row of the selected leaderboard group, each holding the runs it pools.
+ *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
+ *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
 function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
   return [...page.items, ...page.incomplete].map((row) => {
     const c = row.configuration;

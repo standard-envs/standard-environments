@@ -1,4 +1,4 @@
-"""Finished trials' trace metrics are saved after the terminal ack commits."""
+"""Finished trials' trace metrics are saved by the workflow's last step."""
 
 import logging
 from contextlib import asynccontextmanager
@@ -108,19 +108,19 @@ def _terminal_worker(order, outcome_status):
 
 
 @pytest.mark.parametrize("step", ["terminalize", "cancel", "poll_once"])
-async def test_metrics_are_saved_only_after_the_terminal_commit(monkeypatch, step):
-    """The save follows the commit that acks the job, so it never holds up cleanup."""
+async def test_terminal_steps_leave_the_save_to_finish(monkeypatch, step):
+    """No terminal step waits on extraction, so the workflow reaches finish at once."""
     order: list[str] = []
     worker = _terminal_worker(order, RunStatus.SUCCEEDED)
     monkeypatch.setattr(service, "_terminal_handle_from_row", lambda row, handle: row)
     await getattr(JobService, step)(worker, uuid4(), "run")
-    assert order == ["commit", "save"]
-
-
-async def test_a_job_still_running_saves_nothing(monkeypatch):
-    """A poll that leaves the job running has no finished trials to save yet."""
-    order: list[str] = []
-    worker = _terminal_worker(order, RunStatus.RUNNING)
-    worker.poll = AsyncMock(return_value=SimpleNamespace(status=RunStatus.RUNNING))
-    await JobService.poll_once(worker, uuid4(), "run")
     assert "save" not in order
+
+
+async def test_finish_saves_metrics_after_its_own_commits():
+    """The last workflow step saves once route release and retries are durable."""
+    order: list[str] = []
+    worker = _terminal_worker(order, RunStatus.SUCCEEDED)
+    worker._release_gateway_route = AsyncMock()
+    await JobService.finish(worker, uuid4(), "run")
+    assert order == ["commit", "commit", "save"]
