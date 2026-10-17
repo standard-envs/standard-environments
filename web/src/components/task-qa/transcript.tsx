@@ -22,7 +22,7 @@ function MarkdownText({ text }: { text: string }) {
 /** User questions retain their own distinct surface in the transcript. */
 export function UserMessage() {
   return (
-    <MessagePrimitive.Root className="ml-8 rounded-lg bg-surface p-3">
+    <MessagePrimitive.Root className="ml-8 max-w-[75ch] rounded-lg border border-border-soft bg-elev p-3">
       <div className="mb-1 text-xs text-muted">You</div>
       <MessagePrimitive.Content components={{ Text: MarkdownText }} />
     </MessagePrimitive.Root>
@@ -32,7 +32,7 @@ export function UserMessage() {
 /** Assistant messages share GE typography and keep citations interactive. */
 export function AssistantMessage() {
   return (
-    <MessagePrimitive.Root className="mr-3 p-3">
+    <MessagePrimitive.Root className="mr-3 max-w-[75ch] p-3">
       <div className="mb-1 text-xs text-muted">Task QA</div>
       <MessagePrimitive.Content components={{ Text: MarkdownText }} />
     </MessagePrimitive.Root>

@@ -752,9 +752,12 @@ function PromptPicker({
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(current));
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(current.flatMap(ancestorsOf)));
   const [filter, setFilter] = useState("");
-  /** Refetches the listing after the picks change. */
+  /** Refetches prompt listings and any open refinement view after picks change. */
   const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) });
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
+      queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] }),
+    ]);
   const kinds = new Map((tree.data?.entries ?? []).map((entry) => [entry.path, entry.kind]));
   const save = useMutation({
     mutationFn: () => {

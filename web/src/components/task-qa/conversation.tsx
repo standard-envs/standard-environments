@@ -24,6 +24,7 @@ import { EvidencePicker } from "./evidence-picker";
 import { Refinement } from "./refinement";
 import { Experiment } from "./experiment";
 import { AssistantMessage, UserMessage, messages } from "./transcript";
+import styles from "./conversation.module.css";
 import type { TaskOption } from "./types";
 
 /** Keep server history authoritative while applying ordered stream deltas locally. */
@@ -277,7 +278,9 @@ export function Conversation({
           />
         ) : null}
         {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}
-        <ThreadPrimitive.Viewport className="min-h-32 flex-1 space-y-4 overflow-y-auto p-3">
+        <ThreadPrimitive.Viewport
+          className={`paper ${styles.chatPaper} ${styles.chatViewport} min-h-32 flex-1 space-y-4 overflow-y-auto rounded-xl border border-border-soft border-b-0 p-3`}
+        >
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
               <p>Ask a question, or select evidence for a grounded review.</p>
@@ -291,7 +294,7 @@ export function Conversation({
                   prompt={prompt}
                   method="replace"
                   autoSend={false}
-                  className="block w-full rounded border border-border-soft p-3 text-left"
+                  className="block w-full rounded border border-border-soft p-3 text-left transition-colors hover:border-border hover:bg-elev focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                   {prompt}
                 </ThreadPrimitive.Suggestion>
@@ -318,7 +321,10 @@ export function Conversation({
                   {turn.evidence.map((source, index) => (
                     <div key={index}>
                       {typeof source.url === "string" ? (
-                        <Link className="underline" href={source.url}>
+                        <Link
+                          className="text-accent underline underline-offset-2"
+                          href={source.url}
+                        >
                           {String(source.path ?? source.group_id ?? "Source")}
                         </Link>
                       ) : (
@@ -414,7 +420,7 @@ export function Conversation({
               {proposal.result.group_ids?.map((id, index) => (
                 <Link
                   key={id}
-                  className="block underline"
+                  className="block text-accent underline underline-offset-2"
                   href={`/benchmarks/custom/${proposal.result.benchmark_id ?? benchmarkId}?view=runs&group=${id}`}
                 >
                   {index === 0 ? "Committed prompts" : "Edited prompts"} ·{" "}
@@ -435,26 +441,28 @@ export function Conversation({
             />
           ) : null}
         </ThreadPrimitive.Viewport>
-        <footer className="space-y-2 border-t border-border-soft p-3">
+        <footer
+          className={`paper ${styles.chatPaper} ${styles.chatFooter} space-y-2 border border-border-soft border-t-0 p-3`}
+        >
           <div aria-live="polite" className="text-xs text-muted">
             {sending
               ? "Sending…"
               : active
-              ? activity || "Task QA is working…"
-              : connected
-                ? `${row?.model ?? "Task QA"} · ready`
-                : "Reconnecting to saved conversation…"}
+                ? activity || "Task QA is working…"
+                : connected
+                  ? `${row?.model ?? "Task QA"} · ready`
+                  : "Reconnecting to saved conversation…"}
           </div>
           {error || row?.error ? (
             <p role="alert" className="text-sm text-err">
               {error ?? row?.error}
             </p>
           ) : null}
-          <ComposerPrimitive.Root className="rounded border border-border-soft p-2">
+          <ComposerPrimitive.Root className="rounded border border-border-soft p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1">
             <ComposerPrimitive.Input
               aria-label="Message Task QA"
               placeholder="Ask about the selected tasks and runs…"
-              className="min-h-20 w-full resize-none bg-transparent text-sm outline-none"
+              className="min-h-20 w-full resize-none bg-transparent text-sm caret-accent outline-none placeholder:text-faint"
             />
             <div className="flex justify-end gap-2">
               <ComposerPrimitive.Cancel disabled={sending} className="button-secondary">
@@ -466,7 +474,7 @@ export function Conversation({
             </div>
           </ComposerPrimitive.Root>
           <a
-            className="text-xs underline"
+            className="text-xs text-accent underline underline-offset-2"
             href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`}
             download
           >
@@ -475,7 +483,7 @@ export function Conversation({
           {row?.artifacts?.map((artifact, index) => (
             <a
               key={artifact.path}
-              className="ml-2 text-xs underline"
+              className="ml-2 text-xs text-accent underline underline-offset-2"
               download
               href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}
             >

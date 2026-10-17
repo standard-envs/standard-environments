@@ -19,12 +19,17 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Analysis, CustomBenchmark, SkillOverlay
+from ge_api.db.tables import Analysis, CustomBenchmark, RepoBenchmark, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.skill_refinement_targets import (
+    editable_overlay_path,
+    prompt_paths,
+    prompt_workspace_baseline,
+)
 from ge_api.services.task_qa import authorize_context, validate_execution_capacity
 from ge_api.services.task_tree import (
     TaskTreeError,
@@ -34,6 +39,7 @@ from ge_api.services.task_tree import (
 )
 from ge_api.services.upload_secrets import check_written_files
 from ge_core.bundle import skill_reference_parts
+from ge_core.github_app import GithubApp
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -45,14 +51,12 @@ from ge_core.run_plugins import (
     publish_skill,
 )
 from ge_core.skill_refinement import (
-    EDITABLE_PROSE_SUFFIXES,
     Candidate,
     Packet,
     SkillFile,
     Source,
     activation_chain,
     content_digest,
-    is_normalized_relative,
     validate_candidate,
 )
 
@@ -206,73 +210,54 @@ async def overlay_from_entries(
     return row
 
 
-def editable_overlay_path(path: str) -> bool:
-    """Only prose outside verifier/solution trees is eligible for overlay refinement."""
-    parts = path.lower().split("/")
-    return (
-        is_normalized_relative(path)
-        and path.endswith(EDITABLE_PROSE_SUFFIXES)
-        and not set(parts).intersection(
-            {"tests", "solution", "grader", "rubric", "verifier"}
-        )
-    )
-
-
 async def target_options(
     db: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     *,
-    include_overlays: bool,
+    benchmark_id: UUID | None = None,
+    github: GithubApp | None = None,
 ) -> list[dict[str, Any]]:
-    """Offer registered editable plugin bundles and the caller's existing overlays."""
+    """Offer a benchmark's enabled Prompts skills, or registered plugins in My Tasks."""
+    if benchmark_id is not None:
+        benchmark = await live_refinement_benchmark(db, benchmark_id)
+        if (
+            benchmark is None
+            or benchmark.visibility != "private"
+            or await db.get(RepoBenchmark, benchmark_id) is None
+        ):
+            return []
+        if github is None:
+            raise HTTPException(
+                503, "GitHub repositories are not configured on this deployment"
+            )
+        paths = await prompt_paths(db, principal, benchmark_id, github)
+        return (
+            [
+                {
+                    "key": "benchmark:" + str(benchmark_id),
+                    "label": "Benchmark Prompts skills",
+                    "prompt_workspace": True,
+                    "paths": paths,
+                }
+            ]
+            if paths
+            else []
+        )
     root = plugins_root()
     try:
         installed = load_plugins(root) if root else ()
     except PluginManifestError:
         installed = ()
-    options = (
-        [
-            {
-                "key": "plugin:" + found.name,
-                "plugin": found.name,
-                "label": found.manifest.title,
-                "paths": [
-                    f"{found.skill.name}/{path}" for path in found.skill.editable
-                ],
-            }
-            for found in installed
-            if found.skill.editable
-        ]
-        if root
-        else []
-    )
-    if not include_overlays:
-        return options
-    overlays = await db.scalars(
-        sa.select(SkillOverlay)
-        .where(SkillOverlay.owner_id == principal.user_id)
-        .order_by(SkillOverlay.created_at.desc(), SkillOverlay.overlay_id.desc())
-        .limit(100)
-    )
-    for overlay in overlays:
-        try:
-            entries = await read_manifest(storage, overlay.manifest_digest)
-        except TaskTreeUnavailable:
-            continue
-        paths = [
-            e.path for e in entries if not e.directory and editable_overlay_path(e.path)
-        ]
-        if paths:
-            options.append(
-                {
-                    "key": "overlay:" + str(overlay.overlay_id),
-                    "overlay_id": str(overlay.overlay_id),
-                    "label": overlay.label or ", ".join(overlay.folders),
-                    "paths": paths,
-                }
-            )
-    return options
+    return [
+        {
+            "key": "plugin:" + found.name,
+            "plugin": found.name,
+            "label": found.manifest.title,
+            "paths": [f"{found.skill.name}/{path}" for path in found.skill.editable],
+        }
+        for found in installed
+        if found.skill.editable
+    ]
 
 
 async def require_refinement_baseline(
@@ -291,16 +276,50 @@ async def require_refinement_baseline(
         raise HTTPException(409, "Active skill changed; prepare a new refinement")
 
 
+async def _existing_refinement(
+    db: AsyncSession,
+    principal: Principal,
+    conversation: TaskQaSession,
+    request: RefinementCreate,
+) -> SkillRefinement | None:
+    """Replay the original authorized request without rebuilding its frozen bundle."""
+    prior = await db.scalar(
+        sa.select(SkillRefinement).where(
+            SkillRefinement.session_id == conversation.session_id,
+            SkillRefinement.request_id == request.request_id,
+        )
+    )
+    if prior:
+        if RefinementCreate.model_validate(prior.target["request"]).model_dump(
+            mode="json"
+        ) != request.model_dump(mode="json"):
+            raise HTTPException(409, "Request ID already identifies another refinement")
+        return await authorized_refinement(db, principal, prior.refinement_id)
+    return None
+
+
 async def create_refinement(
     db: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
     conversation: TaskQaSession,
     request: RefinementCreate,
+    *,
+    github: GithubApp | None = None,
+    key_prefix: str = "ge-sk-",
 ) -> SkillRefinement:
     """Freeze one authorized baseline and source scope in an idempotent transaction.
     Shared schema, overlay storage and execution remain in their own services."""
-    await live_refinement_benchmark(db, conversation.benchmark_id, lock=True)
+    benchmark = await live_refinement_benchmark(
+        db, conversation.benchmark_id, lock=True
+    )
+    prior = await _existing_refinement(db, principal, conversation, request)
+    if prior:
+        return prior
+    if benchmark is not None and benchmark.visibility != "private":
+        raise HTTPException(
+            422, "Open Task QA in a private benchmark to refine its skills"
+        )
     locked_conversation = await db.get(
         TaskQaSession,
         conversation.session_id,
@@ -310,16 +329,10 @@ async def create_refinement(
     if locked_conversation is None or locked_conversation.owner_id != principal.user_id:
         raise HTTPException(404, "Task QA conversation not found")
     conversation = locked_conversation
-    prior = await db.scalar(
-        sa.select(SkillRefinement).where(
-            SkillRefinement.session_id == conversation.session_id,
-            SkillRefinement.request_id == request.request_id,
-        )
-    )
+    # Another request may have committed this UUID while the conversation lock waited.
+    prior = await _existing_refinement(db, principal, conversation, request)
     if prior:
-        if prior.target.get("request") != request.model_dump(mode="json"):
-            raise HTTPException(409, "Request ID already identifies another refinement")
-        return await authorized_refinement(db, principal, prior.refinement_id)
+        return prior
     if conversation.context_revision != request.expected_context_revision:
         raise HTTPException(
             409, "Evidence changed; refresh before preparing refinement"
@@ -361,7 +374,47 @@ async def create_refinement(
             "Select plugin analyses with retained execution traces; "
             "uploaded reports have no analyst execution",
         )
-    if request.plugin:
+    prompt_baseline = None
+    if conversation.benchmark_id is not None and not request.prompt_workspace:
+        raise HTTPException(
+            422,
+            "Select this benchmark's enabled Prompts skills "
+            "to prepare a new refinement",
+        )
+    if request.prompt_workspace:
+        options = (
+            await target_options(
+                db,
+                principal,
+                benchmark_id=conversation.benchmark_id,
+                github=github,
+            )
+            if conversation.benchmark_id
+            else []
+        )
+        prompt_baseline = await prompt_workspace_baseline(
+            db,
+            storage,
+            principal,
+            request,
+            options[0]["paths"] if options else None,
+            conversation.benchmark_id,
+            github,
+            key_prefix,
+        )
+    if prompt_baseline is not None:
+        baseline = prompt_baseline
+        entries = await read_manifest(storage, baseline.manifest_digest)
+        allowed = {
+            e.path for e in entries if not e.directory and editable_overlay_path(e.path)
+        }
+        target = {
+            "key": "benchmark:" + str(conversation.benchmark_id),
+            "benchmark_id": str(conversation.benchmark_id),
+            "prompt_workspace": True,
+            "prompt_baseline_digest": baseline.manifest_digest,
+        }
+    elif request.plugin:
         root = plugins_root()
         if root is None:
             raise HTTPException(503, "Plugin packages are unavailable")
@@ -390,33 +443,25 @@ async def create_refinement(
             "skill_name": found.skill.name,
         }
     else:
-        assert request.overlay_id
-        benchmark = (
-            await db.get(CustomBenchmark, conversation.benchmark_id)
-            if conversation.benchmark_id
-            else None
+        raise HTTPException(
+            422, "Open Task QA in a private benchmark to refine its Prompts skills"
         )
-        if benchmark is None or benchmark.visibility != "private":
-            raise HTTPException(
-                422, "Open Task QA in a private benchmark to refine its skill overlay"
-            )
-        try:
-            baseline = await load_skill_overlay(db, principal, request.overlay_id)
-        except SkillOverlayNotFound as exc:
-            raise HTTPException(404, str(exc)) from exc
-        if baseline.owner_id != principal.user_id:
-            raise HTTPException(404, "Select your own skill overlay")
-        entries = await read_manifest(storage, baseline.manifest_digest)
-        allowed = {
-            e.path for e in entries if not e.directory and editable_overlay_path(e.path)
-        }
-        target = {
-            "key": "benchmark:" + str(conversation.benchmark_id),
-            "benchmark_id": str(conversation.benchmark_id),
-        }
     if not set(request.editable_paths).issubset(allowed):
         raise HTTPException(422, "A selected file is not an editable instruction")
     activation = await db.get(SkillActivation, (principal.user_id, target["key"]))
+    if target.get("prompt_workspace") and activation and activation.refinement_id:
+        active = await owned_refinement(db, principal, activation.refinement_id)
+        if (
+            active.target.get("prompt_baseline_digest")
+            != target["prompt_baseline_digest"]
+        ):
+            raise HTTPException(
+                409,
+                "Prompts changed since the active revision; reset its private default "
+                "in Settings → Plugins before preparing a new refinement",
+            )
+        assert active.candidate_overlay_id is not None
+        baseline = await load_skill_overlay(db, principal, active.candidate_overlay_id)
     if target.get("plugin") and activation and activation.refinement_id:
         active = await owned_refinement(db, principal, activation.refinement_id)
         if active.candidate_overlay_id and active.target.get(
@@ -921,6 +966,10 @@ async def decide(
     principal: Principal,
     row: SkillRefinement,
     decision: RefinementDecision,
+    *,
+    storage: ObjectStorage | None = None,
+    github: GithubApp | None = None,
+    key_prefix: str = "ge-sk-",
 ) -> None:
     """Record human rejection or compare-and-swap a privately active skill revision."""
     row = await owned_refinement(
@@ -990,6 +1039,35 @@ async def decide(
         raise HTTPException(409, "Evaluate an inactive candidate before adoption")
     if (str(current) if current else None) != row.target.get("expected_active_id"):
         raise HTTPException(409, "Candidate baseline is no longer the active revision")
+    if row.target.get("prompt_workspace"):
+        from ge_api.services import prompt_workspaces as workspace
+
+        if storage is None or github is None:
+            raise HTTPException(
+                503, "GitHub repositories are not configured on this deployment"
+            )
+        overlays = await workspace.build_overlays(
+            db,
+            storage,
+            principal,
+            github,
+            UUID(row.target["benchmark_id"]),
+            key_prefix=key_prefix,
+            preserve_transaction=True,
+        )
+        baseline = (
+            await load_skill_overlay(db, principal, overlays.edited_overlay_id)
+            if overlays.edited_overlay_id
+            else None
+        )
+        if baseline is None or baseline.manifest_digest != row.target.get(
+            "prompt_baseline_digest"
+        ):
+            raise HTTPException(
+                409, "Prompts changed; prepare a new refinement before adoption"
+            )
+        if baseline.overlay_id != overlays.committed_overlay_id:
+            await db.delete(baseline)
     if row.target.get("plugin"):
         root = plugins_root()
         try:

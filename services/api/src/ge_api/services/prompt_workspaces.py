@@ -108,6 +108,7 @@ __all__ = [
     "list_prompts",
     "read_prompt_file",
     "save_prompt_file",
+    "skill_overlay_paths",
 ]
 
 #: The file every task folder keeps its instruction in.
@@ -320,6 +321,7 @@ async def _workspace(
         sa.select(PromptWorkspace)
         .where(PromptWorkspace.benchmark_id == base.benchmark.benchmark_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     workspace = await session.scalar(query)
     if workspace is None and create:
@@ -874,6 +876,22 @@ def _refuse_links(tree: list[TreeEntry], folders: list[str]) -> None:
         )
 
 
+def skill_overlay_paths(folders: Mapping[str, list[TreeEntry]]) -> list[str]:
+    """Project skill files to canonical overlay paths, refusing ambiguous names."""
+    names: set[str] = set()
+    paths: list[str] = []
+    for folder, files in folders.items():
+        name = folder.rpartition("/")[2]
+        if name in names:
+            raise WorkspaceInvalid(
+                f"two skill folders are both named {name}; "
+                "rename one or disable it in Prompts"
+            )
+        names.add(name)
+        paths.extend(f"{name}/{entry.path[len(folder) + 1 :]}" for entry in files)
+    return paths
+
+
 def _skill_members(
     github: GithubApp,
     repo: RepoPrompts,
@@ -885,12 +903,9 @@ def _skill_members(
     """Every file of the skill folders, an edited one read from the content store and
     the rest from GitHub, laid out as the overlay's top-level skill folders."""
     members: list[ArchiveMember] = []
-    seen: set[str] = set()
+    skill_overlay_paths(folders)
     for folder, files in folders.items():
         name = folder.rpartition("/")[2]
-        if name in seen:
-            raise WorkspaceInvalid(f"two skill folders are both named {name}")
-        seen.add(name)
         for entry in files:
             edit = edits.get(entry.path)
             source = (
@@ -916,11 +931,14 @@ async def _build_overlay(
     label: str,
     members: list[ArchiveMember],
     key_prefix: str,
+    *,
+    preserve_transaction: bool = False,
 ) -> SkillOverlay:
-    """Store *members* as an overlay of *owner_id*'s and commit it; *key_prefix* lets
-    the store refuse a file that looks like one of the platform's API keys."""
-    # The overlay store rolls back before it streams, so what is pending lands first.
-    await session.commit()
+    """Store the complete skill tree, retaining caller locks only when requested.
+    Ordinary Prompts overlay builds retain their commit-before-stream behavior."""
+    # Refinement retains its locks and rolls every overlay back on later refusal.
+    if not preserve_transaction:
+        await session.commit()
     try:
         row = await store_skill_overlay(
             session,
@@ -929,10 +947,12 @@ async def _build_overlay(
             owner_id=owner_id,
             label=label,
             key_prefix=key_prefix,
+            preserve_transaction=preserve_transaction,
         )
     except (UploadRefused, TooLarge) as exc:
         raise WorkspaceInvalid(str(exc)) from exc
-    await session.commit()
+    if not preserve_transaction:
+        await session.commit()
     return row
 
 
@@ -944,18 +964,25 @@ async def build_overlays(
     benchmark_id: UUID,
     *,
     key_prefix: str,
+    preserve_transaction: bool = False,
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
     when no skill file is edited, and a repository with no skills has neither."""
     base = await load_base(session, principal, benchmark_id, writable=True)
+    workspace = None
+    if preserve_transaction:
+        workspace = await synchronize_workspace(
+            session, storage, principal, base, create=True
+        )
     repo = await open_repo(session, base, github)
     folders = skill_files(repo.tree, repo.prompts.skills)
     if not folders:
         return PromptOverlaysRead()
     _refuse_links(repo.tree, list(folders))
-    workspace = await synchronize_workspace(
-        session, storage, principal, base, create=True
-    )
+    if workspace is None:
+        workspace = await synchronize_workspace(
+            session, storage, principal, base, create=True
+        )
     assert workspace is not None
     in_skills = {e.path for files in folders.values() for e in files}
     edits = {
@@ -977,6 +1004,7 @@ async def build_overlays(
             f"committed prompts of {name}"[:200],
             members,
             key_prefix,
+            preserve_transaction=preserve_transaction,
         )
         committed_id = row.overlay_id
         workspace = await session.get_one(PromptWorkspace, workspace_id)
@@ -995,6 +1023,7 @@ async def build_overlays(
             f"edited prompts of {name}"[:200],
             members,
             key_prefix,
+            preserve_transaction=preserve_transaction,
         )
         edited_id = row.overlay_id
     return PromptOverlaysRead(

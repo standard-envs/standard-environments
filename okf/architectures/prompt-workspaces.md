@@ -26,6 +26,8 @@ related:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/services/skill_overlays.py"
+  - "services/api/src/ge_api/services/skill_refinement_targets.py"
   - "services/api/src/ge_api/routers/prompt_workspaces.py"
   - "services/api/src/ge_api/workspace_errors.py"
   - "services/api/src/ge_api/prompt_workspace_schemas.py"
@@ -198,3 +200,17 @@ and sanitized 502 transport errors; neither router imports the other.
 Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
 operations for import rebasing and revision/change inspection. Workspace routes
 use those same operations; synchronization and file comparison remain in one place.
+
+Benchmark Task QA skill refinement uses the same enabled skill roots and current
+workspace edits. It defaults to all editable prose across those skills, with optional
+narrowing, and freezes whole folders through the existing overlay builder. Opening
+or closing a prompt editor does not change refinement scope. Other standalone prompt
+files and task instructions remain in their existing prompt-edit workflow.
+
+Refinement discovery and bundle construction share canonical skill basename
+validation, refusing collisions with guidance to rename or disable one skill.
+Refinement opts into an atomic overlay build: the workspace lock is refreshed
+before reading picks and remains held through streaming, so selection and edit
+writes cannot overtake preparation or activation. Other Prompts builds keep their
+existing commit-before-stream behavior. Refinement routes hold the shared per-user
+upload slot while streaming; any later refusal rolls back their overlay rows.

@@ -9,21 +9,31 @@ from ge_api.task_qa_schemas import QaModel
 
 
 class RefinementCreate(QaModel):
-    """Select an existing plugin or owned overlay and freeze its editable text."""
+    """Select a benchmark Prompts bundle, plugin or overlay and freeze editable text."""
 
     request_id: UUID
     objective: str = Field(min_length=1, max_length=16000)
     plugin: str | None = None
     overlay_id: UUID | None = None
+    prompt_workspace: bool = False
     editable_paths: list[str] = Field(min_length=1, max_length=200)
     parent_id: UUID | None = None
     expected_context_revision: int = Field(ge=1)
 
     @model_validator(mode="after")
     def one_target(self) -> "RefinementCreate":
-        """A target is either a registered plugin or an immutable overlay."""
-        if (self.plugin is None) == (self.overlay_id is None):
-            raise ValueError("select exactly one plugin or overlay")
+        """A target names one registered plugin, overlay or benchmark Prompts bundle."""
+        if (
+            sum(
+                (
+                    self.plugin is not None,
+                    self.overlay_id is not None,
+                    self.prompt_workspace,
+                )
+            )
+            != 1
+        ):
+            raise ValueError("select exactly one plugin, overlay or Prompts bundle")
         if len(self.editable_paths) != len(set(self.editable_paths)):
             raise ValueError("editable paths must be unique")
         return self

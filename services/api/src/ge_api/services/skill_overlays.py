@@ -80,11 +80,13 @@ async def store_skill_overlay(
     label: str | None,
     key_prefix: str,
     allow: Sequence[str] = (),
+    preserve_transaction: bool = False,
 ) -> SkillOverlay:
     """Stream a `.tar.gz` of skill folders into CAS, then record it for *owner_id*
     unless a file looks like a credential no *allow* glob covers."""
-    # The body may take a while to arrive; hold no pooled connection while it does.
-    await session.rollback()
+    # Refinement keeps its bounded stream inside the source/conversation fence.
+    if not preserve_transaction:
+        await session.rollback()
     # Refuses bad `allow` limits before a byte of the body is read.
     scan = member_scan(key_prefix, allow)
     streamed = await store_streamed_bundle(

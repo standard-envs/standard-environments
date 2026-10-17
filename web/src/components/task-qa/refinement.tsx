@@ -19,6 +19,7 @@ type Target = {
   label: string;
   plugin?: string;
   overlay_id?: string;
+  prompt_workspace?: boolean;
   paths: string[];
 };
 type Revision = {
@@ -28,7 +29,7 @@ type Revision = {
     key: string;
     benchmark_id?: string;
     paths: string[];
-    request: { plugin?: string; overlay_id?: string };
+    request: { plugin?: string; overlay_id?: string; prompt_workspace?: boolean };
   };
   status: string;
   execution_status: string | null;
@@ -58,6 +59,15 @@ type Revision = {
   evaluation: { group_ids?: string[]; benchmark_id?: string };
 };
 
+/** Whether a retained revision still targets the currently available skill bundle. */
+function targetMatchesRevision(target: Target, revision: Revision): boolean {
+  return target.prompt_workspace
+    ? revision.target.request.prompt_workspace === true
+    : target.plugin
+      ? target.plugin === revision.target.request.plugin
+      : target.overlay_id === revision.target.request.overlay_id;
+}
+
 /** Skill revisions stay in the conversation, separate from prompt workspace edits. */
 export function Refinement({
   row,
@@ -71,7 +81,10 @@ export function Refinement({
   const [activeOnly, setActiveOnly] = useState(false);
   const historyPageSize = 20;
   const [targetKey, setTargetKey] = useState("");
-  const [paths, setPaths] = useState<string[]>([]);
+  const [pathSelection, setPathSelection] = useState<{
+    targetKey: string;
+    paths: string[];
+  } | null>(null);
   const [objective, setObjective] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -79,7 +92,7 @@ export function Refinement({
   const [error, setError] = useState("");
   const base = `/sessions/${row.session_id}`;
   const targets = useQuery({
-    queryKey: ["refinement-targets", row.session_id],
+    queryKey: ["refinement-targets", benchmarkId ?? null, row.session_id],
     enabled: open,
     queryFn: ({ signal }) =>
       qaRequest<Target[]>(
@@ -110,16 +123,32 @@ export function Refinement({
   const configured = settings.data?.find(
     (item) => item.plugin === "trace-to-skill",
   );
-  const target = targets.data?.find((value) => value.key === targetKey);
+  const selectedKey = targets.data?.some((value) => value.key === targetKey)
+    ? targetKey
+    : targets.data?.find((value) => value.prompt_workspace)?.key || "";
+  const target = targets.data?.find((value) => value.key === selectedKey);
+  const selectedPaths = pathSelection?.targetKey === selectedKey
+    ? pathSelection.paths.filter((path) => target?.paths.includes(path))
+    : target?.paths ?? [];
+  const parentRevision = parentId
+    ? revisions.data?.find((revision) => revision.refinement_id === parentId)
+    : undefined;
+  const selectedParentId = parentRevision && target &&
+    targetMatchesRevision(target, parentRevision) &&
+    parentRevision.target.paths.every((path) => target.paths.includes(path))
+    ? parentId
+    : null;
+  const folders = [...new Set(target?.paths.map((path) => path.split("/")[0]))];
 
   /** Freeze the request first; launching it is a separate, explicit action. */
   async function prepare() {
     if (!target || busy) return;
     const signature = JSON.stringify([
-      targetKey,
-      paths,
+      selectedKey,
+      target.paths,
+      selectedPaths,
       objective,
-      parentId,
+      selectedParentId,
       row.context_revision,
     ]);
     if (signature !== attempt.current.signature)
@@ -132,8 +161,9 @@ export function Refinement({
         objective,
         plugin: target.plugin ?? null,
         overlay_id: target.overlay_id ?? null,
-        editable_paths: paths,
-        parent_id: parentId,
+        prompt_workspace: target.prompt_workspace ?? false,
+        editable_paths: selectedPaths,
+        parent_id: selectedParentId,
         expected_context_revision: row.context_revision,
       });
       setParentId(null);
@@ -163,24 +193,24 @@ export function Refinement({
             revision. Review its evidence and diff, compare both revisions on
             evaluation tasks, then choose whether to activate it privately.
           </p>
+          {target?.prompt_workspace ? (
+            <p className="font-medium">Skills from Prompts · {folders.length} enabled</p>
+          ) : (
           <label className="block">
             Skill
             <select
               className="block w-full rounded border border-border-soft bg-panel p-2"
-              value={targetKey}
+              value={selectedKey}
               onChange={(event) => {
                 setTargetKey(event.target.value);
-                setPaths(
-                  targets.data?.find((item) => item.key === event.target.value)
-                    ?.paths ?? [],
-                );
+                setPathSelection(null);
                 setParentId(null);
-                setObjective("");
+                setError("");
                 attempt.current = { signature: "", id: "" };
               }}
             >
               <option value="">
-                Select a plugin or uploaded skill overlay
+                Select a skill bundle
               </option>
               {targets.data?.map((item) => (
                 <option key={item.key} value={item.key}>
@@ -189,26 +219,53 @@ export function Refinement({
               ))}
             </select>
           </label>
+          )}
           <p className="text-xs text-muted">
-            For benchmark skills, upload the complete skill folder through the
-            run launcher first.
+            {benchmarkId
+              ? "Starts with all skills enabled in Prompts. Optionally narrow the files below. Pick prompts controls which skills are available; open editors do not change this scope."
+              : "Select a registered plugin to refine its editable skill files."}
           </p>
-          {target?.paths.map((path) => (
-            <label key={path} className="flex gap-2 text-xs">
-              <input
-                type="checkbox"
-                checked={paths.includes(path)}
-                onChange={() =>
-                  setPaths((current) =>
-                    current.includes(path)
-                      ? current.filter((value) => value !== path)
-                      : [...current, path],
-                  )
-                }
-              />
-              {path}
-            </label>
-          ))}
+          {targets.data?.length === 0 && benchmarkId ? (
+            <p>No editable skills are enabled. Select skill folders with Pick prompts in this benchmark’s Prompts screen.</p>
+          ) : null}
+          {folders.map((folder) => {
+            const files = target?.paths.filter((path) => path.startsWith(`${folder}/`)) ?? [];
+            const allSelected = files.every((path) => selectedPaths.includes(path));
+            return (
+              <fieldset key={folder}>
+                <legend className="font-medium">
+                  <label className="flex gap-2">
+                    <input type="checkbox" checked={allSelected}
+                      onChange={() => setPathSelection({
+                        targetKey: selectedKey,
+                        paths: allSelected
+                          ? selectedPaths.filter((path) => !files.includes(path))
+                          : [...new Set([...selectedPaths, ...files])],
+                      })} />
+                    {folder}
+                  </label>
+                </legend>
+                <details>
+                  <summary className="cursor-pointer text-xs">Choose files ({files.filter((path) => selectedPaths.includes(path)).length}/{files.length})</summary>
+                  {files.map((path) => (
+                    <label key={path} className="flex gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={selectedPaths.includes(path)}
+                        onChange={() => setPathSelection({
+                          targetKey: selectedKey,
+                          paths: selectedPaths.includes(path)
+                            ? selectedPaths.filter((value) => value !== path)
+                            : [...selectedPaths, path],
+                        })}
+                      />
+                      {path}
+                    </label>
+                  ))}
+                </details>
+              </fieldset>
+            );
+          })}
           <label className="block">
             What should improve?
             <textarea
@@ -219,12 +276,12 @@ export function Refinement({
               placeholder="Describe the behavior and any corrections you want the skill to learn."
             />
           </label>
-          {parentId ? (
-            <p>Revising {parentId.slice(0, 8)} with its recorded feedback.</p>
+          {selectedParentId ? (
+            <p>Revising {selectedParentId.slice(0, 8)} with its recorded feedback.</p>
           ) : null}
           <button
             className="button-secondary"
-            disabled={busy || !target || !paths.length || !objective.trim()}
+            disabled={busy || !target || !selectedPaths.length || !objective.trim()}
             onClick={() => void prepare()}
           >
             Prepare refinement
@@ -240,9 +297,21 @@ export function Refinement({
             </a>{" "}
             controls the harness, model and credential used when you launch.
           </p>
-          {error || targets.error || revisions.error ? (
+          {targets.error ? (
+            <div role="alert" className="text-err">
+              <p>{targets.error.message}</p>
+              <button
+                className="button-secondary"
+                disabled={targets.isFetching}
+                onClick={() => void targets.refetch()}
+              >
+                {targets.isFetching ? "Retrying…" : "Retry loading skills"}
+              </button>
+            </div>
+          ) : null}
+          {error || revisions.error ? (
             <p role="alert" className="text-err">
-              {error || targets.error?.message || revisions.error?.message}
+              {error || revisions.error?.message}
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +319,7 @@ export function Refinement({
               <input type="checkbox" checked={activeOnly} onChange={(event) => {
                 setActiveOnly(event.target.checked); setHistoryOffset(0);
               }} />
-              Activated revisions only
+              Currently active only
             </label>
             <button className="button-secondary" disabled={revisions.isFetching || historyOffset === 0}
               onClick={() => setHistoryOffset((offset) => Math.max(0, offset - historyPageSize))}>
@@ -261,6 +330,9 @@ export function Refinement({
               Older revisions
             </button>
           </div>
+          <p className="text-xs text-muted">
+            Currently active revisions are the versions you chose for future private runs. This filter does not refer to skills enabled in Prompts.
+          </p>
           {revisions.data?.map((revision) => (
             <RevisionCard
               key={revision.refinement_id}
@@ -272,15 +344,19 @@ export function Refinement({
               }}
               onRevise={() => {
                 const selected = targets.data?.find((item) =>
-                  item.plugin
-                    ? item.plugin === revision.target.request.plugin
-                    : item.overlay_id === revision.target.request.overlay_id,
+                  targetMatchesRevision(item, revision),
                 );
-                if (selected) {
+                if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
                   setTargetKey(selected.key);
-                  setPaths(revision.target.paths);
+                  setPathSelection({ targetKey: selected.key, paths: revision.target.paths });
                   setObjective(revision.objective);
                   setParentId(revision.refinement_id);
+                  setError("");
+                  attempt.current = { signature: "", id: "" };
+                } else if (selected) {
+                  setError("This revision includes files no longer enabled in Prompts. Select the available files above and prepare a new refinement.");
+                } else {
+                  setError("This revision targets a skill outside the current Prompts selection. Prepare a new refinement from the enabled skills above.");
                 }
               }}
             />

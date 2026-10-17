@@ -15663,7 +15663,7 @@
       },
       "RefinementCreate": {
         "additionalProperties": false,
-        "description": "Select an existing plugin or owned overlay and freeze its editable text.",
+        "description": "Select a benchmark Prompts bundle, plugin or overlay and freeze editable text.",
         "properties": {
           "editable_paths": {
             "items": {
@@ -15719,6 +15719,11 @@
               }
             ],
             "title": "Plugin"
+          },
+          "prompt_workspace": {
+            "default": false,
+            "title": "Prompt Workspace",
+            "type": "boolean"
           },
           "request_id": {
             "format": "uuid",
