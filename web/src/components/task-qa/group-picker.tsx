@@ -8,6 +8,8 @@ import {
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
+import { useEffect, useRef } from "react";
+import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 
 // Compatibility default for retained sessions; fresh inventory publishes this server limit.
 export const MAX_SELECTED_RUNS = 100;
@@ -129,6 +131,7 @@ export function GroupPicker({
   onChange: (next: QaContext) => void;
 }) {
   const { identity } = useIdentity();
+  const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
   const query = useQuery({
     queryKey: ["task-qa-evidence-choices", identity.userId, benchmarkId],
     queryFn: ({ signal }) =>
@@ -141,6 +144,15 @@ export function GroupPicker({
     refetchOnWindowFocus: false,
   });
   const filter = draft.evidence_filter ?? emptyFilter;
+  const sharedGroup = navigation.groupId ?? query.data?.groups.find((group) => group.id !== "all")?.id;
+  const observedGroup = useRef<string | null>(null);
+  useEffect(() => {
+    if (!query.data || !sharedGroup || observedGroup.current === sharedGroup || !query.data.groups.some((group) => group.id === sharedGroup && !group.unavailable)) return;
+    observedGroup.current = sharedGroup;
+    if (filter.comparison_id === sharedGroup) return;
+    const next = { ...emptyFilter, comparison_id: sharedGroup };
+    onChange(executionContext(draft, filterExecutions(query.data, next), next, query.data.max_selected_runs, query.data.max_selected_execution_identities));
+  }, [query.data, sharedGroup, filter.comparison_id, draft, onChange]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -207,9 +219,10 @@ export function GroupPicker({
           aria-label="Evidence group"
           value={filter.comparison_id}
           className="min-w-0 flex-1 rounded border border-border-soft bg-surface p-2"
-          onChange={(event) =>
-            change({ ...emptyFilter, comparison_id: event.target.value })
-          }
+          onChange={(event) => {
+            if (event.target.value !== "all") navigation.chooseComparison(event.target.value);
+            change({ ...emptyFilter, comparison_id: event.target.value });
+          }}
         >
           <option value="" disabled>
             {draft.group_ids.length ? "Current selection" : "Choose a group"}

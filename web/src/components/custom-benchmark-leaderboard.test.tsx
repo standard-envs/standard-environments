@@ -37,7 +37,7 @@ function mount(handler: (url: string, init?: RequestInit) => object | Promise<ob
   return Object.assign(fetch, { client });
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 // Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
 it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {

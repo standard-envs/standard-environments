@@ -1,0 +1,56 @@
+"use client";
+
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+
+/** Scope active comparison navigation to the signed-in user and benchmark. */
+function storageKey(userId: string, benchmarkId: string) { return `ge.leaderboard-group:${userId}:${benchmarkId}`; }
+
+/** Observe browser history and group choices made by other mounted screens or tabs. */
+function subscribe(listener: () => void) {
+  window.addEventListener("storage", listener);
+  window.addEventListener("popstate", listener);
+  window.addEventListener("ge-leaderboard-group", listener);
+  return () => {
+    window.removeEventListener("storage", listener);
+    window.removeEventListener("popstate", listener);
+    window.removeEventListener("ge-leaderboard-group", listener);
+  };
+}
+
+/** Defer browser navigation until hydration. */
+function serverSnapshot() { return null; }
+
+/** Preserve explicit shared links before falling back to this user's benchmark preference. */
+export function useLeaderboardGroupSelection(userId: string, benchmarkId: string, enabled = true) {
+  const key = storageKey(userId, benchmarkId);
+  const read = useCallback(() => {
+    if (!enabled) return "";
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("leaderboard_group")) return JSON.stringify([params.get("leaderboard_group"), params.get("leaderboard_partition")]);
+    try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
+  }, [key, enabled]);
+  const saved = useSyncExternalStore(subscribe, read, serverSnapshot);
+  let groupId: string | null = null;
+  let partitionId: string | null = null;
+  try {
+    const values: unknown = JSON.parse(saved ?? "");
+    if (Array.isArray(values) && typeof values[0] === "string") {
+      groupId = values[0];
+      partitionId = typeof values[1] === "string" ? values[1] : null;
+    }
+  } catch { /* An absent or invalid preference uses the canonical catalog default. */ }
+  useEffect(() => {
+    if (!enabled || !saved) return;
+    try { localStorage.setItem(key, saved); } catch { /* Shared URLs work without browser storage. */ }
+  }, [key, saved, enabled]);
+  /** Save one active comparison without modifying its definition or any chat evidence. */
+  function chooseComparison(id: string | null, partition: string | null = null) {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
+    if (partition) url.searchParams.set("leaderboard_partition", partition); else url.searchParams.delete("leaderboard_partition");
+    try { localStorage.setItem(key, id ? JSON.stringify([id, partition]) : ""); } catch { /* The URL remains the active selection. */ }
+    window.history.pushState(null, "", url);
+    window.dispatchEvent(new Event("ge-leaderboard-group"));
+  }
+  return { groupId, partitionId, chooseComparison, restored: saved !== null };
+}

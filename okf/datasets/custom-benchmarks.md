@@ -29,6 +29,7 @@ sources:
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
+  - "web/src/lib/leaderboard-group-selection.ts"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
@@ -741,6 +742,11 @@ are unique ignoring case so the dropdown is unambiguous. Serialized settings
 responses share the 8 MiB leaderboard response limit, checked before committing;
 a refusal rolls back the settings write. The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
+Leaderboard, Analyze Metrics, GE Analyze and Task QA use this same saved-group
+catalog. Active group and partition preferences persist per user and benchmark;
+explicit links override them, and mounted screens observe navigation and storage
+changes. A Task QA group change stages a new selection for Apply without rewriting
+the chat's retained evidence, and group saves invalidate its cached inventory.
 Initial links and browser history restore both the selected group and partition.
 The first score read and display wait for initial URL restoration and for group
 metadata to settle, including when default-group scores are cached. A metadata

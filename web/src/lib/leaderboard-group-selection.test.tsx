@@ -1,0 +1,50 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, it } from "vitest";
+import { useLeaderboardGroupSelection } from "./leaderboard-group-selection";
+
+/** Expose one screen's active canonical group without any evidence mutation. */
+function Screen({ user = "owner", benchmark = "benchmark", name = "group" }) {
+  const selection = useLeaderboardGroupSelection(user, benchmark);
+  return <div><output aria-label={name}>{selection.groupId ?? "default"}/{selection.partitionId ?? "all"}</output><button onClick={() => selection.chooseComparison("shared", "partition")}>Choose {name}</button></div>;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  window.history.replaceState(null, "", "/?view=leaderboard");
+});
+
+it("shares the active group across screens and restores it after navigation", () => {
+  const mounted = render(<><Screen name="leaderboard" /><Screen name="qa" /></>);
+  fireEvent.click(screen.getByText("Choose leaderboard"));
+  expect(screen.getByLabelText("qa")).toHaveTextContent("shared/partition");
+  mounted.unmount();
+  window.history.replaceState(null, "", "/?view=qa");
+  render(<Screen />);
+  expect(screen.getByLabelText("group")).toHaveTextContent("shared/partition");
+});
+
+it("gives explicit links precedence and isolates users and benchmarks", () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["saved", null]));
+  window.history.replaceState(null, "", "/?leaderboard_group=linked&leaderboard_partition=one");
+  const mounted = render(<Screen />);
+  expect(screen.getByLabelText("group")).toHaveTextContent("linked/one");
+  mounted.unmount();
+  window.history.replaceState(null, "", "/");
+  render(<><Screen user="other" name="other user" /><Screen benchmark="other" name="other benchmark" /></>);
+  expect(screen.getByLabelText("other user")).toHaveTextContent("default/all");
+  expect(screen.getByLabelText("other benchmark")).toHaveTextContent("default/all");
+});
+
+it("observes storage events and browser history without replacing an explicit link", () => {
+  render(<Screen />);
+  act(() => {
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["external", null]));
+    window.dispatchEvent(new StorageEvent("storage"));
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("external/all");
+  act(() => {
+    window.history.pushState(null, "", "/?leaderboard_group=history");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("history/all");
+});

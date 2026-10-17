@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
@@ -24,8 +25,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [revision, setRevision] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
-  const [groupId, setGroupId] = useState<string | null>(null);
-  const [partitionId, setPartitionId] = useState<string | null>(null);
+  const navigation = useLeaderboardGroupSelection(devUserId, benchmarkId, enabled);
+  const { groupId, partitionId } = navigation;
   const [navigationRestored, setNavigationRestored] = useState(false);
   const [editing, setEditing] = useState<ComparisonGroup>();
   const [editorRevision, setEditorRevision] = useState(0);
@@ -45,9 +46,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   useEffect(/** Follow shared comparison links and browser history. */ () => {
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
-      const params = new URLSearchParams(window.location.search);
       openEditor();
-      setGroupId(params.get("leaderboard_group")); setPartitionId(params.get("leaderboard_partition"));
       setRevision(null); setOffset(0); setNavigationRestored(true);
     }
     restore(); window.addEventListener("popstate", restore);
@@ -56,11 +55,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   /** Keep comparison identities in the URL and reset pagination together. */
   function chooseComparison(id: string | null, partition: string | null = null) {
     openEditor();
-    setGroupId(id); setPartitionId(partition); setRevision(null); setOffset(0);
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
-    if (partition) url.searchParams.set("leaderboard_partition", partition); else url.searchParams.delete("leaderboard_partition");
-    window.history.pushState(null, "", url);
+    navigation.chooseComparison(id, partition);
+    setRevision(null); setOffset(0);
   }
 
   /** Replace or close the editor and invalidate reloads from the preceding session. */
@@ -138,6 +134,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
         await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
         // Groups extend this prefix, so this refreshes their list and save token too.
         await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+        await queryClient.invalidateQueries({ queryKey: ["task-qa-evidence-choices", devUserId, benchmarkId] });
       }} />}
     </>}
     {(!selectedGroup || selectedGroup.legacy) && <>
@@ -147,6 +144,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
       await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
       setRevision(null); setOffset(0); setSettingsOpen(false);
       await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+      await queryClient.invalidateQueries({ queryKey: ["task-qa-evidence-choices", devUserId, benchmarkId] });
     }} />}
     </>}
   </div>;
