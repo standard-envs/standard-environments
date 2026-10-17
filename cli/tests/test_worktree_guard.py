@@ -65,6 +65,7 @@ def event(command: object, cwd: Path) -> dict[str, object]:
         'git worktree add "$PWD/.worktrees/b"',
         "git worktree add --orphan -b nb .worktrees/b",
         "git worktree add ~nouser-xyz/x",
+        "git status # git worktree add ../x",
     ],
 )
 def test_allows_worktrees_under_dot_worktrees_and_other_commands(
@@ -87,6 +88,8 @@ def test_allows_worktrees_under_dot_worktrees_and_other_commands(
         "git -c core.hooksPath=x worktree add ../ge-stray",
         "/usr/bin/git worktree add ../ge-stray",
         "GIT_TRACE=0 git worktree add ../ge-stray",
+        "# make a worktree\ngit worktree add ../ge-stray",
+        "echo foo#bar && git worktree add ../ge-stray",
     ],
 )
 def test_refuses_a_worktree_anywhere_else(repo: Path, command: str) -> None:

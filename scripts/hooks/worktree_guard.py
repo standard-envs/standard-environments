@@ -80,11 +80,17 @@ def _segments(command: str) -> list[list[str]]:
         command.replace("\n", " ; "), posix=True, punctuation_chars=";&|"
     )
     lexer.whitespace_split = True
+    # A word starting with `#` begins a comment that ends at the line break, as in bash.
+    lexer.commenters = ""
     segments: list[list[str]] = [[]]
+    in_comment = False
     try:
         for token in lexer:
             if token and set(token) <= set(";&|"):
                 segments.append([])
+                in_comment = False
+            elif in_comment or token.startswith("#"):
+                in_comment = True
             else:
                 segments[-1].append(token)
     except ValueError:
