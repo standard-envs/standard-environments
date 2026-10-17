@@ -470,8 +470,8 @@ def test_usage_session_file_count_is_bounded_before_stat(tmp_path, monkeypatch):
     original_stat = Path.stat
 
     def guarded_stat(path, *args, **kwargs):
-        """Reject session stat calls while preserving the bounded ATIF read."""
-        assert path.suffix != ".jsonl", "over-budget session inspected"
+        """Reject bare session size stats; type probes pass follow_symlinks."""
+        assert path.suffix != ".jsonl" or kwargs, "over-budget session inspected"
         return original_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", guarded_stat)
@@ -612,7 +612,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
 
 def test_ingestion_reads_each_session_once_for_usage_and_effort(tmp_path, monkeypatch):
     """A session's cumulative usage and recorded effort share a bounded parse."""
-    from pathlib import Path
+    import os
 
     trial = tmp_path / "trial"
     _write(
@@ -653,15 +653,15 @@ def test_ingestion_reads_each_session_once_for_usage_and_effort(tmp_path, monkey
         )
     )
     reads = []
-    original = Path.open
+    original = os.open
 
     def count_session(path, *args, **kwargs):
-        """Count physical session reads without changing parser input."""
-        if path.suffix == ".jsonl":
+        """Count physical session opens (the reader's NOFOLLOW os.open)."""
+        if str(path).endswith(".jsonl"):
             reads.append(path)
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", count_session)
+    monkeypatch.setattr(os, "open", count_session)
     [candidate] = results._read_trial_results(tmp_path).candidates
     assert candidate.evidence.reasoning_efforts == ("high",)
     assert candidate.evidence.retained_metrics["known_prompt_tokens"] == 10
