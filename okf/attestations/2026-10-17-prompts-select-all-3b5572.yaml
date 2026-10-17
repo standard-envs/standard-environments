@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/feat-prompts-select-all-tasks"
+  at: "2026-10-17T18:43:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the instructions-route paragraph against web/src/components/prompts-workspace.tsx (PromptTree's select-all checkbox with indeterminate state; BulkInstructionBar's aria-expanded toggle and .paper card); prompts-workspace.test.tsx 'selects every task instruction at once' and 'keeps the bulk edit folded until asked' fail on the prior source and pass now. Rest of the note not re-read."
+  details: "Bulk-edit paragraph: the select-all heading checkbox and the folded edit toggle on a paper card."

@@ -111,7 +111,10 @@ already ending with the text, a replace whose new text equals the old, or an app
 or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
 the caller's upload slots, as the file and overlay routes do, because each task's
-bundle is read and rewritten.
+bundle is read and rewritten. In the Prompts tab a checkbox on the "Task instructions"
+heading ticks every listed task or clears them all, half-ticked when only some are
+ticked. The edit form starts folded behind an "Edit selected instructions · N" toggle
+and opens on a paper card; text typed there survives closing it.
 
 ## Running the edits
 
