@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -158,3 +161,24 @@ async def test_limit_stops_inspecting_once_reached(session, users) -> None:
 
     assert (report.scanned, report.updated) == (1, 1)
     assert (await session.get(Trial, ZERO_RATE_ID)).cost_usd is None
+
+
+def test_import_applies_litellm_policy_before_litellm_loads() -> None:
+    """Importing the backfill sets LiteLLM's no-dotenv, offline-map policy first."""
+    probe = (
+        "import ge_api.services.harbor_pricing_backfill, os; e = os.environ; "
+        "print(e.get('LITELLM_MODE'), e.get('LITELLM_LOCAL_MODEL_COST_MAP'))"
+    )
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("LITELLM_MODE", "LITELLM_LOCAL_MODEL_COST_MAP")
+    }
+    out = subprocess.run(
+        [sys.executable, "-c", probe],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout.split() == ["PRODUCTION", "true"]

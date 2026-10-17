@@ -7,8 +7,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+# isort: off
+# First, so LiteLLM's no-dotenv, offline-map policy precedes LiteLLM and Harbor imports.
+from ge_core.live.cost import litellm
+
+# isort: on
 import httpx
-import litellm
 import sqlalchemy as sa
 from harbor.agents.installed.antigravity_cli import PRICING_DECORATIONS
 from harbor.utils.litellm_pricing import aggregate_cost_usd
