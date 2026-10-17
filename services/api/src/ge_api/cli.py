@@ -238,6 +238,7 @@ from ge_api.services.temporal_control import (
     StartedImages,
     TemporalDatasetWorkflowClient,
 )
+from ge_api.services.trace_metrics import save_trial_metrics, trials_missing_metrics
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
@@ -574,6 +575,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cost_backfill.add_argument(
         "--dry-run", action="store_true", help="Report without changing rows."
+    )
+    metrics_backfill = sub.add_parser(
+        "trace-metrics-backfill",
+        help="Save finished trials' trace metrics so Analyze never extracts on view.",
+    )
+    metrics_backfill.add_argument(
+        "--limit", type=int, default=None, help="Save at most this many trials."
+    )
+    metrics_backfill.add_argument(
+        "--concurrency", type=int, default=8, help="Trials saved at once."
+    )
+    metrics_backfill.add_argument(
+        "--dry-run", action="store_true", help="Count trials without saving."
     )
     pricing_backfill = sub.add_parser(
         "pricing-backfill",
@@ -3746,6 +3760,49 @@ async def _run_cost_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
+    """Save trace metrics for finished trials whose saved copy is missing or old."""
+    if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
+        print("error: --limit and --concurrency must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        trial_ids = await trials_missing_metrics(session, limit=args.limit)
+    print(f"{'missing':20s} {len(trial_ids)}")
+    if args.dry_run:
+        return 0
+    storage = build_object_storage(get_settings())
+    lane_outputs = lane_output_storage_for(get_settings(), storage)
+    slots = asyncio.Semaphore(args.concurrency)
+    outcomes: Counter[str] = Counter()
+
+    async def save(trial_id: UUID) -> None:
+        """Save one trial in its own session; a failure is counted, not fatal."""
+        async with slots, session_scope() as session:
+            try:
+                result = await save_trial_metrics(
+                    session,
+                    trial_id,
+                    storage=storage,
+                    lane_output_storage=lane_outputs,
+                )
+                outcomes[result["state"] if result else "gone"] += 1
+            except Exception as exc:  # noqa: BLE001 -- report and continue the backfill
+                # As the worker's saver does, so the scope's commit starts clean.
+                await session.rollback()
+                print(
+                    f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
+                )
+                outcomes["failed"] += 1
+
+    # One task per trial, as the other backfills do: the backlog is historical (the
+    # worker saves each new trial at finish), and the full 3,280-trial run on
+    # 2026-10-17 finished in one pass; the semaphore bounds the work in flight.
+    await asyncio.gather(*(save(trial_id) for trial_id in trial_ids))
+    for state, count in sorted(outcomes.items()):
+        print(f"{state:20s} {count}")
+    return 1 if outcomes["failed"] else 0
+
+
 async def _run_pricing_backfill(args: argparse.Namespace) -> int:
     """Run the Harbor pricing backfill for one agent and print its report."""
     if args.limit is not None and args.limit <= 0:
@@ -4944,6 +5001,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_job_submit(args)
         if args.command == "cost-backfill":
             return await _run_cost_backfill(args)
+        if args.command == "trace-metrics-backfill":
+            return await _run_trace_metrics_backfill(args)
         if args.command == "pricing-backfill":
             return await _run_pricing_backfill(args)
         if args.command == "task-runtime-backfill":

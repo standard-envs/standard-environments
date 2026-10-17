@@ -1,0 +1,168 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+
+import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
+import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
+import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
+
+/** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
+export function useLeaderboardComparison({ benchmarkId, devUserId, working = false, canEdit = true, enabled = true, poll = true }: {
+  benchmarkId: string;
+  devUserId: string;
+  working?: boolean;
+  canEdit?: boolean;
+  /** False skips every read, for a view whose benchmark has no saved groups. */
+  enabled?: boolean;
+  /** False reads scores once per comparison instead of on a timer. */
+  poll?: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [revision, setRevision] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const [partitionId, setPartitionId] = useState<string | null>(null);
+  const [navigationRestored, setNavigationRestored] = useState(false);
+  const [editing, setEditing] = useState<ComparisonGroup>();
+  const [editorRevision, setEditorRevision] = useState(0);
+  const editorSession = useRef(0);
+  const [editorSettings, setEditorSettings] = useState<LeaderboardGroups>();
+  const [editorLoading, setEditorLoading] = useState(false);
+  const [editorError, setEditorError] = useState<string>();
+  const groupsQuery = useBenchmarkQuery({
+    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary"],
+    queryFn: /** Load visible comparison metadata. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
+    refetchOnWindowFocus: false,
+    enabled,
+  });
+  useEffect(/** Ignore editor requests after leaving this view. */ () => {
+    return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
+  }, []);
+  useEffect(/** Follow shared comparison links and browser history. */ () => {
+    /** Restore comparison navigation from a shared link or browser history. */
+    function restore() {
+      const params = new URLSearchParams(window.location.search);
+      openEditor();
+      setGroupId(params.get("leaderboard_group")); setPartitionId(params.get("leaderboard_partition"));
+      setRevision(null); setOffset(0); setNavigationRestored(true);
+    }
+    restore(); window.addEventListener("popstate", restore);
+    return /** Detach comparison navigation when the view closes. */ () => window.removeEventListener("popstate", restore);
+  }, []);
+  /** Keep comparison identities in the URL and reset pagination together. */
+  function chooseComparison(id: string | null, partition: string | null = null) {
+    openEditor();
+    setGroupId(id); setPartitionId(partition); setRevision(null); setOffset(0);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
+    if (partition) url.searchParams.set("leaderboard_partition", partition); else url.searchParams.delete("leaderboard_partition");
+    window.history.pushState(null, "", url);
+  }
+
+  /** Replace or close the editor and invalidate reloads from the preceding session. */
+  function openEditor(group?: ComparisonGroup) {
+    editorSession.current += 1;
+    setEditing(group);
+    setEditorError(undefined);
+    setEditorLoading(false);
+    setEditorRevision(/** Advance the editor key for a new settings snapshot. */ (value) => value + 1);
+  }
+  /** Load current editor choices only when an editing action needs them. */
+  async function prepareEditor(mode: "create" | "edit" | "duplicate" | "reload", group?: ComparisonGroup) {
+    const session = ++editorSession.current;
+    setEditorLoading(true); setEditorError(undefined);
+    try {
+      const settings = await queryClient.fetchQuery({
+        queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups"],
+        queryFn: /** Read choices with a current optimistic save token. */ ({ signal }) => fetchLeaderboardGroups(benchmarkId, signal),
+        staleTime: 0,
+      });
+      if (editorSession.current !== session) return;
+      const current = settings.groups.find(/** Resolve the selected group in the fresh snapshot. */ (g) => g.group_id === group?.group_id);
+      let nextGroup: ComparisonGroup;
+      switch (mode) {
+        case "create":
+          nextGroup = newComparisonGroup(settings, `Group ${settings.groups.length + 1}`);
+          break;
+        case "reload":
+          nextGroup = current ?? newComparisonGroup(settings, group?.name ?? "New group");
+          break;
+        case "edit":
+        case "duplicate":
+          if (!current) {
+            void groupsQuery.refetch();
+            throw new Error("This group was removed. Choose another group from the refreshed list.");
+          }
+          nextGroup = current;
+          if (mode === "duplicate") {
+            nextGroup = current.legacy ? newComparisonGroup(settings, `${current.name} copy`)
+              : { ...current, group_id: crypto.randomUUID(), name: `${current.name} copy` };
+          }
+          break;
+      }
+      setEditorSettings(settings);
+      openEditor(nextGroup);
+    } catch (error) {
+      if (editorSession.current === session) setEditorError(error instanceof Error ? error.message : "Could not load editor choices.");
+    } finally {
+      if (editorSession.current === session) setEditorLoading(false);
+    }
+  }
+
+  const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
+  const query = useBenchmarkQuery({
+    enabled: enabled && navigationRestored && !groupsQuery.isPending,
+    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), effectiveGroupId, partitionId, revision, offset],
+    queryFn: /** Read scores for the named comparison and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId }),
+    refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
+    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => JSON.stringify(previousQuery?.queryKey.slice(-4, -2)) === JSON.stringify([effectiveGroupId, partitionId]) ? previous : undefined,
+  });
+  const groupSettings = groupsQuery.data;
+  const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
+  const settings = <div className="space-y-3">
+    {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}
+    {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void groupsQuery.refetch()}>Retry groups</button></p>}
+    {groupSettings && <>
+      <div className="flex flex-wrap items-center gap-4"><label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
+      <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
+      <button disabled={!canEdit || !selectedGroup || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
+      <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button></div>
+      {editorLoading && <p role="status">Loading editor choices…</p>}
+      {editorError && <p role="alert">{editorError}</p>}
+      {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
+        openEditor(); chooseComparison(id);
+        await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+        // Groups extend this prefix, so this refreshes their list and save token too.
+        await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+      }} />}
+    </>}
+    {(!selectedGroup || selectedGroup.legacy) && <>
+
+    <button disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
+    {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
+      await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+      setRevision(null); setOffset(0); setSettingsOpen(false);
+      await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+    }} />}
+    </>}
+  </div>;
+  return { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+}
+
+/** Partition choice, coverage and exclusion counts for the selected comparison. */
+export function ComparisonScope({ data, partitionId, effectiveGroupId, chooseComparison }: {
+  data: BenchmarkLeaderboardPage;
+  partitionId: string | null;
+  effectiveGroupId: string | null;
+  chooseComparison: (id: string | null, partition?: string | null) => void;
+}) {
+  return <>
+      {data.partitions.length > 1 && <label>Comparison partition <select aria-label="Comparison partition" value={partitionId ?? data.partition_id ?? ""} onChange={/** Select a partition and reset its page. */ (e) => chooseComparison(effectiveGroupId, e.target.value)}>{data.partitions.map(/** Render each independent comparison partition. */ (part) => <option key={part.partition_id} value={part.partition_id}>{part.label} · {part.covered_tasks}/{part.task_count} tasks · {part.run_group_ids.length} runs</option>)}</select></label>}
+      {data.partitions.length === 1 && <p className="text-sm text-muted">Tasks: {data.partitions[0].covered_tasks}/{data.partitions[0].task_count} · Contributing runs: {data.partitions[0].run_group_ids.length}</p>}
+      {Object.entries(data.exclusions).some(/** Show exclusions only when some evidence was excluded. */ ([, count]) => count > 0) && <details><summary>Evidence exclusions</summary>{Object.entries(data.exclusions).map(/** Render each evidence exclusion count. */ ([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</details>}
+  </>;
+}

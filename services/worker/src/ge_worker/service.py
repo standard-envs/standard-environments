@@ -140,6 +140,7 @@ from ge_api.services.temporal_control import (
     images_workflow_id,
     runner_workflow_client,
 )
+from ge_api.services.trace_metrics import save_trial_metrics
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
     prepare_trial_analysis,
@@ -3697,6 +3698,33 @@ class JobService:
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
 
+    async def _save_trial_metrics(self, job_id: UUID) -> None:
+        """Save a run's finished trials' trace metrics from its shipped output, as the
+        workflow's last work; a failure only leaves the first viewer to extract them."""
+        async with self._sessionmaker() as session:
+            trial_ids = list(
+                await session.scalars(
+                    sa.select(Trial.trial_id)
+                    .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+                    .where(
+                        Trial.job_id == job_id,
+                        JobSubmission.kind == HARBOR_RUN_KIND,
+                        Trial.finished_at.is_not(None),
+                    )
+                )
+            )
+            for trial_id in trial_ids:
+                try:
+                    await save_trial_metrics(
+                        session,
+                        trial_id,
+                        storage=self._services.storage,
+                        lane_output_storage=self._lane_output_storage,
+                    )
+                except Exception:  # noqa: BLE001 -- the saved cache is derived data
+                    logger.exception("could not save trace metrics for %s", trial_id)
+                    await session.rollback()
+
     async def _record_retained_evidence_digests(
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
@@ -5125,6 +5153,8 @@ class JobService:
             if row.status is RunStatus.FAILED:
                 await self._schedule_automatic_retries(session, source_job_ids=[job_id])
             await session.commit()
+        # Last, so no step before the workflow's end waits on trace extraction.
+        await self._save_trial_metrics(job_id)
 
     # -- housekeeping, each run by a Temporal Schedule --------------------------
 

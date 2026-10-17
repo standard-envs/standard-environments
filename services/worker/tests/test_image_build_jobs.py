@@ -33,7 +33,7 @@ from ge_api.services.image_spec import (
     resolve_catalog_component,
 )
 from ge_api.services.images import ResolvedImage
-from ge_api.testing import as_user
+from ge_api.testing import SuiteSession, as_user
 from ge_core.config import Settings
 from ge_core.live_trajectory import (
     LiveStreamState,
@@ -78,7 +78,8 @@ class _NonClosingSession:
         self._session = session
 
     async def __aenter__(self):
-        return self._session
+        """Hand out the suite's session, kept open across the service's close()."""
+        return SuiteSession(self._session)
 
     async def __aexit__(self, *exc) -> None:
         return None

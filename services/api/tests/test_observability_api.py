@@ -1,6 +1,7 @@
 """Comparison reads authorize every cache hit and avoid retained I/O once warm."""
 
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import Response
@@ -221,6 +222,100 @@ async def test_round_snapshot_keeps_public_members_and_refuses_private_members(
     assert (await client.get(url, headers=as_user(STRANGER))).status_code == 404
 
 
+async def test_trial_set_snapshot_observes_listed_trials_and_refuses_hidden_ones(
+    client, session, users, tmp_path
+):
+    """A leaderboard row's evidence is read as one set under the round rule."""
+    from uuid import uuid4
+
+    task = await _task(session, name="set-metrics", visibility=TaskVisibility.BENCHMARK)
+    first = await _run(session, tmp_path, task=task)
+    second = await _run(session, tmp_path, task=task)
+    ids = [str(first.trial_id), str(second.trial_id)]
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [*ids, ids[0]]},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 200, response.text
+    _assert_private_cache_boundary(response)
+    assert set(response.json()["trials"]) == set(ids)
+    assert response.json()["group"] is None
+    unknown = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [ids[0], str(uuid4())]},
+        headers=as_user(STRANGER),
+    )
+    assert unknown.status_code == 404
+    empty = await client.post(
+        "/observability/trials", json={"trial_ids": []}, headers=as_user(STRANGER)
+    )
+    assert empty.status_code == 422
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    hidden = await client.post(
+        "/observability/trials", json={"trial_ids": ids}, headers=as_user(STRANGER)
+    )
+    assert hidden.status_code == 404
+    owner = await client.post(
+        "/observability/trials", json={"trial_ids": ids}, headers=as_user(RUNNER)
+    )
+    assert owner.status_code == 200, owner.text
+
+
+async def test_trial_set_over_the_entry_limit_is_refused_before_any_query(
+    client, session, users, monkeypatch
+):
+    """A posted set larger than the snapshot's entry limit never reaches SQL."""
+    from uuid import uuid4
+
+    from ge_api.services import observability
+
+    monkeypatch.setattr(observability, "MAX_SNAPSHOT_ENTRIES", 1)
+    queried = AsyncMock(side_effect=AssertionError("oversized set reached SQL"))
+    monkeypatch.setattr(observability, "_member_snapshot_sources", queried)
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(uuid4()), str(uuid4())]},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 413
+
+
+async def test_trial_set_counts_repeated_ids_against_the_entry_limit(
+    client, users, monkeypatch
+):
+    """One id repeated past the limit is refused, not collapsed and admitted."""
+    from uuid import uuid4
+
+    from ge_api.services import observability
+
+    monkeypatch.setattr(observability, "MAX_SNAPSHOT_ENTRIES", 2)
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(uuid4())] * 3},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 413
+
+
+async def test_trial_set_snapshot_refuses_an_oversized_set(
+    client, session, users, tmp_path, monkeypatch
+):
+    """A pooled row larger than the snapshot limit is refused whole, never truncated."""
+    from ge_api.services import observability
+
+    task = await _task(session, name="set-limit", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    monkeypatch.setattr(observability, "MAX_SNAPSHOT_BYTES", 16)
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(trial.trial_id)]},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 413
+
+
 async def test_cold_read_populates_cache_and_next_read_skips_artifacts(
     client, session, users, tmp_path, monkeypatch
 ):
@@ -247,6 +342,76 @@ async def test_cold_read_populates_cache_and_next_read_skips_artifacts(
     second = await client.get(url, headers=as_user(RUNNER))
     assert second.status_code == 200, second.text
     assert second.json() == first.json()
+
+
+async def test_backfill_requeues_a_trial_whose_saved_source_changed(
+    session, users, tmp_path, monkeypatch
+):
+    """A projection saved for an older source revision is missing, as reads treat it."""
+    from ge_api.services.trace_metrics import (
+        save_trial_metrics,
+        trials_missing_metrics,
+    )
+
+    task = await _task(
+        session, name="changed-source", visibility=TaskVisibility.BENCHMARK
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await save_trial_metrics(session, trial.trial_id)
+    assert trial.trial_id not in await trials_missing_metrics(session)
+    # A later backfill rewrites the retained Harbor result the revision covers.
+    trial.harbor_payload = {**(trial.harbor_payload or {}), "verifier_details": {}}
+    await session.flush()
+    assert trial.trial_id in await trials_missing_metrics(session)
+
+
+async def test_saved_metrics_need_no_viewer_and_reach_trial_set_snapshots(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Metrics saved at finish are what a row's snapshot and trace reads return."""
+    from ge_api.services.trace_metrics import (
+        save_trial_metrics,
+        trials_missing_metrics,
+    )
+
+    task = await _task(
+        session, name="saved-metrics", visibility=TaskVisibility.BENCHMARK
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial_id = trial.trial_id
+    await session.flush()
+    # The worker's own session holds committed rows; a request's session close is a
+    # no-op here for the same reason, so the suite's savepoint must not roll back.
+    monkeypatch.setattr(session, "close", AsyncMock())
+    assert trial_id in await trials_missing_metrics(session)
+    saved = await save_trial_metrics(session, trial_id)
+    assert saved is not None and saved["state"] == "available"
+    assert trial_id not in await trials_missing_metrics(session)
+    assert await session.get(TrialMetricProjection, trial_id) is not None
+
+    async def no_artifacts(*args, **kwargs):
+        """Viewers read the saved projection, never the trace tree."""
+        raise AssertionError("read touched artifacts after metrics were saved")
+
+    monkeypatch.setattr(
+        "ge_api.services.trace_metrics.resolve_trial_artifacts", no_artifacts
+    )
+    snapshot = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(trial_id)]},
+        headers=as_user(STRANGER),
+    )
+    assert snapshot.status_code == 200, snapshot.text
+    assert snapshot.json()["projections"][str(trial_id)]["trace_status"] == "available"
+    read = await client.get(
+        f"/observability/trials/{trial_id}/trace-metrics", headers=as_user(STRANGER)
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["state"] == "available"
 
 
 async def test_round_snapshot_filters_stale_and_purged_projections(

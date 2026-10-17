@@ -452,6 +452,23 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+class SuiteSession:
+    """The suite's one session, whose close() leaves the test's rows attached.
+
+    Routes and trace extraction release their connection with close() (PR 103)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    def __getattr__(self, name: str) -> Any:
+        """Forward every other attribute to the suite's session."""
+        return getattr(self._session, name)
+
+    async def close(self) -> None:
+        """Keep the suite's session open."""
+        return None
+
+
 @pytest.fixture
 async def engine(migrated_database: str) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
     engine = create_async_engine(migrated_database, poolclass=sa.pool.NullPool)
@@ -778,20 +795,11 @@ def api_app(
     # Mirror production: distinct adapters and semaphores over one content store.
     app.state.artifact_storage = LocalFileStorage(tmp_path / "blobs")
 
-    class _SuiteSession:
-        # Routes releasing their connection pre-stream call close(); in the
-        # suite that would roll back the fixture transaction (PR 103).
-        def __getattr__(self, name: str):
-            return getattr(session, name)
-
-        async def close(self) -> None:
-            return None
-
     async def _session_override() -> AsyncIterator[AsyncSession]:
         # A request begins on a fresh session in production, with earlier work
         # committed: what the test set up is written before the route runs.
         await session.flush()
-        yield _SuiteSession()  # type: ignore[misc]
+        yield SuiteSession(session)  # type: ignore[misc]
         # Production commits when the route succeeds, so its edits are written.
         await session.flush()
 

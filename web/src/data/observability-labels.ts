@@ -39,5 +39,13 @@ export function runLabel(run: RunIdentity, sharedLabels: ReadonlyMap<string, str
   let shared = 0;
   while (parts.length > 1 && parts[0][shared] != null && parts.every((part) => part[shared] === parts[0][shared])) shared++;
   const name = shared ? [...parts[0].slice(0, shared), parts.map((part) => part.slice(shared).join(" · ")).join("; ")].join(" · ") : labels.join("; ");
-  return `${name || run.label} · ${new Date(run.date).toLocaleString()}`;
+  const when = submittedAt(run.date);
+  return when ? `${name || run.label} · ${when}` : name || run.label;
+}
+
+/** A run's submission time; a model row pools several runs and has none. */
+export function submittedAt(date: string, format: "full" | "date" | "time" = "full"): string | null {
+  const parsed = new Date(date);
+  if (!date || Number.isNaN(parsed.getTime())) return null;
+  return format === "date" ? parsed.toLocaleDateString() : format === "time" ? parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : parsed.toLocaleString();
 }

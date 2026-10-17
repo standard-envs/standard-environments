@@ -1,0 +1,126 @@
+"""Finished trials' trace metrics are saved by the workflow's last step."""
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.ports.runner import RunStatus
+from ge_worker import service
+from ge_worker.service import JobService
+
+
+def _service(trial_ids):
+    """A worker whose session lists *trial_ids* as the job's finished trials."""
+    session = AsyncMock()
+    session.scalars.return_value = trial_ids
+    factory = MagicMock()
+    factory.return_value.__aenter__.return_value = session
+    worker = SimpleNamespace(
+        _sessionmaker=factory,
+        _services=SimpleNamespace(storage=object()),
+        _lane_output_storage=object(),
+    )
+    return worker, session
+
+
+async def test_harbor_run_saves_each_finished_trial(monkeypatch):
+    """Every finished trial of a run is saved with the worker's storage."""
+    ids = [uuid4(), uuid4()]
+    worker, session = _service(ids)
+    save = AsyncMock()
+    monkeypatch.setattr(service, "save_trial_metrics", save)
+    await JobService._save_trial_metrics(worker, uuid4())
+    assert [call.args[1] for call in save.await_args_list] == ids
+    assert save.await_args_list[0].kwargs == {
+        "storage": worker._services.storage,
+        "lane_output_storage": worker._lane_output_storage,
+    }
+
+
+async def test_failed_save_is_logged_and_the_next_trial_still_saves(
+    monkeypatch, caplog
+):
+    """A failed save leaves the first viewer to extract it and never fails the job."""
+    ids = [uuid4(), uuid4()]
+    worker, session = _service(ids)
+    save = AsyncMock(side_effect=[RuntimeError("storage down"), None])
+    monkeypatch.setattr(service, "save_trial_metrics", save)
+    with caplog.at_level(logging.ERROR):
+        await JobService._save_trial_metrics(worker, uuid4())
+    assert save.await_count == 2
+    session.rollback.assert_awaited_once()
+    assert str(ids[0]) in caplog.text
+
+
+async def test_only_harbor_runs_are_queried():
+    """Only harbor runs carry agent traces to save."""
+    worker, session = _service([])
+    await JobService._save_trial_metrics(worker, uuid4())
+    statement = session.scalars.await_args.args[0]
+    assert "job_submissions.kind" in str(statement)
+    assert HARBOR_RUN_KIND in statement.compile().params.values()
+
+
+def _terminal_worker(order, outcome_status):
+    """A worker whose session logs commits and whose step ends at *outcome_status*."""
+    session = AsyncMock()
+    session.commit.side_effect = lambda: order.append("commit")
+    # A still-running poll rereads the row; finding none ends the look.
+    session.execute.return_value = MagicMock(one_or_none=MagicMock(return_value=None))
+
+    @asynccontextmanager
+    async def owned(job_id, run_id):
+        """Yield the logging session as the step's owned session."""
+        yield session
+
+    outcome = SimpleNamespace(status=outcome_status)
+    row = SimpleNamespace(
+        status=RunStatus.RUNNING,
+        terminal_status=RunStatus.SUCCEEDED,
+        cancel_requested_at=datetime.now(UTC),
+        workflow_run_id="run",
+        external_ref="ref",
+        output_dir=None,
+        started_at=None,
+        job_id=uuid4(),
+        wait_reason=None,
+        cancellation_started_at=None,
+    )
+    # A poll looks at a row Harbor has not yet reported finished.
+    session.get.return_value = SimpleNamespace(
+        **{**vars(row), "terminal_status": None, "cancel_requested_at": None}
+    )
+    return SimpleNamespace(
+        _owned_session=owned,
+        _relock_owned=AsyncMock(return_value=row),
+        _finish_terminal=AsyncMock(return_value=outcome),
+        _finish_cancellation=AsyncMock(return_value=outcome),
+        poll=AsyncMock(return_value=outcome),
+        _retire_live_if_terminal=lambda job, result: None,
+        _save_trial_metrics=AsyncMock(side_effect=lambda job_id: order.append("save")),
+    )
+
+
+@pytest.mark.parametrize("step", ["terminalize", "cancel", "poll_once"])
+async def test_terminal_steps_leave_the_save_to_finish(monkeypatch, step):
+    """No terminal step waits on extraction, so the workflow reaches finish at once."""
+    order: list[str] = []
+    worker = _terminal_worker(order, RunStatus.SUCCEEDED)
+    monkeypatch.setattr(service, "_terminal_handle_from_row", lambda row, handle: row)
+    await getattr(JobService, step)(worker, uuid4(), "run")
+    assert "save" not in order
+
+
+async def test_finish_saves_metrics_after_its_own_commits():
+    """The last workflow step saves once route release and retries are durable."""
+    order: list[str] = []
+    worker = _terminal_worker(order, RunStatus.SUCCEEDED)
+    worker._release_gateway_route = AsyncMock()
+    await JobService.finish(worker, uuid4(), "run")
+    assert order == ["commit", "commit", "save"]
