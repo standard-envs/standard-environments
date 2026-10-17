@@ -56,6 +56,7 @@ from ge_api.services.run_groups import (
 )
 from ge_api.testing import as_user
 from ge_core.config import Settings
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
@@ -1875,6 +1876,7 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         "recoverable_count": 4,
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
+        "can_run_again": True,
     }
 
     response = await client.post(
@@ -2670,6 +2672,15 @@ async def test_run_group_uses_complete_retained_trial_cost(
     trial = _void_grading_trial(job_id, tasks[0])
     trial.cost_usd = cost
     trial.cost_measurement_source = source
+    if source == "atif_final_metrics":
+        # results.py writes this coverage beside a measured cost, zero included.
+        trial.harbor_payload = {
+            RETAINED_METRICS_KEY: {
+                "total_trajectories": 1,
+                "known_cost_usd": cost,
+                "cost_usd_covered_trajectories": 1,
+            }
+        }
     session.add(trial)
     await session.flush()
     response = await client.get(
