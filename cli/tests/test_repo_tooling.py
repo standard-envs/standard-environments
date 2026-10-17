@@ -4191,6 +4191,7 @@ def test_codex_receipt_refuses_incomplete_native_reviews(
             "does not record a Codex review",
         ),
         ({"model": "another-model"}, "does not record a Codex review"),
+        ({"instructions": ""}, "does not record a Codex review"),
         ({"events_file": "../elsewhere.codex.jsonl"}, "beside its receipt"),
         ({"events_sha256": "0" * 64}, "hash does not match"),
     ],
@@ -4201,6 +4202,7 @@ def test_codex_receipt_refuses_incomplete_native_reviews(
         "short-head",
         "other-command",
         "model-mismatch",
+        "empty-instructions",
         "foreign-transcript",
         "tampered-stream",
     ],
@@ -4228,7 +4230,7 @@ def test_codex_receipt_refuses_unbound_or_failed_invocations(
 )
 @pytest.mark.parametrize(
     "instructions",
-    ["", 'Read the toolkit "code-reviewer" instructions.\nDo not delegate.'],
+    ['Read the toolkit "code-reviewer" instructions.\nDo not delegate.'],
 )
 def test_codex_review_runner_issues_receipts_only_for_completed_stable_reviews(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str, instructions: str
@@ -4302,3 +4304,18 @@ def test_codex_review_runner_issues_receipts_only_for_completed_stable_reviews(
             assert module.reviewed_head(receipts[0], base)[0] is None
     elif changed == "dirty-before":
         assert commands == []
+
+
+@pytest.mark.parametrize(
+    "arguments", [[], ["--instructions", ""], ["--instructions", "  "]]
+)
+def test_codex_review_runner_requires_instructions(monkeypatch, arguments):
+    """New runs reject missing or blank instructions before touching Git or Codex."""
+    module = _load_review_receipt()
+
+    def unexpected_git(*args):
+        """Fail if an invalid review request reaches repository inspection."""
+        raise AssertionError("Git must not run before validating instructions")
+
+    monkeypatch.setattr(module, "_git_output", unexpected_git)
+    assert module.run_codex_review(arguments) == 1

@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Read the updated review runner and receipt regressions; explicit instructions are bound to the retained Codex command, and legacy receipts without instructions remain valid."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:28:18Z"
+  kind: reread
+  status: pass
+  method: "Validated the Luna toolkit finding against review_receipt.py; four new missing/blank-instruction regressions failed before the fix and the focused Codex receipt tests pass after it; legacy receipts remain supported."

@@ -67,7 +67,8 @@ Claude plugin Markdown can supply review instructions to Codex without pretendin
 that Claude's slash-command runner or its model defaults are available in Codex.
 The runner passes `--instructions` through Codex's `developer_instructions` setting
 and records the text alongside the exact command in the receipt; the checker binds
-them together while retaining compatibility with receipts that omit instructions.
+them together and rejects blank instructions on new runs and receipts while
+retaining compatibility with legacy receipts that omit the field.
 Check the transcript for the plugin reads before claiming a toolkit review.
 
 The first push runs the hook's changed-surface selector once: owning test suites,

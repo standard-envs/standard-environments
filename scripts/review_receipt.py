@@ -145,12 +145,14 @@ def _codex_reviewed_head(
     ):
         return None, "the Codex review's base is not the merge base"
     model, effort = data.get("model"), data.get("reasoning_effort")
+    # Legacy receipts omitted this field; new receipts require instructions.
     instructions = data.get("instructions", "")
     if (
         not isinstance(model, str)
         or not model.strip()
         or effort not in ("low", "medium", "high", "xhigh")
         or not isinstance(instructions, str)
+        or ("instructions" in data and not instructions.strip())
         or data.get("command")
         != _codex_command(reviewed_base, model, effort, instructions)
     ):
@@ -196,6 +198,11 @@ def run_codex_review(argv: list[str]) -> int:
         help="Explicit review instructions retained in the receipt",
     )
     args = parser.parse_args(argv)
+    if not args.instructions.strip():
+        print(
+            "review: --instructions must contain the review workflow", file=sys.stderr
+        )
+        return 1
     if _git_output("status", "--porcelain"):
         print("review: commit all changes before reviewing", file=sys.stderr)
         return 1
