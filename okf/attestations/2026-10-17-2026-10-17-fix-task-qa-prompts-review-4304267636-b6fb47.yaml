@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-review4304267636"
+  at: "2026-10-17T20:34:17Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompts refinement paragraphs against Refinement and PromptsDraftReview, including shared evidence/diff rendering, optional evaluation, and historical rollback; the remaining Task QA sections were not reread."
+  details: "Move Prompts review feedback, apply/reject actions, applied receipt and cache refresh into a child component; keep candidate evidence shared and preserve evaluation and historical rollback."

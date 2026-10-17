@@ -24,10 +24,13 @@ from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
+from ge_api.services.prompt_workspaces import read_view
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.skill_refinement_drafts import apply_prompt_draft
+from ge_api.services.skill_refinement_drafts import prompt_snapshot as snapshot
 from ge_api.services.skill_refinement_targets import (
     editable_overlay_path,
-    prompt_paths,
+    prompt_sources,
     prompt_workspace_baseline,
 )
 from ge_api.services.task_qa import authorize_context, validate_execution_capacity
@@ -38,6 +41,7 @@ from ge_api.services.task_tree import (
     read_manifest_file,
 )
 from ge_api.services.upload_secrets import check_written_files
+from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.bundle import skill_reference_parts
 from ge_core.github_app import GithubApp
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -230,17 +234,25 @@ async def target_options(
             raise HTTPException(
                 503, "GitHub repositories are not configured on this deployment"
             )
-        paths = await prompt_paths(db, principal, benchmark_id, github)
+        sources = await prompt_sources(db, principal, benchmark_id, github)
+        view = await read_view(db, principal, benchmark_id)
+        selected = set(view.open_paths) if view.saved else None
         return (
             [
                 {
                     "key": "benchmark:" + str(benchmark_id),
                     "label": "Benchmark Prompts skills",
                     "prompt_workspace": True,
-                    "paths": paths,
+                    "paths": list(sources),
+                    "source_paths": sources,
+                    "default_paths": [
+                        path
+                        for path, source in sources.items()
+                        if selected is None or source in selected
+                    ],
                 }
             ]
-            if paths
+            if sources
             else []
         )
     root = plugins_root()
@@ -375,6 +387,9 @@ async def create_refinement(
             "uploaded reports have no analyst execution",
         )
     prompt_baseline = None
+    # target_options refuses missing GitHub for repository benchmarks; the baseline
+    # helper refuses absent benchmark/eligible paths, so no Prompts row stores None.
+    prompt_snapshot = None
     if conversation.benchmark_id is not None and not request.prompt_workspace:
         raise HTTPException(
             422,
@@ -392,6 +407,15 @@ async def create_refinement(
             if conversation.benchmark_id
             else []
         )
+        if conversation.benchmark_id is not None and github is not None:
+            try:
+                prompt_snapshot = (
+                    await snapshot(
+                        db, storage, principal, conversation.benchmark_id, github
+                    )
+                ).provenance
+            except WORKSPACE_FAILURES as exc:
+                raise workspace_error(exc) from exc
         prompt_baseline = await prompt_workspace_baseline(
             db,
             storage,
@@ -413,6 +437,7 @@ async def create_refinement(
             "benchmark_id": str(conversation.benchmark_id),
             "prompt_workspace": True,
             "prompt_baseline_digest": baseline.manifest_digest,
+            "prompt_snapshot": prompt_snapshot,
         }
     elif request.plugin:
         root = plugins_root()
@@ -988,12 +1013,30 @@ async def decide(
         "actor": principal.user_id,
         "at": datetime.now(UTC).isoformat(),
     }
+    if decision.decision == "apply_draft":
+        if storage is None or github is None:
+            raise HTTPException(
+                503, "GitHub repositories are not configured on this deployment"
+            )
+        await apply_prompt_draft(
+            db,
+            principal,
+            row,
+            decision.reviewed_candidate_overlay_id,
+            record,
+            storage,
+            github,
+            key_prefix,
+        )
+        return
     if decision.decision == "reject":
         if row.status != "proposed":
             raise HTTPException(409, "Only an inactive proposal can be rejected")
         row.status = "rejected"
         row.feedback = [*row.feedback, record]
         return
+    if decision.decision == "activate" and row.target.get("prompt_workspace"):
+        raise HTTPException(409, "Apply this candidate to Prompts drafts instead")
     activation = await db.get(
         SkillActivation, (principal.user_id, row.target["key"]), with_for_update=True
     )
@@ -1039,35 +1082,6 @@ async def decide(
         raise HTTPException(409, "Evaluate an inactive candidate before adoption")
     if (str(current) if current else None) != row.target.get("expected_active_id"):
         raise HTTPException(409, "Candidate baseline is no longer the active revision")
-    if row.target.get("prompt_workspace"):
-        from ge_api.services import prompt_workspaces as workspace
-
-        if storage is None or github is None:
-            raise HTTPException(
-                503, "GitHub repositories are not configured on this deployment"
-            )
-        overlays = await workspace.build_overlays(
-            db,
-            storage,
-            principal,
-            github,
-            UUID(row.target["benchmark_id"]),
-            key_prefix=key_prefix,
-            preserve_transaction=True,
-        )
-        baseline = (
-            await load_skill_overlay(db, principal, overlays.edited_overlay_id)
-            if overlays.edited_overlay_id
-            else None
-        )
-        if baseline is None or baseline.manifest_digest != row.target.get(
-            "prompt_baseline_digest"
-        ):
-            raise HTTPException(
-                409, "Prompts changed; prepare a new refinement before adoption"
-            )
-        if baseline.overlay_id != overlays.committed_overlay_id:
-            await db.delete(baseline)
     if row.target.get("plugin"):
         root = plugins_root()
         try:

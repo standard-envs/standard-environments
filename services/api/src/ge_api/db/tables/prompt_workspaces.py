@@ -52,6 +52,9 @@ class PromptWorkspace(Base):
     pr_base_commit: Mapped[str | None] = mapped_column(sa.Text)
     #: The paths the last push wrote, so a later push can put a discarded one back.
     pr_paths: Mapped[list[str] | None] = mapped_column(sa.ARRAY(sa.Text))
+    content_revision: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default=sa.text("0")
+    )
     created_at: Mapped[datetime] = created_at()
 
 

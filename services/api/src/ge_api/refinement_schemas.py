@@ -42,9 +42,10 @@ class RefinementCreate(QaModel):
 class RefinementDecision(QaModel):
     """A human's explicit revision decision with concurrency protection."""
 
-    decision: Literal["reject", "activate", "rollback"]
+    decision: Literal["reject", "activate", "rollback", "apply_draft"]
     reason: str = Field(min_length=1, max_length=8000)
     expected_active_id: UUID | None = None
+    reviewed_candidate_overlay_id: UUID | None = None
 
 
 class RefinementExperiment(QaModel):

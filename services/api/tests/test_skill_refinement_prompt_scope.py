@@ -88,6 +88,18 @@ async def test_targets_follow_enabled_prompt_skills_not_global_plugins_or_upload
                 "review-orchestrator/references/checklist.md",
                 "review-security/SKILL.md",
             ],
+            "default_paths": [
+                "review-orchestrator/SKILL.md",
+                "review-orchestrator/references/checklist.md",
+                "review-security/SKILL.md",
+            ],
+            "source_paths": {
+                "review-orchestrator/SKILL.md": ORCHESTRATOR,
+                "review-orchestrator/references/checklist.md": (
+                    f"{SKILLS}/review-orchestrator/references/checklist.md"
+                ),
+                "review-security/SKILL.md": f"{SKILLS}/review-security/SKILL.md",
+            },
         }
     ]
     changed = await client.put(
@@ -100,6 +112,47 @@ async def test_targets_follow_enabled_prompt_skills_not_global_plugins_or_upload
     assert response.json()[0]["paths"] == ["review-security/SKILL.md"]
     assert "run-analysis" not in response.text
     assert "Unrelated" not in response.text
+
+
+@pytest.mark.parametrize(
+    "choice", ["missing", "empty", "skill", "support", "stale", "other_user"]
+)
+async def test_refinement_defaults_follow_the_callers_persisted_prompt_choices(
+    client, prompt_refinement, choice
+):
+    """Saved per-user choices narrow defaults without removing bundled skill files."""
+    benchmark_id, base, _ = prompt_refinement
+    selected = {
+        "empty": [],
+        "skill": [ORCHESTRATOR],
+        "support": [f"{SKILLS}/review-orchestrator/references/checklist.md"],
+        "stale": ["disabled/SKILL.md", "src/templates/prompt.md"],
+        "other_user": [ORCHESTRATOR],
+    }
+    if choice != "missing":
+        saved = await client.put(
+            f"/custom-benchmarks/{benchmark_id}/prompts/view",
+            headers=as_user("dev-contributor" if choice == "other_user" else ADMIN),
+            json={"open_paths": selected[choice], "selected_task_ids": []},
+        )
+        assert saved.status_code == 200, saved.text
+    response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    target = response.json()[0]
+    assert target["paths"] == [
+        "review-orchestrator/SKILL.md",
+        "review-orchestrator/references/checklist.md",
+        "review-security/SKILL.md",
+    ]
+    assert target["default_paths"] == (
+        target["paths"]
+        if choice in {"missing", "other_user"}
+        else [
+            path
+            for path, source in target["source_paths"].items()
+            if source in selected[choice]
+        ]
+    )
 
 
 async def test_prepare_freezes_current_enabled_bundle_and_keeps_unselected_files(
@@ -411,6 +464,9 @@ async def test_preparation_uses_the_callers_shared_upload_slots(
     client, prompt_refinement
 ):
     """Two outstanding streams make a third preparation return the shared 429."""
+    from collections.abc import AsyncGenerator
+    from typing import cast
+
     from ge_api.deps import upload_slot
     from ge_core.ports.identity import Principal, Role
 
@@ -425,14 +481,14 @@ async def test_preparation_uses_the_callers_shared_upload_slots(
         assert response.status_code == 429, response.text
     finally:
         for slot in held:
-            await slot.aclose()
+            await cast(AsyncGenerator[None, None], slot).aclose()
 
 
 @pytest.mark.parametrize("changed", ["unchanged", "edit", "support", "picks", "empty"])
-async def test_activation_requires_current_prompts_baseline(
+async def test_activation_refuses_prompts_candidates_even_after_evaluation(
     client, session, bundle_storage, prompt_refinement, monkeypatch, changed
 ):
-    """Adoption compares the full Prompts baseline after edits or selection changes."""
+    """Prompts targets remain draft-only after evaluation or workspace changes."""
     from test_skill_refinement_api import evaluation_group
 
     from ge_api.db.tables.task_qa import TaskQaProposal
@@ -497,12 +553,9 @@ async def test_activation_requires_current_prompts_baseline(
         headers=as_user(ADMIN),
         json={"decision": "activate", "reason": "Reviewed completed comparison"},
     )
-    assert response.status_code == (200 if changed == "unchanged" else 409), (
-        response.text
-    )
-    if changed != "unchanged":
-        assert "Prompts changed" in response.text
-        await session.rollback()
+    assert response.status_code == 409, response.text
+    assert "Prompts drafts" in response.text
+    await session.rollback()
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(SkillOverlay))
         == before
@@ -538,6 +591,8 @@ async def test_transactional_prompt_build_retains_source_and_conversation_fences
     isolated_engine, bundle_storage
 ):
     """Source and evidence locks survive the complete overlay stream."""
+    from typing import cast
+
     import sqlalchemy as sa
     from sqlalchemy.exc import DBAPIError
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -546,6 +601,7 @@ async def test_transactional_prompt_build_retains_source_and_conversation_fences
     from ge_api.db.tables.task_qa import TaskQaSession
     from ge_api.services.prompt_workspaces import (
         ArchiveMember,
+        WorkspaceBase,
         _build_overlay,
         _workspace,
     )
@@ -587,13 +643,17 @@ async def test_transactional_prompt_build_retains_source_and_conversation_fences
         await preparing.get(TaskQaSession, session_id, with_for_update=True)
         cached = await preparing.get(PromptWorkspace, workspace.workspace_id)
         changed = await changing.get(PromptWorkspace, workspace.workspace_id)
+        assert changed is not None
         changed.picked_skills = []
         await changing.commit()
         from types import SimpleNamespace
 
         locked_workspace = await _workspace(
-            preparing, SimpleNamespace(benchmark=benchmark), create=False
+            preparing,
+            cast(WorkspaceBase, SimpleNamespace(benchmark=benchmark)),
+            create=False,
         )
+        assert locked_workspace is not None
         assert locked_workspace is cached
         assert locked_workspace.picked_skills == []
         await _build_overlay(
@@ -616,10 +676,76 @@ async def test_transactional_prompt_build_retains_source_and_conversation_fences
                     .where(getattr(table, key) == value)
                     .with_for_update(nowait=True)
                 )
-            assert locked.value.orig.sqlstate == "55P03"
+            assert getattr(locked.value.orig, "sqlstate", None) == "55P03"
             await changing.rollback()
         await preparing.rollback()
         assert (
             await changing.scalar(sa.select(sa.func.count()).select_from(SkillOverlay))
             == 0
         )
+
+
+@pytest.mark.parametrize("benchmark", [True, False])
+async def test_preparation_without_snapshot_inputs_creates_no_refinement(
+    client, session, api_app, prompt_refinement, benchmark
+):
+    """Missing GitHub or benchmark refuses preparation before retaining a row."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.deps import get_optional_github_app
+
+    _, base, body = prompt_refinement
+    if benchmark:
+        api_app.dependency_overrides[get_optional_github_app] = lambda: None
+    else:
+        conversation = await session.get(TaskQaSession, UUID(base.rsplit("/", 1)[1]))
+        conversation.benchmark_id = None
+        await session.commit()
+    try:
+        response = await client.post(
+            base + "/refinements", headers=as_user(ADMIN), json=body
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_optional_github_app, None)
+    assert response.status_code == (503 if benchmark else 422), response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(SkillRefinement))
+        == 0
+    )
+
+
+async def test_historical_prompts_activation_can_still_roll_back(
+    client, session, prompt_refinement
+):
+    """Draft-only decisions preserve the reset path for historical active baselines."""
+    from ge_api.db.tables.skill_refinements import SkillActivation
+
+    _, base, body = prompt_refinement
+    prepared = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert prepared.status_code == 200, prepared.text
+    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
+    row.status, row.candidate_overlay_id = "active", row.base_overlay_id
+    activation = SkillActivation(
+        owner_id=ADMIN,
+        target_key=row.target["key"],
+        refinement_id=row.refinement_id,
+        history=[{"decision": "activate", "refinement_id": str(row.refinement_id)}],
+    )
+    session.add(activation)
+    await session.commit()
+    response = await client.post(
+        base + f"/refinements/{row.refinement_id}/decision",
+        headers=as_user(ADMIN),
+        json={
+            "decision": "rollback",
+            "reason": "Reset historical private baseline",
+            "expected_active_id": str(row.refinement_id),
+        },
+    )
+    assert response.status_code == 200, response.text
+    await session.refresh(row)
+    await session.refresh(activation)
+    assert row.status == "rolled_back" and activation.refinement_id is None

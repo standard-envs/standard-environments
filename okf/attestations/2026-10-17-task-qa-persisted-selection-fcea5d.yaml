@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-persisted-selection"
+  at: "2026-10-17T18:33:25Z"
+  kind: reread
+  status: pass
+  method: "Read refinement selection paragraphs against shared read_view, target_options default_paths, Refinement defaults, and useViewSaver successful-save invalidation. Checked #1026 schema and per-user persistence, unchanged source mappings and baseline bundle logic. Earlier unrelated sections were not reread."
+  details: "Refinement defaults now derive from database-backed per-user Prompts selections; remove duplicate browser-local helper and refresh targets after successful view saves, even when navigation precedes completion."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-persisted-selection"
+  at: "2026-10-17T18:33:25Z"
+  kind: reread
+  status: pass
+  method: "Read refinement selection paragraphs against shared read_view, target_options default_paths, Refinement defaults, and useViewSaver successful-save invalidation. Checked #1026 schema and per-user persistence, unchanged source mappings and baseline bundle logic. Earlier unrelated sections were not reread."
+  details: "Refinement defaults now derive from database-backed per-user Prompts selections; remove duplicate browser-local helper and refresh targets after successful view saves, even when navigation precedes completion."

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/fix-task-qa-chat-interior"
+  at: "2026-10-17T18:17:44Z"
+  kind: reread
+  status: pass
+  method: "Read DESIGN.md and the Task QA note against the moved paper classes and slate surfaces."
+  details: "Task QA messages and the message input now receive paper tokens; outer conversation chrome remains slate."

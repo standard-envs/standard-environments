@@ -31,6 +31,7 @@ covers:
   - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
   - "web/src/components/task-qa/refinement.tsx"
+  - "web/src/components/task-qa/prompts-draft-review.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
@@ -91,6 +92,7 @@ covers:
   - "web/src/components/task-qa/workspace.tsx"
   - "web/src/components/task-qa/conversation.tsx"
   - "web/src/components/task-qa/transcript.tsx"
+  - "web/src/components/task-qa/conversation.module.css"
   - "web/src/components/task-qa/evidence-picker.tsx"
   - "web/src/components/task-qa/group-picker.tsx"
   - "services/api/src/ge_api/services/task_qa_choices.py"
@@ -103,9 +105,9 @@ covers:
   - "web/src/data/task-qa-client.ts"
 ---
 
-Task QA appears in My Tasks and private benchmark pages for admins. Private
-benchmarks show it as a tab after Prompts, with the chat inline and retained when
-switching tabs. My Tasks keeps its floating panel. Settings →
+Task QA appears in private benchmark pages for admins as a tab after Prompts,
+with the chat inline and retained when switching tabs. My Tasks has no floating
+Task QA entrypoint; conversations begin in the benchmark or eval-set context. Settings →
 Plugins selects Codex or Claude Code, its model, effort and credential; Off disables new turns
 and stops active runtimes. The settings form normalizes a saved Everyone launch
 value to Admins only for conversational plugins, matching the choice it submits.
@@ -122,9 +124,10 @@ use their tasks' drafts and do not require a GitHub connection.
 ## Conversation and evidence
 
 The resizable assistant-ui panel keeps GE-owned messages and ordered SSE events.
-The transcript and composer use white paper with dark text in both themes; evidence
-and refinement controls retain the surrounding slate chrome. Code blocks remain dark,
-and links, errors, placeholders and keyboard focus use contrasting paper colors.
+Message bubbles and the message input use white paper with dark text in both themes.
+The empty suggestions, conversation status, evidence and proposal details, export
+links, and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
+dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
 messages; sequence numbers replay events without duplicating text. Stop interrupts
 the native turn and preserves the conversation. A closed SSE transport reconnects
@@ -362,16 +365,21 @@ plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
-`ge.toml` or saved Pick prompts selection. Open-editor checkboxes do not define
-this scope. The target includes all editable prose across the enabled skills;
-users can narrow editable files while retaining the complete bundle and support
+`ge.toml` or saved Pick prompts selection. All eligible prose remains available,
+and the caller's database-backed Prompts view defines initial editable files through
+exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
+without a saved view, all eligible prose starts selected. Successful Prompts view saves
+start target invalidation without waiting for active refetches, so queued selection
+saves proceed. In-flight saves still refresh targets after the user leaves Prompts;
+returning from another browser tab also refreshes these defaults. Users can adjust
+editable files while the complete enabled skill bundle retains unchecked support
 files. Standalone prompt files, task instructions and unrelated plugin/uploaded
 overlays are not skill targets. A benchmark without enabled repository skills
 returns an empty target list with guidance to Pick prompts. Attached analyst
 reports and traces are evidence, not a request to refine the analyst plugin.
 
-My Tasks retains registered plugins that opt in through `skill.editable` prose
-paths. Plugin instruction rendering accepts an explicit inputs directory for
+The retained non-benchmark API supports registered plugins that opt in through
+`skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
 evaluation tasks; ordinary launches retain the installed skill's inputs folder.
 New benchmark refinement requests must name the Prompts target; historical
 refinements remain readable and their owned rollback/reset remains available.
@@ -382,6 +390,34 @@ Saving or resetting prompt picks refreshes the benchmark's open refinement targe
 Narrowed selections drop removed paths while retaining the typed objective; Revise
 refuses historical paths outside the enabled selection. Target load errors retain
 visible feedback and offer a retry.
+
+Benchmark proposals offer Apply to Prompts after the user opens each retained diff
+and enters review feedback. This saves immutable candidate bytes as drafts through
+the existing workspace service, without evaluation, activation or a GitHub write.
+The success link opens Prompts for testing; Refine these drafts with feedback
+prepares the next iteration from those saved drafts and retains prior feedback.
+Plugin proposals retain their evaluation-gated private activation flow. The API
+refuses activation for Prompts targets; historical active revisions can still roll back.
+The Prompts review form, apply/reject actions, applied receipt and cache refresh live
+in `PromptsDraftReview`; candidate evidence and diffs remain shared with plugin revisions.
+Evaluation setup remains in the refinement card.
+
+Draft application validates the full frozen bundle and selected file boundaries
+inside one transaction, checking repository ownership, import, enabled skill roots,
+exact source mappings and draft edit revisions against preparation. Changed user
+drafts, including a file edited and restored, require a fresh refinement. The
+workspace content revision advances on skill/template saves and removal of draft
+rows, so restoring repository bytes or discarding a new edit cannot revive a stale
+review. Any such workspace save invalidates the snapshot, including template saves
+outside the selected skills. Both target discovery and snapshots use the overlay
+builder's shared source mapping; only discovery filters out ineligible prose.
+An existing private active baseline must be reset before this draft handoff. Retained proposals
+prepared before provenance snapshots remain readable but require fresh preparation
+to apply drafts. Snapshots without a workspace content revision also require fresh
+preparation. A receipt in feedback permits retries only while the saved drafts
+remain unchanged; copied parent feedback cannot apply the next candidate implicitly.
+The handoff reuses its authorized repository snapshot and batches file edit writes;
+GitHub reads do not grow with the number of changed files.
 
 Preparation validates context revision, execution capacity and authorized evidence
 before building overlays. Its source benchmark, conversation and workspace locks

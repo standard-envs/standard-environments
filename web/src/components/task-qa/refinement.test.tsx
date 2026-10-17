@@ -126,6 +126,75 @@ it("blocks activation before evaluation and displays the retained diff", async (
   ).toBeDisabled();
 });
 
+it.each([false, true])("applies reviewed Prompts drafts before evaluation, handling refusal=%s", async (refused) => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) {
+      if (refused) throw new Error("Prompts changed; prepare a new refinement");
+      return { saved: true };
+    }
+    return [{
+      refinement_id: "candidate", candidate_overlay_id: "immutable-overlay",
+      objective: "Improve repository prompts",
+      target: { key: "benchmark:benchmark", benchmark_id: "benchmark", paths: ["skill/SKILL.md"], request: { prompt_workspace: true } },
+      status: "proposed", execution_status: "ready", candidate: {},
+      diffs: [{ path: "skill/SKILL.md", diff: "+Check evidence" }],
+      feedback: [], proposal_id: null, experiment: null, evaluation: {},
+      active_refinement_id: null,
+    }];
+  });
+  const { client } = mount();
+  client.setQueryData(["custom-benchmarks", "owner", "benchmark", "prompts"], { edited: false });
+  client.setQueryData(["custom-benchmarks", "owner", "benchmark", "prompts", "file", "skill/SKILL.md"], "old");
+  await user.click(screen.getByText("Refine a skill"));
+  const apply = await screen.findByRole("button", { name: "Apply to Prompts" });
+  await user.type(screen.getByLabelText("Review feedback"), "Reviewed evidence and diff");
+  expect(apply).toBeDisabled();
+  await user.click(screen.getByText("skill/SKILL.md"));
+  await waitFor(() => expect(apply).toBeEnabled());
+  expect(screen.getAllByLabelText("Review feedback")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Reject with feedback" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Evaluation benchmark")).toBeInTheDocument();
+  await user.click(apply);
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements/candidate/decision", "POST", {
+      decision: "apply_draft", reason: "Reviewed evidence and diff",
+      reviewed_candidate_overlay_id: "immutable-overlay",
+    },
+  ));
+  if (refused) {
+    expect(await screen.findByRole("alert")).toHaveTextContent("Prompts changed");
+    expect(screen.queryByRole("link", { name: "Open Prompts to test changes" })).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByRole("link", { name: "Open Prompts to test changes" })).toHaveAttribute("href", "/benchmarks/custom/benchmark?view=prompts");
+    expect(client.getQueryState(["custom-benchmarks", "owner", "benchmark", "prompts"])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["custom-benchmarks", "owner", "benchmark", "prompts", "file", "skill/SKILL.md"])?.isInvalidated).toBe(true);
+    expect(screen.getByRole("button", { name: "Refine these drafts with feedback" })).toBeInTheDocument();
+  }
+  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/experiment"))).toBe(false);
+  expect(screen.queryByRole("button", { name: "Activate privately after review" })).not.toBeInTheDocument();
+});
+
+it("rejects a Prompts candidate with its review feedback", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) return { saved: true };
+    return [{ refinement_id: "candidate", objective: "Reject this Prompts candidate",
+      status: "proposed", execution_status: "ready", candidate: {}, diffs: [],
+      feedback: [], proposal_id: null, experiment: null, evaluation: {},
+      target: { request: { prompt_workspace: true } } }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Reject this Prompts candidate");
+  await userEvent.type(screen.getByLabelText("Review feedback"), "Keep the existing prompt");
+  await userEvent.click(screen.getByRole("button", { name: "Reject with feedback" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/candidate/decision", "POST", {
+    decision: "reject", reason: "Keep the existing prompt",
+  }));
+});
+
 it("reuses the prepare request after response loss", async () => {
   const user = userEvent.setup();
   const requests: { request_id: string }[] = [];
@@ -205,6 +274,24 @@ it("keeps rollback available for a metadata-only revoked revision", async () => 
   expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/revoked/decision", "POST", {
     decision: "rollback", reason: "Recover default", expected_active_id: "revoked",
   });
+});
+
+it("keeps rollback available for a historical active Prompts revision", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) return { saved: true };
+    return [{ refinement_id: "active-prompt", objective: "Historical Prompts revision", status: "active",
+      active_refinement_id: "active-prompt", candidate: {}, feedback: [], experiment: null,
+      evaluation: {}, target: { request: { prompt_workspace: true } } }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Historical Prompts revision");
+  await userEvent.type(screen.getByPlaceholderText("Explain your decision, including quality and regressions."), "Restore the previous drafts");
+  await userEvent.click(screen.getByRole("button", { name: "Roll back" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/active-prompt/decision", "POST", {
+    decision: "rollback", reason: "Restore the previous drafts", expected_active_id: "active-prompt",
+  }));
 });
 
 it("withholds adoption while retained review artifacts are unavailable", async () => {
@@ -338,7 +425,7 @@ it("pages saved revisions and explicitly opens active history", async () => {
 });
 
 
-it("defaults to every enabled Prompts skill and permits narrowing before preparation", async () => {
+it("defaults to every enabled Prompts skill without saved file choices and permits narrowing", async () => {
   const user = userEvent.setup();
   vi.mocked(qaRequest).mockImplementation(async (path, method) => {
     if (path.endsWith("refinement-targets")) return [{
@@ -365,6 +452,58 @@ it("defaults to every enabled Prompts skill and permits narrowing before prepara
       editable_paths: ["review-orchestrator/SKILL.md"],
     }),
   ));
+});
+
+it.each(["SKILL.md", "references/checklist.md"])("uses the sticky Prompts selection for editable %s while retaining all enabled skills", async (file) => {
+  const user = userEvent.setup();
+  const selected = `review-orchestrator/${file}`;
+  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+    if (path.endsWith("refinement-targets")) return [{
+      key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+      paths: ["review-orchestrator/SKILL.md", "review-orchestrator/references/checklist.md", "review-security/SKILL.md"],
+      default_paths: [selected],
+    }];
+    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    return [];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  expect(await screen.findByLabelText(selected)).toBeChecked();
+  expect(screen.getByLabelText("review-security/SKILL.md")).not.toBeChecked();
+  const other = file === "SKILL.md" ? "references/checklist.md" : "SKILL.md";
+  expect(screen.getByLabelText(`review-orchestrator/${other}`)).not.toBeChecked();
+  expect(screen.getByText("Skills from Prompts · 2 enabled")).toBeInTheDocument();
+  await user.type(screen.getByLabelText("What should improve?"), "Check cited evidence");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements", "POST", expect.objectContaining({ editable_paths: [selected] }),
+  ));
+});
+
+it("refreshes saved Prompts defaults and clears local overrides after persisted choices change", async () => {
+  const user = userEvent.setup();
+  let defaults: string[] = [];
+  vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [{
+    key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+    paths: ["review-orchestrator/SKILL.md", "review-orchestrator/CITATIONS.md"], default_paths: defaults,
+  }] : []);
+  const { client } = mount();
+  await user.click(screen.getByText("Refine a skill"));
+  const skill = await screen.findByLabelText("review-orchestrator/SKILL.md");
+  expect(skill).not.toBeChecked();
+  await user.type(screen.getByLabelText("What should improve?"), "Check evidence");
+  expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeDisabled();
+  defaults = ["review-orchestrator/SKILL.md"];
+  await act(async () => { await client.invalidateQueries({ queryKey: ["refinement-targets"] }); });
+  await waitFor(() => expect(skill).toBeChecked());
+  await user.click(skill);
+  expect(skill).not.toBeChecked();
+  defaults = ["review-orchestrator/CITATIONS.md"];
+  await act(async () => { await client.invalidateQueries({ queryKey: ["refinement-targets"] }); });
+  await waitFor(() => expect(screen.getByLabelText("review-orchestrator/CITATIONS.md")).toBeChecked());
+  defaults = ["review-orchestrator/SKILL.md"];
+  await act(async () => { await client.invalidateQueries({ queryKey: ["refinement-targets"] }); });
+  await waitFor(() => expect(skill).toBeChecked());
 });
 
 it("reconciles a narrowed file selection when Prompt targets refresh", async () => {

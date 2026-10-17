@@ -27,19 +27,18 @@ def editable_overlay_path(path: str) -> bool:
     )
 
 
-async def prompt_paths(
+async def prompt_sources(
     db: AsyncSession, principal: Principal, benchmark_id: UUID, github: GithubApp
-) -> list[str]:
-    """Use the same overlay naming validation as execution for enabled skills."""
+) -> dict[str, str]:
+    """Map eligible overlay paths to their exact source paths in Prompts."""
     base = await workspace.load_base(db, principal, benchmark_id)
     repo = await workspace.open_repo(db, base, github)
-    return [
-        path
-        for path in workspace.skill_overlay_paths(
-            workspace.skill_files(repo.tree, repo.prompts.skills)
-        )
+    folders = workspace.skill_files(repo.tree, repo.prompts.skills)
+    return {
+        path: source
+        for path, source in workspace.skill_source_paths(folders).items()
         if editable_overlay_path(path)
-    ]
+    }
 
 
 async def prompt_workspace_baseline(

@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/fix-task-qa-chat-interior"
+  at: "2026-10-17T21:19:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the refinement-selection paragraph against useViewSaver and queryClient invalidation; read the pending-save refetch regression and retained-unmount regression in prompts-workspace.test.tsx. Other note sections were not reread."
+  details: "View saves now start refinement-target invalidation without waiting for active refetches, so a queued selection save proceeds; in-flight saves still invalidate targets after unmount."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/fix-task-qa-chat-interior"
+  at: "2026-10-17T21:20:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the benchmark refinement selection paragraph against useViewSaver, the pending-save refetch regression and the retained-unmount regression in prompts-workspace.test.tsx. Other Task QA sections were not reread."
+  details: "The saved Prompts view starts target invalidation without waiting for active refetches, so a queued selection save proceeds; in-flight saves still refresh targets after leaving Prompts."
