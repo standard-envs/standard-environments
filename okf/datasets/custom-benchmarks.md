@@ -748,7 +748,10 @@ explicit links override them, and mounted screens observe navigation and storage
 changes. A Task QA group change stages a new selection for Apply without rewriting
 the chat's retained evidence, and group saves invalidate its cached inventory.
 Back restores the previous group even when that history entry omitted its group
-parameter. Shared group changes start at the current revision and first page.
+parameter, and Forward restores an explicit clear to the default. Each shared group
+transition resets historical revision and page, including returning to a previous group.
+Task QA refetches missing externally created groups before staging; changed inventory
+labels an existing draft retained evidence until Update from group is chosen.
 Initial links and browser history restore both the selected group and partition.
 The first score read and display wait for initial URL restoration and for group
 metadata to settle, including when default-group scores are cached. A metadata

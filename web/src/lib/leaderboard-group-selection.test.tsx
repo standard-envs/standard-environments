@@ -5,7 +5,7 @@ import { useLeaderboardGroupSelection } from "./leaderboard-group-selection";
 /** Expose one screen's active canonical group without any evidence mutation. */
 function Screen({ user = "owner", benchmark = "benchmark", name = "group" }) {
   const selection = useLeaderboardGroupSelection(user, benchmark);
-  return <div><output aria-label={name}>{selection.groupId ?? "default"}/{selection.partitionId ?? "all"}</output><button onClick={() => selection.chooseComparison("shared", "partition")}>Choose {name}</button></div>;
+  return <div><output aria-label={name}>{selection.groupId ?? "default"}/{selection.partitionId ?? "all"}</output><button onClick={() => selection.chooseComparison("shared", "partition")}>Choose {name}</button><button onClick={() => selection.chooseComparison(null)}>Clear {name}</button></div>;
 }
 
 beforeEach(() => {
@@ -57,6 +57,24 @@ it("restores the previous default when Back returns to a URL without a group", a
     const returned = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
     window.history.back();
     await returned;
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("default/all");
+});
+
+
+it("keeps a cleared default when Forward follows a removed explicit group", async () => {
+  window.history.replaceState(null, "", "/?leaderboard_group=removed");
+  render(<Screen />);
+  fireEvent.click(screen.getByText("Clear group"));
+  expect(screen.getByLabelText("group")).toHaveTextContent("default/all");
+  await act(async () => {
+    const returned = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history.back(); await returned;
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("removed/all");
+  await act(async () => {
+    const returned = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history.forward(); await returned;
   });
   expect(screen.getByLabelText("group")).toHaveTextContent("default/all");
 });

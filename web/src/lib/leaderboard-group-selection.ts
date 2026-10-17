@@ -55,8 +55,8 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
     if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
     if (partition) url.searchParams.set("leaderboard_partition", partition); else url.searchParams.delete("leaderboard_partition");
     try { localStorage.setItem(key, id ? JSON.stringify([id, partition]) : ""); } catch { /* The URL remains the active selection. */ }
-    window.history.pushState(null, "", url);
+    window.history.pushState(id ? null : { geLeaderboardSelection: { [key]: [null, null] } }, "", url);
     window.dispatchEvent(new Event("ge-leaderboard-group"));
   }
-  return { groupId, partitionId, chooseComparison };
+  return { groupId, partitionId, chooseComparison, hydrated: saved !== null };
 }

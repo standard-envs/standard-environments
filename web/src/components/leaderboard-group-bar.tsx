@@ -28,6 +28,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const { groupId, partitionId } = navigation;
   const selectionKey = JSON.stringify([groupId, partitionId]);
   const [position, setPosition] = useState<{ key: string; revision: string | null; offset: number }>({ key: selectionKey, revision: null, offset: 0 });
+  if (position.key !== selectionKey) setPosition({ key: selectionKey, revision: null, offset: 0 });
   const revision = position.key === selectionKey ? position.revision : null;
   const offset = position.key === selectionKey ? position.offset : 0;
   /** Keep historical revision and pagination inside their active comparison. */
