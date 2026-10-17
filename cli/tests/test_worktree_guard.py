@@ -246,3 +246,11 @@ def test_rule_parts_join_back_into_the_whole_file() -> None:
     parts = session_rules.split_parts(rules)
     assert "".join(parts) == rules
     assert all(len(part) <= session_rules.PART_CHARS for part in parts)
+
+
+def test_session_start_ignores_a_symlinked_claude_md(repo: Path) -> None:
+    """A CLAUDE.md linking elsewhere (say, the main checkout's .env) is not read."""
+    inside = repo / ".worktrees" / "a"
+    (repo / ".env").write_text("SECRET=1\n")
+    (inside / "CLAUDE.md").symlink_to("../../.env")
+    assert session_rules.rules_part(inside, 1) is None

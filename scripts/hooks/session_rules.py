@@ -17,7 +17,7 @@ PART_CHARS = 9_000
 
 
 def rules_file(directory: Path) -> Path | None:
-    """The CLAUDE.md of the checkout holding *directory*, or None without one."""
+    """The CLAUDE.md of the checkout holding *directory*; None if absent or a link."""
     result = subprocess.run(
         ["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
         capture_output=True,
@@ -25,7 +25,10 @@ def rules_file(directory: Path) -> Path | None:
         check=False,
     )
     rules = Path(result.stdout.strip()) / "CLAUDE.md"
-    return rules if result.returncode == 0 and rules.is_file() else None
+    # A symlink could print any file it points at (a `.env`) into the session.
+    if result.returncode != 0 or rules.is_symlink() or not rules.is_file():
+        return None
+    return rules
 
 
 def split_parts(text: str, limit: int = PART_CHARS) -> list[str]:
