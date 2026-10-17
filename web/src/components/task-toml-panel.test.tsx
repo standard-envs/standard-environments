@@ -230,6 +230,25 @@ describe("TaskTomlPanel", () => {
     expect(screen.queryByText(/changes? staged/)).not.toBeInTheDocument();
   });
 
+  it("locks editing while a save is in flight, so no later edit is dropped", async () => {
+    stubSchema();
+    const user = userEvent.setup();
+    let finish: () => void = () => undefined;
+    const onSave = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={onSave} />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole("button", { name: `Edit steps.${SECURITY}.verifier.environment_mode` }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "separate");
+    await user.click(screen.getByRole("button", { name: "Save as new version" }));
+
+    expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+    finish();
+    expect(await screen.findByRole("button", { name: "Edit verifier.environment_mode" })).toBeInTheDocument();
+  });
+
   it("offers no Edit without a save path", async () => {
     stubSchema();
     render(<TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" />, {

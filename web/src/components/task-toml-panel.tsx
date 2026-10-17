@@ -128,7 +128,7 @@ export function TaskTomlPanel({
                 config={staged}
                 onOperation={stage}
                 mode="read"
-                editable={Boolean(onSave)}
+                editable={Boolean(onSave) && !saving}
                 stagedPaths={editedPaths}
                 annotations={annotations}
                 defaultOpen={staged[fieldKey] !== undefined}
