@@ -94,6 +94,8 @@ def test_allows_worktrees_under_dot_worktrees_and_other_commands(
         "command git worktree add ../ge-stray",
         "exec git worktree add ../ge-stray",
         "(git worktree add ../ge-stray)",
+        "# don't reuse the old folder\ngit worktree add ../ge-stray",
+        'echo "#not a comment" && git worktree add ../ge-stray',
         "(cd .worktrees/a && git worktree add ../../../ge-stray)",
         "git worktree add ~nouser-xyz/x",
     ],

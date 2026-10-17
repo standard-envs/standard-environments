@@ -76,23 +76,48 @@ def _git_arguments(words: list[str]) -> list[str] | None:
     return None
 
 
+def _strip_comments(command: str) -> str:
+    """*command* without comments: an unquoted word starting `#`, to the line end."""
+    kept: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            if char == "\\" and quote == '"' and index + 1 < len(command):
+                kept.append(command[index : index + 2])
+                index += 2
+                continue
+            quote = "" if char == quote else quote
+        elif char == "\\" and index + 1 < len(command):
+            kept.append(command[index : index + 2])
+            index += 2
+            continue
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (not kept or kept[-1][-1:] in " \t\n;&|()"):
+            end = command.find("\n", index)
+            index = len(command) if end < 0 else end
+            continue
+        kept.append(char)
+        index += 1
+    return "".join(kept)
+
+
 def _segments(command: str) -> list[list[str]]:
     """The simple commands in *command*, split at operators and ( ) outside quotes."""
     lexer = shlex.shlex(
-        command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()"
+        _strip_comments(command).replace("\n", " ; "),
+        posix=True,
+        punctuation_chars=";&|()",
     )
     lexer.whitespace_split = True
-    # A word starting with `#` begins a comment that ends at the line break, as in bash.
     lexer.commenters = ""
     segments: list[list[str]] = [[]]
-    in_comment = False
     try:
         for token in lexer:
             if token and set(token) <= set(";&|()"):
                 segments.append([])
-                in_comment = False
-            elif in_comment or token.startswith("#"):
-                in_comment = True
             else:
                 segments[-1].append(token)
     except ValueError:
