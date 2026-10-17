@@ -239,7 +239,7 @@ export function ScalarField({
           disabled={immutable}
           onFocus={beginEditing}
           onChange={(event) => updateDraft(event.target.value)}
-          onBlur={() => { commit(draft); setEditing(false); }}
+          onBlur={() => { if (draft !== formattedValue) commit(draft); setEditing(false); }}
           aria-label={labelFor(fieldKey, node)}
         />
       ) : options ? (
@@ -282,7 +282,7 @@ export function ScalarField({
           disabled={immutable}
           onFocus={beginEditing}
           onChange={(event) => updateDraft(event.target.value)}
-          onBlur={() => { commit(draft); setEditing(false); }}
+          onBlur={() => { if (draft !== formattedValue) commit(draft); setEditing(false); }}
           aria-label={labelFor(fieldKey, node)}
         />
       )}

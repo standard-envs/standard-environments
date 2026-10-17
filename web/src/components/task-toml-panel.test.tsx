@@ -22,6 +22,7 @@ const verifierModes = codeReviewTask.verifier_modes as VerifierModes;
 const SECURITY = 0;
 const VALIDATOR = 7;
 
+/** A fresh query client per test, so schema reads never leak between tests. */
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -29,6 +30,7 @@ function wrapper() {
   };
 }
 
+/** Serves the recorded task schema and fails any other request. */
 function stubSchema() {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/authoring/task-schema")) {
@@ -208,6 +210,24 @@ describe("TaskTomlPanel", () => {
     expect(onSave).toHaveBeenCalledWith(schemaWire.schema_digest, [
       { op: "set", path: ["steps", SECURITY, "verifier"], value: { environment_mode: "separate", timeout_sec: 300 } },
     ]);
+  });
+
+  it("stages nothing when a field is opened and left unchanged", async () => {
+    stubSchema();
+    const user = userEvent.setup();
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={vi.fn()} />,
+      { wrapper: wrapper() },
+    );
+
+    for (const path of ["verifier.timeout_sec", `steps.${SECURITY}.verifier.timeout_sec`]) {
+      await user.click(await screen.findByRole("button", { name: `Edit ${path}` }));
+      await user.click(screen.getByRole("spinbutton", { name: "Timeout Sec" }));
+      await user.tab();
+      await user.click(screen.getByRole("button", { name: "Done" }));
+    }
+
+    expect(screen.queryByText(/changes? staged/)).not.toBeInTheDocument();
   });
 
   it("offers no Edit without a save path", async () => {

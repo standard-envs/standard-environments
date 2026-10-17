@@ -302,12 +302,14 @@ describe("saveTaskConfigEdits", () => {
   const operations = [
     { op: "set" as const, path: ["steps", 0, "verifier"], value: { environment_mode: "shared" } },
   ];
+  /** A draft revision row as the API sends it. */
   const revision = (revisionId: string, harborDigest: string) => ({
     revision_id: revisionId,
     sequence: revisionId === REVISION_ID ? 1 : 2,
     manifest_digest: `sha256:${"b".repeat(64)}`,
     harbor_digest: harborDigest,
   });
+  /** The draft detail `POST /tasks/{id}/drafts` returns. */
   const draft = (revisionId: string, harborDigest: string) => ({
     draft_id: DRAFT_ID,
     base_task_id: TASK_ID,
@@ -316,6 +318,7 @@ describe("saveTaskConfigEdits", () => {
     current: revision(revisionId, harborDigest),
   });
 
+  /** A fake API for the save path that records each call in order. */
   function routes(draftDigest: string) {
     const calls: string[] = [];
     let revisionId = REVISION_ID;
