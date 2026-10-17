@@ -364,7 +364,7 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `06b5908f`
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `42931676`
 (fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
 2026-10-15, `c507634d` until 2026-10-17). What moved:
 
@@ -372,6 +372,13 @@ GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `06b5908f`
   name. Upstream allowed `minimal` and `medium` only on names containing `flash`, so
   `gemini-4-argon` at `medium`, which `agy models` lists and agy 1.4.0 runs, failed at
   agent setup after its VM booted; agy's own `--effort` check now decides.
+- 2026-10-17, harbor-patches#35: one LiteLLM price resolver (`harbor/utils/litellm_pricing.py`)
+  for antigravity-cli, gemini-cli, cursor-cli, vibe, codex, grok-build and the viewer. It tries
+  the exact name, then the bare slug, then agy's `-low/-medium/-high` and `-thinking` stripped,
+  and otherwise takes the consensus rate among `<provider>/<slug>` listings. Before this,
+  `gemini-4-argon` (listed only as `gemini/…`, `vertex_ai/…`) recorded no cost.
+  `ge-api pricing-backfill --agent <name>` prices already-ingested uncosted trials through the
+  same function and labels them `harbor_context`; codex is excluded because it prices per call.
 
 - 2026-10-14, harbor-patches#31: antigravity-cli runs every step of a multi-step task.
   A multi-step trial installs the agent once and calls `run()` per step; step one's

@@ -4,11 +4,11 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched both notes for 'harbor' and the old pin c507634; the only hit is an unrelated Aikido file path. Neither note was re-read."
-  details: "Harbor pin c507634d -> 06b5908f: uv.lock moves only the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin c507634d -> 42931676: uv.lock moves only the harbor and harbor-rewardkit git revisions."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "claude/harbor-pin-agy-effort"
   at: "2026-10-17T15:01:20Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched both notes for 'harbor' and the old pin c507634; the only hit is an unrelated Aikido file path. Neither note was re-read."
-  details: "Harbor pin c507634d -> 06b5908f: uv.lock moves only the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin c507634d -> 42931676: uv.lock moves only the harbor and harbor-rewardkit git revisions."
