@@ -1,5 +1,6 @@
 """Apply a reviewed immutable skill candidate to its unchanged Prompts workspace."""
 
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -7,9 +8,15 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import PromptWorkspaceFile, RepoBenchmark, RepoSource
+from ge_api.db.tables import (
+    PromptWorkspace,
+    PromptWorkspaceFile,
+    RepoBenchmark,
+    RepoSource,
+)
 from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.services import prompt_workspaces as workspace
+from ge_api.services.prompt_workspaces import RepoPrompts
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.skill_refinement_targets import editable_overlay_path
 from ge_api.services.task_tree import TaskTreeError, read_manifest, read_manifest_file
@@ -19,9 +26,22 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
 
+@dataclass(frozen=True)
+class PromptSnapshot:
+    """Prompts provenance with the locked workspace and authorized repository."""
+
+    provenance: dict[str, Any]
+    workspace: PromptWorkspace
+    repo: RepoPrompts
+
+
 async def prompt_snapshot(
-    db: AsyncSession, principal: Principal, benchmark_id: UUID, github: GithubApp
-) -> dict[str, Any]:
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    benchmark_id: UUID,
+    github: GithubApp,
+) -> PromptSnapshot:
     """Lock source and workspace, retaining provenance and skill edit revisions."""
     link = await db.get(
         RepoBenchmark, benchmark_id, with_for_update=True, populate_existing=True
@@ -31,7 +51,9 @@ async def prompt_snapshot(
             RepoSource, link.source_id, with_for_update=True, populate_existing=True
         )
     base = await workspace.load_base(db, principal, benchmark_id, writable=True)
-    current = await workspace._workspace(db, base, create=True)
+    current = await workspace.synchronize_workspace(
+        db, storage, principal, base, create=True
+    )
     assert current is not None
     repo = await workspace.open_repo(db, base, github)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
@@ -47,7 +69,7 @@ async def prompt_snapshot(
         .where(PromptWorkspaceFile.workspace_id == current.workspace_id)
         .execution_options(populate_existing=True)
     )
-    return {
+    provenance = {
         "owner_id": base.benchmark.owner_id,
         "source_id": str(base.source.source_id),
         "source_owner_id": base.source.owner_id,
@@ -65,6 +87,8 @@ async def prompt_snapshot(
             if (path := edit.path) in paths.values()
         },
     }
+
+    return PromptSnapshot(provenance, current, repo)
 
 
 async def apply_prompt_draft(
@@ -93,7 +117,9 @@ async def apply_prompt_draft(
     benchmark_id = UUID(row.target["benchmark_id"])
     try:
         async with db.begin_nested():
-            current = await prompt_snapshot(db, principal, benchmark_id, github)
+            current = await prompt_snapshot(
+                db, storage, principal, benchmark_id, github
+            )
             receipt = next(
                 (
                     item
@@ -104,7 +130,7 @@ async def apply_prompt_draft(
                 None,
             )
             expected = receipt["prompt_snapshot"] if receipt else frozen
-            if current != expected:
+            if current.provenance != expected:
                 raise HTTPException(409, "Prompts changed; prepare a new refinement")
             baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
             if baseline.manifest_digest != row.target["prompt_baseline_digest"]:
@@ -174,23 +200,20 @@ async def apply_prompt_draft(
                 ).content.encode()
                 for path in changed
             }
-            for path, data in contents.items():
-                await workspace.save_prompt_file(
-                    db,
-                    storage,
-                    principal,
-                    github,
-                    benchmark_id,
-                    frozen["paths"][path],
-                    data,
-                )
+            await workspace.save_prompt_files(
+                db,
+                storage,
+                current.workspace,
+                current.repo,
+                {frozen["paths"][path]: data for path, data in contents.items()},
+            )
             await db.flush()
             record.update(
                 refinement_id=str(row.refinement_id),
                 candidate_digest=candidate.manifest_digest,
-                prompt_snapshot=await prompt_snapshot(
-                    db, principal, benchmark_id, github
-                ),
+                prompt_snapshot=(
+                    await prompt_snapshot(db, storage, principal, benchmark_id, github)
+                ).provenance,
                 outcome="Saved reviewed changes as Prompts drafts. "
                 "Test them before opening a pull request.",
             )

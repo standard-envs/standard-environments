@@ -394,7 +394,8 @@ and enters review feedback. This saves immutable candidate bytes as drafts throu
 the existing workspace service, without evaluation, activation or a GitHub write.
 The success link opens Prompts for testing; Refine these drafts with feedback
 prepares the next iteration from those saved drafts and retains prior feedback.
-Plugin proposals retain their evaluation-gated private activation flow.
+Plugin proposals retain their evaluation-gated private activation flow. The API
+refuses activation for Prompts targets; historical active revisions can still roll back.
 
 Draft application validates the full frozen bundle and selected file boundaries
 inside one transaction, checking repository ownership, import, enabled skill roots,
@@ -404,6 +405,8 @@ private active baseline must be reset before this draft handoff. Retained propos
 prepared before provenance snapshots remain readable but require fresh preparation
 to apply drafts. A receipt in feedback permits retries only while the saved drafts
 remain unchanged; copied parent feedback cannot apply the next candidate implicitly.
+The handoff reuses its authorized repository snapshot and batches file edit writes;
+GitHub reads do not grow with the number of changed files.
 
 Preparation validates context revision, execution capacity and authorized evidence
 before building overlays. Its source benchmark, conversation and workspace locks

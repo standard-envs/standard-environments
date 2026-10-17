@@ -111,6 +111,7 @@ __all__ = [
     "list_prompts",
     "read_prompt_file",
     "save_prompt_file",
+    "save_prompt_files",
     "skill_overlay_paths",
 ]
 
@@ -786,23 +787,61 @@ async def save_prompt_file(
         await _forget_file(session, workspace, path)
         return PromptEditRead(path=path, edited=False, size=len(data))
     assert workspace is not None
-    stored = await storage.put_bytes(data)
-    values = {
-        "workspace_id": workspace.workspace_id,
-        "path": path,
-        "digest": stored.digest,
-        "size_bytes": len(data),
-        "base_blob_sha": entry.sha,
-        "updated_at": sa.func.now(),
+    return (await save_prompt_files(session, storage, workspace, repo, {path: data}))[0]
+
+
+async def save_prompt_files(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    workspace: PromptWorkspace,
+    repo: RepoPrompts,
+    contents: Mapping[str, bytes],
+) -> list[PromptEditRead]:
+    """Batch declared file edits using an authorized repository and locked workspace."""
+    files = repo.files()
+    if undeclared := contents.keys() - files.keys():
+        path = next(iter(undeclared))
+        raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
+    unchanged = {
+        path for path, data in contents.items() if _blob_sha(data) == files[path].sha
     }
-    statement = pg_insert(PromptWorkspaceFile).values(values)
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=["workspace_id", "path"],
-            set_={k: statement.excluded[k] for k in values if k != "workspace_id"},
+    values = []
+    for path, data in contents.items():
+        if path not in unchanged:
+            stored = await storage.put_bytes(data)
+            values.append(
+                {
+                    "workspace_id": workspace.workspace_id,
+                    "path": path,
+                    "digest": stored.digest,
+                    "size_bytes": len(data),
+                    "base_blob_sha": files[path].sha,
+                    "updated_at": sa.func.now(),
+                }
+            )
+    if unchanged:
+        await session.execute(
+            sa.delete(PromptWorkspaceFile).where(
+                PromptWorkspaceFile.workspace_id == workspace.workspace_id,
+                PromptWorkspaceFile.path.in_(unchanged),
+            )
         )
-    )
-    return PromptEditRead(path=path, edited=True, size=len(data))
+    if values:
+        statement = pg_insert(PromptWorkspaceFile).values(values)
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["workspace_id", "path"],
+                set_={
+                    key: statement.excluded[key]
+                    for key in values[0]
+                    if key != "workspace_id"
+                },
+            )
+        )
+    return [
+        PromptEditRead(path=path, edited=path not in unchanged, size=len(data))
+        for path, data in contents.items()
+    ]
 
 
 async def _forget_file(

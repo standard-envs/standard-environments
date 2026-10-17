@@ -203,26 +203,27 @@ async def test_retry_after_user_edit_cannot_overwrite_drafts(client, candidate):
     assert await contents(client, benchmark, ORCHESTRATOR) == b"Later user correction\n"
 
 
-async def test_failure_on_second_save_rolls_back_every_draft(
+async def test_failure_after_batch_save_rolls_back_every_draft(
     client, session, candidate, monkeypatch
 ):
-    """A later file refusal leaves earlier saves and the receipt unapplied."""
+    """A refusal after the bulk write rolls back every file and the receipt."""
     benchmark, base, _, row = candidate
-    save = workspace.save_prompt_file
-    calls = 0
+    before = {
+        path: await contents(client, benchmark, path)
+        for path in (ORCHESTRATOR, SECURITY, REFERENCE)
+    }
+    save = workspace.save_prompt_files
 
-    async def refuse_second(*args, **kwargs):
-        """Exercise the transactional refusal after one real workspace save."""
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise workspace.WorkspaceInvalid("Second file refused")
-        return await save(*args, **kwargs)
+    async def refuse_after_save(*args, **kwargs):
+        """Write the real batch before refusing the rest of the transaction."""
+        await save(*args, **kwargs)
+        raise workspace.WorkspaceInvalid("Batch refused")
 
-    monkeypatch.setattr(workspace, "save_prompt_file", refuse_second)
+    monkeypatch.setattr(workspace, "save_prompt_files", refuse_after_save)
     result = await apply(client, base, row)
     assert result.status_code == 422, result.text
-    assert await contents(client, benchmark, ORCHESTRATOR) == b"Existing user draft\n"
+    for path, data in before.items():
+        assert await contents(client, benchmark, path) == data
     await session.refresh(row)
     assert not row.feedback
 
@@ -256,3 +257,37 @@ async def test_apply_requires_reviewed_overlay_and_only_selected_changes(
     assert result.status_code == 409, result.text
     assert "editable files" in result.text
     assert await contents(client, benchmark, ORCHESTRATOR) == b"Existing user draft\n"
+
+
+async def test_apply_reuses_repository_validation_and_batches_edits(
+    client, session, candidate, monkeypatch
+):
+    """A multi-file handoff opens GitHub a fixed number of times and writes once."""
+    from sqlalchemy import event
+
+    _, base, _, row = candidate
+    open_repo = workspace.open_repo
+    opens = 0
+    inserts = []
+
+    async def counted(*args, **kwargs):
+        """Count repository reads during application only."""
+        nonlocal opens
+        opens += 1
+        return await open_repo(*args, **kwargs)
+
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        """Retain prompt edit insert statements from the real transaction."""
+        if statement.startswith("INSERT INTO prompt_workspace_files"):
+            inserts.append(statement)
+
+    monkeypatch.setattr(workspace, "open_repo", counted)
+    engine = session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        response = await apply(client, base, row)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert response.status_code == 200, response.text
+    assert opens == 3
+    assert len(inserts) == 1

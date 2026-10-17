@@ -209,6 +209,9 @@ and sanitized 502 transport errors; neither router imports the other.
 Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
 operations for import rebasing and revision/change inspection. Workspace routes
 use those same operations; synchronization and file comparison remain in one place.
+Refinement provenance snapshots also synchronize through this public operation.
+Reviewed skill handoffs batch declared file edits from the authorized repository
+snapshot while keeping the workspace lock through validation and persistence.
 
 Benchmark Task QA skill refinement uses the same enabled skill roots and current
 workspace edits. Its editable-file defaults follow the files checked in Prompts,
