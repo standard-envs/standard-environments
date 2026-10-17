@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   qaRequest,
+  qaContextRequest,
   qaStream,
   type QaContext,
   type QaExperiment,
@@ -26,6 +27,7 @@ import { Experiment } from "./experiment";
 import { AssistantMessage, UserMessage, messages } from "./transcript";
 import styles from "./conversation.module.css";
 import type { TaskOption } from "./types";
+import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 
 /** Keep server history authoritative while applying ordered stream deltas locally. */
 export function Conversation({
@@ -33,11 +35,13 @@ export function Conversation({
   benchmarkId,
   taskIds,
   availableTasks,
+  analyze,
 }: {
   sessionId: string;
   benchmarkId?: string;
   taskIds: string[];
   availableTasks: TaskOption[];
+  analyze?: QaAnalyzeHandoff;
 }) {
   const { identity } = useIdentity();
   const client = useQueryClient();
@@ -230,7 +234,7 @@ export function Conversation({
     try {
       await action(
         "/context",
-        { expected_revision: row.context_revision, context },
+        { expected_revision: row.context_revision, context: qaContextRequest(context) },
         "PUT",
       );
     } finally {
@@ -276,6 +280,7 @@ export function Conversation({
             disabled={active || sending || savingContext}
             saving={savingContext}
             onSave={saveContext}
+            analyze={analyze}
           />
         ) : null}
         {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}

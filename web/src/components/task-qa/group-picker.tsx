@@ -75,7 +75,8 @@ export function executionIdentityCount(context: QaContext): number {
 /** Preserve task and prompt choices while removing execution and report evidence. */
 export function clearRunEvidence(context: QaContext): QaContext {
   return { ...context, group_ids: [], job_ids: [], analysis_ids: [],
-    selected_jobs: null, trial_ids: null, evidence_filter: null };
+    selected_jobs: null, trial_ids: null, evidence_filter: null,
+    ...(context.analyze_selection ? { analyze_selection: null, analyze_snapshot: undefined } : {}) };
 }
 
 /** Drop stale editing permissions only when the task scope changes. */
@@ -107,6 +108,7 @@ export function executionContext(
   // Apply copies request fields explicitly; staged server snapshots are never resubmitted.
   return {
     ...context,
+    ...(context.analyze_selection ? { analyze_selection: null, analyze_snapshot: undefined } : {}),
     evidence_filter: filter,
     selected_jobs: jobs,
     group_ids: Object.keys(jobs),
@@ -144,7 +146,7 @@ export function GroupPicker({
       ),
     refetchOnWindowFocus: false,
   });
-  const filter = draft.evidence_filter ?? emptyFilter;
+  const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
   const sharedGroup = navigation.groupId ?? query.data?.groups.find((group) => group.id !== "all")?.id;
   const observedGroup = useRef<string | null | undefined>(undefined);
   const requestedGroup = useRef<string | undefined>(undefined);

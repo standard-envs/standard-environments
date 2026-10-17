@@ -2,11 +2,13 @@
 
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
+import { qaRequest, qaContextRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
+import { useQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { useIdentity } from "@/lib/identity";
 import { Conversation } from "./conversation";
 import { conversationOptions } from "./conversation-title";
 import type { TaskQaProps } from "./types";
+import { AnalyzeSelection } from "./analyze-selection";
 
 const emptyContext: QaContext = {
   task_ids: [],
@@ -40,6 +42,8 @@ export function TaskQaWorkspace({
   });
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
+  const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
   const client = useQueryClient();
   const scope = benchmarkId ?? "my-tasks";
   const historyKey = ["task-qa-history", identity.userId, scope];
@@ -85,7 +89,7 @@ export function TaskQaWorkspace({
     try {
       const row = await qaRequest<QaSession>("/sessions", "POST", {
         benchmark_id: benchmarkId ?? null,
-        context: { ...emptyContext, task_ids: taskIds },
+        context: qaContextRequest(analyze.data ?? { ...emptyContext, task_ids: taskIds }),
       });
       select(row.session_id);
       await client.invalidateQueries({ queryKey: historyKey });
@@ -181,7 +185,7 @@ export function TaskQaWorkspace({
             <button
               className="button-secondary"
               onClick={() => void create()}
-              disabled={creating}
+              disabled={creating || analyzeUnavailable}
             >
               New
             </button>
@@ -198,6 +202,7 @@ export function TaskQaWorkspace({
               benchmarkId={benchmarkId}
               taskIds={taskIds}
               availableTasks={availableTasks}
+              analyze={analyze}
             />
           ) : (
             <div className="space-y-4 p-6 text-sm">
@@ -213,9 +218,12 @@ export function TaskQaWorkspace({
                 Prompt edits appear as proposals for your review. Configure Task
                 QA’s Codex model and credential in Settings → Plugins.
               </p>
+              {analyze.data ? <AnalyzeSelection context={analyze.data} /> : null}
+              {analyze.selected && analyze.isPending ? <p role="status">Loading Analyze selection…</p> : null}
+              {analyze.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry</button></p> : null}
               <button
                 className="button-primary"
-                disabled={creating}
+                disabled={creating || analyzeUnavailable}
                 onClick={() => void create()}
               >
                 Start conversation

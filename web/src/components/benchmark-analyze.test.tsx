@@ -507,7 +507,7 @@ it("keeps a row ticked on one page selected after paging to the next", async () 
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, "row:page-two-row"]));
 });
 
-it("forgets a row a refreshed leaderboard no longer lists, even from another page", async () => {
+it("keeps refreshed selections unresolved until every leaderboard page confirms a row is absent", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   let first: typeof groupPage = { ...groupPage, total: 51, limit: 50 };
   const second = { ...groupPage, items: [], incomplete: [], offset: 50, total: 51, limit: 50 };
@@ -522,6 +522,9 @@ it("forgets a row a refreshed leaderboard no longer lists, even from another pag
   // An edit drops the xhigh row from page one while the viewer is on page two.
   first = { ...first, items: first.items.filter((row) => row !== xhigh) };
   await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.");
+  expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
+  await user.click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
 });
 

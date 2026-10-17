@@ -59,6 +59,7 @@ from ge_api.services.task_qa import (
 from ge_api.services.task_qa_tools import QaTools
 from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
+    QaAnalyzeSelection,
     QaContextUpdate,
     QaCreate,
     QaEvidenceChoices,
@@ -175,6 +176,22 @@ async def benchmark_evidence_choices(
     from ge_api.services.task_qa_choices import evidence_choices
 
     return await evidence_choices(db, principal, benchmark_id)
+
+
+@router.post("/benchmarks/{benchmark_id}/analyze-context")
+async def preview_analyze_context(
+    benchmark_id: UUID,
+    body: QaAnalyzeSelection,
+    principal: Admin,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Preview exact Analyze evidence without changing a chat or running compute."""
+    from ge_api.services.task_qa_analyze import analyze_context
+
+    context = await analyze_context(db, principal, benchmark_id, body)
+    await validate_execution_capacity(db, context, principal)
+    frozen = await authorize_context(db, principal, benchmark_id, context)
+    return selected_context(frozen)
 
 
 @router.get("/sessions")
@@ -295,9 +312,12 @@ async def update_context(
         )
     ):
         raise HTTPException(409, "Wait for the active turn before changing evidence")
-    context = await authorize_context(
-        db, principal, row.benchmark_id, body.context.model_dump(mode="json")
+    from ge_api.services.task_qa_analyze import retain_analyze_snapshot
+
+    requested = retain_analyze_snapshot(
+        body.context.model_dump(mode="json"), row.context
     )
+    context = await authorize_context(db, principal, row.benchmark_id, requested)
     await validate_execution_capacity(db, context, principal)
     await _validate_editable_paths(db, storage, principal, github, row, context)
     row.context, row.context_revision = context, row.context_revision + 1

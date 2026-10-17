@@ -12644,6 +12644,25 @@
         "title": "ObservabilitySnapshotRead",
         "type": "object"
       },
+      "ObservabilityTrialSetWrite": {
+        "description": "An explicit set of trials to observe, such as one leaderboard row's evidence.",
+        "properties": {
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trial_ids"
+        ],
+        "title": "ObservabilityTrialSetWrite",
+        "type": "object"
+      },
       "ObservedJobRead": {
         "description": "Indexed job fields needed for metrics and frozen configuration identity.",
         "properties": {
@@ -15181,6 +15200,71 @@
         "title": "PromptViewWrite",
         "type": "object"
       },
+      "QaAnalyzeSelection": {
+        "additionalProperties": false,
+        "description": "Analyze selectors are resolved against canonical graded leaderboard evidence.",
+        "properties": {
+          "analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Analysis Ids",
+            "type": "array"
+          },
+          "baseline_id": {
+            "maxLength": 200,
+            "title": "Baseline Id",
+            "type": "string"
+          },
+          "candidate_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Candidate Ids",
+            "type": "array"
+          },
+          "evidence_digest": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Evidence Digest",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "partition_id": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition Id"
+          },
+          "revision": {
+            "maxLength": 160,
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "revision",
+          "candidate_ids",
+          "baseline_id",
+          "evidence_digest"
+        ],
+        "title": "QaAnalyzeSelection",
+        "type": "object"
+      },
       "QaContext": {
         "additionalProperties": false,
         "description": "The sources explicitly selected by the user, frozen on every turn.",
@@ -15192,6 +15276,16 @@
             },
             "title": "Analysis Ids",
             "type": "array"
+          },
+          "analyze_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaAnalyzeSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "editable_paths": {
             "items": {
@@ -33459,6 +33553,48 @@
         ]
       }
     },
+    "/observability/trials": {
+      "post": {
+        "description": "Observe an explicit trial set; any invisible trial refuses the whole set.",
+        "operationId": "readTrialSetObservability",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObservabilityTrialSetWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilitySnapshotRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Trial Set Observability",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
     "/observability/trials/{trial_id}/trace-metrics": {
       "get": {
         "description": "Authorize cached numeric metrics; cold reads return no transcript text.",
@@ -38841,6 +38977,62 @@
         "summary": "Request Sharing",
         "tags": [
           "skill2env"
+        ]
+      }
+    },
+    "/task-qa/benchmarks/{benchmark_id}/analyze-context": {
+      "post": {
+        "description": "Preview exact Analyze evidence without changing a chat or running compute.",
+        "operationId": "previewAnalyzeContext",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaAnalyzeSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Previewanalyzecontext",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Analyze Context",
+        "tags": [
+          "task-qa"
         ]
       }
     },

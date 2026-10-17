@@ -752,6 +752,11 @@ parameter, and Forward restores an explicit clear to the default. Each shared gr
 transition resets historical revision and page, including returning to a previous group.
 Task QA refetches missing externally created groups before staging; changed inventory
 labels an existing draft retained evidence until Update from group is chosen.
+Both Analyze workspaces hand their selected rows/runs and baseline to private Task QA.
+New chats use exact eligible graded attempts, including attempts outside complete rounds;
+retained chats expose Update from Analyze without replacing evidence automatically.
+The server resolves canonical row membership and refuses revision or attempt drift.
+Off-page unresolved selections remain selected and block handoff until resolved.
 Initial links and browser history restore both the selected group and partition.
 The first score read and display wait for initial URL restoration and for group
 metadata to settle, including when default-group scores are cached. A metadata

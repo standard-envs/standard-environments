@@ -26,6 +26,12 @@ baseline, and launch individual master analyses followed by a saved comparison.
 The comparison pins source analysis IDs and manifest digests. Access to each source
 is checked again when staging and reading it.
 
+Private-benchmark Metrics and GE Analyze carry selected model/reasoning rows,
+individual run drilldowns and the baseline into new Task QA chats. The server
+checks canonical group membership and the exact eligible graded-attempt checksum;
+existing chats retain evidence until Update from Analyze. Unresolved off-page
+selections block handoff, and public dataset Analyze keeps its existing workflow.
+
 The dashboard reads immutable `metrics.json` files produced by run-analysis 0.4.
 It separates configurations, scored reward, execution failures, telemetry coverage
 and analyst weaknesses. Comparisons average scored repeats within each task and

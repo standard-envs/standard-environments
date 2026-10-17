@@ -78,7 +78,10 @@ def record_evidence(turn: TaskQaTurn, source: dict[str, Any]) -> dict[str, Any]:
 def selected_context(context: dict[str, Any]) -> dict[str, Any]:
     """Send selected IDs to the model; frozen run bodies stay behind the read tools."""
     defaults = QaContext().model_dump(mode="json")
-    return {name: context.get(name, default) for name, default in defaults.items()}
+    selected = {name: context.get(name, default) for name, default in defaults.items()}
+    if context.get("analyze_snapshot") is not None:
+        selected["analyze_snapshot"] = context["analyze_snapshot"]
+    return selected
 
 
 def _published_source(task: Task) -> dict[str, Any]:
@@ -406,6 +409,9 @@ async def authorize_context(
     context: dict[str, Any],
 ) -> dict[str, Any]:
     """Resolve selected sources and freeze report identities without widening scope."""
+    from ge_api.services.task_qa_analyze import freeze_analyze_context
+
+    context = await freeze_analyze_context(db, principal, benchmark_id, context)
     if benchmark_id is not None:
         try:
             await load_owned(db, principal, benchmark_id)

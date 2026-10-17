@@ -65,6 +65,7 @@ covers:
   - "services/api/src/ge_api/services/analyses.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/task_qa.py"
+  - "services/api/src/ge_api/services/task_qa_analyze.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
   - "services/api/src/ge_api/services/task_qa_tools.py"
   - "services/api/src/ge_api/services/trial_projection.py"
@@ -97,6 +98,8 @@ covers:
   - "web/src/components/task-qa/conversation.module.css"
   - "web/src/components/task-qa/evidence-picker.tsx"
   - "web/src/components/task-qa/group-picker.tsx"
+  - "web/src/components/task-qa/analyze-selection.tsx"
+  - "web/src/data/task-qa-analyze.ts"
   - "web/src/lib/leaderboard-group-selection.ts"
   - "services/api/src/ge_api/services/task_qa_choices.py"
   - "web/src/components/task-qa/experiment.tsx"
@@ -181,6 +184,15 @@ drafts, including All and narrower choices. A changed group missing from the cac
 catalog triggers an inventory read before staging. If current group membership differs
 from the exact draft, the picker labels it retained evidence and offers Update from group;
 Apply retains those displayed sources. Apply is required to change a retained chat.
+
+Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
+rows, individual runs and baseline into new Task QA chats. The server reuses canonical
+leaderboard eligibility and checks the exact graded-attempt checksum before freezing
+row identity, harness configuration and membership; unbalanced graded attempts remain
+included. Revision or attempt drift refuses the handoff instead of substituting scope.
+Existing chats keep their frozen sources until Update from Analyze is chosen, and
+permission-only changes preserve server provenance. Pending off-page selections block
+handoff until every selected row is resolved; public dataset Analyze has no handoff.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that

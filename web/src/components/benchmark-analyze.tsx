@@ -23,6 +23,7 @@ import { useIdentity } from "@/lib/identity";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
+import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 
 const MAX_METRICS_RUNS = 8;
 const SELECTION_FIELDS = ["compare", "baseline", "baseline_configuration", "analysis"] as const;
@@ -579,12 +580,28 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // Excluded or unavailable runs cannot remain the comparison baseline.
   const requestedBaseline = params.get("baseline") ?? selected[0];
   const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id;
+  const page = group.query.data;
+  const allPagesLoaded = page && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
+  const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
+  const handoff = custom && !unresolvedSelection && group.query.data && group.effectiveGroupId ? JSON.stringify({
+    group_id: group.effectiveGroupId, partition_id: group.query.data.partition_id ?? null,
+    revision: group.query.data.revision, candidate_ids: available.map((c) => c.id), baseline_id: baseline ?? "",
+    analysis_ids: picked.flatMap((pick) => {
+      const candidate = available.find((c) => pick.startsWith(`${c.id}:`));
+      return candidate ? [pick.slice(candidate.id.length + 1)] : [];
+    }),
+  }) : null;
+  const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
+  useEffect(() => {
+    if (handoff === null) return;
+    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials));
+  }, [handoff, handoffTrials, identity.userId, source.id]);
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
   const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
   const chosen = (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
-    if (!list.data || savedSelection === null) return;
+    if (!list.data || savedSelection === null || unresolvedSelection) return;
     const ids = available.map((c) => c.id);
     const selectionChanged = params.has("compare") && requested.some((id) => !ids.includes(id));
     const baselineChanged = params.has("baseline") && params.get("baseline") !== baseline;
@@ -600,7 +617,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (baselineChanged) url.searchParams.delete("baseline_configuration");
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
-  }, [list.data, params, baseline, available, requested, savedSelection, storageKey]);
+  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection]);
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace, pickedFor(picked, c.id), c.trialIds?.join(",")],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", pickedFor(picked, c.id)),
@@ -739,6 +756,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {workspace === "metrics" ? <p className="text-sm text-muted">Compare up to {MAX_METRICS_RUNS} {custom ? "rows or runs" : "runs"} at a time.</p> : null}
+    {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
     {custom ? <ModelRowSelector launchable={new Set(available.filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
       : null}

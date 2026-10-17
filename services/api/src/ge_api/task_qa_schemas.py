@@ -63,6 +63,18 @@ class QaEvidenceFilter(QaModel):
     run_id: str = ""
 
 
+class QaAnalyzeSelection(QaModel):
+    """Analyze selectors are resolved against canonical graded leaderboard evidence."""
+
+    group_id: UUID
+    partition_id: str | None = Field(default=None, max_length=160)
+    revision: str = Field(max_length=160)
+    candidate_ids: list[str] = Field(min_length=1, max_length=100)
+    baseline_id: str = Field(max_length=200)
+    evidence_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    analysis_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+
 class QaContext(QaModel):
     """The sources explicitly selected by the user, frozen on every turn."""
 
@@ -75,6 +87,7 @@ class QaContext(QaModel):
     selected_jobs: dict[UUID, list[UUID]] | None = None
     trial_ids: list[UUID] | None = None
     evidence_filter: QaEvidenceFilter | None = None
+    analyze_selection: QaAnalyzeSelection | None = None
 
     @model_validator(mode="after")
     def unique(self) -> QaContext:
