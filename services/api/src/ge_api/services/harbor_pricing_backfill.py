@@ -50,8 +50,8 @@ async def backfill_harbor_pricing(
     dry_run: bool = False,
     limit: int | None = None,
 ) -> HarborPricingBackfillReport:
-    """Give each uncosted trial with stored tokens its Harbor adapter's cost, labelled
-    `harbor_context` (principal, 2026-10-17); unpriced models stay empty."""
+    """Give up to `limit` uncosted trials with tokens their Harbor adapter's cost,
+    labelled `harbor_context`; unpriced models stay empty."""
     decorations = AGGREGATE_PRICED_AGENTS[agent_name]
     statement = (
         sa.select(Trial)
@@ -66,8 +66,6 @@ async def backfill_harbor_pricing(
         )
         .order_by(Trial.ingested_at, Trial.trial_id)
     )
-    if limit is not None:
-        statement = statement.limit(limit)
     trials = list(await session.scalars(statement))
     report = HarborPricingBackfillReport(scanned=len(trials))
     # The swap is synchronous: no await runs before the restore, so no task sees it.
@@ -91,6 +89,9 @@ async def backfill_harbor_pricing(
         if not cost:
             report.skipped_unpriced += 1
             continue
+        # The limit counts priced trials, so unpriceable rows never fill the window.
+        if limit is not None and report.would_update + report.updated >= limit:
+            break
         if dry_run:
             report.would_update += 1
             continue

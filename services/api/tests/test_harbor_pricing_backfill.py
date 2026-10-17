@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 import litellm
@@ -122,3 +123,21 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     )
     assert (again.scanned, again.updated) == (2, 0)
     assert "gemini/gemini-4-argon" not in litellm.model_cost
+
+
+async def test_limit_counts_priced_trials_not_unpriceable_ones(session, users) -> None:
+    """An older unpriceable trial must not fill `--limit` and hide a priceable one."""
+    older = _trial(UNPRICED_ID, "no-such-model-zz9")
+    older.ingested_at = datetime(2026, 8, 1, tzinfo=UTC)
+    newer = _trial(ARGON_ID, "gemini-4-argon")
+    newer.ingested_at = datetime(2026, 10, 17, tzinfo=UTC)
+    session.add_all([older, newer])
+    await session.commit()
+
+    report = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP, limit=1
+    )
+    await session.commit()
+
+    assert report.updated == 1
+    assert (await session.get(Trial, ARGON_ID)).cost_usd is not None
