@@ -9,6 +9,8 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import { DraftCard } from "@/components/draft-delete";
+import { FourRowScroll } from "@/components/four-row-scroll";
+import { PersonName } from "@/components/person-name";
 import { TaskDeleteMenu } from "@/components/task-delete";
 import {
   CustomBenchmarkForm,
@@ -34,8 +36,9 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks, useSharedBenchmarks } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
-import { useDraftList, useOwnTaskRows } from "@/data/hooks";
+import { useDraftList, useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hooks";
 import { orgKeys, useOrgs } from "@/data/orgs-hooks";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
@@ -81,13 +84,42 @@ function IdentityTasksPage({
   capabilities: ModuleCapabilities;
 }) {
   const router = useRouter();
-  const [offset, setOffset] = useState(0);
   const [forkOffset, setForkOffset] = useState(0);
   /* My Tasks: the corpus lives under /benchmarks — this page is the caller's
      own authored work (their id, contributed provenance), drafts included. */
-  const { data, error, isPending } = useOwnTaskRows(identity.userId, offset, 50, {
+  const {
+    data, error, isPending, fetchNextPage, hasNextPage, isFetching, isError,
+    isFetchingNextPage, isFetchNextPageError, refetch,
+  } = useInfiniteOwnTaskRows(identity.userId, 50, {
     provenance: "contributed",
   });
+  const taskViewport = useRef<HTMLDivElement>(null);
+  const taskSentinel = useRef<HTMLDivElement>(null);
+
+  /** Continue when the sentinel approaches the four-row viewport, one request at a time. */
+  useEffect(() => {
+    if (!taskViewport.current || !taskSentinel.current || !hasNextPage || isFetching || isError) return;
+    if (typeof IntersectionObserver === "undefined") {
+      if (taskViewport.current.clientHeight > 0
+        && taskViewport.current.scrollHeight <= taskViewport.current.clientHeight) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) void fetchNextPage({ cancelRefetch: false });
+    }, { root: taskViewport.current, rootMargin: "0px 0px 100px 0px" });
+    observer.observe(taskSentinel.current);
+    return () => observer.disconnect();
+  }, [fetchNextPage, hasNextPage, isFetching, isError]);
+
+  // Review: GET /tasks filters Task.contributor_id by this viewer's id, preserved by
+  // corpusTaskFromWire, so appending pages retains the same single-id names key.
+  const authors = usePersonNames(
+    capabilities.canWrite
+      ? (data?.items ?? []).flatMap((task) => task.contributorId ? [task.contributorId] : [])
+      : [],
+  );
   /* Drafts are private authoring state, never Task rows -- the task listing
      cannot surface them, so they arrive from their own endpoint. */
   const drafts = useDraftList(identity.userId);
@@ -96,7 +128,7 @@ function IdentityTasksPage({
     provenance: "benchmark_reference",
     forked: true,
   });
-  // One selection across My tasks and Forks and their pages, in the order it was made.
+  // One selection across loaded My tasks and Forks pages, in the order it was made.
   const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
   const [selectionHeld, setSelectionHeld] = useState(false);
 
@@ -130,15 +162,12 @@ function IdentityTasksPage({
     });
   }
 
-  // A delete that empties a later page steps back a page, since the empty state hides paging.
-  if (data && data.items.length === 0 && data.offset > 0 && offset === data.offset) {
-    setOffset(Math.max(0, data.offset - data.limit));
-  }
+  // A delete that empties a later Forks page steps back, since the empty state hides paging.
   if (forks.data && forks.data.items.length === 0 && forks.data.offset > 0 && forkOffset === forks.data.offset) {
     setForkOffset(Math.max(0, forks.data.offset - forks.data.limit));
   }
 
-  /** Checkbox state for one table's page; the cap counts both tables together. */
+  /** Checkbox state for one table's loaded rows; the cap counts both tables together. */
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
     const selectable = rows.filter(isSelectable);
     const unpicked = selectable.filter((task) => !picked.has(task.id));
@@ -614,10 +643,13 @@ function IdentityTasksPage({
 
       {isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
-      ) : error ? (
-        <p role="alert" className="p-4 font-mono text-[11.5px] text-danger">
-          {error.message}
-        </p>
+      ) : error && !data ? (
+        <div role="alert" className="p-4 font-mono text-[11.5px] text-danger">
+          {error.message}{" "}
+          <button type="button" className="button-secondary" disabled={isFetching} onClick={() => void refetch()}>
+            Retry tasks
+          </button>
+        </div>
       ) : data?.items.length === 0 ? (
         <p className="surface-card p-5 font-mono text-[11.5px] text-faint">
           You haven&apos;t authored any tasks yet. Create one, or fork a task
@@ -625,49 +657,58 @@ function IdentityTasksPage({
         </p>
       ) : (
         <div className="surface-card overflow-hidden">
-          <TaskSetTable
-            rows={(data?.items ?? []).map((task) => ({ task }))}
-            taskHref={(task) => `/tasks/${task.id}`}
-            selection={selectionFor(data?.items ?? [], "Select this page of tasks")}
-            columns={[
-              domainColumn(),
-              capabilityColumn(),
-              updatedColumn(),
-              ...(capabilities.canWrite
-                ? [{ heading: "Author", cell: (row: Row) => row.task.org }]
-                : []),
-            ]}
-            actions={({ task }) => (
-              <span className="flex items-center gap-1.5">
-                <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
-                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
-              </span>
-            )}
-            ariaLabel="My tasks"
-          />
-          {data ? (
-            <nav
-              aria-label="Task pages"
-              className="flex items-center justify-end gap-2 border-b border-border-soft px-3.5 py-2"
-            >
-              <button
-                type="button"
-                className="button-secondary"
-                disabled={data.offset === 0}
-                onClick={() => setOffset(Math.max(0, data.offset - data.limit))}
-              >
-                Previous page
-              </button>
-              <button
-                type="button"
-                className="button-secondary"
-                disabled={data.offset + data.items.length >= data.total}
-                onClick={() => setOffset(data.offset + data.limit)}
-              >
-                Next page
-              </button>
-            </nav>
-          ) : null}
+          <FourRowScroll
+            label="My tasks"
+            viewportRef={taskViewport}
+            onScroll={(event) => {
+              if (typeof IntersectionObserver !== "undefined") return;
+              const element = event.currentTarget;
+              if (element.scrollHeight - element.scrollTop - element.clientHeight <= 100
+                && hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
+            }}
+          >
+            <TaskSetTable
+              rows={(data?.items ?? []).map((task) => ({ task }))}
+              taskHref={(task) => `/tasks/${task.id}`}
+              selection={selectionFor(data?.items ?? [], "Select loaded tasks")}
+              columns={[
+                domainColumn(),
+                capabilityColumn(),
+                updatedColumn(),
+                ...(capabilities.canWrite
+                  ? [{
+                      heading: "Author",
+                      cell: (row: Row) => (
+                        <PersonName
+                          person={row.task.contributorId ? authors.data?.get(row.task.contributorId) : undefined}
+                          settled={authors.isSuccess && row.task.contributorId !== undefined}
+                        />
+                      ),
+                    }]
+                  : []),
+              ]}
+              actions={({ task }) => (
+                <span className="flex items-center gap-1.5">
+                  <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                  {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
+                </span>
+              )}
+              ariaLabel="My tasks"
+              scrollContained
+            />
+            <div ref={taskSentinel} aria-hidden="true" className="h-px" />
+            {isFetchingNextPage ? <p role="status" className="p-3 font-mono text-[11px] text-faint">Loading more tasks…</p> : null}
+            {error ? (
+              <div role="alert" className="p-3 font-mono text-[11.5px] text-danger">
+                {error.message}{" "}
+                <button type="button" className="button-secondary" disabled={isFetching} onClick={() => {
+                  void (isFetchNextPageError ? fetchNextPage({ cancelRefetch: false }) : refetch());
+                }}>
+                  Retry tasks
+                </button>
+              </div>
+            ) : null}
+          </FourRowScroll>
         </div>
       )}
 

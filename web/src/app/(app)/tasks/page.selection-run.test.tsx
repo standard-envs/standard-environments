@@ -357,7 +357,7 @@ describe("TasksPage selection runs", () => {
     mine = page([{ ...MINE, runReadiness: BLOCKED.runReadiness }]);
     await act(() => client.invalidateQueries());
     await screen.findByText(/not runnable/);
-    const header = screen.getByRole("checkbox", { name: "Select this page of tasks" });
+    const header = screen.getByRole("checkbox", { name: "Select loaded tasks" });
     expect(header).toBeEnabled();
     await user.click(header);
 
