@@ -23,6 +23,8 @@ _HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z0-9_.-]+)\2")
 # Words that run the command after them, so `command git …` and `then git …` are git.
 _PREFIXES = {"env", "command", "exec", "nohup", "time", "builtin", "nice", "!", "{"}
 _PREFIXES |= {"if", "then", "else", "elif", "while", "until", "do"}
+# `env` options that take the next word, as `env --help` lists them.
+_ENV_VALUED = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
 
 
 def _command_text(event: dict[str, object]) -> str:
@@ -73,6 +75,10 @@ def _git_arguments(words: list[str]) -> list[str] | None:
         _ASSIGNMENT.match(words[index]) or words[index] in _PREFIXES
     ):
         index += 1
+        if words[index - 1] != "env":
+            continue
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in _ENV_VALUED else 1
     if index < len(words) and Path(words[index]).name == "git":
         return words[index + 1 :]
     return None
@@ -145,8 +151,8 @@ def _segments(command: str) -> list[list[str]]:
                     segments.extend([[char], []] if char in "()" else [[]])
             else:
                 segments[-1].append(token)
-    except ValueError:
-        return []
+    except ValueError:  # bash still runs the complete lines before a broken one
+        segments.pop()
     return [words for words in segments if words]
 
 
