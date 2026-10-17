@@ -137,7 +137,7 @@ export function GroupPicker({
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(identity.userId, benchmarkId), "groups-summary"],
-    queryFn: ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
+    queryFn: /** Read the saved-group catalog shared with Leaderboard and Analyze. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
     refetchOnWindowFocus: false,
   });
   const query = useQuery({
