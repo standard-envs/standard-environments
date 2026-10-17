@@ -1,0 +1,230 @@
+"""Verify PR event delivery and hook routing without starting real Codex turns."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+SCRIPTS = Path(__file__).parents[2] / "scripts"
+SPEC = importlib.util.spec_from_file_location("watch_pr", SCRIPTS / "watch_pr.py")
+assert SPEC and SPEC.loader
+watcher = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(watcher)
+sys.modules["watch_pr"] = watcher
+SPEC = importlib.util.spec_from_file_location(
+    "watch_pr_hook", SCRIPTS / "watch_pr_hook.py"
+)
+assert SPEC and SPEC.loader
+hook = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(hook)
+THREAD = "01a14bb9-d123-79f3-bf39-e3946be8fc89"
+CHILD = "01a14bb9-d123-79f3-bf39-e3946be8fc88"
+HEAD = "a" * 40
+
+
+def config(tmp_path, **changes):
+    """Create a local registration with a controlled actor and original deadline."""
+    path = tmp_path / "thread.json"
+    value = {
+        "repo": "o/r",
+        "pr": 1,
+        "thread": THREAD,
+        "actor": "owner",
+        "active": True,
+        "interval": 1,
+        "expires_at": hook.time.time() + 100,
+        **changes,
+    }
+    watcher.save(path, value)
+    return path, value
+
+
+def feedback(**changes):
+    """Build metadata emitted by the watcher, keeping review bodies out of alerts."""
+    return {
+        "event": "comment_added",
+        "author": "reviewer",
+        "kind": "review_comment",
+        "id": 5,
+        "url": "https://github.com/o/r/pull/1#discussion_r5",
+        **changes,
+    }
+
+
+def test_actionable_excludes_self_replies_and_running_or_missing_evidence():
+    """Routine state churn and the authorized operator's replies cannot cause wakes."""
+    events = [
+        feedback(author="OWNER"),
+        {"event": "head_changed", "head": HEAD},
+        {"event": "codex_state", "status": "running"},
+        {"event": "codex_state", "status": "missing"},
+        {"event": "poll_recovered"},
+        feedback(),
+    ]
+    assert hook.actionable(events, HEAD, "owner") == [{"head": HEAD, **feedback()}]
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "quota"])
+def test_terminal_current_head_evidence_is_actionable(status):
+    """Completion, quota and failure all reach the orchestrator distinctly."""
+    event = {"event": "codex_state", "status": status, "source": "review"}
+    assert hook.actionable([event], HEAD, "owner") == [{"head": HEAD, **event}]
+
+
+def test_baseline_backlog_and_terminal_evidence_are_not_silent():
+    """First-snapshot feedback and completed review coverage get explicit alerts."""
+    selected = hook.actionable(
+        [
+            {
+                "event": "baseline",
+                "backlog": ["https://github.com/o/r/pull/1#r5"],
+                "codex": {"review": {"status": "completed"}},
+            }
+        ],
+        HEAD,
+        "owner",
+    )
+    assert [item["event"] for item in selected] == ["baseline", "codex_state"]
+    assert all(item["head"] == HEAD for item in selected)
+
+
+def test_delivery_uses_explicit_thread_and_fixed_prompt_then_deduplicates(
+    tmp_path, monkeypatch
+):
+    """Queue acceptance is recorded before the watcher advances its snapshot state."""
+    path, value = config(tmp_path)
+    command = Mock(
+        return_value=subprocess.CompletedProcess([], 0, "Queued message", "")
+    )
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    assert hook.deliver(path, value, [feedback()], HEAD)
+    assert hook.deliver(path, value, [feedback()], HEAD)
+    command.assert_called_once()
+    argv = command.call_args.args[0]
+    assert argv[:7] == [
+        "codex",
+        "queue",
+        "--remote",
+        "unix://",
+        "--thread",
+        THREAD,
+        "--message",
+    ]
+    assert "Do not merge or enable auto-merge" in argv[7]
+    assert "discussion_r5" in argv[7]
+    assert json.loads(path.with_suffix(".delivery.json").read_text())["accepted"]
+
+
+def test_failed_delivery_retains_outbox_and_retries(tmp_path, monkeypatch):
+    """A failed CLI request cannot consume feedback or masquerade as acceptance."""
+    path, value = config(tmp_path)
+    command = Mock(
+        side_effect=[
+            subprocess.CompletedProcess([], 1, "", "daemon unavailable"),
+            subprocess.CompletedProcess([], 0, "Queued message", ""),
+        ]
+    )
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    with pytest.raises(RuntimeError, match="queue rejected"):
+        hook.deliver(path, value, [feedback()], HEAD)
+    receipt = json.loads(path.with_suffix(".delivery.json").read_text())
+    assert not receipt["accepted"]
+    assert receipt["events"][0]["id"] == 5
+    assert hook.deliver(path, value, [feedback()], HEAD)
+    assert command.call_count == 2
+
+
+def test_edited_feedback_is_delivered_with_its_changed_fingerprint(
+    tmp_path, monkeypatch
+):
+    """A body edit at the same GitHub comment URL remains a new actionable event."""
+    path, value = config(tmp_path)
+    command = Mock(return_value=subprocess.CompletedProcess([], 0, "Queued", ""))
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    assert hook.deliver(path, value, [feedback(fingerprint="old")], HEAD)
+    assert hook.deliver(path, value, [feedback(fingerprint="new")], HEAD)
+    assert command.call_count == 2
+
+
+def test_disarmed_registration_cannot_deliver(tmp_path, monkeypatch):
+    """Disarming during a GitHub snapshot prevents a subsequent queue call."""
+    path, value = config(tmp_path, active=False)
+    command = Mock()
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    assert not hook.deliver(path, value, [feedback()], HEAD)
+    command.assert_not_called()
+
+
+@pytest.mark.parametrize("runtime_thread", [CHILD, ""])
+def test_child_hook_cannot_rearm_parent_session(tmp_path, monkeypatch, runtime_thread):
+    """Codex supplies parent session_id for child hooks; runtime identity must agree."""
+    monkeypatch.setattr(
+        hook.sys, "stdin", io.StringIO(json.dumps({"session_id": THREAD}))
+    )
+    monkeypatch.setenv("CODEX_THREAD_ID", runtime_thread)
+    launch = Mock()
+    monkeypatch.setattr(hook, "launch", launch)
+    hook.hook()
+    launch.assert_not_called()
+
+
+def test_registered_root_hook_launches_only_its_registration(tmp_path, monkeypatch):
+    """The root Stop hook preserves the explicit registration and deadline."""
+    path, value = config(tmp_path)
+    monkeypatch.setattr(
+        hook.sys, "stdin", io.StringIO(json.dumps({"session_id": THREAD}))
+    )
+    monkeypatch.setenv("CODEX_THREAD_ID", THREAD)
+    monkeypatch.setattr(
+        hook, "registration", lambda thread: path if thread == THREAD else None
+    )
+    launch = Mock()
+    monkeypatch.setattr(hook, "launch", launch)
+    hook.hook()
+    launch.assert_called_once_with(path)
+    assert json.loads(path.read_text())["expires_at"] == value["expires_at"]
+
+
+@pytest.mark.parametrize("exit_code,state", [(2, "open"), (1, "open"), (0, "closed")])
+def test_timeout_failure_and_closure_disable_rearming(
+    tmp_path, monkeypatch, exit_code, state
+):
+    """Terminal monitoring outcomes cannot produce repeated Stop-hook restarts."""
+    path, value = config(tmp_path)
+
+    def watch(args, notify, stop):
+        """Simulate a terminal watch without polling or queueing anything."""
+        watcher.save(args.state, {"pr_state": state})
+        return exit_code
+
+    monkeypatch.setattr(watcher, "watch", watch)
+    assert hook.run(path) == exit_code
+    final = json.loads(path.read_text())
+    assert not final["active"]
+    assert final["expires_at"] == value["expires_at"]
+
+
+def test_expired_registration_never_starts_another_watch(tmp_path, monkeypatch):
+    """A Stop hook cannot renew the originally authorized watch duration."""
+    path, _ = config(tmp_path, expires_at=0)
+    watch = Mock()
+    monkeypatch.setattr(watcher, "watch", watch)
+    assert hook.run(path) == 0
+    watch.assert_not_called()
+
+
+def test_project_hook_is_supported_stop_command_with_json_output():
+    """Project config uses supported native Stop command fields."""
+    entry = json.loads((SCRIPTS.parent / ".codex/hooks.json").read_text())["hooks"][
+        "Stop"
+    ][0]["hooks"][0]
+    assert entry["type"] == "command"
+    assert entry["timeout"] == 10
+    assert entry["command"].endswith('/scripts/watch_pr_hook.py" hook')

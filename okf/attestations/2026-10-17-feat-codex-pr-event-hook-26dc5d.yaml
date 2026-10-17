@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/feat/codex-pr-event-hook"
+  at: "2026-10-17T21:23:07Z"
+  kind: reread
+  status: pass
+  method: "Read the complete runbook against watcher and hook implementations, focused tests, native Codex 0.163.0 CLI help and current official hook and queue documentation; no live queue wake test or production flow executed."
+  details: "Document native Stop registration, explicit thread routing, bounded event delivery and pending idle-thread wake verification."

@@ -13,6 +13,9 @@ sources:
   - "AGENTS.md"
   - "scripts/watch_pr.py"
   - "cli/tests/test_watch_pr.py"
+  - "scripts/watch_pr_hook.py"
+  - "cli/tests/test_watch_pr_hook.py"
+  - ".codex/hooks.json"
 related: []
 depends_on: []
 implements: []
@@ -115,3 +118,60 @@ Exit status 0 means an event, a single snapshot or PR closure; 1 means an error;
 2 means the configured time limit expired, not that review completed.
 Report any pending review and whether monitoring stopped when handing control back.
 The local process does not promise notifications after the host session exits.
+
+## Registered Codex event hook
+
+The project `.codex/hooks.json` registers a native command `Stop` hook that starts
+an explicitly armed PR watcher after the orchestrator's turn ends.
+Arm it from the feature checkout with the orchestrator's UUID, never a worker's:
+
+```sh
+python3 scripts/watch_pr_hook.py arm PR_NUMBER \
+  --repo davidbzyk/general-environments --thread ORCHESTRATOR_UUID \
+  --interval 150 --timeout 3600
+```
+
+Arming only registers the watch; the next trusted `Stop` hook launches it.
+Codex must load and trust the project hook before this lifecycle entrypoint runs.
+The hook checks the runtime thread against the hook's session ID because Codex
+supplies the parent's session ID to subagent hooks; worker stops cannot rearm it.
+The watcher holds a per-registration lock and retains the original absolute
+deadline across rearming, so frequent turns cannot extend the authorized hour.
+
+Quiet polls call only `gh api`. Existing feedback is reported once; new or edited
+feedback from other users and terminal current-head Codex results are actionable.
+The authenticated GitHub user's own replies and running/missing review states
+do not queue follow-ups. A batch uses one fixed prompt with event metadata and
+URLs; review bodies never enter the queued message. Comment fingerprints retain
+edits at an existing URL. Events are evidence for triage, never merge authority.
+
+The watcher uses `codex queue --remote unix:// --thread ORCHESTRATOR_UUID` to
+target the existing local daemon thread, retaining a delivery outbox before the
+request and a receipt afterward. It does not create an independent Codex session.
+`notification_accepted` proves that the CLI accepted the queue request; it does
+not prove that an idle thread started a turn. Automatic idle-thread continuation
+is pending a live test after PR #1032. Do not claim wakeup acceptance from unit
+tests or a successful queue exit. Native background-hook output alone cannot
+start a new turn; the documented synchronous Stop `decision: block` mechanism
+is a possible fallback requiring a separate implementation and live test.
+
+Registration, JSONL events and delivery receipts live together under
+`~/.cache/ge-watch-pr/hooks/CHECKOUT_HASH/ORCHESTRATOR_UUID.*`.
+Inspect or disarm with:
+
+```sh
+python3 scripts/watch_pr_hook.py status --thread ORCHESTRATOR_UUID
+python3 scripts/watch_pr_hook.py disarm --thread ORCHESTRATOR_UUID
+```
+
+Disarming prevents delivery and stops polling at the next interval boundary;
+an in-flight GitHub request can finish first. PR closure, timeout or unrecovered
+errors disable rearming. To begin a new bounded watch for the same PR, explicitly
+arm the inactive registration again; its GitHub snapshot and delivery receipts
+remain intact. A crash can still repeat an accepted batch before its receipt is
+saved, so delivery is at least once and the orchestrator must deduplicate events.
+This is session-bound local development tooling, with no production dependency
+on a Mac or promise of operation after the local daemon exits.
+
+Runtime references: [native project hooks](https://learn.chatgpt.com/docs/hooks)
+and [existing-session queue](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-queue).
