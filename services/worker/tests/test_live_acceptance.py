@@ -15,7 +15,7 @@ import pytest
 from harbor_fixtures import job_result, trial_result
 
 from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import SuiteSession, as_user, write_bundle
 from ge_core.adapters import local_runner as local_runner_module
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -52,7 +52,7 @@ class _NonClosingSession:
     async def __aenter__(self):
         if self._turn is not None:
             await self._turn.acquire()
-        return self._session
+        return SuiteSession(self._session)
 
     async def __aexit__(self, *_exc) -> None:
         if self._turn is not None:

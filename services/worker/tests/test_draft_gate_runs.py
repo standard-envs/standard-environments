@@ -74,7 +74,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.results import _TrialEvidence, ingest_trial_result
 from ge_api.services.review import IllegalTransition, claim, decide, open_submission
-from ge_api.testing import API_ROOT, as_user, write_bundle
+from ge_api.testing import API_ROOT, SuiteSession, as_user, write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
@@ -274,7 +274,7 @@ class _NonClosingSession:
         self._session = session
 
     async def __aenter__(self):
-        return self._session
+        return SuiteSession(self._session)
 
     async def __aexit__(self, *exc) -> None:
         return None
