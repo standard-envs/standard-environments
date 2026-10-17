@@ -3787,6 +3787,8 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
                 )
                 outcomes[result["state"] if result else "gone"] += 1
             except Exception as exc:  # noqa: BLE001 -- report and continue the backfill
+                # As the worker's saver does, so the scope's commit starts clean.
+                await session.rollback()
                 print(
                     f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
                 )
