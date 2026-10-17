@@ -1,4 +1,4 @@
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
@@ -107,6 +107,7 @@ beforeEach(() => {
       if (url.endsWith("/prompts/picks") && method === "PUT") {
         return Response.json(JSON.parse(String(init?.body)));
       }
+      if (url.endsWith("/prompts/picks") && method === "DELETE") return new Response(null, { status: 204 });
       if (new URL(url, "http://x").pathname.endsWith("/prompts/pull-request/start")) {
         return Response.json({ authorize_url: "https://github.com/login/oauth/authorize?state=pr.x" });
       }
@@ -141,6 +142,19 @@ function renderWorkspace(onLaunched = vi.fn(), readOnly = false) {
   return onLaunched;
 }
 
+/** An active Task QA target query sharing the app cache with the prompt picker. */
+function RefinementTargetProbe({ calls }: { calls: number[] }) {
+  const targets = useQuery({
+    queryKey: ["refinement-targets", BENCHMARK, "session"],
+    queryFn: async () => {
+      calls.push(calls.length + 1);
+      return `Refinement targets ${calls.length}`;
+    },
+    staleTime: Infinity,
+  });
+  return <p>{targets.data ?? "Loading refinement targets"}</p>;
+}
+
 it("opens a ticked skill file in an editor and saves it", async () => {
   const user = userEvent.setup();
   renderWorkspace();
@@ -155,6 +169,30 @@ it("opens a ticked skill file in an editor and saves it", async () => {
   await waitFor(() =>
     expect(calls.find((call) => call.method === "PUT")).toMatchObject({ body: "tighter" }),
   );
+});
+
+it("refreshes mounted refinement targets after prompt picks are saved or reset", async () => {
+  const user = userEvent.setup();
+  const calls: number[] = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  listing = listingWire({ picked: true });
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+      <RefinementTargetProbe calls={calls} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("Refinement targets 1")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Pick prompts" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save picks" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Save picks" }));
+  expect(await screen.findByText("Refinement targets 2")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Pick prompts" }));
+  await user.click(await screen.findByRole("button", { name: "Use ge.toml" }));
+  expect(await screen.findByText("Refinement targets 3")).toBeInTheDocument();
+  expect(calls).toEqual([1, 2, 3]);
 });
 
 it("reopens the files ticked on this benchmark at the last visit", async () => {

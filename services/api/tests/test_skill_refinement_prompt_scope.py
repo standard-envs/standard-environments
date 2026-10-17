@@ -349,3 +349,277 @@ async def test_preparation_refuses_unsupported_editable_prompt_text(
     assert {"utf8": "UTF-8", "file_size": "exceeds", "packet_size": "16 MiB"}[
         invalid
     ] in response.text
+
+
+@pytest.mark.parametrize("invalid", ["revision", "evidence", "packet"])
+async def test_rejected_preparation_does_not_retain_prompt_overlays(
+    client, session, prompt_refinement, monkeypatch, invalid
+):
+    """Rejected preparation rolls back its generated overlays, even on late refusal."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    benchmark_id, base, body = prompt_refinement
+    edited = await _put(client, benchmark_id, ORCHESTRATOR, b"Edited instructions\n")
+    assert edited.status_code == 200, edited.text
+    if invalid == "revision":
+        body = {
+            **body,
+            "expected_context_revision": body["expected_context_revision"] + 1,
+        }
+    elif invalid == "evidence":
+        conversation = await session.get(TaskQaSession, UUID(base.rsplit("/", 1)[1]))
+        conversation.context = {}
+        await session.commit()
+    else:
+        monkeypatch.setattr(service, "MAX_PACKET_BYTES", 1)
+    response = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert response.status_code == (409 if invalid == "revision" else 422), (
+        response.text
+    )
+    # Match the production request dependency's rollback-on-error boundary.
+    await session.rollback()
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(SkillOverlay)) == 0
+    )
+
+
+async def test_empty_overlay_is_a_stale_selection_refusal(
+    client, prompt_refinement, monkeypatch
+):
+    """A changed selection that returns no bundle is a normal validation failure."""
+    from ge_api.prompt_workspace_schemas import PromptOverlaysRead
+    from ge_api.services import prompt_workspaces
+
+    async def emptied(*args, **kwargs):
+        """Represent a selection emptied while opening its repository snapshot."""
+        return PromptOverlaysRead()
+
+    monkeypatch.setattr(prompt_workspaces, "build_overlays", emptied)
+    _, base, body = prompt_refinement
+    response = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert response.status_code == 422, response.text
+    assert "enabled Prompts skills" in response.text
+
+
+async def test_preparation_uses_the_callers_shared_upload_slots(
+    client, prompt_refinement
+):
+    """Two outstanding streams make a third preparation return the shared 429."""
+    from ge_api.deps import upload_slot
+    from ge_core.ports.identity import Principal, Role
+
+    _, base, body = prompt_refinement
+    held = [upload_slot(Principal(user_id=ADMIN, role=Role.ADMIN)) for _ in range(2)]
+    for slot in held:
+        await anext(slot)
+    try:
+        response = await client.post(
+            base + "/refinements", headers=as_user(ADMIN), json=body
+        )
+        assert response.status_code == 429, response.text
+    finally:
+        for slot in held:
+            await slot.aclose()
+
+
+@pytest.mark.parametrize("changed", ["unchanged", "edit", "support", "picks", "empty"])
+async def test_activation_requires_current_prompts_baseline(
+    client, session, bundle_storage, prompt_refinement, monkeypatch, changed
+):
+    """Adoption compares the full Prompts baseline after edits or selection changes."""
+    from test_skill_refinement_api import evaluation_group
+
+    from ge_api.db.tables.task_qa import TaskQaProposal
+    from ge_api.services import run_groups
+
+    benchmark_id, base, body = prompt_refinement
+    edited = await _put(
+        client, benchmark_id, ORCHESTRATOR, b"Prepared edited baseline\n"
+    )
+    assert edited.status_code == 200, edited.text
+    prepared = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert prepared.status_code == 200, prepared.text
+    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
+    proposal = TaskQaProposal(
+        session_id=row.session_id,
+        request_id=uuid4(),
+        rationale="Controlled comparison",
+        changes=[],
+        status="evaluation_ready",
+        experiment={},
+        result={"group_ids": [str(uuid4()), str(uuid4())]},
+    )
+    session.add(proposal)
+    await session.flush()
+    row.status, row.proposal_id, row.candidate_overlay_id = (
+        "proposed",
+        proposal.proposal_id,
+        row.base_overlay_id,
+    )
+    await session.commit()
+
+    async def scored(*args):
+        """Use controlled completed evaluation projections without launching runs."""
+        return evaluation_group(scored=1)
+
+    monkeypatch.setattr(run_groups, "read_run_group", scored)
+    if changed in {"edit", "support"}:
+        path = (
+            ORCHESTRATOR
+            if changed == "edit"
+            else f"{SKILLS}/review-orchestrator/references/checklist.md"
+        )
+        edited = await _put(client, benchmark_id, path, b"New Prompts baseline\n")
+        assert edited.status_code == 200, edited.text
+    elif changed in {"picks", "empty"}:
+        picked = await client.put(
+            f"/custom-benchmarks/{benchmark_id}/prompts/picks",
+            headers=as_user("dev-contributor"),
+            json={
+                "skills": [f"{SKILLS}/review-security"] if changed == "picks" else [],
+                "files": [],
+            },
+        )
+        assert picked.status_code == 200, picked.text
+    import sqlalchemy as sa
+
+    before = await session.scalar(sa.select(sa.func.count()).select_from(SkillOverlay))
+    response = await client.post(
+        base + f"/refinements/{row.refinement_id}/decision",
+        headers=as_user(ADMIN),
+        json={"decision": "activate", "reason": "Reviewed completed comparison"},
+    )
+    assert response.status_code == (200 if changed == "unchanged" else 409), (
+        response.text
+    )
+    if changed != "unchanged":
+        assert "Prompts changed" in response.text
+        await session.rollback()
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(SkillOverlay))
+        == before
+    )
+
+
+async def test_same_named_skills_are_refused_before_presenting_ambiguous_paths(
+    client, prompt_refinement, repo
+):
+    """Canonical overlay names must be unique across all enabled repository roots."""
+    from test_prompt_workspaces_api import committed
+
+    _, base, _ = prompt_refinement
+    manifest = PROMPTS_MANIFEST.replace(
+        b'"src/plugin/skills"', b'"src/plugin/skills", "other/skills"'
+    )
+    repo.install(
+        committed(
+            repo,
+            files={
+                f"{SKILLS}/same/SKILL.md": b"First\n",
+                "other/skills/same/SKILL.md": b"Second\n",
+            },
+            manifest=manifest,
+        )
+    )
+    response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
+    assert response.status_code == 422, response.text
+    assert "both named same" in response.text
+
+
+async def test_transactional_prompt_build_retains_source_and_conversation_fences(
+    isolated_engine, bundle_storage
+):
+    """Source and evidence locks survive the complete overlay stream."""
+    import sqlalchemy as sa
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import CustomBenchmark, PromptWorkspace, User
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.services.prompt_workspaces import (
+        ArchiveMember,
+        _build_overlay,
+        _workspace,
+    )
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="refinement-fence-owner", role=Role.ADMIN))
+        await seed.flush()
+        benchmark = CustomBenchmark(
+            owner_id="refinement-fence-owner",
+            name="fenced prompts",
+            domain_keys=[],
+            capability_keys=[],
+            taxonomy_version="1",
+        )
+        seed.add(benchmark)
+        await seed.flush()
+        conversation = TaskQaSession(
+            owner_id=benchmark.owner_id,
+            benchmark_id=benchmark.benchmark_id,
+            plugin_version="1",
+            model="fixture",
+            context={},
+        )
+        workspace = PromptWorkspace(
+            benchmark_id=benchmark.benchmark_id, picked_skills=["old-skill"]
+        )
+        seed.add_all([conversation, workspace])
+        await seed.commit()
+        benchmark_id, session_id = benchmark.benchmark_id, conversation.session_id
+
+    async def contents():
+        """A bounded repository skill stream, including its canonical entrypoint."""
+        yield b"Instructions\n"
+
+    async with factory() as preparing, factory() as changing:
+        await service.live_refinement_benchmark(preparing, benchmark_id, lock=True)
+        await preparing.get(TaskQaSession, session_id, with_for_update=True)
+        cached = await preparing.get(PromptWorkspace, workspace.workspace_id)
+        changed = await changing.get(PromptWorkspace, workspace.workspace_id)
+        changed.picked_skills = []
+        await changing.commit()
+        from types import SimpleNamespace
+
+        locked_workspace = await _workspace(
+            preparing, SimpleNamespace(benchmark=benchmark), create=False
+        )
+        assert locked_workspace is cached
+        assert locked_workspace.picked_skills == []
+        await _build_overlay(
+            preparing,
+            bundle_storage,
+            "refinement-fence-owner",
+            "fenced skill",
+            [ArchiveMember("example/SKILL.md", 13, 0o644, contents)],
+            "ge-sk-",
+            preserve_transaction=True,
+        )
+        for table, key, value in (
+            (CustomBenchmark, "benchmark_id", benchmark_id),
+            (TaskQaSession, "session_id", session_id),
+            (PromptWorkspace, "workspace_id", workspace.workspace_id),
+        ):
+            with pytest.raises(DBAPIError) as locked:
+                await changing.scalar(
+                    sa.select(table)
+                    .where(getattr(table, key) == value)
+                    .with_for_update(nowait=True)
+                )
+            assert locked.value.orig.sqlstate == "55P03"
+            await changing.rollback()
+        await preparing.rollback()
+        assert (
+            await changing.scalar(sa.select(sa.func.count()).select_from(SkillOverlay))
+            == 0
+        )

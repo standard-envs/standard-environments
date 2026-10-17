@@ -25,6 +25,7 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.skill_refinement_targets import editable_overlay_path, prompt_paths
 from ge_api.services.task_qa import authorize_context, validate_execution_capacity
 from ge_api.services.task_tree import (
     TaskTreeError,
@@ -46,14 +47,12 @@ from ge_core.run_plugins import (
     publish_skill,
 )
 from ge_core.skill_refinement import (
-    EDITABLE_PROSE_SUFFIXES,
     Candidate,
     Packet,
     SkillFile,
     Source,
     activation_chain,
     content_digest,
-    is_normalized_relative,
     validate_candidate,
 )
 
@@ -207,18 +206,6 @@ async def overlay_from_entries(
     return row
 
 
-def editable_overlay_path(path: str) -> bool:
-    """Only prose outside verifier/solution trees is eligible for overlay refinement."""
-    parts = path.lower().split("/")
-    return (
-        is_normalized_relative(path)
-        and path.endswith(EDITABLE_PROSE_SUFFIXES)
-        and not set(parts).intersection(
-            {"tests", "solution", "grader", "rubric", "verifier"}
-        )
-    )
-
-
 async def target_options(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -229,8 +216,6 @@ async def target_options(
 ) -> list[dict[str, Any]]:
     """Offer a benchmark's enabled Prompts skills, or registered plugins in My Tasks."""
     if benchmark_id is not None:
-        from ge_api.services import prompt_workspaces as workspace
-
         benchmark = await live_refinement_benchmark(db, benchmark_id)
         if (
             benchmark is None
@@ -242,18 +227,7 @@ async def target_options(
             raise HTTPException(
                 503, "GitHub repositories are not configured on this deployment"
             )
-        base = await workspace.load_base(db, principal, benchmark_id)
-        repo = await workspace.open_repo(db, base, github)
-        paths = [
-            f"{PurePosixPath(folder).name}/{entry.path[len(folder) + 1 :]}"
-            for folder, files in workspace.skill_files(
-                repo.tree, repo.prompts.skills
-            ).items()
-            for entry in files
-            if editable_overlay_path(
-                f"{PurePosixPath(folder).name}/{entry.path[len(folder) + 1 :]}"
-            )
-        ]
+        paths = await prompt_paths(db, principal, benchmark_id, github)
         return (
             [
                 {
@@ -343,46 +317,6 @@ async def create_refinement(
         raise HTTPException(
             422, "Open Task QA in a private benchmark to refine its skills"
         )
-    prompt_baseline = None
-    if conversation.benchmark_id is not None and not request.prompt_workspace:
-        raise HTTPException(
-            422,
-            "Select this benchmark's enabled Prompts skills "
-            "to prepare a new refinement",
-        )
-    if request.prompt_workspace:
-        from ge_api.services import prompt_workspaces as workspace
-
-        options = (
-            await target_options(
-                db,
-                storage,
-                principal,
-                benchmark_id=conversation.benchmark_id,
-                github=github,
-            )
-            if conversation.benchmark_id
-            else []
-        )
-        if not options or not set(request.editable_paths).issubset(options[0]["paths"]):
-            raise HTTPException(
-                422,
-                "Select editable files from this benchmark's enabled Prompts skills",
-            )
-        assert conversation.benchmark_id is not None and github is not None
-        overlays = await workspace.build_overlays(
-            db,
-            storage,
-            principal,
-            github,
-            conversation.benchmark_id,
-            key_prefix=key_prefix,
-        )
-        assert overlays.edited_overlay_id is not None
-        prompt_baseline = await load_skill_overlay(
-            db, principal, overlays.edited_overlay_id
-        )
-    await live_refinement_benchmark(db, conversation.benchmark_id, lock=True)
     locked_conversation = await db.get(
         TaskQaSession,
         conversation.session_id,
@@ -392,6 +326,7 @@ async def create_refinement(
     if locked_conversation is None or locked_conversation.owner_id != principal.user_id:
         raise HTTPException(404, "Task QA conversation not found")
     conversation = locked_conversation
+    # Another request may have committed this UUID while the conversation lock waited.
     prior = await _existing_refinement(db, principal, conversation, request)
     if prior:
         return prior
@@ -435,6 +370,47 @@ async def create_refinement(
             422,
             "Select plugin analyses with retained execution traces; "
             "uploaded reports have no analyst execution",
+        )
+    prompt_baseline = None
+    if conversation.benchmark_id is not None and not request.prompt_workspace:
+        raise HTTPException(
+            422,
+            "Select this benchmark's enabled Prompts skills "
+            "to prepare a new refinement",
+        )
+    if request.prompt_workspace:
+        from ge_api.services import prompt_workspaces as workspace
+
+        options = (
+            await target_options(
+                db,
+                storage,
+                principal,
+                benchmark_id=conversation.benchmark_id,
+                github=github,
+            )
+            if conversation.benchmark_id
+            else []
+        )
+        if not options or not set(request.editable_paths).issubset(options[0]["paths"]):
+            raise HTTPException(
+                422,
+                "Select editable files from this benchmark's enabled Prompts skills",
+            )
+        assert conversation.benchmark_id is not None and github is not None
+        overlays = await workspace.build_overlays(
+            db,
+            storage,
+            principal,
+            github,
+            conversation.benchmark_id,
+            key_prefix=key_prefix,
+            preserve_transaction=True,
+        )
+        if overlays.edited_overlay_id is None:
+            raise HTTPException(422, "Select this benchmark's enabled Prompts skills")
+        prompt_baseline = await load_skill_overlay(
+            db, principal, overlays.edited_overlay_id
         )
     if prompt_baseline is not None:
         baseline = prompt_baseline
@@ -1000,6 +976,10 @@ async def decide(
     principal: Principal,
     row: SkillRefinement,
     decision: RefinementDecision,
+    *,
+    storage: ObjectStorage | None = None,
+    github: GithubApp | None = None,
+    key_prefix: str = "ge-sk-",
 ) -> None:
     """Record human rejection or compare-and-swap a privately active skill revision."""
     row = await owned_refinement(
@@ -1069,6 +1049,35 @@ async def decide(
         raise HTTPException(409, "Evaluate an inactive candidate before adoption")
     if (str(current) if current else None) != row.target.get("expected_active_id"):
         raise HTTPException(409, "Candidate baseline is no longer the active revision")
+    if row.target.get("prompt_workspace"):
+        from ge_api.services import prompt_workspaces as workspace
+
+        if storage is None or github is None:
+            raise HTTPException(
+                503, "GitHub repositories are not configured on this deployment"
+            )
+        overlays = await workspace.build_overlays(
+            db,
+            storage,
+            principal,
+            github,
+            UUID(row.target["benchmark_id"]),
+            key_prefix=key_prefix,
+            preserve_transaction=True,
+        )
+        baseline = (
+            await load_skill_overlay(db, principal, overlays.edited_overlay_id)
+            if overlays.edited_overlay_id
+            else None
+        )
+        if baseline is None or baseline.manifest_digest != row.target.get(
+            "prompt_baseline_digest"
+        ):
+            raise HTTPException(
+                409, "Prompts changed; prepare a new refinement before adoption"
+            )
+        if baseline.overlay_id != overlays.committed_overlay_id:
+            await db.delete(baseline)
     if row.target.get("plugin"):
         root = plugins_root()
         try:

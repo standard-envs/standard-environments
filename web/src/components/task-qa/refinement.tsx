@@ -59,6 +59,15 @@ type Revision = {
   evaluation: { group_ids?: string[]; benchmark_id?: string };
 };
 
+/** Whether a retained revision still targets the currently available skill bundle. */
+function targetMatchesRevision(target: Target, revision: Revision): boolean {
+  return target.prompt_workspace
+    ? revision.target.request.prompt_workspace === true
+    : target.plugin
+      ? target.plugin === revision.target.request.plugin
+      : target.overlay_id === revision.target.request.overlay_id;
+}
+
 /** Skill revisions stay in the conversation, separate from prompt workspace edits. */
 export function Refinement({
   row,
@@ -72,7 +81,10 @@ export function Refinement({
   const [activeOnly, setActiveOnly] = useState(false);
   const historyPageSize = 20;
   const [targetKey, setTargetKey] = useState("");
-  const [paths, setPaths] = useState<string[] | null>(null);
+  const [pathSelection, setPathSelection] = useState<{
+    targetKey: string;
+    paths: string[];
+  } | null>(null);
   const [objective, setObjective] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,7 +92,7 @@ export function Refinement({
   const [error, setError] = useState("");
   const base = `/sessions/${row.session_id}`;
   const targets = useQuery({
-    queryKey: ["refinement-targets", row.session_id],
+    queryKey: ["refinement-targets", benchmarkId ?? null, row.session_id],
     enabled: open,
     queryFn: ({ signal }) =>
       qaRequest<Target[]>(
@@ -111,9 +123,21 @@ export function Refinement({
   const configured = settings.data?.find(
     (item) => item.plugin === "trace-to-skill",
   );
-  const selectedKey = targetKey || targets.data?.find((value) => value.prompt_workspace)?.key || "";
+  const selectedKey = targets.data?.some((value) => value.key === targetKey)
+    ? targetKey
+    : targets.data?.find((value) => value.prompt_workspace)?.key || "";
   const target = targets.data?.find((value) => value.key === selectedKey);
-  const selectedPaths = paths ?? target?.paths ?? [];
+  const selectedPaths = pathSelection?.targetKey === selectedKey
+    ? pathSelection.paths.filter((path) => target?.paths.includes(path))
+    : target?.paths ?? [];
+  const parentRevision = parentId
+    ? revisions.data?.find((revision) => revision.refinement_id === parentId)
+    : undefined;
+  const selectedParentId = parentRevision && target &&
+    targetMatchesRevision(target, parentRevision) &&
+    parentRevision.target.paths.every((path) => target.paths.includes(path))
+    ? parentId
+    : null;
   const folders = [...new Set(target?.paths.map((path) => path.split("/")[0]))];
 
   /** Freeze the request first; launching it is a separate, explicit action. */
@@ -121,9 +145,10 @@ export function Refinement({
     if (!target || busy) return;
     const signature = JSON.stringify([
       selectedKey,
+      target.paths,
       selectedPaths,
       objective,
-      parentId,
+      selectedParentId,
       row.context_revision,
     ]);
     if (signature !== attempt.current.signature)
@@ -138,7 +163,7 @@ export function Refinement({
         overlay_id: target.overlay_id ?? null,
         prompt_workspace: target.prompt_workspace ?? false,
         editable_paths: selectedPaths,
-        parent_id: parentId,
+        parent_id: selectedParentId,
         expected_context_revision: row.context_revision,
       });
       setParentId(null);
@@ -178,12 +203,9 @@ export function Refinement({
               value={selectedKey}
               onChange={(event) => {
                 setTargetKey(event.target.value);
-                setPaths(
-                  targets.data?.find((item) => item.key === event.target.value)
-                    ?.paths ?? [],
-                );
+                setPathSelection(null);
                 setParentId(null);
-                setObjective("");
+                setError("");
                 attempt.current = { signature: "", id: "" };
               }}
             >
@@ -214,11 +236,11 @@ export function Refinement({
                 <legend className="font-medium">
                   <label className="flex gap-2">
                     <input type="checkbox" checked={allSelected}
-                      onChange={() => setPaths((current) => {
-                        const selected = current ?? target?.paths ?? [];
-                        return allSelected
-                          ? selected.filter((path) => !files.includes(path))
-                          : [...new Set([...selected, ...files])];
+                      onChange={() => setPathSelection({
+                        targetKey: selectedKey,
+                        paths: allSelected
+                          ? selectedPaths.filter((path) => !files.includes(path))
+                          : [...new Set([...selectedPaths, ...files])],
                       })} />
                     {folder}
                   </label>
@@ -230,11 +252,11 @@ export function Refinement({
                       <input
                         type="checkbox"
                         checked={selectedPaths.includes(path)}
-                        onChange={() => setPaths((current) => {
-                          const selected = current ?? target?.paths ?? [];
-                          return selected.includes(path)
-                            ? selected.filter((value) => value !== path)
-                            : [...selected, path];
+                        onChange={() => setPathSelection({
+                          targetKey: selectedKey,
+                          paths: selectedPaths.includes(path)
+                            ? selectedPaths.filter((value) => value !== path)
+                            : [...selectedPaths, path],
                         })}
                       />
                       {path}
@@ -254,8 +276,8 @@ export function Refinement({
               placeholder="Describe the behavior and any corrections you want the skill to learn."
             />
           </label>
-          {parentId ? (
-            <p>Revising {parentId.slice(0, 8)} with its recorded feedback.</p>
+          {selectedParentId ? (
+            <p>Revising {selectedParentId.slice(0, 8)} with its recorded feedback.</p>
           ) : null}
           <button
             className="button-secondary"
@@ -275,9 +297,21 @@ export function Refinement({
             </a>{" "}
             controls the harness, model and credential used when you launch.
           </p>
-          {error || targets.error || revisions.error ? (
+          {targets.error ? (
+            <div role="alert" className="text-err">
+              <p>{targets.error.message}</p>
+              <button
+                className="button-secondary"
+                disabled={targets.isFetching}
+                onClick={() => void targets.refetch()}
+              >
+                {targets.isFetching ? "Retrying…" : "Retry loading skills"}
+              </button>
+            </div>
+          ) : null}
+          {error || revisions.error ? (
             <p role="alert" className="text-err">
-              {error || targets.error?.message || revisions.error?.message}
+              {error || revisions.error?.message}
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -310,17 +344,17 @@ export function Refinement({
               }}
               onRevise={() => {
                 const selected = targets.data?.find((item) =>
-                  item.prompt_workspace
-                    ? revision.target.request.prompt_workspace
-                    : item.plugin
-                    ? item.plugin === revision.target.request.plugin
-                    : item.overlay_id === revision.target.request.overlay_id,
+                  targetMatchesRevision(item, revision),
                 );
-                if (selected) {
+                if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
                   setTargetKey(selected.key);
-                  setPaths(revision.target.paths);
+                  setPathSelection({ targetKey: selected.key, paths: revision.target.paths });
                   setObjective(revision.objective);
                   setParentId(revision.refinement_id);
+                  setError("");
+                  attempt.current = { signature: "", id: "" };
+                } else if (selected) {
+                  setError("This revision includes files no longer enabled in Prompts. Select the available files above and prepare a new refinement.");
                 } else {
                   setError("This revision targets a skill outside the current Prompts selection. Prepare a new refinement from the enabled skills above.");
                 }

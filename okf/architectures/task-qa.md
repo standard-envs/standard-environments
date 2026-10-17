@@ -21,6 +21,8 @@ covers:
   - "packages/plugins/trace-to-skill/src/app/instruction.md"
   - "packages/plugins/trace-to-skill/src/config/fetch-rules.toml"
   - "services/api/src/ge_api/services/skill_refinement.py"
+  - "services/api/src/ge_api/services/skill_refinement_targets.py"
+  - "services/api/tests/test_skill_refinement_prompt_scope.py"
   - "services/api/src/ge_api/refinement_schemas.py"
   - "services/api/src/ge_api/db/tables/skill_refinements.py"
   - "services/api/migrations/versions/20261014_skill_refinement.py"
@@ -374,7 +376,18 @@ evaluation tasks; ordinary launches retain the installed skill's inputs folder.
 New benchmark refinement requests must name the Prompts target; historical
 refinements remain readable and their owned rollback/reset remains available.
 Discovery reads the canonical repository selection without synchronizing or
-writing the prompt workspace.
+writing the prompt workspace. It uses the overlay builder's canonical basename
+validation; duplicate skill names require renaming or disabling one in Prompts.
+Saving or resetting prompt picks refreshes the benchmark's open refinement targets.
+Narrowed selections drop removed paths while retaining the typed objective; Revise
+refuses historical paths outside the enabled selection. Target load errors retain
+visible feedback and offer a retry.
+
+Preparation validates context revision, execution capacity and authorized evidence
+before building overlays. Its source benchmark, conversation and workspace locks
+remain held through the bounded stream and refinement insertion; a rejected request
+rolls back generated overlay rows. Preparation and decisions share the caller's
+two-upload admission limit with ordinary uploads.
 
 Preparation freezes the complete skill overlay, selected editable files, objective
 and evidence scope. Preparation reads the selected final baseline as bounded UTF-8
@@ -500,6 +513,14 @@ checks the effective pair's completed, scored trials; a failed rerun is not adop
 The history filter “Currently active only” follows the owner's current activation
 pointers. It does not filter enabled Prompts skills or every revision activated in
 the past.
+
+Prompts activation rebuilds the current full enabled bundle under the workspace
+lock and compares its canonical manifest digest with the prepared baseline. Changes
+to enabled skills, editable prose or support files require preparing again. The
+workspace lock serializes picks, edits and discards through the final activation
+write; a successful check deletes its temporary edited overlay row, retaining the
+workspace's cached committed overlay. Historical reads, replay and rollback use
+their retained scope without this activation-only freshness check.
 
 Activation requires both comparison arms to finish with every planned trial scored,
 plus an explicit human decision and reason. Adoption and rejection reauthorize the

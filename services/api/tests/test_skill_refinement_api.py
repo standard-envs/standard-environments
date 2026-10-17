@@ -3478,6 +3478,7 @@ async def test_preparation_waits_for_deletion_before_locking_conversation(
                 bundle_storage,
                 github=None,
                 services=SimpleNamespace(settings=Settings()),
+                _slot=None,
             )
         )
         try:

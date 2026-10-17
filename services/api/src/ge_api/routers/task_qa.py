@@ -31,6 +31,7 @@ from ge_api.deps import (
     ModelCatalogs,
     OptionalGithub,
     Storage,
+    UploadSlot,
 )
 from ge_api.plugin_inputs import run_reads
 from ge_api.refinement_schemas import (
@@ -765,6 +766,7 @@ async def refinement_targets(
 
     conversation = await session_for(db, principal, session_id)
     await live_refinement_benchmark(db, conversation.benchmark_id)
+    # QaRoute maps repository failures; Refinement displays them even without options.
     return await target_options(
         db,
         storage,
@@ -923,6 +925,7 @@ async def prepare_refinement(
     storage: Storage,
     github: OptionalGithub,
     services: CoreServices,
+    _slot: UploadSlot,
 ) -> dict[str, Any]:
     """Freeze a reviewable refinement request without launching paid work."""
     from ge_api.services.skill_refinement import create_refinement, refinement_record
@@ -1019,6 +1022,10 @@ async def refinement_decision(
     body: RefinementDecision,
     principal: Admin,
     db: DbSession,
+    storage: Storage,
+    github: OptionalGithub,
+    services: CoreServices,
+    _slot: UploadSlot,
 ) -> dict[str, Any]:
     """Only authenticated user actions may reject, activate or roll back candidates."""
     from ge_api.services.skill_refinement import decide, owned_refinement
@@ -1026,7 +1033,15 @@ async def refinement_decision(
     row = await owned_refinement(db, principal, refinement_id)
     if row.session_id != session_id:
         raise HTTPException(404, "Refinement is not in this conversation")
-    await decide(db, principal, row, body)
+    await decide(
+        db,
+        principal,
+        row,
+        body,
+        storage=storage,
+        github=github,
+        key_prefix=services.settings.identity.api_key_prefix,
+    )
     return {"saved": True, "outcome": row.feedback[-1].get("outcome")}
 
 

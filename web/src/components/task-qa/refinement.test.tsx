@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest, type QaSession } from "@/data/task-qa-client";
@@ -28,15 +28,13 @@ const row = { session_id: "session", context_revision: 4 } as QaSession;
 
 /** Keep query ownership scoped to one rendered conversation. */
 function mount() {
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
       <Refinement row={row} benchmarkId="benchmark" />
     </QueryClientProvider>,
   );
+  return { client, ...view };
 }
 
 it("prepares selected files without implicitly launching a paid job", async () => {
@@ -365,6 +363,144 @@ it("defaults to every enabled Prompts skill and permits narrowing before prepara
     "/sessions/session/refinements", "POST", expect.objectContaining({
       prompt_workspace: true, plugin: null, overlay_id: null,
       editable_paths: ["review-orchestrator/SKILL.md"],
+    }),
+  ));
+});
+
+it("reconciles a narrowed file selection when Prompt targets refresh", async () => {
+  const user = userEvent.setup();
+  let currentTargets = [{
+    key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+    paths: ["review-orchestrator/SKILL.md", "review-security/SKILL.md"],
+  }];
+  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+    if (path.endsWith("refinement-targets")) return currentTargets;
+    if (path.split("?")[0].endsWith("/refresh")) return [];
+    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    return [];
+  });
+  const { client } = mount();
+  await user.click(screen.getByText("Refine a skill"));
+  const orchestrator = await screen.findByLabelText("review-orchestrator/SKILL.md");
+  await user.click(screen.getByLabelText("review-security/SKILL.md"));
+  expect(orchestrator).toBeChecked();
+  await user.type(screen.getByLabelText("What should improve?"), "Check the cited evidence");
+
+  currentTargets = [{
+    key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+    paths: ["review-security/SKILL.md", "review-security/EXAMPLES.md", "review-new/SKILL.md"],
+  }];
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["refinement-targets"] });
+  });
+
+  await screen.findByLabelText("review-new/SKILL.md");
+  expect(screen.queryByLabelText("review-orchestrator/SKILL.md")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("review-security/SKILL.md")).not.toBeChecked();
+  expect(screen.getByLabelText("review-security/EXAMPLES.md")).not.toBeChecked();
+  expect(screen.getByLabelText("review-new/SKILL.md")).not.toBeChecked();
+  expect(screen.getByText("Choose files (0/2)")).toBeInTheDocument();
+  expect(screen.getByText("Choose files (0/1)")).toBeInTheDocument();
+  expect(screen.getByLabelText("What should improve?")).toHaveValue("Check the cited evidence");
+
+  await user.click(screen.getByLabelText("review-security/SKILL.md"));
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements", "POST", expect.objectContaining({
+      editable_paths: ["review-security/SKILL.md"],
+    }),
+  ));
+});
+
+it("shows target loading errors and lets the user retry", async () => {
+  let targetRequests = 0;
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) {
+      targetRequests += 1;
+      if (targetRequests === 1) throw new Error("Workspace access failed");
+      return [{
+        key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+        paths: ["review-orchestrator/SKILL.md"],
+      }];
+    }
+    return [];
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Workspace access failed");
+  await user.click(screen.getByRole("button", { name: "Retry loading skills" }));
+  expect(await screen.findByLabelText("review-orchestrator/SKILL.md")).toBeChecked();
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("refuses to revise a historical Prompts refinement with disabled files", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [{
+      key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+      paths: ["review-security/SKILL.md"],
+    }];
+    if (path.split("?")[0].endsWith("/refresh")) return [{
+      refinement_id: "historical", objective: "Check the evidence", target: {
+        key: "benchmark:benchmark", paths: ["review-security/SKILL.md", "disabled/SKILL.md"],
+        request: { prompt_workspace: true },
+      },
+      status: "prepared", execution_status: "cancelled", error: null,
+      active_refinement_id: null, candidate: {}, feedback: [], proposal_id: null,
+      experiment: null, evaluation: {},
+    }];
+    return [];
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.click(await screen.findByRole("button", { name: "Revise with feedback" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("files no longer enabled in Prompts");
+  expect(screen.queryByText(/Revising historic/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("review-security/SKILL.md")).toBeChecked();
+});
+
+it("clears an ineligible revision parent after targets change while retaining the objective", async () => {
+  const user = userEvent.setup();
+  let currentTargets = [{
+    key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+    paths: ["review-orchestrator/SKILL.md", "review-security/SKILL.md"],
+  }];
+  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+    if (path.endsWith("refinement-targets")) return currentTargets;
+    if (path.split("?")[0].endsWith("/refresh")) return [{
+      refinement_id: "historical", objective: "Check the evidence", target: {
+        key: "benchmark:benchmark", paths: ["review-orchestrator/SKILL.md"],
+        request: { prompt_workspace: true },
+      },
+      status: "failed", execution_status: "cancelled", error: null,
+      active_refinement_id: null, candidate: {}, feedback: [], proposal_id: null,
+      experiment: null, evaluation: {},
+    }];
+    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    return [];
+  });
+  const { client } = mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.click(await screen.findByRole("button", { name: "Revise with feedback" }));
+  expect(screen.getByText(/Revising historic/)).toBeInTheDocument();
+
+  currentTargets = [{
+    key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+    paths: ["review-security/SKILL.md"],
+  }];
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["refinement-targets"] });
+  });
+
+  await screen.findByLabelText("review-security/SKILL.md");
+  expect(screen.queryByText(/Revising historic/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("What should improve?")).toHaveValue("Check the evidence");
+  await user.click(screen.getByLabelText("review-security/SKILL.md"));
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements", "POST", expect.objectContaining({
+      parent_id: null, editable_paths: ["review-security/SKILL.md"],
     }),
   ));
 });
