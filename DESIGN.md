@@ -162,7 +162,7 @@ A cool slate chrome with a single sky-blue signal, white paper for evidence, and
 ### Report paper (GE Analyze)
 - **Report Sheet:** white paper like every card (principal's drawing, 2026-10-15: "WHITE"), full width, left-aligned, prose held to about 85ch; it opens with a lead sentence and a key-figures band, then sections divided by ruled headings, not nested boxes. Only its tables and rows carry blue.
 - **Code on paper:** fenced code keeps the dark editor surface (night slate, frost text, 8px corners) in both themes; never white on white (principal: "this should stil be code editor").
-- **Prompt editors on paper:** the Prompts tab's editor cards are prose a reader studies, so they are paper cards with ink text and a white textarea in both themes (principal, 2026-10-17: "white body black text ... so it doesnt look all blue"); the dark editor surface above is for fenced code only. The file rail beside them stays chrome.
+- **Prompt editors on paper:** the Prompts tab's editor cards are prose a reader studies, so they are paper cards with ink text and a white textarea in both themes; the dark editor surface above is for fenced code only. The file rail beside them stays chrome.
 - **Report Tables:** a pale-blue header row (sans, semibold, not mono), rows striped in two blues, tabular numerals, an 8px-rounded outline.
 - **Dark-mode mat:** 4px oklch(0.3 0.013 242), the page background (oklch(0.235 0.012 242)) one step lighter in the same hue, so the mat blends with the page instead of framing the card (principal: "why dont we make them match"). The card's 1px edge takes the mat colour too; a pale edge line on top of the mat is the thing the principal circled.
 
