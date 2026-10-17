@@ -1,6 +1,6 @@
 import { trialWireSchema, type fetchApiTrial } from "./client";
 
-/** Build the authorized detail shared by transcript, association and retry queries. */
+/** Build shared authorized detail; trials allow analysis unless overridden. */
 export function trialDetail(
   trialId: string,
   overrides: Partial<Awaited<ReturnType<typeof fetchApiTrial>>> = {},
