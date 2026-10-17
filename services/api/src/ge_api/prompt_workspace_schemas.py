@@ -57,6 +57,10 @@ class PromptPullRequestLink(BaseModel):
 class PromptViewWrite(BaseModel):
     """The caller's ticks on a benchmark's prompts, saved whole on every change."""
 
+    # Unbounded on purpose (review, PR 1026): the row is the caller's own view state, read
+    # back only by them, and no measured problem calls for a cap; the principal's rule is
+    # no cap without a recorded incident or measurement. Paths are not trusted here: a
+    # remembered path opens only if the fresh listing still has it.
     #: Files open to edit, in the order they were opened.
     open_paths: list[str] = Field(default_factory=list)
     #: Tasks ticked for a bulk instruction edit.
