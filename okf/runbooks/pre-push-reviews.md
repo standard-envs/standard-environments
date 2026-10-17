@@ -146,6 +146,8 @@ deadline across rearming, so frequent turns cannot extend the authorized hour.
 One replacement may wait for that lock if a notification's follow-up turn stops
 before the delivering watcher exits; extra replacements exit. The waiting child
 checks the registration and original deadline after acquiring the worker lock.
+Stop launches that child without taking the registration lock, keeping its
+10-second command timeout independent of the queue request's 30-second timeout.
 
 Quiet polls call only `gh api`. Existing feedback is reported once; new or edited
 feedback from other users and terminal current-head Codex results are actionable.
@@ -166,8 +168,8 @@ The watcher uses `codex queue --remote unix:// --thread ORCHESTRATOR_UUID` to
 target the existing local daemon thread, retaining a delivery outbox before the
 request and a receipt afterward. It does not create an independent Codex session.
 `notification_accepted` proves that the CLI accepted the queue request; it does
-not alone prove that an idle thread started a turn. A controlled live check on
-2026-10-17 established idle continuation with Codex 0.163.0 and the local daemon
+not alone prove that an idle thread started a turn. Controlled live integration
+verified idle continuation with Codex 0.163.0 and the local daemon
 online. Native Stop discovery from the common checkout remains the separate
 fixture result described above; other runtimes and an offline daemon were not tested.
 
@@ -178,19 +180,8 @@ ORCHESTRATOR_UUID --message MESSAGE`. Record the queue response, subsequent
 `active` status and arrival of that exact token as a new user turn. The observer
 uses status reads and one queue request.
 
-The live target was `01a13555-7309-7411-9548-ebac857675f4`; all times below are UTC
-on 2026-10-17, recorded in `idle-wakeup-proof.jsonl` during PR #1034:
-
-| Time | Observation |
-| --- | --- |
-| 22:38:38.758364 | First idle snapshot |
-| 22:38:40.795856 | Second idle snapshot |
-| 22:38:40.833529 | Queue accepted message `01a14c04-6caf-7280-bb5b-e60a8dd713b2` |
-| 22:38:42.869405 | Target thread active |
-
-The resumed orchestrator received the exact token `hook-idle-20261017` as a new
-user turn. This combines observed idle state, queue acceptance and actual turn
-delivery; unit tests and a successful CLI exit alone do not establish that chain.
+The timestamped observation record and accepted message ID are retained in the
+[PR evidence](https://github.com/davidbzyk/general-environments/pull/1034#discussion_r4304818703).
 
 Registration, JSONL events and delivery receipts live together under
 `~/.cache/ge-watch-pr/hooks/CHECKOUT_HASH/ORCHESTRATOR_UUID.*`.
@@ -210,7 +201,7 @@ Disarming waits for an admitted queue request to finish, then prevents new
 delivery and stops polling at the next interval boundary. An in-flight GitHub
 request can finish first; cancelled delivery leaves its snapshot unseen for a
 later explicit arm. PR closure, timeout or unrecovered
-errors disable rearming. Launch and worker startup persist inactive state when
+errors disable rearming. Detached worker startup persists inactive state when
 the arm expired before a worker could start. To begin a new bounded watch for the
 same PR, explicitly arm the inactive registration again after the old worker has exited; `arm`
 refuses replacement while that worker holds the lock. The new arm clears the

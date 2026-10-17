@@ -218,14 +218,9 @@ def run(path: Path) -> int:
 
 
 def launch(path: Path) -> None:
-    """Detach a watcher, allowing one pending child to wait for worker handoff."""
-    with edit_registration(path) as config:
-        if not config.get("active", False):
-            return
-        if config["expires_at"] <= time.time():
-            config["active"] = False
-        if not config["active"]:
-            return
+    """Detach without registration locks; the worker owns expiry and disarm checks."""
+    if not read_object(path).get("active", False):
+        return
     with path.with_suffix(".jsonl").open("a") as output:
         subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), "run", str(path)],

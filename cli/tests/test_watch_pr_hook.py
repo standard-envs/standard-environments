@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -697,6 +698,9 @@ def test_linked_worktree_hook_uses_common_handler_and_worktree_registration(
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {}
     assert not marker.exists()
+    deadline = time.monotonic() + 5
+    while json.loads(path.read_text())["active"] and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert not json.loads(path.read_text())["active"]
 
 
@@ -722,18 +726,73 @@ def test_replacement_waits_for_delivering_worker_then_resumes(tmp_path, monkeypa
     watch.assert_called_once()
 
 
+def test_launch_does_not_wait_for_delivery_lock_and_child_resumes_after_handoff(
+    tmp_path, monkeypatch
+):
+    """Native Stop detaches while delivery still holds registration and worker locks."""
+    path, _ = config(tmp_path)
+    state, _ = watcher.transition(
+        {}, {"head": HEAD, "state": "open", "records": [], "checks": []}
+    )
+    state["target"] = "o/r#1"
+    watcher.save(path.with_suffix(".watch.json"), state)
+    watch = Mock(return_value=0)
+    monkeypatch.setattr(watcher, "watch", watch)
+    children = []
+    results = []
+    returned = threading.Event()
+
+    def spawn(*args, **kwargs):
+        """Run the detached command's worker in a controlled concurrent child."""
+        child = threading.Thread(target=lambda: results.append(hook.run(path)))
+        children.append(child)
+        child.start()
+        return Mock()
+
+    def launch():
+        """Record Stop's completion separately from the detached worker's lifetime."""
+        hook.launch(path)
+        returned.set()
+
+    command = Mock(side_effect=spawn)
+    monkeypatch.setattr(hook.subprocess, "Popen", command)
+    caller = threading.Thread(target=launch)
+    try:
+        with path.with_suffix(".lock").open("a") as worker:
+            hook.fcntl.flock(worker, hook.fcntl.LOCK_EX)
+            with path.with_suffix(".registration.lock").open("a") as delivery:
+                hook.fcntl.flock(delivery, hook.fcntl.LOCK_EX)
+                caller.start()
+                detached_before_release = returned.wait(timeout=0.5)
+                watch.assert_not_called()
+    finally:
+        caller.join(timeout=5)
+        for child in children:
+            child.join(timeout=5)
+    assert detached_before_release
+    assert not caller.is_alive()
+    assert all(not child.is_alive() for child in children)
+    assert results == [0]
+    command.assert_called_once()
+    assert command.call_args.args[0][-2:] == ["run", str(path)]
+    watch.assert_called_once()
+
+
 @pytest.mark.parametrize("entry", ["launch", "run"])
 def test_expiry_before_worker_start_deactivates_registration(
     tmp_path, monkeypatch, entry
 ):
     """An expired arm cannot remain reported active when no watcher starts."""
     path, _ = config(tmp_path, expires_at=0)
-    command = Mock()
+    command = Mock(side_effect=lambda *args, **kwargs: hook.run(path))
     monkeypatch.setattr(hook.subprocess, "Popen", command)
     monkeypatch.setattr(watcher, "watch", Mock())
     getattr(hook, entry)(path)
     assert not json.loads(path.read_text())["active"]
-    command.assert_not_called()
+    if entry == "launch":
+        command.assert_called_once()
+    else:
+        command.assert_not_called()
 
 
 @pytest.mark.parametrize("event", ["watch_timeout", "watch_failed"])
