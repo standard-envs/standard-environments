@@ -83,16 +83,14 @@ def _strip_comments(command: str) -> str:
     index = 0
     while index < len(command):
         char = command[index]
-        if quote:
-            if char == "\\" and quote == '"' and index + 1 < len(command):
+        if char == "\\" and quote != "'" and index + 1 < len(command):
+            # A backslash-newline joins the lines, as bash does outside single quotes.
+            if command[index + 1] != "\n":
                 kept.append(command[index : index + 2])
-                index += 2
-                continue
-            quote = "" if char == quote else quote
-        elif char == "\\" and index + 1 < len(command):
-            kept.append(command[index : index + 2])
             index += 2
             continue
+        if quote:
+            quote = "" if char == quote else quote
         elif char in "'\"":
             quote = char
         elif char == "#" and (not kept or kept[-1][-1:] in " \t\n;&|()"):
@@ -105,7 +103,7 @@ def _strip_comments(command: str) -> str:
 
 
 def _segments(command: str) -> list[list[str]]:
-    """The simple commands in *command*, split at operators and ( ) outside quotes."""
+    """The simple commands in *command*, split at operators; `(` and `)` stand alone."""
     lexer = shlex.shlex(
         _strip_comments(command).replace("\n", " ; "),
         posix=True,
@@ -117,7 +115,8 @@ def _segments(command: str) -> list[list[str]]:
     try:
         for token in lexer:
             if token and set(token) <= set(";&|()"):
-                segments.append([])
+                for char in token:
+                    segments.extend([[char], []] if char in "()" else [[]])
             else:
                 segments[-1].append(token)
     except ValueError:
@@ -127,11 +126,20 @@ def _segments(command: str) -> list[list[str]]:
 
 # This catches an agent's mistaken placement, not deliberate evasion: forms no one
 # writes by mistake (`--git-dir` from outside the repo, a `cd` into a missing
-# `.worktrees/`, a symlinked `.worktrees/`) are left to the rule itself.
+# `.worktrees/`, a symlinked `.worktrees/`, a redirection before the path) are left
+# to the rule itself.
 def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path | None, Path]]:
     """Each `git worktree add` target in *command*: (resolved path, git's directory)."""
     targets: list[tuple[Path | None, Path]] = []
+    outer: list[Path] = []
     for words in _segments(command):
+        # A `cd` inside `( … )` ends with the subshell.
+        if words == ["("]:
+            outer.append(cwd)
+            continue
+        if words == [")"]:
+            cwd = outer.pop() if outer else cwd
+            continue
         # A `bash -lc '<script>'` wrapper (how Codex runs commands) is its script.
         if (
             len(words) >= 3
