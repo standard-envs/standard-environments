@@ -2146,6 +2146,7 @@ it.each([["contributor", false], ["admin", false], ["contributor", true], ["admi
   else expect(screen.queryByRole("button", { name: "Retry failed" })).not.toBeInTheDocument();
 });
 
+/** A child the API sent without `task_name` keeps the short-id label. */
 it("labels a child with no recorded name by its short task id", async () => {
   const wire = groupWire({
     children: [

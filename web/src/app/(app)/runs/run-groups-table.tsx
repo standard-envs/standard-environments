@@ -224,6 +224,7 @@ function GroupRow({
   const hasNonterminalChild = group.children.some((child) =>
     isActiveRunStatus(child.status),
   );
+  /** Each child's org/name by task id; metrics and lineage rows name tasks of this group. */
   const taskNames = new Map(group.children.map((child) => [child.taskId, child.taskName]));
   /** The task's org/name as the group ran it, else its short id. */
   const taskLabel = (taskId: string) => taskNames.get(taskId) ?? `task ${taskId.slice(0, 8)}`;
