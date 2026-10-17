@@ -82,8 +82,25 @@ def test_the_real_tree_has_one_head_matching_the_schema_constant() -> None:
     files = [p for p in REAL_VERSIONS.glob("*.py") if p.name != "__init__.py"]
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
-    # Recorded joins preserve the dataset, Skill2Env, analysis and draft histories.
-    assert merges == ["149a1b2c3d4e", "b980fe205c1b", "f0c827d31a96", "a62d8e90f713"]
+    # Recorded joins preserve the dataset, Skill2Env, analysis, draft, refinement and
+    # metrics histories; a new parallel-head join is added here with its merge.
+    assert merges == [
+        "149a1b2c3d4e",
+        "b980fe205c1b",
+        "f0c827d31a96",
+        "a62d8e90f713",
+        "c3e8b2f49016",
+        "d6a3f2189b07",
+        "e91c4f782a60",
+        "c928e5a714d0",
+        "e928d610a153",
+        "f928d610b154",
+        "b955d610a015",
+        "e947d6a3f218",
+        "e947f6b8a02d",
+        "e947b79d42e8",
+        "e947b955d610",
+    ]
 
 
 def test_a_host_less_cloud_sql_url_reads_its_revision_in_process(

@@ -34,10 +34,11 @@ def _a_named_database(monkeypatch) -> None:
 GCS_KWARGS: dict[str, object] = {
     "project": "ticket-119-project",
     "signing_service_account": "storage-signer@example.iam.gserviceaccount.com",
-    # The layered-upload pool size, forwarded from `StorageSettings`. Asserted
+    # The HTTP and layered-upload pool sizes, forwarded from `StorageSettings`. Asserted
     # rather than defaulted so that the API process and the CLI are pinned to
     # building storage the *same* way -- which is the whole point of the two
     # tests below.
+    "http_pool_size": 100,
     "upload_concurrency": 32,
     "upload_chunk_bytes": 8 * 1024 * 1024,
 }

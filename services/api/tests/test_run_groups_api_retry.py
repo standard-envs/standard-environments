@@ -1365,6 +1365,9 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
     )
     assert task_child == {
         "task_id": str(tasks[0].task_id),
+        "task_name": f"{tasks[0].org}/{tasks[0].name}",
+        "task_version": tasks[0].version,
+        "draft_revision_sequence": None,
         "job_id": str(source_id),
         # Two current executions (the source's other slot and the replacement).
         "current_job_id": None,
@@ -1389,6 +1392,9 @@ async def test_partial_slot_retry_preserves_one_stable_task_child(
     )
     assert task_child == {
         "task_id": str(tasks[0].task_id),
+        "task_name": f"{tasks[0].org}/{tasks[0].name}",
+        "task_version": tasks[0].version,
+        "draft_revision_sequence": None,
         "job_id": str(source_id),
         "current_job_id": None,
         "status": "failed",

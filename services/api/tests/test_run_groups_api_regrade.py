@@ -848,7 +848,8 @@ async def test_regrade_usage_projection_cannot_erase_original_recorded_spend(
     assert body["cost_usd"] == (None if unknown_sibling else 0.7)
     retained = body["retained_metrics"]
     assert retained["known_cost_usd"] == 0.7
-    assert retained["recorded_cost_scope"] == "job"
+    # #915: aggregate recorded scope needs every execution's cost to be authoritative.
+    assert retained["recorded_cost_scope"] == (None if unknown_sibling else "job")
     assert retained["estimated_cost_usd"] is None
     assert retained["known_prompt_tokens"] == 60
     assert retained["prompt_tokens_covered_trajectories"] == 6

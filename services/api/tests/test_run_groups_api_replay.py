@@ -882,6 +882,9 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
     assert detail.json()["children"] == [
         {
             "task_id": str(tasks[0].task_id),
+            "task_name": f"{tasks[0].org}/{tasks[0].name}",
+            "task_version": tasks[0].version,
+            "draft_revision_sequence": None,
             "job_id": str(source_id),
             "current_job_id": str(replacement_id),
             "status": "succeeded",
