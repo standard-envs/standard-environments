@@ -1,0 +1,49 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-leaderboard-per-round-usage"
+  at: "2026-10-17T22:11:31Z"
+  kind: reread
+  status: pass
+  method: "Reread the Overall leaderboard usage and pass@k paragraphs against leaderboard_usage.py, leaderboard_scoring.py and custom-benchmark-leaderboard.tsx. Other sections were not reread."
+  details: "Leaderboard tokens, cost and completion time now show per-round means (usage.per_round = sample total / usage.rounds); pass@k adds k equal to the completed rounds."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-leaderboard-per-round-usage"
+  at: "2026-10-17T22:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source openapi.json; searched them for leaderboard usage and pass@k references. Round eligibility, submission, authoring, publication, auth and roster contracts are unchanged. Full notes were not reread."
+  details: "OpenAPI adds BenchmarkLeaderboardUsage.rounds and per_round (LeaderboardRoundUsage); nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-leaderboard-per-round-usage"
+  at: "2026-10-17T22:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source openapi.json; searched them for leaderboard usage and pass@k references. Round eligibility, submission, authoring, publication, auth and roster contracts are unchanged. Full notes were not reread."
+  details: "OpenAPI adds BenchmarkLeaderboardUsage.rounds and per_round (LeaderboardRoundUsage); nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-leaderboard-per-round-usage"
+  at: "2026-10-17T22:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source openapi.json; searched them for leaderboard usage and pass@k references. Round eligibility, submission, authoring, publication, auth and roster contracts are unchanged. Full notes were not reread."
+  details: "OpenAPI adds BenchmarkLeaderboardUsage.rounds and per_round (LeaderboardRoundUsage); nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-leaderboard-per-round-usage"
+  at: "2026-10-17T22:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source openapi.json; searched them for leaderboard usage and pass@k references. Round eligibility, submission, authoring, publication, auth and roster contracts are unchanged. Full notes were not reread."
+  details: "OpenAPI adds BenchmarkLeaderboardUsage.rounds and per_round (LeaderboardRoundUsage); nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-leaderboard-per-round-usage"
+  at: "2026-10-17T22:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source openapi.json; searched them for leaderboard usage and pass@k references. Round eligibility, submission, authoring, publication, auth and roster contracts are unchanged. Full notes were not reread."
+  details: "OpenAPI adds BenchmarkLeaderboardUsage.rounds and per_round (LeaderboardRoundUsage); nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-leaderboard-per-round-usage"
+  at: "2026-10-17T22:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source openapi.json; searched them for leaderboard usage and pass@k references. Round eligibility, submission, authoring, publication, auth and roster contracts are unchanged. Full notes were not reread."
+  details: "OpenAPI adds BenchmarkLeaderboardUsage.rounds and per_round (LeaderboardRoundUsage); nothing these notes describe changed."

@@ -3683,10 +3683,23 @@ class BenchmarkLeaderboardRevision(BaseModel):
     current: bool
 
 
+class LeaderboardRoundUsage(BaseModel):
+    """Sample usage divided by complete rounds, so multi-round rows compare evenly."""
+
+    input_tokens: float | None = None
+    output_tokens: float | None = None
+    cached_input_tokens: float | None = None
+    total_tokens: float | None = None
+    cost_usd: float | None = None
+    completion_seconds: float | None = None
+
+
 class BenchmarkLeaderboardUsage(BaseModel):
     """Known agent usage over scored attempts, including their agent retry lineage."""
 
     scored_attempts: int = Field(default=0, ge=0)
+    rounds: int = Field(default=0, ge=0)
+    per_round: LeaderboardRoundUsage | None = None
     retained_metrics: RetainedMetricsRead | None = None
     input_tokens: int | None = None
     input_covered_attempts: int = 0

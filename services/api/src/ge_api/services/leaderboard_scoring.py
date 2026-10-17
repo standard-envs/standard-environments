@@ -21,9 +21,14 @@ class BenchmarkRevisionNotFound(LookupError):
 def binary_pass_at_k(
     samples: list[list[bool]], *, include_pass_at_1: bool = False
 ) -> dict[str, float]:
-    """Adapt balanced binary outcomes to the pinned Harbor pass@k implementation."""
+    """Adapt balanced binary outcomes to the pinned Harbor pass@k implementation.
+
+    Harbor's k ladder skips counts such as 3, so pass@n for n rounds is added."""
     rounds = min(map(len, samples), default=0)
-    ks = ([1] if include_pass_at_1 and rounds else []) + _eligible_k_values(rounds)
+    ks = sorted(
+        {*([1] if include_pass_at_1 and rounds else []), *_eligible_k_values(rounds)}
+        | ({rounds} if rounds >= 2 else set())
+    )
     return {
         str(k): fsum(
             _pass_at_k_for_task(rounds, sum(task[:rounds]), k) for task in samples
@@ -100,7 +105,7 @@ def aggregate_configuration(
             include_pass_at_1=include_pass_at_1,
         ),
         evidence=evidence,
-        usage=aggregate_usage(selected),
+        usage=aggregate_usage(selected, rounds),
     )
 
 
