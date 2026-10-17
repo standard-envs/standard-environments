@@ -58,5 +58,5 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
     window.history.pushState(null, "", url);
     window.dispatchEvent(new Event("ge-leaderboard-group"));
   }
-  return { groupId, partitionId, chooseComparison, restored: saved !== null };
+  return { groupId, partitionId, chooseComparison };
 }

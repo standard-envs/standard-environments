@@ -19,3 +19,10 @@
   status: pass
   method: "Read the changed active-group, Back restoration and comparison-position paragraphs against leaderboard-group-selection.ts and leaderboard-group-bar.tsx after fixing the independent review findings; unrelated sections were not reread."
   details: "Restore implicit group history and reset external group pagination/revision before reads."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:41:59Z"
+  kind: reread
+  status: pass
+  method: "Read the shared-group paragraph against GroupPicker mount and subsequent-change handling; unrelated sections were not reread."
+  details: "Preserve retained drafts and explicit All selection on open and inventory refresh; only later active-group choices stage replacement evidence."

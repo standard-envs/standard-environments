@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   GroupPicker,
   executionContext,
@@ -12,7 +12,7 @@ import { type QaContext } from "@/data/task-qa-client";
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
-vi.mock("@/data/task-qa-client", () => ({ qaRequest: async () => data }));
+vi.mock("@/data/task-qa-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/task-qa-client")>(), qaRequest: async () => data }));
 const context: QaContext = {
   group_ids: [],
   task_ids: [],
@@ -20,6 +20,9 @@ const context: QaContext = {
   analysis_ids: [],
   editable_paths: [],
 };
+beforeEach(() => { localStorage.clear(); window.history.replaceState(null, "", "/"); });
+afterEach(cleanup);
+
 const data: EvidenceChoices = {
   groups: [
     {
@@ -28,6 +31,7 @@ const data: EvidenceChoices = {
       unavailable: false,
       choices: [0, 1, 2],
     },
+    { id: "second", name: "Second group", unavailable: false, choices: [0, 1, 2] },
   ],
   executions: [
     {
@@ -69,8 +73,8 @@ const data: EvidenceChoices = {
   ],
 };
 /** Retain staged context exactly as the surrounding evidence picker does. */
-function Harness() {
-  const [draft, setDraft] = useState(context);
+function Harness({ initial = context }: { initial?: QaContext }) {
+  const [draft, setDraft] = useState(initial);
   return (
     <>
       <GroupPicker benchmarkId="benchmark" draft={draft} onChange={setDraft} />
@@ -248,4 +252,46 @@ it("freezes matching jobs and trials across multiple runs", () => {
     "run-a": ["run-a-model-a"], "run-b": ["run-b-model-a"],
   });
   expect(saved.trial_ids).toEqual(["run-a-model-a-trial", "run-b-model-a-trial"]);
+});
+
+/** Opening retained evidence cannot replace exact jobs, reports or task permissions. */
+it("preserves retained draft evidence on mount before staging a later shared group change", async () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+  const retained = { ...context, task_ids: ["original-task"], job_ids: ["original-job"], analysis_ids: ["original-report"], editable_paths: ["prompt.md"] };
+  render(<QueryClientProvider client={new QueryClient()}><Harness initial={retained} /></QueryClientProvider>);
+  await screen.findByLabelText("Evidence group");
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(retained);
+  await act(async () => {
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
+    window.dispatchEvent(new Event("storage"));
+  });
+  await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter.comparison_id).toBe("second"));
+  await act(async () => {
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+    window.dispatchEvent(new Event("storage"));
+  });
+  await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-a", "run-b"]));
+});
+
+/** All is an explicit picker scope until another active group is chosen. */
+it("preserves an explicit All scope through inventory updates and stages later shared changes", async () => {
+  const all = { id: "all", name: "All runs", unavailable: false, choices: [0, 1, 2] };
+  data.groups.push(all);
+  try {
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "all" } });
+    await act(async () => { await client.invalidateQueries(); });
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter.comparison_id).toBe("all");
+    await act(async () => {
+      localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
+      window.dispatchEvent(new Event("storage"));
+    });
+    await act(async () => {
+      localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+      window.dispatchEvent(new Event("storage"));
+    });
+    await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter.comparison_id).toBe("group"));
+  } finally { data.groups.pop(); }
 });

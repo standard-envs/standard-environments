@@ -135,3 +135,8 @@ export function qaStream(
     stream.close();
   };
 }
+
+/** Share the evidence inventory cache identity with saved-group editors. */
+export function qaEvidenceChoicesKey(userId: string, benchmarkId: string) {
+  return ["task-qa-evidence-choices", userId, benchmarkId] as const;
+}
