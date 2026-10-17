@@ -430,12 +430,26 @@ def test_failed_delivery_retains_outbox_and_retries(tmp_path, monkeypatch):
 def test_edited_feedback_is_delivered_with_its_changed_fingerprint(
     tmp_path, monkeypatch
 ):
-    """A body edit at the same GitHub comment URL remains a new actionable event."""
+    """Two edited snapshots at the same comment URL both reach the queue."""
     path, value = config(tmp_path)
     command = Mock(return_value=subprocess.CompletedProcess([], 0, "Queued", ""))
     monkeypatch.setattr(hook.subprocess, "run", command)
-    assert hook.deliver(path, value, [feedback(fingerprint="old")], HEAD)
-    assert hook.deliver(path, value, [feedback(fingerprint="new")], HEAD)
+
+    record = {
+        "id": 5,
+        "kind": "issue_comment",
+        "body": "Original feedback",
+        "html_url": "https://github.com/o/r/pull/1#discussion_r5",
+        "user": {"login": "reviewer"},
+    }
+    snapshot = {"head": HEAD, "state": "open", "records": [record], "checks": []}
+    previous, _ = watcher.transition({}, snapshot)
+    for body in ("First edit", "Second edit"):
+        snapshot = {**snapshot, "records": [{**record, "body": body}]}
+        previous, events = watcher.transition(previous, snapshot)
+        assert [event["event"] for event in events] == ["comment_edited"]
+        assert hook.deliver(path, value, events, HEAD)
+
     assert command.call_count == 2
 
 
