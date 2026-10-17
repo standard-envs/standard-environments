@@ -121,6 +121,8 @@ weight = 2.0
         "instruction": expected_instruction,
         "task_toml": expected_task_toml,
         "config": tomllib.loads(expected_task_toml),
+        # The corpus task is single-step with [verifier] environment_mode = "separate".
+        "verifier_modes": {"task": "separate", "steps": []},
         "criteria": {
             "aggregation": "weighted_mean",
             "rubric_documents": [],
@@ -483,25 +485,32 @@ async def test_a_rubric_folder_run_by_rewardkit_lists_its_judge_criteria(
     assert criteria[0]["path"] == "tests/rubric/recall/judge.toml"
 
 
+@pytest.mark.parametrize(
+    ("task_mode", "security_mode"),
+    [("shared", "shared"), ("separate", "separate")],
+)
 async def test_workspace_config_carries_each_steps_verifier_mode(
     client,
     session,
     users,
     bundle_storage,
     tmp_path: Path,
+    task_mode: str,
+    security_mode: str,
 ) -> None:
     """The parsed task.toml shows a step's own verifier mode beside the task's, as
-    the code-review team tasks declare them (ge-d07-llm-judge)."""
-    root = write_bundle(tmp_path / "step-verifier-modes")
+    the code-review team tasks declare them (ge-d07-llm-judge), and Harbor's
+    resolution: a step with no mode of its own inherits the task's."""
+    root = write_bundle(tmp_path / f"step-verifier-modes-{task_mode}")
     toml = root / "task.toml"
     toml.write_text(
         toml.read_text().replace(
-            'environment_mode = "separate"', 'environment_mode = "shared"', 1
+            'environment_mode = "separate"', f'environment_mode = "{task_mode}"', 1
         )
         + '\n[[steps]]\nname = "security"\n[steps.agent]\ntimeout_sec = 3600.0\n'
         '\n[[steps]]\nname = "validator"\n[steps.agent]\ntimeout_sec = 3600.0\n'
         '\n[steps.verifier]\ntimeout_sec = 900.0\nenvironment_mode = "separate"\n'
-        '\n[steps.verifier.environment]\ncpus = 1\nmemory_mb = 2048\n'
+        "\n[steps.verifier.environment]\ncpus = 1\nmemory_mb = 2048\n"
     )
     for step in ("security", "validator"):
         (root / "steps" / step).mkdir(parents=True)
@@ -518,13 +527,17 @@ async def test_workspace_config_carries_each_steps_verifier_mode(
 
     assert response.status_code == 200, response.text
     config = response.json()["config"]
-    assert config["verifier"]["environment_mode"] == "shared"
+    assert config["verifier"]["environment_mode"] == task_mode
     assert [step["name"] for step in config["steps"]] == ["security", "validator"]
     assert "verifier" not in config["steps"][0]
     assert config["steps"][1]["verifier"]["environment_mode"] == "separate"
     assert config["steps"][1]["verifier"]["environment"] == {
         "cpus": 1,
         "memory_mb": 2048,
+    }
+    assert response.json()["verifier_modes"] == {
+        "task": task_mode,
+        "steps": [security_mode, "separate"],
     }
 
 

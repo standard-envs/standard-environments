@@ -306,6 +306,13 @@ class DraftCriteriaRead(TaskCriteriaRead):
     revision_id: UUID
 
 
+class TaskVerifierModesRead(BaseModel):
+    """Harbor's resolved verifier mode for the task and for each `[[steps]]` entry."""
+
+    task: Literal["shared", "separate"]
+    steps: list[Literal["shared", "separate"]]
+
+
 class TaskWorkspaceRead(BaseModel):
     """Task content and caller capabilities for editing, saving and execution."""
 
@@ -315,6 +322,7 @@ class TaskWorkspaceRead(BaseModel):
     task_toml: str
     #: The parsed task.toml, as the draft workspace states it.
     config: dict[str, JsonValue]
+    verifier_modes: TaskVerifierModesRead
     criteria: TaskCriteriaRead
     can_edit: bool
     can_save_private: bool = False

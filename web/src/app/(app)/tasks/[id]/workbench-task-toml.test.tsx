@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { JsonValue, Task, Transcript } from "@/contracts";
+import type { JsonValue, Task, Transcript, VerifierModes } from "@/contracts";
 import schemaWire from "@/data/__fixtures__/authoring-task-schema.json";
 import codeReviewTask from "@/data/__fixtures__/code-review-team-task-toml.json";
 import * as authoringApi from "@/data/authoring-client";
@@ -33,6 +33,7 @@ const TASK: Task = {
   updatedAt: "2026-10-17T12:00:00Z", apps: [], gate: [], gatePassed: false,
   authorRunStatus: "completed", provenance: "contributed", canEdit: true,
   taskToml: codeReviewTask.task_toml, config: codeReviewTask.config as Record<string, JsonValue>,
+  verifierModes: codeReviewTask.verifier_modes as VerifierModes,
 };
 const JOB: api.PlatformJob = {
   id: JOB_ID, taskId: TASK_ID, submittedAt: "2026-10-17T10:00:00Z",

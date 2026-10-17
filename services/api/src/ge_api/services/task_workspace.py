@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from dataclasses import dataclass
 from threading import Lock
 from uuid import UUID
@@ -74,6 +75,23 @@ class TaskWorkspace:
     can_edit: bool
     can_save_private: bool = False
     can_run: bool = False
+
+
+def effective_verifier_modes(config: dict[str, object]) -> dict[str, object]:
+    """Harbor's verifier mode for the task and for each step, as a run resolves them;
+    a step with no mode of its own inherits the task's."""
+    from harbor.models.task.config import TaskConfig
+    from harbor.models.task.verifier_mode import (
+        resolve_step_verifier_mode,
+        resolve_task_verifier_mode,
+    )
+
+    # Harbor's before-validators rewrite the mapping they get; keep the caller's intact.
+    task = TaskConfig.model_validate(copy.deepcopy(config))
+    return {
+        "task": resolve_task_verifier_mode(task).value,
+        "steps": [resolve_step_verifier_mode(task, s).value for s in task.steps or []],
+    }
 
 
 def _read_text(path: TaskPath, *, label: str) -> str:

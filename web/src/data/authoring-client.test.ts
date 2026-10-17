@@ -160,6 +160,7 @@ it("loads a task with a read-only penalty whose taxonomy is awaiting backfill", 
         instruction: "Write a SOAP note.",
         task_toml: '[task]\nname = "gdpval/nurse-practitioners"\n',
         config: { task: { name: "gdpval/nurse-practitioners" } },
+        verifier_modes: { task: "shared", steps: [] },
         criteria: { aggregation: "reported", criteria: [{ id: "hazard", statement: "Unsafe claim", kind: "judge", path: "tests/rubric/hazard/judge.toml", dimension: "hazard", function: "judge", config: {}, weight: -2, rubric: null, shared: false, editable: false }] },
         can_edit: false,
       }),
@@ -204,6 +205,7 @@ it("carries the task's continuation default to the launch toggle", async () => {
         instruction: "Build it.",
         task_toml: codeReviewTask.task_toml,
         config: codeReviewTask.config,
+        verifier_modes: codeReviewTask.verifier_modes,
         criteria: { aggregation: "weighted_mean", criteria: [] },
         can_edit: true,
         can_save_private: true,
@@ -248,6 +250,7 @@ it("carries the raw task.toml and its parsed config for the task.toml panel", as
         instruction: "Review the change.",
         task_toml: codeReviewTask.task_toml,
         config: codeReviewTask.config,
+        verifier_modes: codeReviewTask.verifier_modes,
         criteria: { aggregation: "weighted_mean", criteria: [] },
         can_edit: true,
         can_save_private: true,
@@ -259,6 +262,7 @@ it("carries the raw task.toml and its parsed config for the task.toml panel", as
 
   expect(task.taskToml).toBe(codeReviewTask.task_toml);
   expect(task.config).toEqual(codeReviewTask.config);
+  expect(task.verifierModes).toEqual(codeReviewTask.verifier_modes);
 });
 
 describe("saveTaskConfigEdits", () => {

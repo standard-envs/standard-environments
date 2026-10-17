@@ -70,6 +70,7 @@ function inspection(overrides: Partial<TaskInspection> = {}): TaskInspection {
         ],
       },
     },
+    verifierModes: { task: "shared", steps: [] },
     criteria: {
       aggregation: "weighted_mean",
       criteria: [

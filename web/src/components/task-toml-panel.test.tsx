@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { JsonValue } from "@/contracts";
+import type { JsonValue, VerifierModes } from "@/contracts";
 import { DraftHasChangesError } from "@/data/authoring-client";
 import schemaWire from "@/data/__fixtures__/authoring-task-schema.json";
 import codeReviewTask from "@/data/__fixtures__/code-review-team-task-toml.json";
@@ -17,6 +17,7 @@ import { TaskTomlPanel } from "./task-toml-panel";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const config = codeReviewTask.config as Record<string, JsonValue>;
+const verifierModes = codeReviewTask.verifier_modes as VerifierModes;
 // ge-d07-llm-judge: seven reviewer steps with no [steps.verifier], then the validator.
 const SECURITY = 0;
 const VALIDATOR = 7;
@@ -66,7 +67,7 @@ describe("TaskTomlPanel", () => {
   it("shows the task's and each step's verifier mode", async () => {
     stubSchema();
     render(
-      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} devUserId="dev" onSave={vi.fn()} />,
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={vi.fn()} />,
       { wrapper: wrapper() },
     );
 
@@ -75,6 +76,13 @@ describe("TaskTomlPanel", () => {
     expect(row("verifier.environment_mode")).toHaveTextContent("shared");
     expect(row(`steps.${VALIDATOR}.verifier.environment_mode`)).toHaveTextContent("separate");
     expect(row(`steps.${SECURITY}.verifier.environment_mode`)).toHaveTextContent("unset");
+    // Harbor's resolution, from the read: a step with no mode of its own runs the task's.
+    expect(row("verifier.environment_mode")).toHaveTextContent("runs shared");
+    expect(row(`steps.${SECURITY}.verifier.environment_mode`)).toHaveTextContent(
+      "runs shared · inherited from [verifier]",
+    );
+    expect(row(`steps.${VALIDATOR}.verifier.environment_mode`)).toHaveTextContent("runs separate");
+    expect(row(`steps.${VALIDATOR}.verifier.environment_mode`)).not.toHaveTextContent("inherited");
     expect(screen.getByTestId("task-toml-source")).toHaveTextContent('environment_mode = "separate"');
   });
 
@@ -83,7 +91,7 @@ describe("TaskTomlPanel", () => {
     const user = userEvent.setup();
     const onSave = vi.fn(async () => undefined);
     render(
-      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} devUserId="dev" onSave={onSave} />,
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={onSave} />,
       { wrapper: wrapper() },
     );
 
@@ -94,6 +102,8 @@ describe("TaskTomlPanel", () => {
     expect(screen.getByText("1 change staged")).toBeInTheDocument();
     expect(row(path)).toHaveTextContent("separate");
     expect(row(path)).toHaveTextContent("staged");
+    // The resolution describes the saved file, so it goes while an edit is staged.
+    expect(row(path)).not.toHaveTextContent("runs ");
     await user.click(screen.getByRole("button", { name: "Save as new version" }));
 
     expect(onSave).toHaveBeenCalledWith(schemaWire.schema_digest, [
@@ -105,7 +115,7 @@ describe("TaskTomlPanel", () => {
 
   it("offers no Edit without a save path", async () => {
     stubSchema();
-    render(<TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} devUserId="dev" />, {
+    render(<TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" />, {
       wrapper: wrapper(),
     });
 
@@ -121,6 +131,7 @@ describe("TaskTomlPanel", () => {
       <TaskTomlPanel
         taskToml={codeReviewTask.task_toml}
         config={config}
+        verifierModes={verifierModes}
         devUserId="dev"
         onSave={() => Promise.reject(new DraftHasChangesError(draftId))}
       />,
@@ -141,7 +152,7 @@ describe("ConfigSection in edit mode (the draft editor)", () => {
     harborVersion: schemaWire.harbor_version,
     schemaVersion: schemaWire.schema_version,
     schemaDigest: schemaWire.schema_digest,
-    root: schemaWire.root as Record<string, JsonValue>,
+    root: schemaWire.root as unknown as Record<string, JsonValue>,
   };
 
   it("gives each step its own verifier fields and stages a compilable operation", async () => {
@@ -151,7 +162,7 @@ describe("ConfigSection in edit mode (the draft editor)", () => {
       <ConfigSection
         schema={schema}
         fieldKey="steps"
-        node={(schemaWire.root.properties as Record<string, Record<string, JsonValue>>).steps}
+        node={(schemaWire.root.properties as unknown as Record<string, Record<string, JsonValue>>).steps}
         config={config}
         onOperation={onOperation}
         defaultOpen

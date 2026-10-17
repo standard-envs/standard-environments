@@ -9,7 +9,7 @@ import {
   objectValue,
 } from "@/components/harbor-config-fields";
 import { Button } from "@/components/ui/button";
-import type { JsonValue } from "@/contracts";
+import type { JsonValue, VerifierModes } from "@/contracts";
 import {
   AuthoringRequestError,
   DraftHasChangesError,
@@ -24,12 +24,14 @@ import { useAuthoringTaskSchema } from "@/data/hooks";
 export function TaskTomlPanel({
   taskToml,
   config,
+  verifierModes,
   devUserId,
   onSave,
   onClose,
 }: {
   taskToml: string;
   config: Readonly<Record<string, JsonValue>>;
+  verifierModes: VerifierModes;
   devUserId: string;
   onSave?: (schemaDigest: string, operations: readonly AuthoringConfigOperation[]) => Promise<unknown>;
   onClose?: () => void;
@@ -41,6 +43,11 @@ export function TaskTomlPanel({
   const [saveError, setSaveError] = useState<unknown>(null);
   const staged = useMemo(() => applyConfigOperations(config, operations), [config, operations]);
   const properties = objectValue(schema.data?.root.properties);
+  // Harbor's resolution describes the saved file, so it is hidden while edits are staged.
+  const annotations = useMemo(
+    () => (operations.length > 0 ? {} : verifierModeNotes(config, verifierModes)),
+    [config, operations.length, verifierModes],
+  );
 
   const stage = (operation: AuthoringConfigOperation, editedPath: readonly (string | number)[]) => {
     setOperations((current) => [
@@ -114,6 +121,7 @@ export function TaskTomlPanel({
                 mode="read"
                 editable={Boolean(onSave)}
                 stagedPaths={editedPaths}
+                annotations={annotations}
                 defaultOpen={staged[fieldKey] !== undefined}
               />
             ))
@@ -135,6 +143,22 @@ export function TaskTomlPanel({
       </div>
     </section>
   );
+}
+
+/** "runs separate" beside each verifier mode, saying when a step inherits the task's. */
+function verifierModeNotes(
+  config: Readonly<Record<string, JsonValue>>,
+  modes: VerifierModes,
+): Record<string, string> {
+  const steps = Array.isArray(config.steps) ? config.steps : [];
+  const notes: Record<string, string> = { "verifier.environment_mode": `runs ${modes.task}` };
+  modes.steps.forEach((mode, index) => {
+    const own = objectValue(objectValue(steps[index] as JsonValue)?.verifier);
+    const inherited = own?.environment_mode == null && own?.environment == null;
+    notes[`steps.${index}.verifier.environment_mode`] =
+      `runs ${mode}${inherited ? " · inherited from [verifier]" : ""}`;
+  });
+  return notes;
 }
 
 /** Why a save failed, with a link to the draft when its own edits are in the way. */

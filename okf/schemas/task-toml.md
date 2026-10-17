@@ -98,6 +98,10 @@ review_state = "draft"
 4. `ge task init --shared-verifier` omits `[verifier.environment]` and `tests/Dockerfile`, so grading runs in the agent's container.
 5. `--no-network` sets `network_mode = "no-network"` on the verifier environment, or on `[environment]` in shared mode.
 
+## Where task.toml is read and edited in the web app
+
+`GET /tasks/{id}/workspace` returns the stored `task_toml`, `config` (the same file parsed with `tomllib`, as the draft workspace read does) and `verifier_modes`: the mode Harbor resolves for the task and for each `[[steps]]` entry by index, from `harbor.models.task.verifier_mode` (`effective_verifier_modes` in `services/api/src/ge_api/services/task_workspace.py`). Harbor resolves a step's mode as its own `environment_mode`, else `separate` when the step sets a verifier `environment`, else the task-level `[verifier]` resolution. A task-level `environment_mode = "separate"` therefore makes every step without a `[steps.verifier]` mode run a separate verifier. The task workbench shows the file, each step's own `[steps.verifier]` table and the resolved mode in its task.toml panel. Editing a field there saves the task's next private version through its draft; see "Task Authoring Workbench" in `okf/architectures/ui-lab-consoles.md`.
+
 ## GE launch default: `[metadata.ge] continue_until_budget` (2026-10-02)
 
 ```toml

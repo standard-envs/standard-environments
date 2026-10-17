@@ -177,7 +177,7 @@ function Overview({ task, devUserId, environment, mcpServers }: { task: TaskInsp
           <Accordion.Item id="toml">
             <Accordion.Heading><Accordion.Trigger><span className={styles.accordionTitle}><FileCode2 size={17} /> task.toml</span><Accordion.Indicator><ChevronDown size={16} /></Accordion.Indicator></Accordion.Trigger></Accordion.Heading>
             {/* The same panel as the workbench, read-only; editing is offered there. */}
-            <Accordion.Panel><Accordion.Body><TaskTomlPanel taskToml={task.taskToml} config={task.config} devUserId={devUserId} /></Accordion.Body></Accordion.Panel>
+            <Accordion.Panel><Accordion.Body><TaskTomlPanel taskToml={task.taskToml} config={task.config} verifierModes={task.verifierModes} devUserId={devUserId} /></Accordion.Body></Accordion.Panel>
           </Accordion.Item>
         </Accordion>
 

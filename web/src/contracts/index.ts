@@ -810,6 +810,13 @@ export interface Task {
   /** The workspace read's raw task.toml and its parsed form. */
   readonly taskToml?: string;
   readonly config?: Readonly<Record<string, JsonValue>>;
+  readonly verifierModes?: VerifierModes;
+}
+
+/** Harbor's resolved verifier mode for the task and each `[[steps]]` entry, by index. */
+export interface VerifierModes {
+  readonly task: "shared" | "separate";
+  readonly steps: readonly ("shared" | "separate")[];
 }
 
 export interface TaskSummary {

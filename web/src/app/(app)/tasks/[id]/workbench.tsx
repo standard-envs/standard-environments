@@ -622,11 +622,12 @@ export function Workbench({
           )}
           </div>
           {/* task.toml shares the run pane rather than replacing it (principal, 2026-10-17). */}
-          {tomlOpen && task.taskToml !== undefined && task.config !== undefined ? (
+          {tomlOpen && task.taskToml !== undefined && task.config !== undefined && task.verifierModes !== undefined ? (
             <div className="flex min-h-0 flex-1 flex-col border-t border-border">
               <TaskTomlPanel
                 taskToml={task.taskToml}
                 config={task.config}
+                verifierModes={task.verifierModes}
                 devUserId={identity.userId}
                 onSave={editsPrivately ? saveTomlEdits : undefined}
                 onClose={() => toggleToml(false)}

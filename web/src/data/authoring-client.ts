@@ -147,6 +147,14 @@ const fileWireSchema = z.object({
   content: z.string(),
 });
 
+const verifierMode = z.enum(["shared", "separate"]);
+
+/** The workspace read's `verifier_modes`: Harbor's resolution for the task and each step. */
+export const verifierModesWireSchema = z.object({
+  task: verifierMode,
+  steps: z.array(verifierMode),
+});
+
 /** Any JSON value, typed as the contract's `JsonValue`. */
 export const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([
@@ -1319,6 +1327,7 @@ export async function loadTaskPreviewWorkspace(
       continue_until_budget: z.boolean().nullable().default(null),
       task_toml: z.string(),
       config: z.record(z.string(), jsonValue),
+      verifier_modes: verifierModesWireSchema,
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
   const task = wire.task;
@@ -1349,6 +1358,7 @@ export async function loadTaskPreviewWorkspace(
       continueUntilBudget: wire.continue_until_budget,
       taskToml: wire.task_toml,
       config: wire.config,
+      verifierModes: wire.verifier_modes,
     },
     criteria: mapCriteria({
       ...wire.criteria,

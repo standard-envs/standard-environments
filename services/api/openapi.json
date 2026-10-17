@@ -22787,6 +22787,36 @@
         "title": "TaskTreeRead",
         "type": "object"
       },
+      "TaskVerifierModesRead": {
+        "description": "Harbor's resolved verifier mode for the task and for each `[[steps]]` entry.",
+        "properties": {
+          "steps": {
+            "items": {
+              "enum": [
+                "shared",
+                "separate"
+              ],
+              "type": "string"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "task": {
+            "enum": [
+              "shared",
+              "separate"
+            ],
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task",
+          "steps"
+        ],
+        "title": "TaskVerifierModesRead",
+        "type": "object"
+      },
       "TaskVisibility": {
         "description": "Who may see a task version -- D17's ladder, as one ordered enum.\n\n**Private by default** (R1). Nothing a contributor authors is visible to\nanother contributor until they choose it, which is the opposite of the rule\nthis replaces: visibility used to be derived from `ReviewState`, so\n\"reviewed\" and \"visible\" were the same fact and an accepted task was\nworld-readable whether or not its author wanted that.\n\nThe two axes now AND rather than substitute (R1). `state` says how far\nthrough review a task is; `visibility` says who the author opened it to.\nNeither implies the other, and the one place they still meet is `LISTED` --\na marketplace listing is a review outcome, so it additionally requires\n`state = accepted`.\n\nThree of the six values are **not a user's write** (see\n`NOT_USER_SETTABLE`). They are outcomes of something else happening --\ncuration, review, an RFQ submission -- and a route that let a contributor\ntype them would let anyone publish to the catalog by PATCH.\n\n`BENCHMARK` is the one value that is deliberately public regardless of\nstate (R25): the imported corpus is meant to be opened, read, and forked as\na teaching surface (SPEC 8.4a, 8.5), and it never passes through the\ncontributor review pipeline that would otherwise mark it accepted.",
         "enum": [
@@ -22816,6 +22846,13 @@
             "default": false,
             "title": "Can Save Private",
             "type": "boolean"
+          },
+          "config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Config",
+            "type": "object"
           },
           "continue_until_budget": {
             "anyOf": [
@@ -22851,6 +22888,9 @@
                 "type": "null"
               }
             ]
+          },
+          "verifier_modes": {
+            "$ref": "#/components/schemas/TaskVerifierModesRead"
           }
         },
         "required": [
@@ -22858,6 +22898,8 @@
           "validity_gate",
           "instruction",
           "task_toml",
+          "config",
+          "verifier_modes",
           "criteria",
           "can_edit"
         ],
@@ -41119,6 +41161,7 @@
     },
     "/tasks/{task_id}/fork": {
       "post": {
+        "description": "Create or resume a private fork draft from an execution-authorized task.",
         "operationId": "forkAuthoringDraft",
         "parameters": [
           {

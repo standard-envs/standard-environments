@@ -273,6 +273,7 @@ function ReadField({
   required,
   editable,
   staged,
+  annotation,
   onOperation,
 }: {
   schema: AuthoringTaskSchema;
@@ -283,6 +284,7 @@ function ReadField({
   required: boolean;
   editable: boolean;
   staged: boolean;
+  annotation?: string;
   onOperation: (operation: AuthoringConfigOperation) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -322,6 +324,7 @@ function ReadField({
             : ""}
         </span>
       )}
+      {annotation ? <span className="shrink-0 font-mono text-[10.5px] text-accent">{annotation}</span> : null}
       {staged ? <span className="font-mono text-[10px] text-warn">staged</span> : null}
       {editable && path.join(".") !== "task.name" ? (
         <Button size="sm" variant="ghost" aria-label={`Edit ${path.join(".")}`} onClick={() => setEditing(true)}>
@@ -337,6 +340,7 @@ interface NodeContext {
   readonly mode: FieldMode;
   readonly editable: boolean;
   readonly stagedPaths: ReadonlySet<string>;
+  readonly annotations: Readonly<Record<string, string>>;
   readonly onOperation: (operation: AuthoringConfigOperation) => void;
 }
 
@@ -450,6 +454,7 @@ function ConfigLeaf({
       required={required}
       editable={context.editable}
       staged={context.stagedPaths.has(path.join("."))}
+      annotation={context.annotations[path.join(".")]}
       onOperation={context.onOperation}
     />
   ) : (
@@ -510,6 +515,7 @@ export function ConfigSection({
   mode = "edit",
   editable = true,
   stagedPaths = new Set(),
+  annotations = {},
   defaultOpen,
 }: {
   schema: AuthoringTaskSchema;
@@ -523,6 +529,8 @@ export function ConfigSection({
   mode?: FieldMode;
   editable?: boolean;
   stagedPaths?: ReadonlySet<string>;
+  /** Read mode: a note shown beside the field at each dotted path. */
+  annotations?: Readonly<Record<string, string>>;
   defaultOpen?: boolean;
 }) {
   const resolved = nonNullSchema(schema, node);
@@ -533,6 +541,7 @@ export function ConfigSection({
     mode,
     editable,
     stagedPaths,
+    annotations,
     onOperation: (operation) => {
       if (operation.op === "set") {
         onOperation(setOperation(baseConfig as JsonObject, operation.path, operation.value ?? null), operation.path);

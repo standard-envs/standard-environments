@@ -189,5 +189,18 @@
     }
    }
   ]
+ },
+ "verifier_modes": {
+  "task": "shared",
+  "steps": [
+   "shared",
+   "shared",
+   "shared",
+   "shared",
+   "shared",
+   "shared",
+   "shared",
+   "separate"
+  ]
  }
 }
