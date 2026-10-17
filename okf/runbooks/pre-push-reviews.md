@@ -133,6 +133,9 @@ python3 scripts/watch_pr_hook.py arm PR_NUMBER \
 
 Arming only registers the watch; the next trusted `Stop` hook launches it.
 Codex must load and trust the project hook before this lifecycle entrypoint runs.
+Codex 0.163.0 resolves linked-worktree project hooks from the common checkout's
+`.codex` directory; the feature worktree's hook is not discoverable through that
+path before merge. A cache-only standalone Git fixture confirmed this behavior.
 The hook checks the runtime thread against the hook's session ID because Codex
 supplies the parent's session ID to subagent hooks; worker stops cannot rearm it.
 The watcher holds a per-registration lock and retains the original absolute
@@ -150,7 +153,7 @@ target the existing local daemon thread, retaining a delivery outbox before the
 request and a receipt afterward. It does not create an independent Codex session.
 `notification_accepted` proves that the CLI accepted the queue request; it does
 not prove that an idle thread started a turn. Automatic idle-thread continuation
-is pending a live test after PR #1032. Do not claim wakeup acceptance from unit
+has not yet been established by a live test. Do not claim wakeup acceptance from unit
 tests or a successful queue exit. Native background-hook output alone cannot
 start a new turn; the documented synchronous Stop `decision: block` mechanism
 is a possible fallback requiring a separate implementation and live test.
@@ -167,7 +170,8 @@ python3 scripts/watch_pr_hook.py disarm --thread ORCHESTRATOR_UUID
 Disarming prevents delivery and stops polling at the next interval boundary;
 an in-flight GitHub request can finish first. PR closure, timeout or unrecovered
 errors disable rearming. To begin a new bounded watch for the same PR, explicitly
-arm the inactive registration again; its GitHub snapshot and delivery receipts
+arm the inactive registration again after the old worker has exited; `arm`
+refuses replacement while that worker holds the lock. Its snapshot and receipts
 remain intact. A crash can still repeat an accepted batch before its receipt is
 saved, so delivery is at least once and the orchestrator must deduplicate events.
 This is session-bound local development tooling, with no production dependency

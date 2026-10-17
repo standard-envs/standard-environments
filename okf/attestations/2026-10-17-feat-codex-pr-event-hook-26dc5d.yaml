@@ -5,3 +5,10 @@
   status: pass
   method: "Read the complete runbook against watcher and hook implementations, focused tests, native Codex 0.163.0 CLI help and current official hook and queue documentation; no live queue wake test or production flow executed."
   details: "Document native Stop registration, explicit thread routing, bounded event delivery and pending idle-thread wake verification."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/feat/codex-pr-event-hook"
+  at: "2026-10-17T21:31:29Z"
+  kind: reread
+  status: pass
+  method: "Reread the runbook against the arm lock fix and 51 focused passing tests, including the failing-before/passing-after rearm regression. Compared hooks/list in ordinary and linked cache-only Git fixtures; linked hooks resolved from common checkout. One unarmed native CLI fixture turn completed, but absent hook lifecycle markers leave native Stop invocation and idle wake unproven."
+  details: "Document common-checkout project-hook discovery and reject rearming while the old worker still owns its lock."

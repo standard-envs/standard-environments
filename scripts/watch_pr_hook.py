@@ -193,37 +193,47 @@ def arm(args: argparse.Namespace) -> None:
         raise ValueError("provide OWNER/REPO and a positive PR number")
     if not all(math.isfinite(v) and v > 0 for v in (args.timeout, args.interval)):
         raise ValueError("timeout and interval must be finite positive seconds")
-    actor = subprocess.run(
-        ["gh", "api", "user", "--jq", ".login"],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    ).stdout.strip()
-    if not actor:
-        raise ValueError("GitHub actor login is unavailable")
     path = registration(args.thread)
-    if path.exists():
-        existing = json.loads(path.read_text())
-        if existing["active"] and existing["expires_at"] > time.time():
-            raise ValueError("registration is already armed; disarm it before rearming")
-        if (existing["repo"], existing["pr"]) != (args.repo, args.pr):
-            raise ValueError(
-                "registration belongs to another PR; use a separate thread"
-            )
-    watch_pr.save(
-        path,
-        {
-            "thread": str(uuid.UUID(args.thread)),
-            "repo": args.repo,
-            "pr": args.pr,
-            "actor": actor,
-            "interval": args.interval,
-            "expires_at": time.time() + args.timeout,
-            "active": True,
-            "pid": None,
-        },
-    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError(
+                "watcher is still running; disarm it, wait for exit, then arm again"
+            ) from error
+        if path.exists():
+            existing = json.loads(path.read_text())
+            if existing["active"] and existing["expires_at"] > time.time():
+                raise ValueError(
+                    "registration is already armed; disarm it before rearming"
+                )
+            if (existing["repo"], existing["pr"]) != (args.repo, args.pr):
+                raise ValueError(
+                    "registration belongs to another PR; use a separate thread"
+                )
+        actor = subprocess.run(
+            ["gh", "api", "user", "--jq", ".login"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        ).stdout.strip()
+        if not actor:
+            raise ValueError("GitHub actor login is unavailable")
+        watch_pr.save(
+            path,
+            {
+                "thread": str(uuid.UUID(args.thread)),
+                "repo": args.repo,
+                "pr": args.pr,
+                "actor": actor,
+                "interval": args.interval,
+                "expires_at": time.time() + args.timeout,
+                "active": True,
+                "pid": None,
+            },
+        )
     print(json.dumps({"event": "hook_armed", "registration": str(path)}))
 
 

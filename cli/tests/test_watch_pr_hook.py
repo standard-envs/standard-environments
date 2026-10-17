@@ -220,6 +220,29 @@ def test_expired_registration_never_starts_another_watch(tmp_path, monkeypatch):
     watch.assert_not_called()
 
 
+def test_arm_cannot_replace_registration_while_old_worker_holds_lock(
+    tmp_path, monkeypatch
+):
+    """Disarm then arm must wait until the old watcher can no longer write state."""
+    path, value = config(tmp_path, active=False)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, "owner\n", "")),
+    )
+    args = hook.argparse.Namespace(
+        thread=THREAD, repo="o/r", pr=1, interval=1, timeout=100
+    )
+    with path.with_suffix(".lock").open("a") as lock:
+        hook.fcntl.flock(lock, hook.fcntl.LOCK_EX | hook.fcntl.LOCK_NB)
+        with pytest.raises(RuntimeError, match="still running"):
+            hook.arm(args)
+        assert json.loads(path.read_text()) == value
+    hook.arm(args)
+    assert json.loads(path.read_text())["active"]
+
+
 def test_project_hook_is_supported_stop_command_with_json_output():
     """Project config uses supported native Stop command fields."""
     entry = json.loads((SCRIPTS.parent / ".codex/hooks.json").read_text())["hooks"][
