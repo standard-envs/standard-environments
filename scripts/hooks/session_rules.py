@@ -48,9 +48,7 @@ def split_parts(text: str, limit: int = PART_CHARS) -> list[str]:
 
 def rules_part(directory: Path, number: int, wired: int = 0) -> str | None:
     """Part *number* (from 1) of the rules with a header; None past the end.
-
-    The last of *wired* hook parts names the file when the rules run past it.
-    """
+    The last of *wired* hook parts names the file when the rules run past it."""
     rules = rules_file(directory)
     if rules is None:
         return None

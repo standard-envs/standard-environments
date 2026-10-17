@@ -64,7 +64,6 @@ def event(command: object, cwd: Path) -> dict[str, object]:
         "echo git worktree add ../x",
         'git worktree add "$PWD/.worktrees/b"',
         "git worktree add --orphan -b nb .worktrees/b",
-        "git worktree add ~nouser-xyz/x",
         "git status # git worktree add ../x",
     ],
 )
@@ -90,6 +89,11 @@ def test_allows_worktrees_under_dot_worktrees_and_other_commands(
         "GIT_TRACE=0 git worktree add ../ge-stray",
         "# make a worktree\ngit worktree add ../ge-stray",
         "echo foo#bar && git worktree add ../ge-stray",
+        'target=../ge-stray; git worktree add "$target"',
+        "git worktree add $(echo ../ge-stray)",
+        "command git worktree add ../ge-stray",
+        "exec git worktree add ../ge-stray",
+        "git worktree add ~nouser-xyz/x",
     ],
 )
 def test_refuses_a_worktree_anywhere_else(repo: Path, command: str) -> None:
@@ -217,3 +221,11 @@ def test_claude_hook_command_allows_calls_when_the_script_is_absent(
         check=False,
     )
     assert result.returncode == 0 and result.stdout == ""
+
+
+def test_rule_parts_join_back_into_the_whole_file() -> None:
+    """Splitting never drops, cuts or repeats text, whatever the section sizes."""
+    rules = "# Rules\n\n## Big\n\n" + "x" * 20_000 + "\n## Small\n\nok\n"
+    parts = session_rules.split_parts(rules)
+    assert "".join(parts) == rules
+    assert all(len(part) <= session_rules.PART_CHARS for part in parts)

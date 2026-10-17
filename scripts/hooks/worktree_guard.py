@@ -19,6 +19,8 @@ _VALUED_OPTIONS = {"-b", "-B", "--reason"}
 _VALUED_GLOBALS = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 _SHELLS = {"sh", "bash", "zsh"}
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# Words that run the command after them, so `command git …` is still git.
+_PREFIXES = {"env", "command", "exec", "nohup", "time", "builtin", "nice"}
 
 
 def _command_text(event: dict[str, object]) -> str:
@@ -58,15 +60,15 @@ def _resolve(word: str, here: Path) -> Path | None:
         return None
     try:
         return (here / Path(word).expanduser()).resolve()
-    except RuntimeError:
-        return None
+    except RuntimeError:  # an unknown `~user` stays literal in bash too
+        return (here / word).resolve()
 
 
 def _git_arguments(words: list[str]) -> list[str] | None:
-    """The words after `git` when *words* runs git, past `VAR=value` and `env`."""
+    """The words after `git` when *words* runs git, past `VAR=value` and prefixes."""
     index = 0
     while index < len(words) and (
-        _ASSIGNMENT.match(words[index]) or words[index] == "env"
+        _ASSIGNMENT.match(words[index]) or words[index] in _PREFIXES
     ):
         index += 1
     if index < len(words) and Path(words[index]).name == "git":
@@ -98,9 +100,9 @@ def _segments(command: str) -> list[list[str]]:
     return [words for words in segments if words]
 
 
-def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path, Path]]:
+def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path | None, Path]]:
     """Each `git worktree add` target in *command*: (resolved path, git's directory)."""
-    targets: list[tuple[Path, Path]] = []
+    targets: list[tuple[Path | None, Path]] = []
     for words in _segments(command):
         # A `bash -lc '<script>'` wrapper (how Codex runs commands) is its script.
         if (
@@ -131,9 +133,7 @@ def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path, Path]]:
             if word in _VALUED_OPTIONS:
                 next(arguments, None)
             elif not word.startswith("-"):
-                target = _resolve(word, here)
-                if target is not None:
-                    targets.append((target, here))
+                targets.append((_resolve(word, here), here))
                 break
     return targets
 
@@ -146,6 +146,12 @@ def decide(event: dict[str, object]) -> str | None:
         if checkout is None:
             continue
         allowed = (checkout / ".worktrees").resolve()
+        if target is None:
+            return (
+                f"Worktrees go only under {allowed}/ (CLAUDE.md Git rule 1); "
+                "a path built by the shell ($var, $(...)) cannot be checked, "
+                "so write it literally."
+            )
         if target != allowed and allowed not in target.parents:
             return (
                 f"Worktrees go only under {allowed}/ (CLAUDE.md Git rule 1); "
