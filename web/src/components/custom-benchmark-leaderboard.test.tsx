@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
+import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 
@@ -280,8 +281,12 @@ it("restores group and partition requests after browser history navigation", asy
 });
 
 it("starts an externally selected comparison at its first page and current revision", async () => {
-  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : { ...partitionPage(url), total: 100, limit: 50 });
-  await screen.findByLabelText("Leaderboard group");
+  localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([ID, null]));
+  const settings = groupSettings();
+  settings.groups.forEach((group) => { group.legacy = true; });
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? settings : page({ total: 100, limit: 50, offset: Number(new URL(url, "http://localhost").searchParams.get("offset")), revision: new URL(url, "http://localhost").searchParams.get("revision") ?? CURRENT }));
+  fireEvent.change(await screen.findByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes(`revision=${encodeURIComponent(OLD)}`))).toBe(true));
   await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
@@ -291,12 +296,19 @@ it("starts an externally selected comparison at its first page and current revis
   });
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => {
     const params = new URL(url, "http://localhost").searchParams;
-    return params.get("group_id") === SECOND && params.get("offset") === "0";
+    return params.get("group_id") === SECOND && params.get("offset") === "0" && !params.has("revision");
   })).toBe(true));
   expect(fetch.mock.calls.some(([url]) => {
     const params = new URL(url, "http://localhost").searchParams;
-    return params.get("group_id") === SECOND && params.get("offset") === "50";
+    return params.get("group_id") === SECOND && (params.get("offset") === "50" || params.has("revision"));
   })).toBe(false);
+  await act(async () => {
+    localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([ID, null]));
+    window.dispatchEvent(new StorageEvent("storage"));
+  });
+  await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(ID));
+  expect(screen.getByLabelText("Benchmark revision")).toHaveValue(CURRENT);
+  expect(screen.getByText("1–50 of 100")).toBeInTheDocument();
 });
 
 it.each([false, true])("ignores an editor reload after cancel or replacement (%s)", async (replace) => {
@@ -569,4 +581,22 @@ it("shows scoped totals, partial costs, independent timing coverage and cache in
   expect(screen.getByText(/Cached input: 160 \(included in input\)/)).toBeInTheDocument();
   expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
   expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
+});
+
+
+it.each(["group", "settings"])("refreshes mounted Task QA inventory after a %s save", async (kind) => {
+  const fetch = mount((url) => {
+    if (url.endsWith("/leaderboard/settings")) return { version: CURRENT, task_ids: null, tasks: [{ task_id: ID, task_name: "task", task_digest: CURRENT }], archived: false };
+    if (/\/groups(?:\/summary)?$/.test(url)) return kind === "group" ? groupSettings() : { ...groupSettings(), groups: groupSettings().groups.map((group) => ({ ...group, legacy: true })) };
+    return page();
+  });
+  const inventory = vi.fn(async () => ({ groups: [], executions: [] }));
+  const observer = new QueryObserver(fetch.client, { queryKey: qaEvidenceChoicesKey("owner", ID), queryFn: inventory, staleTime: Infinity });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await waitFor(() => expect(inventory).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole("button", { name: kind === "group" ? "Edit group" : "Leaderboard settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: kind === "group" ? "Save group and recalculate" : "Save and recalculate" }));
+    await waitFor(() => expect(inventory).toHaveBeenCalledTimes(2));
+  } finally { unsubscribe(); }
 });

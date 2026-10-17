@@ -26,3 +26,17 @@
   status: pass
   method: "Read the shared-group paragraph against GroupPicker mount and subsequent-change handling; unrelated sections were not reread."
   details: "Preserve retained drafts and explicit All selection on open and inventory refresh; only later active-group choices stage replacement evidence."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:51:50Z"
+  kind: reread
+  status: pass
+  method: "Read shared navigation and evidence paragraphs against cleared-history markers, transition position reset, pending inventory staging and retained membership labels; unrelated sections were not reread."
+  details: "Refetch missing external groups before staging and preserve exact drafts with explicit current-membership update; reset revision/page through repeated group transitions and restore cleared Forward history."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:51:50Z"
+  kind: reread
+  status: pass
+  method: "Read shared navigation and evidence paragraphs against cleared-history markers, transition position reset, pending inventory staging and retained membership labels; unrelated sections were not reread."
+  details: "Refetch missing external groups before staging and preserve exact drafts with explicit current-membership update; reset revision/page through repeated group transitions and restore cleared Forward history."

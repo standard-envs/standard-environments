@@ -146,17 +146,25 @@ export function GroupPicker({
   });
   const filter = draft.evidence_filter ?? emptyFilter;
   const sharedGroup = navigation.groupId ?? query.data?.groups.find((group) => group.id !== "all")?.id;
-  const observedGroup = useRef<string | undefined>(undefined);
+  const observedGroup = useRef<string | null | undefined>(undefined);
+  const requestedGroup = useRef<string | undefined>(undefined);
   // Opening retained evidence preserves its draft; later shared-group choices stage new evidence.
   useEffect(() => {
-    if (!query.data || !sharedGroup) return;
-    const previous = observedGroup.current;
-    observedGroup.current = sharedGroup;
-    if (previous === undefined || previous === sharedGroup || !query.data.groups.some((group) => group.id === sharedGroup && !group.unavailable)) return;
+    if (!navigation.hydrated) return;
+    if (observedGroup.current === undefined) { observedGroup.current = navigation.groupId; return; }
+    if (observedGroup.current === navigation.groupId || !query.data || !sharedGroup) return;
+    const choice = query.data.groups.find((group) => group.id === sharedGroup);
+    if (!choice) {
+      if (requestedGroup.current !== sharedGroup) { requestedGroup.current = sharedGroup; void query.refetch(); }
+      return;
+    }
+    observedGroup.current = navigation.groupId;
+    requestedGroup.current = undefined;
+    if (choice.unavailable) return;
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
     onChange(executionContext(draft, filterExecutions(query.data, next), next, query.data.max_selected_runs, query.data.max_selected_execution_identities));
-  }, [query.data, sharedGroup, filter.comparison_id, draft, onChange]);
+  }, [query, sharedGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -187,6 +195,12 @@ export function GroupPicker({
   );
   const data = query.data!;
   const matching = filterExecutions(data, filter);
+  const current = executionContext(draft, matching, filter, data.max_selected_runs, data.max_selected_execution_identities);
+  /** Compare exact frozen execution identities without depending on JSON object order. */
+  function evidenceKey(context: QaContext) {
+    return JSON.stringify([context.group_ids.toSorted(), context.job_ids.toSorted(), Object.entries(context.selected_jobs ?? {}).map(([id, jobs]) => [id, jobs.toSorted()]).sort(), (context.trial_ids ?? []).toSorted()]);
+  }
+  const retained = Boolean(filter.comparison_id && draft.selected_jobs != null && evidenceKey(draft) !== evidenceKey(current));
   const oversized =
     new Set(matching.map((row) => row.run_id)).size >
     (data.max_selected_runs ?? MAX_SELECTED_RUNS) ||
@@ -224,7 +238,7 @@ export function GroupPicker({
           value={filter.comparison_id}
           className="min-w-0 flex-1 rounded border border-border-soft bg-surface p-2"
           onChange={(event) => {
-            observedGroup.current = event.target.value === "all" ? sharedGroup : event.target.value;
+            observedGroup.current = event.target.value === "all" ? navigation.groupId : event.target.value;
             if (event.target.value !== "all") navigation.chooseComparison(event.target.value);
             change({ ...emptyFilter, comparison_id: event.target.value });
           }}
@@ -234,13 +248,14 @@ export function GroupPicker({
           </option>
           {data.groups.map((g) => (
             <option key={g.id} value={g.id} disabled={g.unavailable}>
-              {g.name}
+              {g.name}{g.id === filter.comparison_id && retained ? " (retained evidence)" : ""}
               {g.unavailable ? " (unavailable)" : ""}
             </option>
           ))}
         </select>
       </label>
       {clear}
+      {retained ? <p role="status">Current group evidence differs. Apply keeps the retained sources shown below. <button disabled={!matching.length} onClick={() => change({})}>Update from group</button></p> : null}
       <p>
         {count(draft.group_ids.length, "run")} ·{" "}
         {count(draft.task_ids.length, "task")}
