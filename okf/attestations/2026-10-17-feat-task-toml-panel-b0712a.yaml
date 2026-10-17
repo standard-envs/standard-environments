@@ -50,3 +50,17 @@
   status: pass
   method: "Read the two changed sentences against services/task_workspace.parsed_task_toml, routers/authoring.read_task_workspace and web components/task-toml-panel.tsx (compileEdits, stage). The rest of both notes was not re-read."
   details: "Review fixes (2026-10-17): task-toml.md says config and verifier_modes are null when a stored file no longer parses or validates and the read still succeeds; ui-lab-consoles.md says the panel keeps one edit per field and drops an edit that only added a field when it is unset."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/feat-task-toml-panel"
+  at: "2026-10-17T16:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against authoring_schemas.TomlConfig and its five config fields, and harbor-config-fields.stageOperation with its two callers. The rest of both notes was not re-read."
+  details: "Codex round (2026-10-17): task-toml.md says every authoring config response sends TOML dates as ISO text; ui-lab-consoles.md says an edit under a staged table joins that set and the draft editor stages the same way."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat-task-toml-panel"
+  at: "2026-10-17T16:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against authoring_schemas.TomlConfig and its five config fields, and harbor-config-fields.stageOperation with its two callers. The rest of both notes was not re-read."
+  details: "Codex round (2026-10-17): task-toml.md says every authoring config response sends TOML dates as ISO text; ui-lab-consoles.md says an edit under a staged table joins that set and the draft editor stages the same way."
