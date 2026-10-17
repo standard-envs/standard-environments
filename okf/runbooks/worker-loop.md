@@ -274,11 +274,12 @@ rotation cursor and the stash around `_materialise` are deleted
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
 shipped manifests through the bucket and extracts nothing, so a remote lane keeps
 nothing on the worker host and the bucket is the record
-(`test_a_batch_jobs_ingest_writes_nothing_to_disk`). Between the terminal commit and
-that cleanup (2026-10-17), `_save_trial_metrics` saves each finished harbor-run
-trial's trace-metric projection through `save_trial_metrics` in its own session,
-reading the trajectory from the local tree or lane bucket; a failure is logged, never
-fails the job, and leaves the first Analyze view to extract it. A local lane's
+(`test_a_batch_jobs_ingest_writes_nothing_to_disk`). Once a step's commit has acked
+a job terminal (2026-10-17: `poll_once`, `terminalize` and `cancel`),
+`_save_trial_metrics` saves each finished harbor-run trial's trace-metric projection
+through `save_trial_metrics` in its own session, reading the shipped output as the API
+does; a failure is logged, never holds the ack or cleanup, and leaves the first Analyze
+view to extract it. A local lane's
 `_ship_local_output` (ticket 457) uploads `LocalHarborRunner.job_dir`,
 `<work_dir>/<job>` (`jobs/<job>` beside `harbor.log`, laid out like a batch phase
 tree so the same readers serve it), to `default_storage` with

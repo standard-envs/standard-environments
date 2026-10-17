@@ -68,3 +68,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because observability.ts changed: configurationKey reads an execution's comparison identity first. Searched for configurationKey, requested and configuration key: no match; the audit's means and coverage math are unchanged. Not re-read in full."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-model-rows"
+  at: "2026-10-17T18:46:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against service.py poll_once, terminalize, cancel and _save_trial_metrics after the save moved behind each step's commit; did not re-read untouched sections."
+  details: "The worker's trace-metric save now runs after the step that acks the job commits, reading the shipped output as the API does, so it never holds the ack or cleanup."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-model-rows"
+  at: "2026-10-17T18:46:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against service.py poll_once, terminalize, cancel and _save_trial_metrics after the save moved behind each step's commit; did not re-read untouched sections."
+  details: "The worker's trace-metric save now runs after the step that acks the job commits, reading the shipped output as the API does, so it never holds the ack or cleanup."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-model-rows"
+  at: "2026-10-17T18:46:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against service.py poll_once, terminalize, cancel and _save_trial_metrics after the save moved behind each step's commit; did not re-read untouched sections."
+  details: "The worker's trace-metric save now runs after the step that acks the job commits, reading the shipped output as the API does, so it never holds the ack or cleanup."

@@ -2070,8 +2070,8 @@ Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
 Analysis-only projections continue to exclude agent evidence. Analyze charts and CSV
 exports consume compact numeric projections in `trial_metric_projections`. The worker
-populates them for each finished harbor-run trial after the terminal commit and before
-cleanup, reading the trial's trajectory from its local tree or lane bucket
+populates them for each finished harbor-run trial once the step that acks the job has
+committed, reading the trial's trajectory from its shipped output as the API does
 (`save_trial_metrics`); `ge-ingest trace-metrics-backfill` fills older trials, and a
 cold authorized read still fills any it missed. Cache entries bind to the retained
 source revision and extractor version; changed, unreadable and purged sources do not

@@ -3695,20 +3695,21 @@ class JobService:
         # irreversible cleanup begins. A crash after this boundary re-enters
         # terminalization and converges idempotently; it never reopens launch.
         await session.commit()
-        await self._save_trial_metrics(job)
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
 
-    async def _save_trial_metrics(self, job: JobSubmission) -> None:
-        """Save each finished trial's trace metrics before cleanup removes local output;
-        a failure only leaves the first viewer to extract them."""
-        if job.kind != HARBOR_RUN_KIND:
-            return
+    async def _save_trial_metrics(self, job_id: UUID) -> None:
+        """Save a run's finished trials' trace metrics from its shipped output once the
+        ack is committed; a failure only leaves the first viewer to extract them."""
         async with self._sessionmaker() as session:
             trial_ids = list(
                 await session.scalars(
-                    sa.select(Trial.trial_id).where(
-                        Trial.job_id == job.job_id, Trial.finished_at.is_not(None)
+                    sa.select(Trial.trial_id)
+                    .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+                    .where(
+                        Trial.job_id == job_id,
+                        JobSubmission.kind == HARBOR_RUN_KIND,
+                        Trial.finished_at.is_not(None),
                     )
                 )
             )
@@ -5076,6 +5077,7 @@ class JobService:
             # terminal job: its own durable boundary.
             await session.commit()
             if outcome.status is not RunStatus.RUNNING:
+                await self._save_trial_metrics(job_id)
                 return False
             # A fresh read: a poll that rolled back has expired `row`.
             current = (
@@ -5118,6 +5120,8 @@ class JobService:
             outcome = await self._finish_terminal(session, terminal, handle, current)
             self._retire_live_if_terminal(terminal, outcome)
             await session.commit()
+        if outcome.status is not RunStatus.RUNNING:
+            await self._save_trial_metrics(job_id)
 
     async def cancel(self, job_id: UUID, run_id: str) -> None:
         """Prove shutdown, destroy credentials, and terminalize a request."""
@@ -5139,6 +5143,8 @@ class JobService:
             outcome = await self._finish_cancellation(session, job)
             self._retire_live_if_terminal(job, outcome)
             await session.commit()
+        if outcome.status is not RunStatus.RUNNING:
+            await self._save_trial_metrics(job_id)
 
     async def finish(self, job_id: UUID, run_id: str) -> None:
         """After a terminal status: release a route the terminal path could not,

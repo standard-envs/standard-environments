@@ -692,7 +692,7 @@ Cold reads of the same trial serialize through a fixed-size lock pool per API pr
 and recheck the cache; successful cache writes commit before waiters proceed. No
 process-wide limit on concurrent cold extractions remains (the 2-slot `METRIC_SLOTS`
 had no recorded reason). The worker saves each finished harbor-run trial's projection
-after its terminal commit, before cleanup, through the same `save_trial_metrics` core
+once the step that acks the job has committed, reading the shipped output through the same `save_trial_metrics` core
 with no viewer; a failure is logged and leaves the first view to extract it.
 `ge-ingest trace-metrics-backfill` saves finished trials with no current projection
 (measured 2026-10-17: a cold extraction took 2.5 to 2.8 s, a saved read 0.21 s).
