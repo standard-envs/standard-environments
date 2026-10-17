@@ -7,6 +7,8 @@ import {
   type QaContext,
   type QaEvidenceFilter,
 } from "@/data/task-qa-client";
+import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { useEffect, useRef } from "react";
@@ -135,8 +137,14 @@ export function GroupPicker({
 }) {
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
+  const catalog = useQuery({
+    queryKey: [...customBenchmarkKeys.leaderboard(identity.userId, benchmarkId), "groups-summary"],
+    queryFn: ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
+    refetchOnWindowFocus: false,
+  });
   const query = useQuery({
-    queryKey: qaEvidenceChoicesKey(identity.userId, benchmarkId),
+    queryKey: [...qaEvidenceChoicesKey(identity.userId, benchmarkId), catalog.data?.groups],
+    enabled: catalog.isSuccess,
     queryFn: ({ signal }) =>
       qaRequest<EvidenceChoices>(
         `/benchmarks/${benchmarkId}/evidence-choices`,
@@ -146,27 +154,37 @@ export function GroupPicker({
       ),
     refetchOnWindowFocus: false,
   });
+  const loading = catalog.isPending || (!catalog.error && query.isPending);
+  const error = catalog.error ?? query.error;
+  const retry = catalog.error ? catalog.refetch : query.refetch;
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
-  const sharedGroup = navigation.groupId ?? query.data?.groups.find((group) => group.id !== "all")?.id;
+  const defaultGroup = catalog.data?.groups[0]?.group_id;
+  const sharedGroup = navigation.groupId ?? defaultGroup;
+  const initialGroup = useRef<{ id: string | null } | undefined>(undefined);
   const observedGroup = useRef<string | null | undefined>(undefined);
   const requestedGroup = useRef<string | undefined>(undefined);
   // Opening retained evidence preserves its draft; later shared-group choices stage new evidence.
   useEffect(() => {
     if (!navigation.hydrated) return;
-    if (observedGroup.current === undefined) { observedGroup.current = navigation.groupId; return; }
-    if (observedGroup.current === navigation.groupId || !query.data || !sharedGroup) return;
+    initialGroup.current ??= { id: navigation.groupId };
+    if (observedGroup.current === undefined) {
+      const initial = initialGroup.current.id ?? defaultGroup;
+      if (!initial) return;
+      observedGroup.current = initial;
+    }
+    if (observedGroup.current === sharedGroup || !query.data || !sharedGroup) return;
     const choice = query.data.groups.find((group) => group.id === sharedGroup);
     if (!choice) {
       if (requestedGroup.current !== sharedGroup) { requestedGroup.current = sharedGroup; void query.refetch(); }
       return;
     }
-    observedGroup.current = navigation.groupId;
-    requestedGroup.current = undefined;
     if (choice.unavailable) return;
+    observedGroup.current = sharedGroup;
+    requestedGroup.current = undefined;
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
     onChange(executionContext(draft, filterExecutions(query.data, next), next, query.data.max_selected_runs, query.data.max_selected_execution_identities));
-  }, [query, sharedGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange]);
+  }, [query, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -178,20 +196,20 @@ export function GroupPicker({
   }
   const clear = (draft.group_ids.length > 0 || draft.job_ids.length > 0 || filter.comparison_id) && (
     <button
-      onClick={() => onChange(clearRunEvidence(draft))}
+      onClick={() => { observedGroup.current = sharedGroup; onChange(clearRunEvidence(draft)); }}
     >
       Clear run evidence
     </button>
   );
-  if (query.isPending) return (
+  if (loading) return (
     <>{clear}<p role="status">Loading groups…</p></>
   );
-  if (query.error) return (
+  if (error) return (
     <>
       {clear}
       <p role="alert">
-        Could not load groups: {query.error.message}{" "}
-        <button onClick={() => void query.refetch()}>Retry</button>
+        Could not load groups: {error.message}{" "}
+        <button onClick={() => void retry()}>Retry</button>
       </p>
     </>
   );
@@ -242,8 +260,8 @@ export function GroupPicker({
           value={filter.comparison_id}
           className="min-w-0 flex-1 rounded border border-border-soft bg-surface p-2"
           onChange={(event) => {
-            observedGroup.current = event.target.value === "all" ? navigation.groupId : event.target.value;
-            if (event.target.value !== "all") navigation.chooseComparison(event.target.value);
+            observedGroup.current = event.target.value === "all" ? sharedGroup : event.target.value;
+            if (event.target.value !== "all" && event.target.value !== sharedGroup) navigation.chooseComparison(event.target.value);
             change({ ...emptyFilter, comparison_id: event.target.value });
           }}
         >

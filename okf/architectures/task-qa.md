@@ -178,8 +178,10 @@ retain their existing authority, separate from execution errors and rubric detai
 Leaderboard, Analyze Metrics, GE Analyze and Task QA share the canonical saved-group
 catalog and active group/partition preference per user and benchmark. Explicit URL
 selections take precedence over the browser preference; navigation and storage events
-refresh mounted pickers. Group edits invalidate Task QA's inventory. A changed active
-group stages evidence in Task QA after the picker opens; opening it preserves retained
+refresh mounted pickers. Canonical group definitions key the private inventory, so cross-tab
+group edits refresh choices without persisting execution evidence. A changed active
+group stages evidence in Task QA after the picker opens; unavailable groups remain pending
+until usable, and implicit-to-explicit default normalization preserves the draft. Opening preserves retained
 drafts, including All and narrower choices. A changed group missing from the cached
 catalog triggers an inventory read before staging. If current group membership differs
 from the exact draft, the picker labels it retained evidence and offers Update from group;

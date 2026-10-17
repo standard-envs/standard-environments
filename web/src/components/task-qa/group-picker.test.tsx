@@ -9,6 +9,7 @@ import {
   type EvidenceChoices,
 } from "./group-picker";
 import { type QaContext } from "@/data/task-qa-client";
+vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "group", name: "Code review", legacy: false, unavailable: false, task_ids: ["task"], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
@@ -303,6 +304,7 @@ it("keeps an explicit clear made before the inventory finishes loading", async (
   inventory = () => new Promise((resolve) => { finish = resolve; });
   render(<QueryClientProvider client={new QueryClient()}><Harness initial={{ ...context, group_ids: ["old"] }} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
   await act(async () => { finish(data); });
   await screen.findByLabelText("Evidence group");
   expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
@@ -351,6 +353,7 @@ it("stages a real shared group change made while the first inventory is loading"
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
     window.dispatchEvent(new Event("storage"));
   });
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
   await act(async () => { finish(data); });
   await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter?.comparison_id).toBe("second"));
 });
@@ -372,4 +375,40 @@ it("labels retained legacy run identities without an explicit selected job map",
   expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
   fireEvent.click(screen.getByRole("button", { name: "Update from group" }));
   expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-a", "run-b"]);
+});
+
+
+it("stages a selected unavailable group when its repaired inventory arrives", async () => {
+  let current = { ...data, groups: data.groups.map((g) => g.id === "second" ? { ...g, unavailable: true } : g) };
+  inventory = async () => current;
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+  await screen.findByLabelText("Evidence group");
+  await act(async () => {
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
+    window.dispatchEvent(new Event("storage"));
+  });
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+  current = data;
+  await act(async () => { await client.invalidateQueries(); });
+  await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter?.comparison_id).toBe("second"));
+});
+
+it("keeps the active partition when the same evidence group is reselected", async () => {
+  window.history.replaceState(null, "", "/?leaderboard_group=group&leaderboard_partition=pinned");
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  expect(new URL(window.location.href).searchParams.get("leaderboard_partition")).toBe("pinned");
+});
+
+it("keeps an All draft when the implicit default is normalized to its explicit group ID", async () => {
+  const initial = { ...context, group_ids: ["saved-run"], evidence_filter: { comparison_id: "all", model: "", harness: "", version: "", run_id: "" } };
+  render(<QueryClientProvider client={new QueryClient()}><Harness initial={initial} /></QueryClientProvider>);
+  await screen.findByLabelText("Evidence group");
+  await act(async () => {
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+    window.dispatchEvent(new Event("storage"));
+  });
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
 });
