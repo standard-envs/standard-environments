@@ -112,6 +112,7 @@ function formatValue(value: JsonValue): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/** One schema field as an input; a choice lists "unset" when the schema lets it be absent. */
 export function ScalarField({
   schema,
   node,
