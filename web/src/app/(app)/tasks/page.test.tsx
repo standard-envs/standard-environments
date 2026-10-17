@@ -68,6 +68,17 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
+  it("does not show the global Task QA entrypoint on My Tasks", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+
+    renderPage();
+
+    await screen.findByText("Mine");
+    expect(screen.queryByRole("button", { name: "Task QA" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Task QA" })).not.toBeInTheDocument();
+  });
+
   /** Retained generation output keeps its authoring state in the task list. */
   it("lists retained Skill2Env drafts as tasks with their actual state", async () => {
     const page = taskPage(0, "Skill2Env python-dotenv review");
