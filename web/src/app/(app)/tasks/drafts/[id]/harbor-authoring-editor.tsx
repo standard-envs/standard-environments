@@ -4,6 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parse, stringify } from "yaml";
 
+import {
+  ConfigSection,
+  applyConfigOperations,
+  objectValue,
+  stageOperation,
+} from "@/components/harbor-config-fields";
 import { Button } from "@/components/ui/button";
 import type { JsonValue } from "@/contracts";
 import {
@@ -11,17 +17,14 @@ import {
   type AuthoringConfigOperation,
   type AuthoringDiagnostic,
   type AuthoringFileMutation,
-  type AuthoringTaskSchema,
   type DraftAuthoringWorkspace,
   compileDraftAuthoring,
-  loadAuthoringTaskSchema,
   loadDraftTextFile,
   previewDraftAuthoring,
 } from "@/data/authoring-client";
-import { draftMutationKeys, queryKeys } from "@/data/hooks";
+import { draftMutationKeys, queryKeys, useAuthoringTaskSchema } from "@/data/hooks";
 
 type JsonObject = Record<string, JsonValue>;
-type SchemaNode = Record<string, JsonValue>;
 
 const MAX_YAML_BYTES = 1_048_576;
 
@@ -35,240 +38,6 @@ function parseAuthoringYaml(source: string): JsonObject {
     throw new Error("The YAML document must contain JSON-compatible values.");
   }
   return normalized as JsonObject;
-}
-
-function objectValue(value: JsonValue | undefined): JsonObject | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonObject)
-    : undefined;
-}
-
-function resolveSchema(schema: AuthoringTaskSchema, node: SchemaNode): SchemaNode {
-  const ref = typeof node.$ref === "string" ? node.$ref : undefined;
-  if (!ref?.startsWith("#/$defs/")) return node;
-  const defs = objectValue(schema.root.$defs);
-  return objectValue(defs?.[ref.slice(8)]) ?? node;
-}
-
-function nonNullSchema(schema: AuthoringTaskSchema, node: SchemaNode): SchemaNode {
-  const variants = Array.isArray(node.anyOf) ? node.anyOf : undefined;
-  const selected = variants?.find(
-    (variant) => objectValue(variant)?.type !== "null",
-  );
-  return resolveSchema(schema, objectValue(selected) ?? node);
-}
-
-function labelFor(key: string, node: SchemaNode) {
-  return typeof node.title === "string"
-    ? node.title
-    : key.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
-}
-
-function hintFor(node: SchemaNode) {
-  const pieces = [
-    typeof node.description === "string" ? node.description : undefined,
-    "default" in node ? `Default: ${JSON.stringify(node.default)}.` : undefined,
-    typeof node.minimum === "number" ? `Minimum: ${node.minimum}.` : undefined,
-    typeof node.maximum === "number" ? `Maximum: ${node.maximum}.` : undefined,
-  ];
-  return pieces.filter(Boolean).join(" ");
-}
-
-function ScalarField({
-  schema,
-  node,
-  fieldKey,
-  path,
-  value,
-  required,
-  onOperation,
-}: {
-  schema: AuthoringTaskSchema;
-  node: SchemaNode;
-  fieldKey: string;
-  path: readonly string[];
-  value: JsonValue | undefined;
-  required: boolean;
-  onOperation: (operation: AuthoringConfigOperation) => void;
-}) {
-  const resolved = nonNullSchema(schema, node);
-  const immutable = path.join(".") === "task.name";
-  const nullable = Array.isArray(node.anyOf);
-  const present = value !== undefined && value !== null;
-  const options = Array.isArray(resolved.enum) ? resolved.enum : undefined;
-  const type = typeof resolved.type === "string" ? resolved.type : "object";
-  const complex = type === "object" || type === "array" || !["string", "number", "integer", "boolean"].includes(type);
-  const formattedValue = complex
-    ? JSON.stringify(value ?? resolved.default ?? (type === "array" ? [] : {}), null, 2)
-    : String(value ?? resolved.default ?? "");
-  const [draftState, setDraftState] = useState({ source: formattedValue, value: formattedValue });
-  const [editing, setEditing] = useState(false);
-  const [jsonError, setJsonError] = useState<string>();
-  const draft = !editing && draftState.source !== formattedValue ? formattedValue : draftState.value;
-  const beginEditing = () => {
-    setDraftState({ source: formattedValue, value: formattedValue });
-    setEditing(true);
-  };
-  const updateDraft = (next: string) => setDraftState((current) => ({ ...current, value: next }));
-
-  const commit = (raw: string) => {
-    let next: JsonValue;
-    try {
-      if (complex) next = JSON.parse(raw) as JsonValue;
-      else if (type === "boolean") next = raw === "true";
-      else if (type === "number" || type === "integer") next = Number(raw);
-      else next = raw;
-    } catch (error) {
-      setJsonError(error instanceof Error ? error.message : "Invalid JSON");
-      return;
-    }
-    setJsonError(undefined);
-    onOperation({ op: "set", path, value: next });
-  };
-
-  if (!present && nullable) {
-    return (
-      <div className="rounded border border-border-soft bg-panel p-2">
-        <div className="flex items-center gap-2">
-          <span className="text-[12px] font-medium">{labelFor(fieldKey, node)}</span>
-          <span className="font-mono text-[10px] text-faint">optional</span>
-          <Button size="sm" className="ml-auto" onClick={() => commit(draft)}>
-            Add
-          </Button>
-        </div>
-        {hintFor(node) ? <p className="mt-1 text-[11px] text-muted">{hintFor(node)}</p> : null}
-      </div>
-    );
-  }
-
-  return (
-    <label className="grid gap-1 rounded border border-border-soft bg-panel p-2">
-      <span className="flex items-center gap-2">
-        <span className="text-[12px] font-medium">{labelFor(fieldKey, node)}</span>
-        <code className="text-[10px] text-faint">{path.join(".")}</code>
-        {!required ? <span className="text-[10px] text-faint">optional</span> : null}
-        {!required && !immutable ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="ml-auto"
-            onClick={() => onOperation({ op: "remove", path })}
-          >
-            Remove
-          </Button>
-        ) : null}
-      </span>
-      {hintFor(node) || immutable ? (
-        <span className="text-[11px] leading-4 text-muted">
-          {immutable ? "Task identity is fixed when the draft is created. " : ""}
-          {hintFor(node)}
-        </span>
-      ) : null}
-      {complex ? (
-        <textarea
-          className="input min-h-24 resize-y font-mono text-[11px]"
-          value={draft}
-          disabled={immutable}
-          onFocus={beginEditing}
-          onChange={(event) => updateDraft(event.target.value)}
-          onBlur={() => { commit(draft); setEditing(false); }}
-          aria-label={labelFor(fieldKey, node)}
-        />
-      ) : options ? (
-        <select
-          className="input"
-          value={draft}
-          disabled={immutable}
-          onChange={(event) => {
-            updateDraft(event.target.value);
-            commit(event.target.value);
-          }}
-          aria-label={labelFor(fieldKey, node)}
-        >
-          {options.map((option) => (
-            <option key={String(option)} value={String(option)}>{String(option)}</option>
-          ))}
-        </select>
-      ) : type === "boolean" ? (
-        <select
-          className="input"
-          value={draft}
-          disabled={immutable}
-          onChange={(event) => {
-            updateDraft(event.target.value);
-            commit(event.target.value);
-          }}
-          aria-label={labelFor(fieldKey, node)}
-        >
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
-      ) : (
-        <input
-          className="input"
-          type={type === "number" || type === "integer" ? "number" : "text"}
-          value={draft}
-          disabled={immutable}
-          onFocus={beginEditing}
-          onChange={(event) => updateDraft(event.target.value)}
-          onBlur={() => { commit(draft); setEditing(false); }}
-          aria-label={labelFor(fieldKey, node)}
-        />
-      )}
-      {jsonError ? <span role="alert" className="text-[11px] text-err">Invalid JSON: {jsonError}</span> : null}
-    </label>
-  );
-}
-
-function ConfigSection({
-  schema,
-  fieldKey,
-  node,
-  config,
-  onOperation,
-}: {
-  schema: AuthoringTaskSchema;
-  fieldKey: string;
-  node: SchemaNode;
-  config: Readonly<Record<string, JsonValue>>;
-  onOperation: (operation: AuthoringConfigOperation) => void;
-}) {
-  const resolved = nonNullSchema(schema, node);
-  const properties = objectValue(resolved.properties);
-  const sectionValue = config[fieldKey];
-  const required = new Set(Array.isArray(resolved.required) ? resolved.required.filter((value): value is string => typeof value === "string") : []);
-  return (
-    <details open={fieldKey === "task" || fieldKey === "environment"} className="border-b border-border">
-      <summary className="cursor-pointer bg-panel px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
-        {labelFor(fieldKey, node)}
-      </summary>
-      <div className="grid gap-2 p-3">
-        {properties ? Object.entries(properties).map(([childKey, child]) => (
-          <ScalarField
-            key={`${fieldKey}.${childKey}`}
-            schema={schema}
-            node={objectValue(child) ?? {}}
-            fieldKey={childKey}
-            path={[fieldKey, childKey]}
-            value={objectValue(sectionValue)?.[childKey]}
-            required={required.has(childKey)}
-            onOperation={onOperation}
-          />
-        )) : (
-          <ScalarField
-            schema={schema}
-            node={node}
-            fieldKey={fieldKey}
-            path={[fieldKey]}
-            value={sectionValue}
-            required={false}
-            onOperation={onOperation}
-          />
-        )}
-      </div>
-    </details>
-  );
 }
 
 function Diagnostics({ diagnostics }: { diagnostics: readonly AuthoringDiagnostic[] }) {
@@ -298,11 +67,7 @@ export function HarborAuthoringEditor({
 }) {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.draftAuthoring(workspace.draftId, principalId);
-  const schema = useQuery({
-    queryKey: ["authoring-task-schema", principalId],
-    queryFn: ({ signal }) => loadAuthoringTaskSchema(signal),
-    staleTime: Infinity,
-  });
+  const schema = useAuthoringTaskSchema(principalId);
   const [operations, setOperations] = useState<AuthoringConfigOperation[]>([]);
   const [preview, setPreview] = useState({
     taskToml: workspace.taskToml,
@@ -374,7 +139,7 @@ export function HarborAuthoringEditor({
 
   const properties = useMemo(() => objectValue(schema.data?.root.properties), [schema.data]);
   const stage = (operation: AuthoringConfigOperation) => {
-    setOperations((current) => [...current.filter((item) => item.path.join(".") !== operation.path.join(".")), operation]);
+    setOperations((current) => stageOperation(current, operation));
   };
   const importYaml = async (file: File) => {
     try {
@@ -420,6 +185,8 @@ export function HarborAuthoringEditor({
       }
     : preview;
   const displayConfig = activePreview.config;
+  // Compile applies staged operations in order to the saved task.toml; each new one builds on that.
+  const stagedBase = useMemo(() => applyConfigOperations(workspace.config, operations), [workspace.config, operations]);
   const displayedFileContent = fileDirty ? fileContent : (file.data ?? "");
   const textFiles = workspace.tree.filter(
     (entry) =>
@@ -467,7 +234,7 @@ export function HarborAuthoringEditor({
         </div>
       </details>
       {schema.data && properties ? Object.entries(properties).map(([fieldKey, node]) => (
-        <ConfigSection key={fieldKey} schema={schema.data} fieldKey={fieldKey} node={objectValue(node) ?? {}} config={displayConfig} onOperation={stage} />
+        <ConfigSection key={fieldKey} schema={schema.data} fieldKey={fieldKey} node={objectValue(node) ?? {}} config={displayConfig} baseConfig={stagedBase} onOperation={stage} />
       )) : null}
 
       <details open className="border-b border-border">

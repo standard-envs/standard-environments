@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime, time
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
     AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     JsonValue,
@@ -29,6 +30,21 @@ from ge_core.models.catalog import ImageOrigin
 from ge_core.models.review import AuthoredRunStatus, ReviewState
 from ge_core.models.task import GateError, GateOutcome
 from ge_core.ports.runner import RunStatus
+
+
+def _toml_as_json(value: object) -> object:
+    """A parsed TOML value with its dates and times as ISO text, the one JSON form."""
+    if isinstance(value, date | time):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _toml_as_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_toml_as_json(item) for item in value]
+    return value
+
+
+#: A parsed TOML document as JSON; tomllib and tomlkit return dates JSON lacks.
+TomlConfig = Annotated[dict[str, JsonValue], BeforeValidator(_toml_as_json)]
 
 type AuthoringErrorCode = Literal[
     "authoring_not_found",
@@ -150,7 +166,7 @@ class AuthoringDiagnosticRead(BaseModel):
 
 class AuthoringPreviewRead(BaseModel):
     task_toml: str
-    config: dict[str, JsonValue]
+    config: TomlConfig
     diagnostics: list[AuthoringDiagnosticRead]
     valid: bool
     would_change: bool
@@ -159,7 +175,7 @@ class AuthoringPreviewRead(BaseModel):
 class AuthoringCompileRead(BaseModel):
     draft: AuthoringDraftRead
     task_toml: str
-    config: dict[str, JsonValue]
+    config: TomlConfig
     diagnostics: list[AuthoringDiagnosticRead]
     changed: bool
 
@@ -277,7 +293,7 @@ class DraftCriterionRead(BaseModel):
     path: str
     dimension: str
     function: str
-    config: dict[str, JsonValue]
+    config: TomlConfig
     weight: float
     rubric: JudgeRubricRead | None
     shared: bool
@@ -306,6 +322,13 @@ class DraftCriteriaRead(TaskCriteriaRead):
     revision_id: UUID
 
 
+class TaskVerifierModesRead(BaseModel):
+    """Harbor's resolved verifier mode for the task and for each `[[steps]]` entry."""
+
+    task: Literal["shared", "separate"]
+    steps: list[Literal["shared", "separate"]]
+
+
 class TaskWorkspaceRead(BaseModel):
     """Task content and caller capabilities for editing, saving and execution."""
 
@@ -313,6 +336,10 @@ class TaskWorkspaceRead(BaseModel):
     validity_gate: ValidityGateRead | None
     instruction: str
     task_toml: str
+    #: The parsed task.toml, as the draft read states it; None when it does not parse.
+    config: TomlConfig | None
+    #: None when the pinned Harbor no longer accepts the stored task.toml.
+    verifier_modes: TaskVerifierModesRead | None
     criteria: TaskCriteriaRead
     can_edit: bool
     can_save_private: bool = False
@@ -468,7 +495,7 @@ class DraftWorkspaceRead(BaseModel):
     active_job_status: RunStatus | None = None
     active_live_trial_ids: list[str]
     validity_gate: DraftValidityGateRead | None = None
-    config: dict[str, JsonValue]
+    config: TomlConfig
     tree: AuthoringTreeRead
     diagnostics: list[AuthoringDiagnosticRead] = Field(default_factory=list)
     schema_digest: str

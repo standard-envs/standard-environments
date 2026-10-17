@@ -87,6 +87,7 @@ const taskWireSchema = z.object({
   task_id: uuid,
   org: z.string().min(1),
   name: z.string().min(1),
+  archive_digest: digest.nullable().optional(),
   version: z.number().int().positive(),
   digest,
   state: reviewState,
@@ -147,7 +148,16 @@ const fileWireSchema = z.object({
   content: z.string(),
 });
 
-const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
+const verifierMode = z.enum(["shared", "separate"]);
+
+/** The workspace read's `verifier_modes`: Harbor's resolution for the task and each step. */
+export const verifierModesWireSchema = z.object({
+  task: verifierMode,
+  steps: z.array(verifierMode),
+});
+
+/** Any JSON value, typed as the contract's `JsonValue`. */
+export const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([
     z.string(),
     z.number(),
@@ -358,6 +368,8 @@ export interface DraftAuthoringWorkspace {
   readonly draftId: string;
   readonly revisionId: string;
   readonly sequence: number;
+  /** The revision's whole-tree manifest; a fresh draft's equals its task's archive digest. */
+  readonly manifestDigest: string;
   readonly org: string;
   readonly name: string;
   readonly state: TaskState;
@@ -443,6 +455,7 @@ export async function loadDraftAuthoringWorkspace(
     draftId: wire.draft.draft_id,
     revisionId: wire.revision_id,
     sequence: wire.sequence,
+    manifestDigest: wire.manifest_digest,
     org: wire.draft.org,
     name: wire.draft.name,
     state: wire.draft.state,
@@ -522,6 +535,42 @@ export async function savePrivateVersion(
     }),
   );
   return wire.task_id;
+}
+
+/** Refused when the task's open draft already holds edits a config save would ship too. */
+export class DraftHasChangesError extends Error {
+  constructor(readonly draftId: string) {
+    super("This task's draft already has unsaved changes. Open the draft to save or discard them first.");
+    this.name = "DraftHasChangesError";
+  }
+}
+
+/**
+ * Saves task.toml edits as the task's next private version: the draft path an
+ * instruction edit takes (open, compile, save), returning the new task id.
+ */
+export async function saveTaskConfigEdits(
+  task: Pick<Task, "id" | "archiveDigest">,
+  schemaDigest: string,
+  operations: readonly AuthoringConfigOperation[],
+  signal?: AbortSignal,
+): Promise<string> {
+  const abort = signal ?? new AbortController().signal;
+  const draftId = await openTaskDraft(task.id, abort);
+  const draft = await loadDraftAuthoringWorkspace(draftId, abort);
+  // A fresh draft is seeded with the task's archive, and a save mints its manifest as the
+  // new task's archive; any other manifest means pending edits, in any file.
+  // Refused even when they match these after a failed save: the error links to that
+  // draft, whose own Save version finishes the job, and guessing "same edit" could ship
+  // someone's changes.
+  if (!task.archiveDigest || draft.manifestDigest !== task.archiveDigest) {
+    throw new DraftHasChangesError(draftId);
+  }
+  // From compile on the signal is ignored: leaving the page drops the redirect, not the
+  // version the reader asked for, and an aborted POST could still land server-side while
+  // leaving the draft compiled but unsaved, which the next save refuses.
+  const compiled = await compileDraftAuthoring(draft, schemaDigest, operations, [], new AbortController().signal);
+  return savePrivateVersion(compiled);
 }
 
 export async function submitTaskForReview(
@@ -1289,6 +1338,9 @@ export async function loadTaskPreviewWorkspace(
       can_save_private: z.boolean().optional(),
       can_run: z.boolean().optional(),
       continue_until_budget: z.boolean().nullable().default(null),
+      task_toml: z.string(),
+      config: z.record(z.string(), jsonValue).nullable().default(null),
+      verifier_modes: verifierModesWireSchema.nullable().default(null),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
   const task = wire.task;
@@ -1299,6 +1351,7 @@ export async function loadTaskPreviewWorkspace(
       name: task.name,
       version: String(task.version),
       digest: task.digest,
+      archiveDigest: task.archive_digest ?? null,
       title: task.title,
       instruction: wire.instruction,
       domain: task.domain,
@@ -1317,6 +1370,9 @@ export async function loadTaskPreviewWorkspace(
       canSavePrivate: wire.can_save_private,
       canRun: wire.can_run,
       continueUntilBudget: wire.continue_until_budget,
+      taskToml: wire.task_toml,
+      config: wire.config,
+      verifierModes: wire.verifier_modes,
     },
     criteria: mapCriteria({
       ...wire.criteria,

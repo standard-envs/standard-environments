@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import threading
+import tomllib
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -18,6 +20,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.deps import get_object_storage
+from ge_api.routers import authoring as authoring_router
 from ge_api.schemas import TaskRead, ValidityGateRead
 from ge_api.services import task_workspace as task_workspace_service
 from ge_api.services.bundles import ingest_bundle
@@ -119,6 +122,9 @@ weight = 2.0
         "validity_gate": expected_gate,
         "instruction": expected_instruction,
         "task_toml": expected_task_toml,
+        "config": tomllib.loads(expected_task_toml),
+        # The corpus task is single-step with [verifier] environment_mode = "separate".
+        "verifier_modes": {"task": "separate", "steps": []},
         "criteria": {
             "aggregation": "weighted_mean",
             "rubric_documents": [],
@@ -151,6 +157,7 @@ weight = 2.0
         },
         "can_edit": True,
         "can_save_private": True,
+        "can_run": True,
         # The corpus task names no agent timeout: short, so no continuation.
         "continue_until_budget": False,
     }
@@ -478,6 +485,151 @@ async def test_a_rubric_folder_run_by_rewardkit_lists_its_judge_criteria(
         ("pr-720-g04", "recall", 2.0),
     ]
     assert criteria[0]["path"] == "tests/rubric/recall/judge.toml"
+
+
+@pytest.mark.parametrize(
+    ("task_mode", "security_mode"),
+    [("shared", "shared"), ("separate", "separate")],
+)
+async def test_workspace_config_carries_each_steps_verifier_mode(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    task_mode: str,
+    security_mode: str,
+) -> None:
+    """Each step's own verifier mode, shaped like ge-d07-llm-judge, and Harbor's
+    resolution of it: a step with no mode of its own inherits the task's."""
+    root = write_bundle(tmp_path / f"step-verifier-modes-{task_mode}")
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            'environment_mode = "separate"', f'environment_mode = "{task_mode}"', 1
+        )
+        + '\n[[steps]]\nname = "security"\n[steps.agent]\ntimeout_sec = 3600.0\n'
+        '\n[[steps]]\nname = "validator"\n[steps.agent]\ntimeout_sec = 3600.0\n'
+        '\n[steps.verifier]\ntimeout_sec = 900.0\nenvironment_mode = "separate"\n'
+        "\n[steps.verifier.environment]\ncpus = 1\nmemory_mb = 2048\n"
+    )
+    for step in ("security", "validator"):
+        (root / "steps" / step).mkdir(parents=True)
+        (root / "steps" / step / "instruction.md").write_text(f"Step {step}.\n")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    config = response.json()["config"]
+    assert config["verifier"]["environment_mode"] == task_mode
+    assert [step["name"] for step in config["steps"]] == ["security", "validator"]
+    assert "verifier" not in config["steps"][0]
+    assert config["steps"][1]["verifier"]["environment_mode"] == "separate"
+    assert config["steps"][1]["verifier"]["environment"] == {
+        "cpus": 1,
+        "memory_mb": 2048,
+    }
+    assert response.json()["verifier_modes"] == {
+        "task": task_mode,
+        "steps": [security_mode, "separate"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("task_toml", "parses"),
+    [
+        ('[task\nname = "acme/widget"\n', False),
+        (
+            '[task]\nname = "acme/widget"\n[verifier]\nenvironment_mode = "nowhere"\n',
+            True,
+        ),
+    ],
+)
+async def test_workspace_survives_a_task_toml_harbor_no_longer_accepts(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    task_toml: str,
+    parses: bool,
+) -> None:
+    """A stored task.toml that no longer parses or validates (a Harbor pin move) still
+    serves the workspace; only the parsed views are absent."""
+    root = write_bundle(tmp_path / f"stale-toml-{parses}")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+    real_read = authoring_router.load_task_workspace
+
+    async def stale_read(*args, **kwargs):  # type: ignore[no-untyped-def]
+        """The real read with the stored task.toml swapped for one Harbor rejects."""
+        workspace = await real_read(*args, **kwargs)
+        return dataclasses.replace(workspace, task_toml=task_toml)
+
+    monkeypatch.setattr(authoring_router, "load_task_workspace", stale_read)
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["task_toml"] == task_toml
+    assert body["verifier_modes"] is None
+    if parses:
+        assert body["config"]["verifier"] == {"environment_mode": "nowhere"}
+    else:
+        assert body["config"] is None
+
+
+async def test_workspace_serves_toml_dates_as_iso_strings(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TOML dates and times have no JSON form, so the read sends their ISO text."""
+    root = write_bundle(tmp_path / "toml-dates")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+    task_toml = (
+        '[task]\nname = "acme/widget"\n[metadata]\nreleased = 2026-10-17\n'
+        "reviewed = [2026-10-17T09:30:00, 09:30:00]\n"
+    )
+    real_read = authoring_router.load_task_workspace
+
+    async def dated_read(*args, **kwargs):  # type: ignore[no-untyped-def]
+        """The real read with a task.toml whose metadata holds TOML dates."""
+        workspace = await real_read(*args, **kwargs)
+        return dataclasses.replace(workspace, task_toml=task_toml)
+
+    monkeypatch.setattr(authoring_router, "load_task_workspace", dated_read)
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["config"]["metadata"] == {
+        "released": "2026-10-17",
+        "reviewed": ["2026-10-17T09:30:00", "09:30:00"],
+    }
 
 
 async def test_a_steps_rubric_is_listed_under_its_step(

@@ -11,6 +11,7 @@
 
 import { AnalyzeControl } from "@/components/analyze-control";
 import { TaskSuggestions } from "@/components/task-suggestions";
+import { TaskTomlPanel } from "@/components/task-toml-panel";
 import { JobLogs } from "@/components/job-logs";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { RunFolder } from "@/components/run-folder";
@@ -28,7 +29,9 @@ import { studioLoadNoticeText } from "@/lib/harness-routing";
 import {
   openTaskDraft,
   REVIEWED_VISIBILITIES,
+  saveTaskConfigEdits,
   submitTaskForReview,
+  type AuthoringConfigOperation,
 } from "@/data/authoring-client";
 import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
@@ -61,12 +64,23 @@ function verifierQueryKey(trialId: string, devUserId?: string) {
   return ["trial", trialId, "verifier", devUserId] as const;
 }
 
+/** This task's address with *query*, keeping `?toml=1` when the address has it. */
+function sameTaskHref(taskId: string, query: Record<string, string> = {}): string {
+  const params = new URLSearchParams(query);
+  if (new URL(window.location.href).searchParams.get("toml") === "1") params.set("toml", "1");
+  const search = params.toString();
+  return `/tasks/${taskId}${search ? `?${search}` : ""}`;
+}
+
 export function Workbench({
   taskId,
   initialJobId,
+  initialTomlOpen = false,
 }: {
   taskId: string;
   initialJobId?: string;
+  /** `?toml=1`: open with task.toml beside the run. */
+  initialTomlOpen?: boolean;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -144,7 +158,7 @@ export function Workbench({
     setDeletedJobIds((previous) => new Set([...previous, ...jobIds]));
     if ((trackedJobId && jobIds.includes(trackedJobId)) ||
         (visibleInitialJobId && jobIds.includes(visibleInitialJobId))) {
-      router.replace(`/tasks/${taskId}`);
+      router.replace(sameTaskHref(taskId));
     }
   }, [router, taskId, trackedJobId, visibleInitialJobId]);
 
@@ -157,7 +171,7 @@ export function Workbench({
     () => ({
       openTrial: (trialId: string) => router.push(`/trials/${trialId}`),
       openCriterion: (criterionId: string) =>
-        router.push(`/tasks/${taskId}?criterion=${criterionId}`),
+        router.push(sameTaskHref(taskId, { criterion: criterionId })),
     }),
     [router, taskId],
   );
@@ -185,12 +199,24 @@ export function Workbench({
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
+  const [tomlOpen, setTomlOpen] = useState(initialTomlOpen);
+  /** Shows or hides task.toml, keeping `?toml=1` in the address so a reload or link keeps it. */
+  const toggleToml = useCallback((open: boolean) => {
+    setTomlOpen(open);
+    const url = new URL(window.location.href);
+    if (open) url.searchParams.set("toml", "1");
+    else url.searchParams.delete("toml");
+    window.history.replaceState(null, "", url);
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [openingDraft, setOpeningDraft] = useState(false);
   // Leaving the page aborts a pending Edit, so it never navigates the reader back.
   const draftController = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => draftController.current?.abort(), []);
+  // The same for a pending task.toml save.
+  const tomlSaveController = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => tomlSaveController.current?.abort(), []);
   const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
@@ -245,6 +271,24 @@ export function Workbench({
     task?.visibility === "private" &&
     (task.contributorId === identity.userId || task.canSavePrivate === true);
   const editsPrivately = ownsPrivately && task?.canEdit === true;
+  /** Saves staged task.toml edits as this task's next private version and opens it. */
+  const saveTomlEdits = useCallback(
+    async (schemaDigest: string, operations: readonly AuthoringConfigOperation[]) => {
+      if (!task) return;
+      const controller = new AbortController();
+      tomlSaveController.current = controller;
+      const nextTaskId = await saveTaskConfigEdits(task, schemaDigest, operations, controller.signal);
+      if (controller.signal.aborted) return;
+      // The same caches a draft's Save version refreshes: this version is now superseded.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
+      void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
+      router.push(`/tasks/${nextTaskId}?toml=1`);
+    },
+    [identity.userId, queryClient, router, task, taskId],
+  );
   // Review is the way to public (#908): only a public task's version is submitted.
   const offersSubmit =
     task?.visibility !== undefined && REVIEWED_VISIBILITIES.has(task.visibility);
@@ -313,7 +357,7 @@ export function Workbench({
             variant="ghost"
             onClick={() => {
               if (initialJobId) {
-                router.replace(`/tasks/${taskId}`);
+                router.replace(sameTaskHref(taskId));
                 return;
               }
               setConfiguring(true);
@@ -440,7 +484,16 @@ export function Workbench({
           <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
             <span className="section-label">Task definition</span>
             <div className="flex-1" />
-            <Chip>task.toml</Chip>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={tomlOpen}
+              title={tomlOpen ? "Hide task.toml" : "Show task.toml beside the run"}
+              onClick={() => toggleToml(!tomlOpen)}
+              className={cn("font-mono text-[11px]", tomlOpen && "bg-elev text-text")}
+            >
+              task.toml
+            </Button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
@@ -464,6 +517,7 @@ export function Workbench({
               <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} launchable={run.job.submittedBy === identity.userId || capabilities.isAdmin} />
             </div>
           ) : null}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {trackedJobId && !activeTrial && !configuring ? (
             <ExactRunPending
               lanes={lanes}
@@ -580,6 +634,22 @@ export function Workbench({
               unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
             />
           )}
+          </div>
+          {/* task.toml shares the run pane, so the run stays in view while it is open. */}
+          {tomlOpen && task.taskToml !== undefined ? (
+            <div className="flex min-h-0 flex-1 flex-col border-t border-border">
+              <TaskTomlPanel
+                // Staged edits belong to one task version; a new version starts clean.
+                key={task.id}
+                taskToml={task.taskToml}
+                config={task.config ?? null}
+                verifierModes={task.verifierModes ?? null}
+                devUserId={identity.userId}
+                onSave={editsPrivately ? saveTomlEdits : undefined}
+                onClose={() => toggleToml(false)}
+              />
+            </div>
+          ) : null}
         </section>
       </div>
 

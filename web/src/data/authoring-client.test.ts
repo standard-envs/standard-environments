@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import codeReviewTask from "./__fixtures__/code-review-team-task-toml.json";
+
 import type {
   AuthoringWorkspace,
   DraftAuthoringWorkspace,
@@ -24,6 +26,8 @@ import {
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const REVISION_ID = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+const NEXT_TASK_ID = "5b0c2a7e-6f1d-4c3b-9a8e-2d4f6b8a0c1e";
+const TASK_DIGEST = `sha256:${"a".repeat(64)}`;
 
 function response(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -154,6 +158,9 @@ it("loads a task with a read-only penalty whose taxonomy is awaiting backfill", 
         },
         validity_gate: null,
         instruction: "Write a SOAP note.",
+        task_toml: '[task]\nname = "gdpval/nurse-practitioners"\n',
+        config: { task: { name: "gdpval/nurse-practitioners" } },
+        verifier_modes: { task: "shared", steps: [] },
         criteria: { aggregation: "reported", criteria: [{ id: "hazard", statement: "Unsafe claim", kind: "judge", path: "tests/rubric/hazard/judge.toml", dimension: "hazard", function: "judge", config: {}, weight: -2, rubric: null, shared: false, editable: false }] },
         can_edit: false,
       }),
@@ -196,6 +203,9 @@ it("carries the task's continuation default to the launch toggle", async () => {
         },
         validity_gate: null,
         instruction: "Build it.",
+        task_toml: codeReviewTask.task_toml,
+        config: codeReviewTask.config,
+        verifier_modes: codeReviewTask.verifier_modes,
         criteria: { aggregation: "weighted_mean", criteria: [] },
         can_edit: true,
         can_save_private: true,
@@ -210,6 +220,233 @@ it("carries the task's continuation default to the launch toggle", async () => {
   expect(workspace.task.continueUntilBudget).toBe(true);
   expect(workspace.task.canSavePrivate).toBe(true);
   expect(workspace.task.canRun).toBe(false);
+});
+
+it("carries the raw task.toml and its parsed config for the task.toml panel", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID,
+          org: "code-review-team",
+          name: "ge-d07-llm-judge",
+          version: 8,
+          digest: TASK_DIGEST,
+          state: "draft",
+          provenance: "contributed",
+          visibility: "private",
+          contributor_id: "dev-contributor",
+          title: "ge-d07",
+          domain: null,
+          task_format_version: "1.4",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-10-17T12:00:00Z",
+          validity_gate: null,
+          author_run_status: "completed",
+        },
+        validity_gate: null,
+        instruction: "Review the change.",
+        task_toml: codeReviewTask.task_toml,
+        config: codeReviewTask.config,
+        verifier_modes: codeReviewTask.verifier_modes,
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: true,
+        can_save_private: true,
+      }),
+    ),
+  );
+
+  const { task } = await loadTaskPreviewWorkspace(TASK_ID);
+
+  expect(task.taskToml).toBe(codeReviewTask.task_toml);
+  expect(task.config).toEqual(codeReviewTask.config);
+  expect(task.verifierModes).toEqual(codeReviewTask.verifier_modes);
+});
+
+it("loads a workspace whose task.toml no longer parses, or an API that predates the parsed views", async () => {
+  for (const extra of [{ config: null, verifier_modes: null }, {}]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response({
+          task: {
+            task_id: TASK_ID, org: "acme", name: "stale", version: 1, digest: TASK_DIGEST,
+            state: "draft", provenance: "contributed", visibility: "private",
+            contributor_id: "dev-contributor", title: "Stale", domain: null,
+            task_format_version: "1.4", profile_version: null, app_slugs: [],
+            created_at: "2026-10-17T12:00:00Z", validity_gate: null, author_run_status: "not_run",
+          },
+          validity_gate: null,
+          instruction: "Do it.",
+          task_toml: "[task\nname = 1",
+          ...extra,
+          criteria: { aggregation: "weighted_mean", criteria: [] },
+          can_edit: true,
+        }),
+      ),
+    );
+
+    const { task } = await loadTaskPreviewWorkspace(TASK_ID);
+
+    expect(task.taskToml).toBe("[task\nname = 1");
+    expect(task.config).toBeNull();
+    expect(task.verifierModes).toBeNull();
+  }
+});
+
+describe("saveTaskConfigEdits", () => {
+  const schemaDigest = `sha256:${"9".repeat(64)}`;
+  const nextRevision = "f9469e6b-8100-475a-b64f-132576118cc3";
+  const operations = [
+    { op: "set" as const, path: ["steps", 0, "verifier"], value: { environment_mode: "shared" } },
+  ];
+  /** A draft revision row as the API sends it. */
+  const ARCHIVE = `sha256:${"b".repeat(64)}`;
+  const TASK = { id: TASK_ID, digest: TASK_DIGEST, archiveDigest: ARCHIVE };
+  const revision = (revisionId: string, harborDigest: string, manifestDigest = ARCHIVE) => ({
+    revision_id: revisionId,
+    sequence: revisionId === REVISION_ID ? 1 : 2,
+    manifest_digest: manifestDigest,
+    harbor_digest: harborDigest,
+  });
+  /** The draft detail `POST /tasks/{id}/drafts` returns. */
+  const draft = (revisionId: string, harborDigest: string) => ({
+    draft_id: DRAFT_ID,
+    base_task_id: TASK_ID,
+    org: "acme",
+    name: "private-fork",
+    current: revision(revisionId, harborDigest),
+  });
+
+  /** A fake API for the save path that records each call in order. */
+  function routes(draftDigest: string, manifestDigest = ARCHIVE, onCompile?: () => void) {
+    const calls: string[] = [];
+    let revisionId = REVISION_ID;
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      // Like the browser's fetch, an aborted signal rejects the request.
+      if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+      calls.push(`${method} ${url.replace(apiUrl(""), "")}`);
+      if (url.endsWith(`/tasks/${TASK_ID}/drafts`)) return response(draft(revisionId, draftDigest));
+      if (url.endsWith(`/drafts/${DRAFT_ID}/workspace`)) {
+        const current = revisionId === REVISION_ID
+          ? revision(revisionId, draftDigest, manifestDigest)
+          : revision(revisionId, `sha256:${"d".repeat(64)}`, `sha256:${"f".repeat(64)}`);
+        const base = draftWorkspaceWire();
+        return response(draftWorkspaceWire({
+          draft: { ...base.draft, current },
+          revision_id: current.revision_id,
+          sequence: current.sequence,
+          manifest_digest: current.manifest_digest,
+          harbor_digest: current.harbor_digest,
+          config: codeReviewTask.config,
+          task_toml: codeReviewTask.task_toml,
+          tree: { entries: [], total: 0, limit: 0, offset: 0 },
+          diagnostics: [],
+          schema_digest: schemaDigest,
+        }));
+      }
+      if (url.endsWith(`/drafts/${DRAFT_ID}/compile`)) {
+        onCompile?.();
+        revisionId = nextRevision;
+        return response({
+          draft: draft(nextRevision, `sha256:${"d".repeat(64)}`),
+          task_toml: codeReviewTask.task_toml,
+          config: codeReviewTask.config,
+          diagnostics: [],
+          changed: true,
+        });
+      }
+      if (url.endsWith(`/drafts/${DRAFT_ID}/versions`)) {
+        return response({
+          task_id: NEXT_TASK_ID,
+          org: "acme",
+          name: "private-fork",
+          version: 9,
+          digest: `sha256:${"d".repeat(64)}`,
+          state: "draft",
+          provenance: "contributed",
+          visibility: "private",
+          contributor_id: "dev-contributor",
+          title: "Private fork",
+          domain: null,
+          task_format_version: "1.4",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-10-17T12:00:00Z",
+          validity_gate: null,
+          author_run_status: "not_run",
+        });
+      }
+      return new Response("unexpected", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    return { fetch, calls };
+  }
+
+  it("opens the draft, compiles the staged operations and saves the next version", async () => {
+    const { fetch, calls } = routes(TASK_DIGEST);
+
+    const nextTaskId = await authoringApi.saveTaskConfigEdits(
+      TASK,
+      schemaDigest,
+      operations,
+    );
+
+    expect(nextTaskId).toBe(NEXT_TASK_ID);
+    expect(calls).toEqual([
+      `POST /tasks/${TASK_ID}/drafts`,
+      `GET /drafts/${DRAFT_ID}/workspace`,
+      `POST /drafts/${DRAFT_ID}/compile`,
+      `GET /drafts/${DRAFT_ID}/workspace`,
+      `POST /drafts/${DRAFT_ID}/versions`,
+    ]);
+    const compile = fetch.mock.calls.find(([input]) => String(input).endsWith("/compile"));
+    expect(JSON.parse(String(compile?.[1]?.body))).toEqual({
+      expected_revision_id: REVISION_ID,
+      schema_digest: schemaDigest,
+      config_operations: operations,
+      file_mutations: [],
+    });
+    const save = fetch.mock.calls.find(([input]) => String(input).endsWith("/versions"));
+    expect(JSON.parse(String(save?.[1]?.body))).toEqual({ expected_revision_id: nextRevision });
+  });
+
+  it("refuses a draft whose only edits are files outside Harbor's digest", async () => {
+    const { calls } = routes(TASK_DIGEST, `sha256:${"c".repeat(64)}`);
+
+    await expect(authoringApi.saveTaskConfigEdits(TASK, schemaDigest, operations)).rejects.toBeInstanceOf(
+      authoringApi.DraftHasChangesError,
+    );
+    expect(calls).not.toContain(`POST /drafts/${DRAFT_ID}/compile`);
+  });
+
+  it("finishes the save once compiling has started, even if the caller aborts", async () => {
+    const controller = new AbortController();
+    const { calls } = routes(TASK_DIGEST, ARCHIVE, () => controller.abort());
+
+    await expect(authoringApi.saveTaskConfigEdits(TASK, schemaDigest, operations, controller.signal)).resolves.toBe(
+      NEXT_TASK_ID,
+    );
+    expect(calls.at(-1)).toBe(`POST /drafts/${DRAFT_ID}/versions`);
+  });
+
+  it("refuses without compiling when the draft already differs from the task", async () => {
+    const { calls } = routes(`sha256:${"e".repeat(64)}`, `sha256:${"e".repeat(64)}`);
+
+    const saving = authoringApi.saveTaskConfigEdits(
+      TASK,
+      schemaDigest,
+      operations,
+    );
+
+    await expect(saving).rejects.toBeInstanceOf(authoringApi.DraftHasChangesError);
+    await expect(saving).rejects.toMatchObject({ draftId: DRAFT_ID });
+    expect(calls.some((call) => /compile|versions/.test(call))).toBe(false);
+  });
 });
 
 // Code review, PR 577: TaskRead always carries visibility; a read without it is a
@@ -284,6 +521,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "gate",
     "gatePassed",
     "kind",
+    "manifestDigest",
     "name",
     "org",
     "parentTaskId",
