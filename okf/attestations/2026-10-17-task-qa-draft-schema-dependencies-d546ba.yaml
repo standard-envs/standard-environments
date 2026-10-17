@@ -1,0 +1,36 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-chat-interior"
+  at: "2026-10-17T18:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected complete generated OpenAPI diff: only RefinementDecision apply_draft, reviewed_candidate_overlay_id and decision endpoint description changed. These notes were named by shared generated schema coverage and were not reread; their contracts were not changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-chat-interior"
+  at: "2026-10-17T18:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected complete generated OpenAPI diff: only RefinementDecision apply_draft, reviewed_candidate_overlay_id and decision endpoint description changed. These notes were named by shared generated schema coverage and were not reread; their contracts were not changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-chat-interior"
+  at: "2026-10-17T18:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected complete generated OpenAPI diff: only RefinementDecision apply_draft, reviewed_candidate_overlay_id and decision endpoint description changed. These notes were named by shared generated schema coverage and were not reread; their contracts were not changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-chat-interior"
+  at: "2026-10-17T18:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected complete generated OpenAPI diff: only RefinementDecision apply_draft, reviewed_candidate_overlay_id and decision endpoint description changed. These notes were named by shared generated schema coverage and were not reread; their contracts were not changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-chat-interior"
+  at: "2026-10-17T18:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected complete generated OpenAPI diff: only RefinementDecision apply_draft, reviewed_candidate_overlay_id and decision endpoint description changed. These notes were named by shared generated schema coverage and were not reread; their contracts were not changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-chat-interior"
+  at: "2026-10-17T18:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected complete generated OpenAPI diff: only RefinementDecision apply_draft, reviewed_candidate_overlay_id and decision endpoint description changed. These notes were named by shared generated schema coverage and were not reread; their contracts were not changed."

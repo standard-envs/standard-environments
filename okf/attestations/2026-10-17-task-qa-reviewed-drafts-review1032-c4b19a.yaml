@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1032-reviews"
+  at: "2026-10-17T19:19:02Z"
+  kind: reread
+  status: pass
+  method: "Read the reviewed-draft handoff and public workspace-operation sections against apply_prompt_draft, prompt_snapshot, save_prompt_file/save_prompt_files and decide; other architecture sections were not reread."
+  details: "Prompts activation is refused in the API with historical rollback retained; reviewed drafts reuse an authorized repository snapshot and batch file writes; provenance uses public workspace synchronization."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1032-reviews"
+  at: "2026-10-17T19:19:02Z"
+  kind: reread
+  status: pass
+  method: "Read the reviewed-draft handoff and public workspace-operation sections against apply_prompt_draft, prompt_snapshot, save_prompt_file/save_prompt_files and decide; other architecture sections were not reread."
+  details: "Prompts activation is refused in the API with historical rollback retained; reviewed drafts reuse an authorized repository snapshot and batch file writes; provenance uses public workspace synchronization."

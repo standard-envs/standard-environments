@@ -1025,7 +1025,7 @@ async def refinement_decision(
     services: CoreServices,
     _slot: UploadSlot,
 ) -> dict[str, Any]:
-    """Only authenticated user actions may reject, activate or roll back candidates."""
+    """Authenticated users review candidates before saving drafts or activation."""
     from ge_api.services.skill_refinement import decide, owned_refinement
 
     row = await owned_refinement(db, principal, refinement_id)

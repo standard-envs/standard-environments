@@ -88,6 +88,17 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
+  it("does not show the global Task QA entrypoint on My Tasks", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+
+    renderPage();
+
+    await screen.findByText("Mine");
+    expect(screen.queryByRole("button", { name: "Task QA" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Task QA" })).not.toBeInTheDocument();
+  });
+
   /** The viewport measures four rows while retaining the remaining rows for scrolling. */
   it("scrolls My tasks after four rows without paging controls", async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {

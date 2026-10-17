@@ -13,6 +13,7 @@ import {
 } from "@/data/task-qa-client";
 import { fetchPluginSettings } from "@/data/plugin-settings-client";
 import { Experiment } from "./experiment";
+import { PromptsDraftReview } from "./prompts-draft-review";
 
 type Target = {
   key: string;
@@ -21,6 +22,7 @@ type Target = {
   overlay_id?: string;
   prompt_workspace?: boolean;
   paths: string[];
+  default_paths?: string[];
 };
 type Revision = {
   refinement_id: string;
@@ -51,10 +53,11 @@ type Revision = {
     }[];
   };
   diffs?: { path: string; diff: string }[];
-  feedback: { reason?: string; outcome?: string }[];
+  feedback: { reason?: string; outcome?: string; decision?: string; refinement_id?: string }[];
   evidence_unavailable?: boolean;
   artifact_unavailable?: boolean;
   proposal_id: string | null;
+  candidate_overlay_id?: string | null;
   experiment: (QaExperiment & { benchmark_id: string }) | null;
   evaluation: { group_ids?: string[]; benchmark_id?: string };
 };
@@ -68,7 +71,7 @@ function targetMatchesRevision(target: Target, revision: Revision): boolean {
       : target.overlay_id === revision.target.request.overlay_id;
 }
 
-/** Skill revisions stay in the conversation, separate from prompt workspace edits. */
+/** Review skill revisions and save benchmark candidates into Prompts drafts. */
 export function Refinement({
   row,
   benchmarkId,
@@ -83,6 +86,7 @@ export function Refinement({
   const [targetKey, setTargetKey] = useState("");
   const [pathSelection, setPathSelection] = useState<{
     targetKey: string;
+    promptSelection: string;
     paths: string[];
   } | null>(null);
   const [objective, setObjective] = useState("");
@@ -127,9 +131,12 @@ export function Refinement({
     ? targetKey
     : targets.data?.find((value) => value.prompt_workspace)?.key || "";
   const target = targets.data?.find((value) => value.key === selectedKey);
-  const selectedPaths = pathSelection?.targetKey === selectedKey
+  const defaultPaths = target?.default_paths ?? target?.paths ?? [];
+  const promptSelectionKey = target?.prompt_workspace ? JSON.stringify(target.default_paths ?? null) : "";
+  if (pathSelection && pathSelection.promptSelection !== promptSelectionKey) setPathSelection(null);
+  const selectedPaths = pathSelection?.targetKey === selectedKey && pathSelection.promptSelection === promptSelectionKey
     ? pathSelection.paths.filter((path) => target?.paths.includes(path))
-    : target?.paths ?? [];
+    : defaultPaths;
   const parentRevision = parentId
     ? revisions.data?.find((revision) => revision.refinement_id === parentId)
     : undefined;
@@ -190,8 +197,9 @@ export function Refinement({
         <div className="mt-3 max-h-[65vh] space-y-3 overflow-y-auto">
           <p>
             Use the attached runs and reports to propose a focused skill
-            revision. Review its evidence and diff, compare both revisions on
-            evaluation tasks, then choose whether to activate it privately.
+            revision. {benchmarkId
+              ? "Review its evidence and diff, then apply changes to Prompts drafts to test them before opening a pull request."
+              : "Review its evidence and diff, compare both revisions on evaluation tasks, then choose whether to activate it privately."}
           </p>
           {target?.prompt_workspace ? (
             <p className="font-medium">Skills from Prompts · {folders.length} enabled</p>
@@ -222,7 +230,7 @@ export function Refinement({
           )}
           <p className="text-xs text-muted">
             {benchmarkId
-              ? "Starts with all skills enabled in Prompts. Optionally narrow the files below. Pick prompts controls which skills are available; open editors do not change this scope."
+              ? "All skills enabled in Prompts are available. Files checked in Prompts start selected for editing here; adjust them below. Unchecked support files remain in the skill bundle."
               : "Select a registered plugin to refine its editable skill files."}
           </p>
           {targets.data?.length === 0 && benchmarkId ? (
@@ -238,6 +246,7 @@ export function Refinement({
                     <input type="checkbox" checked={allSelected}
                       onChange={() => setPathSelection({
                         targetKey: selectedKey,
+                        promptSelection: promptSelectionKey,
                         paths: allSelected
                           ? selectedPaths.filter((path) => !files.includes(path))
                           : [...new Set([...selectedPaths, ...files])],
@@ -254,6 +263,7 @@ export function Refinement({
                         checked={selectedPaths.includes(path)}
                         onChange={() => setPathSelection({
                           targetKey: selectedKey,
+                          promptSelection: promptSelectionKey,
                           paths: selectedPaths.includes(path)
                             ? selectedPaths.filter((value) => value !== path)
                             : [...selectedPaths, path],
@@ -348,7 +358,7 @@ export function Refinement({
                 );
                 if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
                   setTargetKey(selected.key);
-                  setPathSelection({ targetKey: selected.key, paths: revision.target.paths });
+                  setPathSelection({ targetKey: selected.key, promptSelection: selected.prompt_workspace ? JSON.stringify(selected.default_paths ?? null) : "", paths: revision.target.paths });
                   setObjective(revision.objective);
                   setParentId(revision.refinement_id);
                   setError("");
@@ -382,6 +392,7 @@ function RevisionCard({
   onRevise: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const isPrompts = revision.target.request?.prompt_workspace === true;
   const [evaluationBenchmark, setEvaluationBenchmark] = useState(
     revision.target.benchmark_id ?? benchmarkId ?? "",
   );
@@ -446,6 +457,87 @@ function RevisionCard({
       setBusy(false);
     }
   }
+
+  /** Keep the evidence and diff presentation common to both review paths. */
+  function renderEvidence(onDiffOpened: (path: string) => void) {
+    return (
+      <>
+        {revision.candidate.rationale ? (
+          <p>{revision.candidate.rationale}</p>
+        ) : null}
+        {revision.diffs?.map((file) => (
+          <details key={file.path} onToggle={(event) => {
+            if (event.currentTarget.open) onDiffOpened(file.path);
+          }}>
+            <summary>{file.path}</summary>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">
+              {file.diff}
+            </pre>
+          </details>
+        ))}
+        {revision.candidate.changes?.map((change) => (
+          <details key={change.path}>
+            <summary>Evidence for {change.path}</summary>
+            {change.claims.map((claim, index) => (
+              <div className="space-y-1 py-2" key={index}>
+                <p>
+                  {claim.basis}: {claim.rationale}
+                </p>
+                <p>Expected effect: {claim.expected_effect}</p>
+                <p>{claim.limitations.join(" · ")}</p>
+                <div className="flex flex-wrap gap-2">
+                  {claim.source_ids.map((id, sourceIndex) => (
+                    <button
+                      key={id}
+                      className="button-secondary"
+                      onClick={() => setSourceId(id)}
+                    >
+                      Read source {sourceIndex + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </details>
+        ))}
+        {sourceId ? (
+          <aside className="rounded border border-border-soft p-2">
+            <button className="button-secondary" onClick={() => setSourceId("")}>
+              Close evidence
+            </button>
+            {source.data ? (
+              <>
+                <p>
+                  {source.data.kind} · {source.data.path}
+                </p>
+                <p className="break-all text-xs">{source.data.digest}</p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">
+                  {source.data.text}
+                </pre>
+                {source.data.omitted_bytes ? (
+                  <p>
+                    {source.data.omitted_bytes} more bytes remain in the retained
+                    source file.
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <p>{source.error?.message ?? "Loading evidence…"}</p>
+            )}
+          </aside>
+        ) : null}
+        {revision.candidate.counterexamples?.map((value, index) => (
+          <p key={index} className="text-xs">
+            {value}
+          </p>
+        ))}
+        {revision.candidate.evaluation_notes ? (
+          <p>{revision.candidate.evaluation_notes}</p>
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <section className="space-y-3 rounded border border-border-soft p-3">
       <h3 className="font-semibold">{revision.objective}</h3>
@@ -471,76 +563,23 @@ function RevisionCard({
           Launch refinement
         </button>
       ) : null}
-      {revision.candidate.rationale ? (
-        <p>{revision.candidate.rationale}</p>
-      ) : null}
-      {revision.diffs?.map((file) => (
-        <details key={file.path}>
-          <summary>{file.path}</summary>
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">
-            {file.diff}
-          </pre>
-        </details>
-      ))}
-      {revision.candidate.changes?.map((change) => (
-        <details key={change.path}>
-          <summary>Evidence for {change.path}</summary>
-          {change.claims.map((claim, index) => (
-            <div className="space-y-1 py-2" key={index}>
-              <p>
-                {claim.basis}: {claim.rationale}
-              </p>
-              <p>Expected effect: {claim.expected_effect}</p>
-              <p>{claim.limitations.join(" · ")}</p>
-              <div className="flex flex-wrap gap-2">
-                {claim.source_ids.map((id, sourceIndex) => (
-                  <button
-                    key={id}
-                    className="button-secondary"
-                    onClick={() => setSourceId(id)}
-                  >
-                    Read source {sourceIndex + 1}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </details>
-      ))}
-      {sourceId ? (
-        <aside className="rounded border border-border-soft p-2">
-          <button className="button-secondary" onClick={() => setSourceId("")}>
-            Close evidence
-          </button>
-          {source.data ? (
-            <>
-              <p>
-                {source.data.kind} · {source.data.path}
-              </p>
-              <p className="break-all text-xs">{source.data.digest}</p>
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">
-                {source.data.text}
-              </pre>
-              {source.data.omitted_bytes ? (
-                <p>
-                  {source.data.omitted_bytes} more bytes remain in the retained
-                  source file.
-                </p>
-              ) : null}
-            </>
-          ) : (
-            <p>{source.error?.message ?? "Loading evidence…"}</p>
-          )}
-        </aside>
-      ) : null}
-      {revision.candidate.counterexamples?.map((value, index) => (
-        <p key={index} className="text-xs">
-          {value}
-        </p>
-      ))}
-      {revision.candidate.evaluation_notes ? (
-        <p>{revision.candidate.evaluation_notes}</p>
-      ) : null}
+      {isPrompts ? (
+        <PromptsDraftReview
+          refinementId={revision.refinement_id}
+          base={base}
+          benchmarkId={revision.target.benchmark_id}
+          candidateOverlayId={revision.candidate_overlay_id}
+          feedback={revision.feedback}
+          diffPaths={revision.diffs?.map((file) => file.path) ?? []}
+          ready={ready}
+          busy={busy}
+          onBusyChange={setBusy}
+          onClearError={() => setError("")}
+          onRefresh={onRefresh}
+          onRevise={onRevise}
+          renderEvidence={renderEvidence}
+        />
+      ) : renderEvidence(() => {})}
       {ready && !revision.experiment ? (
         <>
           <label className="block">
@@ -638,7 +677,7 @@ function RevisionCard({
           Review {index === 0 ? "baseline" : "candidate"} evaluation
         </a>
       ))}
-      {ready || revision.status === "active" ? (
+      {(!isPrompts || !ready) && (ready || revision.status === "active") ? (
         <>
           <label className="block">
             Review feedback

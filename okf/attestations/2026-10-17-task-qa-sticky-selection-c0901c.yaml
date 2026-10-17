@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-sticky-selection"
+  at: "2026-10-17T18:19:47Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement-scope paragraph against shared prompt-workspaces-selection storage and events, Refinement defaults and source mapping, prompt_sources and canonical skill_overlay_paths, and unchanged full-folder baseline construction; earlier workspace sections were searched for conflicting selection wording. Focused web suites pass 54 tests, with both sticky-selection regressions failing under the original defaults."
+  details: "Saved Prompts file choices default editable refinement files; explicit empty choices remain empty and same-origin changes refresh defaults. All enabled skill support files remain bundled."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-sticky-selection"
+  at: "2026-10-17T18:20:37Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement target paragraph against Refinement selectedPaths and prompt selection subscription, prompt_sources canonical mapping and target_options, and existing whole-folder baseline builds. Other Task QA sections were searched for selection conflicts, not reread. Focused refinement and Prompts tests pass 54/54 and prompt-scope API tests pass 25/25."
+  details: "Distinguish enabled bundled skills from sticky Prompts file defaults; preserve explicit empty choices and unchecked support files."

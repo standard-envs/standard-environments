@@ -111,7 +111,8 @@ __all__ = [
     "list_prompts",
     "read_prompt_file",
     "save_prompt_file",
-    "skill_overlay_paths",
+    "save_prompt_files",
+    "skill_source_paths",
 ]
 
 #: The file every task folder keeps its instruction in.
@@ -558,11 +559,11 @@ async def list_prompts(
             await _task_read(session, storage, folder, task_id, f"{org}/{name}", drafts)
             for folder, task_id, org, name in await _task_rows(session, base)
         ],
-        view=await _view_read(session, principal, benchmark_id),
+        view=await read_view(session, principal, benchmark_id),
     )
 
 
-async def _view_read(
+async def read_view(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> PromptViewRead:
     """The caller's remembered ticks here; empty and unsaved without a row."""
@@ -742,6 +743,12 @@ def _blob_sha(data: bytes) -> str:
     return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
 
 
+def _check_file_size(data: bytes) -> None:
+    """Refuse oversized prompt bytes before any storage or database write."""
+    if len(data) > MAX_FILE_BYTES:
+        raise WorkspaceInvalid(f"a prompt file is at most {MAX_FILE_BYTES} bytes")
+
+
 async def save_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -753,6 +760,7 @@ async def save_prompt_file(
 ) -> PromptEditRead:
     """Keep *data* as the workspace's content of *path*: a task's instruction goes
     through its draft, any other declared prompt file to the content store."""
+    _check_file_size(data)
     base = await load_base(session, principal, benchmark_id, writable=True)
     task = await _instruction_folder(session, base, path)
     if task is not None:
@@ -786,23 +794,70 @@ async def save_prompt_file(
         await _forget_file(session, workspace, path)
         return PromptEditRead(path=path, edited=False, size=len(data))
     assert workspace is not None
-    stored = await storage.put_bytes(data)
-    values = {
-        "workspace_id": workspace.workspace_id,
-        "path": path,
-        "digest": stored.digest,
-        "size_bytes": len(data),
-        "base_blob_sha": entry.sha,
-        "updated_at": sa.func.now(),
+    return (await save_prompt_files(session, storage, workspace, repo, {path: data}))[0]
+
+
+async def save_prompt_files(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    workspace: PromptWorkspace,
+    repo: RepoPrompts,
+    contents: Mapping[str, bytes],
+) -> list[PromptEditRead]:
+    """Batch declared file edits using an authorized repository and locked workspace."""
+    for data in contents.values():
+        _check_file_size(data)
+    files = repo.files()
+    if undeclared := contents.keys() - files.keys():
+        path = next(iter(undeclared))
+        raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
+    unchanged = {
+        path for path, data in contents.items() if _blob_sha(data) == files[path].sha
     }
-    statement = pg_insert(PromptWorkspaceFile).values(values)
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=["workspace_id", "path"],
-            set_={k: statement.excluded[k] for k in values if k != "workspace_id"},
+    values = []
+    for path, data in contents.items():
+        if path not in unchanged:
+            stored = await storage.put_bytes(data)
+            values.append(
+                {
+                    "workspace_id": workspace.workspace_id,
+                    "path": path,
+                    "digest": stored.digest,
+                    "size_bytes": len(data),
+                    "base_blob_sha": files[path].sha,
+                    "updated_at": sa.func.now(),
+                }
+            )
+    removed = []
+    if unchanged:
+        removed = list(
+            await session.scalars(
+                sa.delete(PromptWorkspaceFile)
+                .where(
+                    PromptWorkspaceFile.workspace_id == workspace.workspace_id,
+                    PromptWorkspaceFile.path.in_(unchanged),
+                )
+                .returning(PromptWorkspaceFile.path)
+            )
         )
-    )
-    return PromptEditRead(path=path, edited=True, size=len(data))
+    if values:
+        statement = pg_insert(PromptWorkspaceFile).values(values)
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["workspace_id", "path"],
+                set_={
+                    key: statement.excluded[key]
+                    for key in values[0]
+                    if key != "workspace_id"
+                },
+            )
+        )
+    if values or removed:
+        workspace.content_revision += 1
+    return [
+        PromptEditRead(path=path, edited=path not in unchanged, size=len(data))
+        for path, data in contents.items()
+    ]
 
 
 async def _forget_file(
@@ -810,12 +865,16 @@ async def _forget_file(
 ) -> None:
     """Drop the workspace's edit of a skill or template file, if it has one."""
     if workspace is not None:
-        await session.execute(
-            sa.delete(PromptWorkspaceFile).where(
+        removed = await session.scalar(
+            sa.delete(PromptWorkspaceFile)
+            .where(
                 PromptWorkspaceFile.workspace_id == workspace.workspace_id,
                 PromptWorkspaceFile.path == path,
             )
+            .returning(PromptWorkspaceFile.path)
         )
+        if removed is not None:
+            workspace.content_revision += 1
 
 
 async def discard_prompt_file(
@@ -923,10 +982,10 @@ def _refuse_links(tree: list[TreeEntry], folders: list[str]) -> None:
         )
 
 
-def skill_overlay_paths(folders: Mapping[str, list[TreeEntry]]) -> list[str]:
-    """Project skill files to canonical overlay paths, refusing ambiguous names."""
+def skill_source_paths(folders: Mapping[str, list[TreeEntry]]) -> dict[str, str]:
+    """Map canonical overlay paths to repository files, refusing ambiguous names."""
     names: set[str] = set()
-    paths: list[str] = []
+    paths: dict[str, str] = {}
     for folder, files in folders.items():
         name = folder.rpartition("/")[2]
         if name in names:
@@ -935,7 +994,9 @@ def skill_overlay_paths(folders: Mapping[str, list[TreeEntry]]) -> list[str]:
                 "rename one or disable it in Prompts"
             )
         names.add(name)
-        paths.extend(f"{name}/{entry.path[len(folder) + 1 :]}" for entry in files)
+        paths.update(
+            (f"{name}/{entry.path[len(folder) + 1 :]}", entry.path) for entry in files
+        )
     return paths
 
 
@@ -950,9 +1011,8 @@ def _skill_members(
     """Every file of the skill folders, an edited one read from the content store and
     the rest from GitHub, laid out as the overlay's top-level skill folders."""
     members: list[ArchiveMember] = []
-    skill_overlay_paths(folders)
-    for folder, files in folders.items():
-        name = folder.rpartition("/")[2]
+    paths = {source: path for path, source in skill_source_paths(folders).items()}
+    for files in folders.values():
         for entry in files:
             edit = edits.get(entry.path)
             source = (
@@ -962,7 +1022,7 @@ def _skill_members(
             )
             members.append(
                 ArchiveMember(
-                    f"{name}/{entry.path[len(folder) + 1 :]}",
+                    paths[entry.path],
                     edit.size_bytes if edit else entry.size,
                     REGULAR_MODES[entry.mode],
                     source,

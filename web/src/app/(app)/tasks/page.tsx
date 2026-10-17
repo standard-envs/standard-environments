@@ -1,7 +1,5 @@
 "use client";
 
-import { TaskQa } from "@/components/task-qa";
-
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -324,7 +322,6 @@ function IdentityTasksPage({
 
   return (
     <div className="h-full overflow-y-auto">
-      <TaskQa taskIds={[...picked.keys()]} availableTasks={[...live.values()].map((task) => ({id: task.id, title: task.title}))} />
       <WorkspaceHeader
         eyebrow="authoring workspace"
         title="My tasks"

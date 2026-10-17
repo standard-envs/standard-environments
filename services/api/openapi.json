@@ -15800,7 +15800,8 @@
             "enum": [
               "reject",
               "activate",
-              "rollback"
+              "rollback",
+              "apply_draft"
             ],
             "title": "Decision",
             "type": "string"
@@ -15822,6 +15823,18 @@
             "minLength": 1,
             "title": "Reason",
             "type": "string"
+          },
+          "reviewed_candidate_overlay_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed Candidate Overlay Id"
           }
         },
         "required": [
@@ -39924,7 +39937,7 @@
     },
     "/task-qa/sessions/{session_id}/refinements/{refinement_id}/decision": {
       "post": {
-        "description": "Only authenticated user actions may reject, activate or roll back candidates.",
+        "description": "Authenticated users review candidates before saving drafts or activation.",
         "operationId": "refinementDecision",
         "parameters": [
           {

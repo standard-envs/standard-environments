@@ -28,11 +28,15 @@ covers:
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
+  - "services/api/src/ge_api/services/skill_refinement_drafts.py"
+  - "services/api/tests/test_skill_refinement_drafts.py"
   - "services/api/src/ge_api/routers/prompt_workspaces.py"
   - "services/api/src/ge_api/workspace_errors.py"
   - "services/api/src/ge_api/prompt_workspace_schemas.py"
   - "services/api/src/ge_api/db/tables/prompt_workspaces.py"
   - "services/api/migrations/versions/20261011_prompt_workspaces.py"
+  - "services/api/migrations/versions/20261017_prompt_workspace_content_revision.py"
+  - "services/api/tests/test_prompt_workspace_revision_migration.py"
   - "services/api/migrations/versions/20261011_prompt_picks.py"
   - "services/api/migrations/versions/20261011_prompt_pull_requests.py"
   - "services/api/tests/test_prompt_pull_requests_api.py"
@@ -43,6 +47,7 @@ covers:
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
+  - "web/src/data/prompt-workspaces-selection.ts"
   - "web/src/data/prompt-workspaces.test-support.ts"
 ---
 
@@ -51,6 +56,16 @@ Prompts tab on `/benchmarks/custom/{id}`. Its owner opens the repository's promp
 files, edits them on the platform, and runs the edits against the committed prompts
 as one linked comparison, then opens a pull request that carries them to the
 repository under the owner's GitHub account. Edits stay on the platform until then.
+
+Task QA's Apply to Prompts action saves reviewed benchmark skill candidates into
+these same drafts, preserving support files and requiring the frozen full bundle,
+repository mapping, ownership, import and edit revisions to remain unchanged. All
+changed files and the retry receipt save atomically. Applying needs no evaluation
+and opens no pull request; the owner can test the drafts here before promoting them.
+Skill/template saves and removal of an edit advance `content_revision`, even when
+the file returns to repository bytes. This invalidates prepared Task QA snapshots
+across the workspace, including saves outside the selected skills. Retried draft
+application uses the revision saved in its receipt and does not advance it again.
 
 ## What is listed
 
@@ -97,7 +112,9 @@ A `prompt_workspaces` row per benchmark holds the workspace. A skill or template
 is a `prompt_workspace_files` row naming the CAS digest of the file's whole content;
 `PUT /custom-benchmarks/{id}/prompts/files/{path}` stores it, capped at the draft file
 size (2 MiB, 413 above), `GET` streams the edit or the committed blob, and `DELETE`
-discards it. An instruction has one store: the task's draft, recorded in
+discards it. Single-file and batch save services also cap encoded bytes before
+writing any file; a batch containing an oversized file writes none of its files.
+An instruction has one store: the task's draft, recorded in
 `prompt_workspace_drafts`, so the same routes on an `instruction.md` path write, read
 and reset a draft revision. When a new import moves the benchmark's members, skill and
 template edits stay, and each drafted task's draft is remade on its new version with
@@ -205,11 +222,19 @@ and sanitized 502 transport errors; neither router imports the other.
 Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
 operations for import rebasing and revision/change inspection. Workspace routes
 use those same operations; synchronization and file comparison remain in one place.
+Refinement provenance snapshots also synchronize through this public operation.
+Reviewed skill handoffs batch declared file edits from the authorized repository
+snapshot while keeping the workspace lock through validation and persistence.
 
 Benchmark Task QA skill refinement uses the same enabled skill roots and current
-workspace edits. It defaults to all editable prose across those skills, with optional
-narrowing, and freezes whole folders through the existing overlay builder. Opening
-or closing a prompt editor does not change refinement scope. Other standalone prompt
+workspace edits. Its editable-file defaults follow the files checked in Prompts,
+using the caller's persisted `PromptWorkspaceView.open_paths` and the API's exact
+source-to-overlay path mapping. The former browser-local selection helper is removed. An explicit empty saved selection stays empty;
+without a saved view it selects all eligible prose. Successful view saves invalidate
+refinement targets without waiting for active refetches, so queued selection saves
+can proceed. In-flight saves still invalidate targets after the workspace unmounts.
+Returning from another browser tab refetches these defaults. Users can adjust the files in refinement before preparation; whole
+enabled folders, including unchecked support files, stay in the frozen bundle. Other standalone prompt
 files and task instructions remain in their existing prompt-edit workflow.
 
 Refinement discovery and bundle construction share canonical skill basename
