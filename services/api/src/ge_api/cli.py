@@ -3761,7 +3761,7 @@ async def _run_cost_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
-    """Save every finished trial's trace metrics that is missing or outdated."""
+    """Save trace metrics for finished trials whose saved copy is missing or old."""
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
         print("error: --limit and --concurrency must be positive", file=sys.stderr)
         return 2

@@ -593,7 +593,7 @@ async def locate_trial_artifacts(
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
-    """Locate an already authorized trial's traces' tree; the caller owns access."""
+    """Locate an already authorized trial's trace tree; the caller checks access."""
     trial_id = trial.trial_id
     if trial.job_id is None:
         return None
