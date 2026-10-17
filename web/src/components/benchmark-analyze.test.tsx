@@ -352,6 +352,20 @@ it.each([
   expect(Boolean(screen.queryByRole("link", { name: /Comparison synthesis/ }))).toBe(!cleared);
 });
 
+it("exports a row's executions under the run and job its leaderboard evidence names", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
+  mount("custom");
+  await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenCalled());
+  const executions = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions);
+  expect(executions.map((e) => [e.trial_id, e.lineage?.run_group_id, e.lineage?.job_id]).sort())
+    .toEqual(xhigh.evidence.map((item) => [item.trial_id, item.group_id, item.job_id]).sort());
+});
+
 it("exports only the ticked model rows of a custom benchmark, adding criterion text only when asked", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

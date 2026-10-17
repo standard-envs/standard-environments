@@ -8,6 +8,7 @@ import json
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -70,12 +71,19 @@ def check_projection_limits(document: dict[str, Any]) -> None:
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:
     """Bind a cache entry to retained evidence and its recorded completion state."""
-    values = [
-        trial.artifacts_digest,
-        job.output_dir,
-        str(trial.finished_at),
-        trial.harbor_payload,
-    ]
+    return _revision(
+        trial.artifacts_digest, job.output_dir, trial.finished_at, trial.harbor_payload
+    )
+
+
+def _revision(
+    artifacts_digest: str | None,
+    output_dir: str | None,
+    finished_at: datetime | None,
+    harbor_payload: Any,
+) -> str:
+    """Hash the source fields a saved projection is bound to."""
+    values = [artifacts_digest, output_dir, str(finished_at), harbor_payload]
     return hashlib.sha256(
         json.dumps(values, sort_keys=True, default=str).encode()
     ).hexdigest()
@@ -453,26 +461,46 @@ async def save_trial_metrics(
 async def trials_missing_metrics(
     session: AsyncSession, *, limit: int | None = None
 ) -> list[UUID]:
-    """Finished harbor-run trials with no saved metrics from this extractor version."""
+    """Finished harbor-run trials whose saved metrics are absent, from an older
+    extractor, or bound to a source revision the trial no longer has."""
     from ge_api.services.run_visibility import HARBOR_RUN_KIND
 
-    current = sa.exists().where(
-        TrialMetricProjection.trial_id == Trial.trial_id,
-        TrialMetricProjection.extractor_version == EXTRACTOR_VERSION,
-    )
     query = (
-        sa.select(Trial.trial_id)
+        sa.select(
+            Trial.trial_id,
+            Trial.artifacts_digest,
+            JobSubmission.output_dir,
+            Trial.finished_at,
+            Trial.harbor_payload,
+            TrialMetricProjection.source_revision,
+            TrialMetricProjection.extractor_version,
+        )
         .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
+        .outerjoin(
+            TrialMetricProjection, TrialMetricProjection.trial_id == Trial.trial_id
+        )
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.purged_at.is_(None),
             Trial.finished_at.is_not(None),
-            ~current,
         )
         .order_by(Trial.finished_at.desc())
-        .limit(limit)
+        .execution_options(yield_per=500)
     )
-    return list(await session.scalars(query))
+    missing: list[UUID] = []
+    async for row in await session.stream(query):
+        if row.extractor_version != EXTRACTOR_VERSION or row.source_revision != (
+            _revision(
+                row.artifacts_digest,
+                row.output_dir,
+                row.finished_at,
+                row.harbor_payload,
+            )
+        ):
+            missing.append(row.trial_id)
+            if limit is not None and len(missing) >= limit:
+                break
+    return missing
 
 
 async def _project_metrics(

@@ -38,6 +38,8 @@ interface Candidate {
   comparison?: Record<string, unknown>;
   /** A model row's contributing runs, each selectable on its own. */
   children?: Candidate[];
+  /** The run and job each listed trial belongs to, which a trial-set snapshot does not return. */
+  trialRuns?: Readonly<Record<string, { run_group_id: string; job_id: string }>>;
   label: string;
   configurationLabel: string;
   groupingKey: string;
@@ -104,6 +106,7 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
     const c = row.configuration;
     const comparison = { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion };
     const label = configurationName(comparison);
+    const trialRuns = Object.fromEntries(row.evidence.map((item) => [item.trial_id, { run_group_id: item.group_id, job_id: item.job_id }]));
     const runs = new Map<string, typeof row.evidence>();
     for (const item of row.evidence) {
       const evidence = runs.get(item.group_id);
@@ -111,12 +114,12 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
     }
     // A run that launched several targets pools into several rows, so its id is scoped to the row.
     const children = [...runs].map(([groupId, evidence]): Candidate => ({
-      id: `row:${row.configuration_id}/run:${groupId}`, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison,
+      id: `row:${row.configuration_id}/run:${groupId}`, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison, trialRuns,
       label: `${label} · run ${groupId.slice(0, 8)}`, configurationLabel: label, groupingKey: groupId,
       tasks: [...new Set(evidence.map((item) => item.task_name))], completion: `${evidence.length} graded attempts`, date: "", configuration: null,
     }));
     return {
-      id: `row:${row.configuration_id}`, launchable: false, trialIds: row.evidence.map((item) => item.trial_id), comparison, children,
+      id: `row:${row.configuration_id}`, launchable: false, trialIds: row.evidence.map((item) => item.trial_id), comparison, children, trialRuns,
       label, configurationLabel: label, groupingKey: row.configuration_id, tasks: [...new Set(row.evidence.map((item) => item.task_name))],
       completion: `${row.evidence.length} graded attempts · ${row.covered_tasks}/${row.task_count} tasks`, date: "",
       configuration: { configurationId: row.configuration_id, originalConfigurations: row.original_configurations },
@@ -424,7 +427,10 @@ function trialObservability(userId: string | null, candidate: Candidate) {
   return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(",")], staleTime: Infinity,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const metrics = await fetchTrialSetObservability(candidate.id, trialIds, signal);
-      return candidate.comparison ? { ...metrics, executions: metrics.executions.map((e) => ({ ...e, comparison: candidate.comparison })) } : metrics;
+      return { ...metrics, executions: metrics.executions.map((e) => {
+        const run = e.trial_id ? candidate.trialRuns?.[e.trial_id] : undefined;
+        return { ...e, ...(candidate.comparison ? { comparison: candidate.comparison } : {}), ...(run ? { lineage: { ...e.lineage, ...run } } : {}) };
+      }) };
     } };
 }
 

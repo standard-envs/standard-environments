@@ -327,6 +327,30 @@ async def test_cold_read_populates_cache_and_next_read_skips_artifacts(
     assert second.json() == first.json()
 
 
+async def test_backfill_requeues_a_trial_whose_saved_source_changed(
+    session, users, tmp_path, monkeypatch
+):
+    """A projection saved for an older source revision is missing, as reads treat it."""
+    from ge_api.services.trace_metrics import (
+        save_trial_metrics,
+        trials_missing_metrics,
+    )
+
+    task = await _task(
+        session, name="changed-source", visibility=TaskVisibility.BENCHMARK
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await save_trial_metrics(session, trial.trial_id)
+    assert trial.trial_id not in await trials_missing_metrics(session)
+    # A later backfill rewrites the retained Harbor result the revision covers.
+    trial.harbor_payload = {**(trial.harbor_payload or {}), "verifier_details": {}}
+    await session.flush()
+    assert trial.trial_id in await trials_missing_metrics(session)
+
+
 async def test_saved_metrics_need_no_viewer_and_reach_trial_set_snapshots(
     client, session, users, tmp_path, monkeypatch
 ):

@@ -694,7 +694,8 @@ process-wide limit on concurrent cold extractions remains (the 2-slot `METRIC_SL
 had no recorded reason). The worker saves each finished harbor-run trial's projection
 once the step that acks the job has committed, reading the shipped output through the same `save_trial_metrics` core
 with no viewer; a failure is logged and leaves the first view to extract it.
-`ge-ingest trace-metrics-backfill` saves finished trials with no current projection
+`ge-ingest trace-metrics-backfill` saves finished trials whose projection is absent, from an
+older extractor, or bound to a source revision the trial no longer has
 (measured 2026-10-17: a cold extraction took 2.5 to 2.8 s, a saved read 0.21 s).
 Completed traces with deterministic reader or projection refusals cache a small refusal
 tied to source revision and extractor version; changed evidence can be retried.
