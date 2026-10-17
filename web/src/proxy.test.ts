@@ -58,11 +58,18 @@ describe("proxy matcher", () => {
     ["/api/ge/tasks", true],
     ["/api/ge/xbundles", true],
     ["/tasks", true],
+    ["/icons", true],
+    ["/opengraph-image/x", true],
     ["/", true],
   ])("skips exactly the bridge's upload routes, which Next would truncate: %s", async (url, matched) => {
     const { config } = await import("./proxy");
     const { isUploadRoute } = await import("@/lib/api-transport");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
     expect(url.startsWith("/api/ge/") && isUploadRoute(url.slice("/api/ge/".length).split("/"))).toBe(!matched);
+  });
+
+  it.each(["/favicon.ico", "/icon", "/opengraph-image"])("skips the public brand image a signed-out crawler fetches: %s", async (url) => {
+    const { config } = await import("./proxy");
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
   });
 });

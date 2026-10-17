@@ -14,6 +14,7 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 
 // Next buffers a proxied body and keeps only its first 10 MB, so the bridge's upload routes
 // (`isUploadRoute`; a literal, as Next reads it at build time) skip the proxy and stream.
+// The tab icon and link-preview card skip it too: crawlers fetch them signed out.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/ge/(?:harnesses/versions|bundles|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/ge/(?:harnesses/versions|bundles|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
 };

@@ -229,6 +229,8 @@ re-checks the account and only then calls AuthKit's `signOut`, returning to
 overwrites the internal `x-ge-return-to` request header with the actual pathname and
 query before AuthKit forwards it; the session boundary applies `safeReturnPath` before
 redirecting. Client-supplied return headers cannot replace the protected deep link.
+The proxy does not run for Next's static files, `favicon.ico`, the generated tab icon
+(`/icon`) or the link-preview card (`/opengraph-image`), which crawlers fetch signed out.
 Eight synthetic built-app auth checks passed on 2026-09-07, including query preservation
 and spoofed internal/legacy return headers; this does not prove a real-provider login.
 The callback

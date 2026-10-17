@@ -1,13 +1,25 @@
 import type { Metadata } from "next";
 
 import { Providers } from "@/components/providers";
+import { authConfiguration } from "@/lib/auth-config";
+import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
 
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: "ge",
-  description: "Task authoring, execution, and grading.",
-};
+// The build has no deployed origin, so a prerendered page (the 404) would bake localhost
+// into its preview tags; every page renders per request instead.
+export const dynamic = "force-dynamic";
+
+/** Link previews need absolute image URLs, and the deployed origin is known only at runtime. */
+export function generateMetadata(): Metadata {
+  return {
+    metadataBase: new URL(authConfiguration().origin),
+    title: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    openGraph: { type: "website", siteName: SITE_NAME, title: SITE_NAME, description: SITE_DESCRIPTION },
+    twitter: { card: "summary_large_image", title: SITE_NAME, description: SITE_DESCRIPTION },
+  };
+}
 
 /**
  * Applied before first paint so a light-theme user never sees a dark flash.
