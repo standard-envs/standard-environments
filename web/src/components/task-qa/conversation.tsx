@@ -199,6 +199,7 @@ export function Conversation({
           : { ...current, turns: [...current.turns, accepted] },
       );
       pending.current = null;
+      void client.invalidateQueries({ queryKey: ["task-qa-history", identity.userId] });
     } catch (cause) {
       setSubmitted(null);
       setError(`${String(cause)}. Review the error and send again to retry.`);
@@ -264,7 +265,7 @@ export function Conversation({
     );
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {row ? (
           <EvidencePicker
             key={row.context_revision}
@@ -279,7 +280,7 @@ export function Conversation({
         ) : null}
         {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}
         <ThreadPrimitive.Viewport
-          className="min-h-32 flex-1 space-y-4 overflow-y-auto rounded-t-xl rounded-b-none border border-border-soft border-b-0 p-3"
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto rounded-t-xl rounded-b-none border border-border-soft border-b-0 p-3"
         >
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
@@ -442,7 +443,7 @@ export function Conversation({
           ) : null}
         </ThreadPrimitive.Viewport>
         <footer
-          className="space-y-2 rounded-t-none rounded-b-xl border border-border-soft border-t-0 p-3"
+          className="shrink-0 space-y-2 rounded-t-none rounded-b-xl border border-border-soft border-t-0 p-3"
         >
           <div aria-live="polite" className="text-xs text-muted">
             {sending

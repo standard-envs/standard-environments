@@ -5,6 +5,7 @@ import { useState } from "react";
 import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
 import { Conversation } from "./conversation";
+import { conversationTitle } from "./conversation-title";
 import type { TaskQaProps } from "./types";
 
 const emptyContext: QaContext = {
@@ -112,13 +113,13 @@ export function TaskQaWorkspace({
         <aside
           aria-label="Task QA"
           className={inline
-            ? "flex h-[calc(100dvh-16rem)] min-h-[32rem] w-full flex-col bg-panel"
+            ? "flex h-full min-h-0 w-full flex-col bg-panel"
             : "fixed bottom-0 right-0 top-14 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl"}
           style={inline ? undefined : {
             width: expanded ? "min(1100px, 100vw)" : `min(${width}px, 100vw)`,
           }}
         >
-          <header className="flex flex-wrap items-center gap-2 border-b border-border-soft p-3">
+          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-soft p-3">
             <strong className="mr-auto text-sm">
               Task QA <span className="font-normal text-muted">· private</span>
             </strong>
@@ -156,12 +157,13 @@ export function TaskQaWorkspace({
               aria-label="Conversation history"
               className="min-w-0 flex-1 rounded border border-border-soft bg-panel p-2 text-sm"
               value={sessionId ?? ""}
+              title={conversationTitle(history.data?.pages.flatMap((page) => page.items).find((row) => row.session_id === sessionId)?.title ?? "")}
               onChange={(event) => select(event.target.value || null)}
             >
               <option value="">Choose a conversation</option>
               {history.data?.pages.flatMap((page) => page.items).map((row) => (
-                <option value={row.session_id} key={row.session_id}>
-                  {row.title} · {row.session_id.slice(0, 8)}
+                <option value={row.session_id} key={row.session_id} title={conversationTitle(row.title)}>
+                  {conversationTitle(row.title)}
                 </option>
               ))}
             </select>

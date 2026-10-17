@@ -468,6 +468,12 @@ comparison and refinement reports; remote Markdown images remain disabled.
 
 ## Private Task QA
 
+Private benchmark details above the tabs can be resized with a pointer or keyboard,
+hidden with Expand workspace, and restored with Show details or Reset layout. Only
+the numeric height is remembered per user and benchmark; inline Task QA fills the
+remaining height while its masthead and tab navigation remain visible. Public
+benchmarks have no corresponding repository-details panel or Task QA tab.
+
 Admins open Task QA from a tab after Prompts on private benchmarks. The inline
 workspace stays mounted when switching tabs, and opening it loads member choices.
 My Tasks keeps the floating, resizable panel.
