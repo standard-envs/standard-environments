@@ -18,7 +18,8 @@ from harbor.agents.installed.antigravity_cli import PRICING_DECORATIONS
 from harbor.utils.litellm_pricing import aggregate_cost_usd
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CostAttribution, Trial
+from ge_api.db.tables import Trial
+from ge_api.services.cost_metrics_backfill import sync_cost_attribution
 from ge_core.models.trial import CostMeasurementSource
 
 #: Agents whose Harbor adapter prices aggregate tokens, with that adapter's slug
@@ -104,20 +105,6 @@ async def backfill_harbor_pricing(
             continue
         trial.cost_usd = cost
         trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
-        attribution = await session.get(CostAttribution, trial.trial_id)
-        if attribution is None:
-            attribution = CostAttribution(
-                trial_id=trial.trial_id,
-                job_id=trial.job_id,
-                user_id=trial.submitted_by,
-                model_name=trial.model_name,
-                credential_source=trial.credential_source,
-            )
-            session.add(attribution)
-        attribution.cost_usd = cost
-        attribution.n_input_tokens = trial.n_input_tokens
-        attribution.n_cache_tokens = trial.n_cache_tokens
-        attribution.n_output_tokens = trial.n_output_tokens
-        attribution.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+        await sync_cost_attribution(session, trial)
         report.updated += 1
     return report
