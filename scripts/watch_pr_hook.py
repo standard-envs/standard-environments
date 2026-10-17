@@ -138,6 +138,7 @@ def deliver(path: Path, config: dict, events: list[dict], head: str) -> bool:
             text=True,
             timeout=30,
         )
+        # Queue acceptance alone does not establish idle-thread turn startup.
         accepted = result.returncode == 0
         watch_pr.emit(
             {
@@ -170,6 +171,8 @@ def run(path: Path) -> int:
                     return 0
                 fcntl.flock(lock, fcntl.LOCK_EX)
         with edit_registration(path) as config:
+            if not config.get("active", False):
+                return 0
             remaining = config["expires_at"] - time.time()
             if remaining <= 0:
                 config["active"] = False
@@ -217,6 +220,8 @@ def run(path: Path) -> int:
 def launch(path: Path) -> None:
     """Detach a watcher, allowing one pending child to wait for worker handoff."""
     with edit_registration(path) as config:
+        if not config.get("active", False):
+            return
         if config["expires_at"] <= time.time():
             config["active"] = False
         if not config["active"]:
@@ -259,15 +264,27 @@ def arm(args: argparse.Namespace) -> None:
                 "watcher is still running; disarm it, wait for exit, then arm again"
             ) from error
         with edit_registration(path) as config:
-            if config:
-                if config["active"] and config["expires_at"] > time.time():
+            if path.exists():
+                if (config.get("repo"), config.get("pr")) != (args.repo, args.pr):
                     raise ValueError(
-                        "registration is already armed; disarm it before rearming"
+                        "registration belongs to another PR or lacks its identity"
                     )
-                if (config["repo"], config["pr"]) != (args.repo, args.pr):
+                if not isinstance(config.get("active"), bool):
                     raise ValueError(
-                        "registration belongs to another PR; use a separate thread"
+                        "registration is incomplete; disarm before rearming"
                     )
+                if config["active"]:
+                    expires = config.get("expires_at")
+                    if not isinstance(expires, (int, float)) or not math.isfinite(
+                        expires
+                    ):
+                        raise ValueError(
+                            "registration is incomplete; disarm before rearming"
+                        )
+                    if expires > time.time():
+                        raise ValueError(
+                            "registration is already armed; disarm it before rearming"
+                        )
             actor = subprocess.run(
                 ["gh", "api", "user", "--jq", ".login"],
                 capture_output=True,
@@ -322,6 +339,8 @@ def main() -> int:
             config = read_object(path)
             if args.command == "disarm":
                 with edit_registration(path) as config:
+                    if not config:
+                        raise ValueError("no registration for this thread")
                     config["active"] = False
             print(json.dumps(config))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

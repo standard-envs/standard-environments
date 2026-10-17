@@ -277,6 +277,87 @@ def test_cli_rejects_nonobject_registration_cleanly(tmp_path, monkeypatch, comma
     assert path.read_text() == "[]"
 
 
+@pytest.mark.parametrize("empty_file", [False, True])
+def test_disarm_without_registration_cannot_create_stub(
+    tmp_path, monkeypatch, empty_file
+):
+    """A disarm without a registered target leaves no partial registration behind."""
+    path = tmp_path / "thread.json"
+    if empty_file:
+        path.write_text("{}")
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.sys, "argv", ["watch_pr_hook.py", "disarm", "--thread", THREAD]
+    )
+    assert hook.main() == 1
+    assert path.exists() == empty_file
+    if empty_file:
+        assert path.read_text() == "{}"
+    else:
+        monkeypatch.setattr(
+            hook.subprocess,
+            "run",
+            Mock(return_value=subprocess.CompletedProcess([], 0, "owner\n", "")),
+        )
+        hook.arm(
+            hook.argparse.Namespace(
+                thread=THREAD, repo="o/r", pr=1, interval=1, timeout=100
+            )
+        )
+        assert json.loads(path.read_text())["active"]
+
+
+@pytest.mark.parametrize(
+    "partial,recoverable",
+    [
+        ({}, False),
+        ({"active": False}, False),
+        ({"repo": "other/r", "pr": 2, "active": False}, False),
+        ({"repo": "o/r", "pr": 1}, False),
+        ({"repo": "o/r", "pr": 1, "active": True}, False),
+        ({"repo": "o/r", "pr": 1, "active": False}, True),
+    ],
+)
+def test_arm_recovers_incomplete_config_only_with_inactive_matching_target(
+    tmp_path, monkeypatch, partial, recoverable
+):
+    """Recovery cannot bind another PR or treat an unknown lifecycle as inactive."""
+    path = tmp_path / "thread.json"
+    watcher.save(path, partial)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, "owner\n", "")),
+    )
+    args = hook.argparse.Namespace(
+        thread=THREAD, repo="o/r", pr=1, interval=1, timeout=100
+    )
+    if recoverable:
+        hook.arm(args)
+        final = json.loads(path.read_text())
+        assert final["active"]
+        assert (final["repo"], final["pr"]) == ("o/r", 1)
+    else:
+        with pytest.raises(ValueError):
+            hook.arm(args)
+        assert json.loads(path.read_text()) == partial
+
+
+@pytest.mark.parametrize("entry", ["launch", "run"])
+def test_legacy_inactive_stub_does_not_start_worker(tmp_path, monkeypatch, entry):
+    """A legacy inactive stub stays stopped even without a saved deadline."""
+    path = tmp_path / "thread.json"
+    watcher.save(path, {"active": False})
+    launch = Mock()
+    watch = Mock()
+    monkeypatch.setattr(hook.subprocess, "Popen", launch)
+    monkeypatch.setattr(watcher, "watch", watch)
+    getattr(hook, entry)(path)
+    launch.assert_not_called()
+    watch.assert_not_called()
+
+
 def test_delivery_uses_explicit_thread_and_fixed_prompt_then_deduplicates(
     tmp_path, monkeypatch
 ):

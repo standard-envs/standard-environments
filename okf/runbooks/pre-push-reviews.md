@@ -181,6 +181,11 @@ python3 scripts/watch_pr_hook.py status --thread ORCHESTRATOR_UUID
 python3 scripts/watch_pr_hook.py disarm --thread ORCHESTRATOR_UUID
 ```
 
+Disarming an absent or empty registration reports an error without creating a
+partial file. Explicit arm can rebuild an inactive incomplete registration only
+when its saved repository and PR match; missing or different identities are
+rejected, and legacy inactive stubs cannot launch a worker.
+
 Disarming waits for an admitted queue request to finish, then prevents new
 delivery and stops polling at the next interval boundary. An in-flight GitHub
 request can finish first; cancelled delivery leaves its snapshot unseen for a
