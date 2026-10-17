@@ -35,6 +35,7 @@ const pageSchema = z.object({
 });
 
 export type BenchmarkLeaderboardRow = z.infer<typeof rowSchema>;
+export type BenchmarkLeaderboardPage = z.infer<typeof pageSchema>;
 
 /** Read one page for the named revision and comparison. */
 export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId }: {

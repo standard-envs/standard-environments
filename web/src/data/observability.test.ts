@@ -122,3 +122,13 @@ describe("per-task resource summaries", () => {
     expect(configurationKey({ ...scored, requested: { z: 1, a: { y: 2, b: 3 } } })).toBe(configurationKey({ ...scored, requested: { a: { b: 3, y: 2 }, z: 1 } }));
   });
 });
+
+describe("configurationKey", () => {
+  it("keys every execution of a model row together, whatever harness version each run requested", () => {
+    const row = { model: "gpt-6-luna", model_provider: "openai", reasoning_effort: "high", harness: "codex", harness_version: "Mixed (0.161.0, 0.162.1)" };
+    const older = { ...execution("a", 1), requested: { harness: "codex", harness_version: "0.161.0" }, comparison: row };
+    const newer = { ...execution("b", 1), requested: { harness: "codex", harness_version: "0.162.1" }, comparison: row };
+    expect(configurationKey(older)).toBe(configurationKey(newer));
+    expect(configurationKey({ ...older, comparison: undefined })).not.toBe(configurationKey({ ...newer, comparison: undefined }));
+  });
+});

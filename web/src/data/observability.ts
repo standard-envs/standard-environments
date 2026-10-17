@@ -28,6 +28,8 @@ export const metricsReportSchema = z.object({
     criteria: z.array(z.object({ dimension: z.string().nullable().optional(), criterion_id: z.string().nullable().optional(), name: z.string(), score: z.number().nullable(), description: z.string().optional() })).default([]),
     /** The requested target (harness, version, model, provider, effort, judge, lane); it keys the configuration. */
     requested: z.record(z.string(), z.unknown()).optional(),
+    /** The comparison row this execution was selected under; it keys the configuration ahead of `requested`. */
+    comparison: z.record(z.string(), z.unknown()).optional(),
     /** Run-group slot position of the execution (task, target, repeat and retry ordinals). */
     lineage: z.object({ run_group_id: z.string(), job_id: z.string(), task_ordinal: z.number().nullish(), target_ordinal: z.number().nullish(), sample_ordinal: z.number().nullish(), attempt_number: z.number().nullish() }).optional(),
     /** Every recorded reward by dimension, including per-step `<step>/<key>` dimensions. */
@@ -131,6 +133,7 @@ export function configurationName(c: Record<string, unknown>): string {
 
 /** Key on the requested target so a failed launch slot and its scored trials share one configuration; saved rows without it keep their recorded fields. */
 export function configurationKey(e: ExecutionMetrics): string {
+  if (e.comparison) return JSON.stringify(canonicalConfiguration(e.comparison));
   if (e.requested) return JSON.stringify(canonicalConfiguration(e.requested));
   // A row with no requested target (saved metrics.json, or a job packing several targets) keys on every
   // recorded field, reported ones included, so it never shares a key with a requested-target row of the
