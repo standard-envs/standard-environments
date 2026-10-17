@@ -166,6 +166,8 @@ async def _admit_snapshot(
 ) -> None:
     """Measure authorized source rows in SQL before loading their bodies."""
     if isinstance(target, frozenset):
+        if len(target) > MAX_SNAPSHOT_ENTRIES:
+            _reject_oversized_snapshot()
         sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
             session, principal, _trial_set_members(target), "Trials unavailable"
         )

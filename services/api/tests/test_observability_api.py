@@ -263,6 +263,25 @@ async def test_trial_set_snapshot_observes_listed_trials_and_refuses_hidden_ones
     assert owner.status_code == 200, owner.text
 
 
+async def test_trial_set_over_the_entry_limit_is_refused_before_any_query(
+    client, session, users, monkeypatch
+):
+    """A posted set larger than the snapshot's entry limit never reaches SQL."""
+    from uuid import uuid4
+
+    from ge_api.services import observability
+
+    monkeypatch.setattr(observability, "MAX_SNAPSHOT_ENTRIES", 1)
+    queried = AsyncMock(side_effect=AssertionError("oversized set reached SQL"))
+    monkeypatch.setattr(observability, "_member_snapshot_sources", queried)
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(uuid4()), str(uuid4())]},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 413
+
+
 async def test_trial_set_snapshot_refuses_an_oversized_set(
     client, session, users, tmp_path, monkeypatch
 ):
