@@ -125,7 +125,7 @@ class GcpBatchHandle(BaseModel):
     agent: PhaseRecord
     grader: PhaseRecord | None = None
     #: U9: where this job's phase trees are (the shared CAS); None for a job begun
-    #: before it, whose trees are in `bucket` (`tree_location`).
+    #: before it, whose trees were copied into the shared CAS (`tree_location`).
     trees: CasLocation | None = None
     #: Set once both phase trees are materialised on the worker.
     materialised: bool = False
