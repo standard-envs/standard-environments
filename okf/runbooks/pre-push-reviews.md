@@ -23,7 +23,7 @@ supersedes: []
 
 Before the first push containing code, review the committed branch in a separate
 headless session using the CLI of the implementing session. Codex sessions run
-`uv run python scripts/review_receipt.py codex --model gpt-6-luna --effort xhigh`;
+the command in CLAUDE.md Git rule 6 with Luna `xhigh` and explicit `--instructions`;
 Claude Code sessions retain the Sonnet command in CLAUDE.md Git rule 6. Start the
 command in the background and watch its output. Reviews already running continue
 with their original CLI.
@@ -65,7 +65,10 @@ The plugin's installed path is discovered from the plugin registry, not a versio
 hard-coded into this repository, and the report names the instructions it read.
 Claude plugin Markdown can supply review instructions to Codex without pretending
 that Claude's slash-command runner or its model defaults are available in Codex.
-The review command above retains the existing native transcript and receipt checks.
+The runner passes `--instructions` through Codex's `developer_instructions` setting
+and records the text alongside the exact command in the receipt; the checker binds
+them together while retaining compatibility with receipts that omit instructions.
+Check the transcript for the plugin reads before claiming a toolkit review.
 
 The first push runs the hook's changed-surface selector once: owning test suites,
 relevant contract targets and the selected language's static checks.

@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Read CLAUDE.md, AGENTS.md, scripts/review_receipt.py, scripts/watch_pr.py and the pre-push hook; documented Luna review instructions, existing changed-surface verification and the read-only event watcher."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:23:26Z"
+  kind: reread
+  status: pass
+  method: "Read the updated review runner and receipt regressions; explicit instructions are bound to the retained Codex command, and legacy receipts without instructions remain valid."

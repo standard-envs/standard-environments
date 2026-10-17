@@ -72,7 +72,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 6. Before the first push of a branch that changes anything but Markdown, an independent headless session reviews it once using Codex for Codex sessions and Claude Code for Claude Code sessions, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses such a first push that contains no reviewed commit and asks no review of a Markdown-only branch.
    Codex sessions run this command as a background process with an output watcher:
    ```
-   uv run python scripts/review_receipt.py codex --model gpt-6-luna --effort xhigh
+   uv run python scripts/review_receipt.py codex --model gpt-6-luna --effort xhigh --instructions "Apply the Codex review workflow in CLAUDE.md: read the installed PR Review Toolkit agent instructions relevant to this diff, report the plugin paths read, and do not spawn agents or run another review."
    ```
    This launches `codex exec review` against the merge base with `origin/main`, retains native JSONL events in `.review/`, and records the explicit model, reasoning effort, reviewed head/base, exit status and transcript hash in its Codex receipt; only a completed turn with a review message on an unchanged clean tree gets a receipt.
    Claude Code sessions run this command as a background process with an output watcher:
