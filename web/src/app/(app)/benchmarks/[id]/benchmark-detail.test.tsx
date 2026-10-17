@@ -1144,6 +1144,11 @@ describe("BenchmarkDetail", () => {
             startedAt: null,
             finishedAt: null,
             trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
+            trialRewards: { "a9e0665a-8b89-48f0-9d46-15ae31c9f440": 0 },
+            trialSummaries: { "a9e0665a-8b89-48f0-9d46-15ae31c9f440": {
+              started_at: null, finished_at: null, agent: "codex", agent_version: null,
+              model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: 0,
+            } },
           }),
         ],
         hasMore: false,
@@ -1410,7 +1415,8 @@ describe("BenchmarkDetail", () => {
     expect(within(table).queryByText("2 unresolved")).not.toBeInTheDocument();
     expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
     expect(within(table).getByText("claude-code")).toBeInTheDocument();
-    expect(within(table).getByText("Not recorded")).toBeInTheDocument();
+    expect(within(table).getByText("Not recorded", { selector: "td" })).toBeInTheDocument();
+    expect(within(table).queryByRole("columnheader", { name: "Configuration" })).not.toBeInTheDocument();
     expect(within(table).queryByText("Not comparable")).not.toBeInTheDocument();
     expect(within(table).getByText("openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();
     expect(within(table).queryByText(/openai\/openrouter/)).not.toBeInTheDocument();

@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
-import { retainedCostLabel, retainedRunCostsLabel, retainedRunMetrics, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
+import { retainedCostLabel, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
 import {
@@ -149,6 +149,28 @@ function RunTokens({ metrics, counters = [] }: { metrics?: RetainedMetrics | nul
   );
 }
 
+/** Unique graded trials ordered by score, with stable ties independent of page order. */
+function gradedTrials(members: readonly Run[]) {
+  const trials = new Map<string, { id: string; owner: Run; reward: number }>();
+  for (const owner of members) {
+    for (const id of owner.trialIds) {
+      const reward = owner.trialRewards?.[id];
+      if (typeof reward === "number" && Number.isFinite(reward) && !trials.has(id)) trials.set(id, { id, owner, reward });
+    }
+  }
+  return [...trials.values()].sort((a, b) => b.reward - a.reward || a.id.localeCompare(b.id));
+}
+
+/** Estimate at least one full-mark success without constructing large combinations. */
+function passRates(rewards: readonly number[]): number[] {
+  const n = rewards.length, failures = rewards.filter((reward) => reward < 1).length;
+  let miss = 1;
+  return rewards.map((_, index) => {
+    miss *= index < failures ? (failures - index) / (n - index) : 0;
+    return 1 - miss;
+  });
+}
+
 /** Combine only proven matching configurations of the same task version. */
 function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Run[]][] {
   const groups = new Map<string, Run[]>();
@@ -193,10 +215,13 @@ export function CompletedRunsTable({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const { identity } = useIdentity();
   const groups = completedRunGroups(runs, groupRounds);
-  const requestedTrialIds = [...new Set(groups.flatMap(([key, members]) => expanded.has(key)
-    ? members.filter((member) => member.trialSummariesDeferred).flatMap((member) => member.trialIds.filter((id) => !member.trialSummaries?.[id]))
-    : []))];
+  const requestedTrialIds = [...new Set(groups.flatMap(([key, members]) => {
+    const best = gradedTrials(members)[0];
+    return members.filter((member) => member.trialSummariesDeferred).flatMap((member) =>
+      member.trialIds.filter((id) => !member.trialSummaries?.[id] && (expanded.has(key) || id === best?.id)));
+  }))];
   const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : []);
+  const ks = Array.from({ length: Math.max(0, ...groups.map(([, members]) => gradedTrials(members).length)) }, (_, index) => index + 1);
   const headings = [
     "Date ran",
     ...(showTask ? ["Task"] : []),
@@ -206,6 +231,7 @@ export function CompletedRunsTable({
     "Harness",
     "Reasoning",
     "Best grade",
+    ...ks.map((k) => `pass@${k}`),
     "Trials",
     "Tokens",
     "Cost",
@@ -239,10 +265,18 @@ export function CompletedRunsTable({
               if (!firstTrialByJob.has(owner.jobId)) firstTrialByJob.set(owner.jobId, trialId);
             }
             const first = members[0];
-            const rewards = members.flatMap((member) => member.reward === null ? [] : [member.reward]);
-            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds, retainedMetrics: retainedRunMetrics(members),
+            const graded = gradedTrials(members);
+            const best = graded[0];
+            const rates = passRates(graded.map((trial) => trial.reward));
+            const evidence = best ? best.owner.trialSummaries?.[best.id] ?? details.summaries[best.id] : null;
+            const bestLoading = best && best.owner.trialSummariesDeferred && !evidence && !(best.id in details.summaries);
+            const bestUsage = {
+              retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,
+              inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
+            };
+            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
-              reward: rewards.length ? Math.max(...rewards) : null } : first;
+              reward: best?.reward ?? null } : { ...first, reward: best?.reward ?? first.reward };
             const expandable = trialIds.length > 1 || expanded.has(groupKey) || (groupRounds && groupKey !== first.jobId && moreRoundsAvailable);
             // Review: keep the trial projection beside the single shared column renderer.
             // A one-use wrapper would add indirection without changing the tested column contract.
@@ -261,6 +295,8 @@ export function CompletedRunsTable({
             }) : [])];
             return <Fragment key={groupKey}>{rows.map(({ run: row, trialId, detailsState }, index) => {
               const child = trialId !== null;
+              const usage = !child && trialIds.length > 0 ? bestUsage : row;
+              const costTitle = [retainedCostLabel(usage.costUsd, usage.retainedMetrics), usage.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ");
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
               const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
@@ -301,7 +337,10 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{grouped && !child && moreRoundsAvailable ? " · partial history" : ""}</td>
+                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{!child && moreRoundsAvailable ? " · partial history" : ""}</td>
+                {ks.map((k) => <td key={k} className="px-3 py-2" title={!child && moreRoundsAvailable ? "Partial history: loaded graded trials only." : "Full-mark success (grade ≥ 1)."}>
+                  {!child && rates[k - 1] !== undefined ? `${(rates[k - 1] * 100).toFixed(2)}%` : "—"}
+                </td>)}
                 <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"
                     className="inline-flex items-center gap-1 underline decoration-dotted" aria-label={`${trialIds.length} ${trialIds.length === 1 ? "trial" : "trials"}`}
                     aria-expanded={expanded.has(groupKey)} onClick={() => {
@@ -314,9 +353,15 @@ export function CompletedRunsTable({
                     }}>
                     {expanded.has(groupKey) ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}{trialIds.length}
                   </button> : trialIds.length}</td>
-                <td className="px-3 py-2"><RunTokens metrics={row.retainedMetrics} counters={child ? [row] : members} /></td>
                 <td className="px-3 py-2">
-                  <span title={grouped && !child ? undefined : [retainedCostLabel(row.costUsd, row.retainedMetrics), row.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped && !child ? retainedRunCostsLabel(members) : retainedCostLabel(row.costUsd, row.retainedMetrics, "Not recorded", false)}{grouped && !child && moreRoundsAvailable ? " · partial history" : ""}</span>
+                  {!child && trialIds.length > 0 ? <>
+                    {bestLoading ? <span>{details.error ? "Usage not loaded" : "Loading usage…"}</span> : <RunTokens metrics={bestUsage.retainedMetrics} counters={[bestUsage]} />}
+                  </> : <RunTokens metrics={row.retainedMetrics} counters={[row]} />}
+                </td>
+                <td className="px-3 py-2">
+                  {!child && trialIds.length > 0 ? <>
+                    {bestLoading ? <span>{details.error ? "Usage not loaded" : "Loading usage…"}</span> : <span title={costTitle}>{retainedCostLabel(bestUsage.costUsd, bestUsage.retainedMetrics, "Not recorded", false)}</span>}
+                  </> : <span title={costTitle}>{retainedCostLabel(row.costUsd, row.retainedMetrics, "Not recorded", false)}</span>}
                 </td>
                 <td className="px-3 py-2">
                   {child ? <div className="flex flex-col items-start gap-1">
