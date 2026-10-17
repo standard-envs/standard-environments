@@ -293,6 +293,8 @@ async def read_task_workspace(
         task_toml=workspace.task_toml,
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         can_edit=workspace.can_edit,
+        can_save_private=workspace.can_save_private,
+        can_run=workspace.can_run,
         continue_until_budget=workspace_continuation_default(workspace.task_toml),
     )
 
@@ -458,7 +460,7 @@ async def create_authoring_draft(
             "description": "Exact idempotent fork draft resumed",
         },
     },
-    summary="Fork one visible immutable task into a private authoring draft",
+    summary="Fork one execution-authorized task into a private authoring draft",
 )
 async def fork_authoring_draft(
     body: ForkAuthoringDraftCreate,
@@ -468,6 +470,7 @@ async def fork_authoring_draft(
     response: Response,
     task_id: UUID,
 ) -> AuthoringDraftDetailRead:
+    """Create or resume a private fork draft from an execution-authorized task."""
     result = await create_or_resume_fork_draft(
         session,
         storage,

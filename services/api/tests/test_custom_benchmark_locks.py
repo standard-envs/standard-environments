@@ -551,7 +551,7 @@ async def test_a_repoint_locks_shared_benchmarks_in_id_order(isolated_engine) ->
             .with_for_update()
         )
         saving_pid = await saving.scalar(sa.text("SELECT pg_backend_pid()"))
-        repoint = asyncio.create_task(repoint_members(saving, OWNER.user_id, old, new))
+        repoint = asyncio.create_task(repoint_members(saving, OWNER, old, new))
         try:
             await _wait_on_lock(observer, saving_pid)
             await observer.execute(

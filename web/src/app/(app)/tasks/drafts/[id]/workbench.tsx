@@ -328,10 +328,10 @@ function DraftRunControls({
   });
   const savesPrivately =
     workspace.baseTaskId === null ||
-    (base.data?.visibility === "private" && base.data.contributorId === identity.userId);
+    (base.data?.visibility === "private" && (base.data.contributorId === identity.userId || base.data.canSavePrivate === true));
   const reviewed = base.data !== undefined && REVIEWED_VISIBILITIES.has(base.data.visibility);
-  // The save API answers only the draft's author; an admin reading it gets no save.
-  const ownDraft = workspace.contributorId === identity.userId;
+  // Private saves require the author or an explicit benchmark Edit grant.
+  const ownDraft = workspace.contributorId === identity.userId || base.data?.canSavePrivate === true;
   // The base decides the button, so none is offered until it is known; a failed
   // refetch keeps the base it already read.
   const baseKnown = workspace.baseTaskId === null || base.data !== undefined;

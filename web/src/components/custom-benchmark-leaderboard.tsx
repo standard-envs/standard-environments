@@ -61,10 +61,11 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
 }
 
 /** Rank configurations by fractional mean score over complete benchmark rounds. */
-export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = false }: {
+export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = false, canEdit = true }: {
   benchmarkId: string;
   devUserId: string;
   working?: boolean;
+  canEdit?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -173,9 +174,9 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void groupsQuery.refetch()}>Retry groups</button></p>}
     {groupSettings && <>
       <div className="flex flex-wrap items-center gap-4"><label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
-      <button disabled={groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
-      <button disabled={!selectedGroup || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
-      <button disabled={groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button></div>
+      <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
+      <button disabled={!canEdit || !selectedGroup || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
+      <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button></div>
       {editorLoading && <p role="status">Loading editor choices…</p>}
       {editorError && <p role="alert">{editorError}</p>}
       {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
@@ -187,7 +188,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     </>}
     {(!selectedGroup || selectedGroup.legacy) && <>
 
-    <button onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
+    <button disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
     {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
       await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
       setRevision(null); setOffset(0); setSettingsOpen(false);

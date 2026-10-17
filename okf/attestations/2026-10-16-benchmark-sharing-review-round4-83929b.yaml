@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:03:38Z"
+  kind: reread
+  status: pass
+  method: "Checked the sharing/report privacy passages against the named-job integration cases and analysis_facts read guards; other sections were not reread."
+  details: "Test-only coverage for all-shared and retry report inputs, mixed unrelated/private inputs, outsider reads and revocation. No runtime contract changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:03:38Z"
+  kind: reread
+  status: pass
+  method: "Checked the sharing/report privacy passages against the named-job integration cases and analysis_facts read guards; other sections were not reread."
+  details: "Test-only coverage for all-shared and retry report inputs, mixed unrelated/private inputs, outsider reads and revocation. No runtime contract changed."

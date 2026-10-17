@@ -1,0 +1,119 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read sharing, private-save and run-scope passages against benchmark_access, benchmark_sharing, visibility, private_versions and the sharing UI; unrelated passages were not re-read."
+  details: "Document View/Edit recipients, shared discovery, retained owner, evidence boundaries and revocation."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read sharing, private-save and run-scope passages against benchmark_access, benchmark_sharing, visibility, private_versions and the sharing UI; unrelated passages were not re-read."
+  details: "Document View/Edit recipients, shared discovery, retained owner, evidence boundaries and revocation."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read sharing, private-save and run-scope passages against benchmark_access, benchmark_sharing, visibility, private_versions and the sharing UI; unrelated passages were not re-read."
+  details: "Document View/Edit recipients, shared discovery, retained owner, evidence boundaries and revocation."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read sharing, private-save and run-scope passages against benchmark_access, benchmark_sharing, visibility, private_versions and the sharing UI; unrelated passages were not re-read."
+  details: "Document View/Edit recipients, shared discovery, retained owner, evidence boundaries and revocation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
+  details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
+  details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
+  details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
+  details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
+  details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
+  details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T16:58:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
+  details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:39:49Z"
+  kind: reread
+  status: pass
+  method: "Read report privacy passages against analysis_facts and plugin_runs public_inputs; confirmed sharing preserves private prior inputs and comparison creator restrictions. Other sections were not reread."
+  details: "Correct analysis privacy boundary after full-gate regressions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:39:49Z"
+  kind: reread
+  status: pass
+  method: "Read report privacy passages against analysis_facts and plugin_runs public_inputs; confirmed sharing preserves private prior inputs and comparison creator restrictions. Other sections were not reread."
+  details: "Correct analysis privacy boundary after full-gate regressions."

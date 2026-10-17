@@ -55,6 +55,7 @@ from ge_api.schemas import (
     JobSubmissionRead,
     JobSubmitRequest,
 )
+from ge_api.services.benchmark_access import shared_job
 from ge_api.services.continuation import read_task_continuation
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -93,12 +94,14 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import job_evidence_allowed, runnable_to
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
+from ge_core.models.load_settings import published_load_settings
+from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
@@ -106,13 +109,38 @@ from ge_core.ports.runner import RunStatus
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
+async def _readable_job(
+    session: DbSession, principal: Principal, job_id: UUID
+) -> JobSubmission:
+    """Resolve a job readable through ownership or a privacy-safe benchmark grant."""
+    job = await session.get(JobSubmission, job_id)
+    if job is None or not (
+        viewer_owns(job, principal)
+        or await session.scalar(
+            sa.select(
+                sa.and_(
+                    shared_job(principal, JobSubmission.job_id),
+                    job_evidence_allowed(principal),
+                )
+            ).where(JobSubmission.job_id == job_id)
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
+        )
+    return job
+
+
 async def _read(
     session: DbSession,
     job: JobSubmission,
+    principal: Principal,
     *,
     live_relay_store: LiveRelayStore | None = None,
 ) -> JobSubmissionRead:
-    raw_env = {row.name: row.value for row in job.env}
+    """Project job evidence with the run list's owner-only operational fields."""
+    owns = viewer_owns(job, principal)
+    raw_env = {row.name: row.value for row in job.env} if owns else {}
     selector_env = safe_job_env_selectors(raw_env)
     refused_env_names = sorted(refused_job_env_selector_names(raw_env))
     trial_ids = list(
@@ -166,17 +194,17 @@ async def _read(
             gateway_route.judge_model_quantization if gateway_route else None
         ),
         model_sampling=gateway_route.model_sampling if gateway_route else None,
-        # Review (argument text on an admin's read): every route that returns this
-        # read admits the job's submitter or an admin, the same pair `viewer_owns`
-        # gives a run's owner-only fields to. An admin operates the platform and reads
-        # what an owner reads; anyone else gets no job read at all.
         model_load_settings=(
             {
                 name: value if isinstance(value, str) else list(value)
                 for name, value in gateway_route.model_load_settings.items()
             }
-            if gateway_route
-            else {}
+            if gateway_route and owns
+            else {
+                **published_load_settings(
+                    gateway_route.model_load_settings if gateway_route else None
+                )
+            }
         ),
         model_parallel_slots=(
             gateway_route.model_parallel_slots if gateway_route else None
@@ -187,8 +215,10 @@ async def _read(
         env=JobEnvSelectors.from_mapping(selector_env),
         refused_env_names=refused_env_names,
         refused_env_count=len(refused_env_names),
-        external_ref=job.external_ref,
+        external_ref=job.external_ref if owns else None,
         attempts=job.attempts,
+        # RunRead’s explicit visible-row contract includes failure diagnostics.
+        # Match that evidence; owner-only env and external references stay withheld.
         last_error=job.last_error,
         failure_stage=job.failure_stage,
         failure_reason=job.failure_reason,
@@ -220,33 +250,10 @@ async def create_job(
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
-    """Queue one job. It is durable the moment this returns.
-
-    **Visibility decides who can run what**, rather than a second rule invented
-    here. A caller who cannot see a task gets the same 404 every other route
-    gives them, so "does not exist" and "is not yours" stay indistinguishable
-    (007) -- and a caller who *can* see it may run it. That is the deliberate
-    difference from `POST /tasks/{id}/gate`, which is author-or-admin: a gate
-    run writes a verdict onto someone else's task, and this writes trials that
-    belong to the person who asked for them.
-
-    The runner is the security boundary behind that rule (ticket 022). Harbor
-    receives a fixed bootstrap environment, then exact pairs from the reviewed
-    `job_env` selector registry,
-    then only the platform/vault credential layers. A contributor-controlled
-    `${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider
-    state exported by the worker host; a required absent name fails Harbor's
-    preflight before task execution. Narrowing this route to author-or-admin
-    would not provide that property -- the author is the easiest exfiltration
-    path -- so the boundary remains at process launch where every task phase
-    shares it.
-
-    Nothing is launched here. The worker claims the row, materialises the
-    bundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.
-    """
+    """Queue a task executable by the caller, or their own pinned draft revision."""
     if body.task_id is not None:
         subject: Task | DraftRunSubject | None = await session.scalar(
-            sa.select(Task).where(Task.task_id == body.task_id, visible_to(principal))
+            sa.select(Task).where(Task.task_id == body.task_id, runnable_to(principal))
         )
         if subject is None:
             raise HTTPException(
@@ -436,7 +443,7 @@ async def create_job(
             detail=f"no credential {exc}",
         ) from exc
 
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.get(
@@ -477,7 +484,7 @@ async def get_active_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="no active job for this principal and run subject",
         )
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.get(
@@ -488,18 +495,9 @@ async def get_active_job(
 async def get_job(
     principal: CurrentUser, session: DbSession, live_relays: LiveRelays, job_id: UUID
 ) -> JobSubmissionRead:
-    """Poll one job.
-
-    Submitter or admin. A job row carries `last_error` and the external
-    reference to a running process, which are operational details about someone
-    else's spend rather than anything the catalog publishes.
-    """
-    job = await session.get(JobSubmission, job_id)
-    if job is None or not viewer_owns(job, principal):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
-        )
-    return await _read(session, job, live_relay_store=live_relays)
+    """Poll readable job evidence, keeping operational fields with its owner/admin."""
+    job = await _readable_job(session, principal, job_id)
+    return await _read(session, job, principal, live_relay_store=live_relays)
 
 
 @router.post(
@@ -522,7 +520,7 @@ async def cancel_job(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
     await request_job_cancellation(session, job)
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.post("/{job_id}/operator-cancel", status_code=status.HTTP_202_ACCEPTED)
@@ -555,6 +553,7 @@ async def retry_agent(
     job_id: UUID,
     body: AgentRetryRequest | None = None,
 ) -> JobSubmissionRead:
+    """Retry an eligible owned job and return its caller-scoped evidence."""
     request = body or AgentRetryRequest()
     try:
         job = await retry_agent_job(
@@ -589,7 +588,7 @@ async def retry_agent(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no credential {exc}"
         ) from exc
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.get(
@@ -600,10 +599,8 @@ async def retry_agent(
 async def get_job_logs(
     principal: CurrentUser, session: DbSession, services: CoreServices, job_id: UUID
 ) -> list[JobLogRead]:
-    """The job's phase logs, for its submitter or an admin."""
-    job = await session.get(JobSubmission, job_id)
-    if job is None or not viewer_owns(job, principal):
-        raise HTTPException(status_code=404, detail=f"no job {job_id}")
+    """Read phase logs under the same ownership and privacy rules as job polls."""
+    job = await _readable_job(session, principal, job_id)
 
     async def read() -> list[JobLogRead]:
         """Every phase's log, read under the log-read admission."""

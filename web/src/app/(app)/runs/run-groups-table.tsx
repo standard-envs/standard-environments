@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
+import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -208,6 +209,10 @@ function GroupRow({
   source: BenchmarkSource;
   initiallyExpanded: boolean;
 }) {
+  const { capabilities } = useIdentity();
+  // Owners keep lifecycle control over retained runs after execution access changes.
+  // Run again and agent retries use the server's current-source permissions.
+  const mayControl = group.submittedBy === devUserId || capabilities.isAdmin;
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
@@ -230,11 +235,13 @@ function GroupRow({
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
     expanded,
   );
+  // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
-    expanded,
+    expanded && mayControl,
   );
+  const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId),
     onSuccess: async () => {
@@ -536,11 +543,11 @@ function GroupRow({
                     } finishing and grading`
                   : "cancelled — queued trials stopped; launched trials finished and graded"}
               </span>
-            ) : hasNonterminalChild ? (
+            ) : hasNonterminalChild && mayControl ? (
               <button
                 type="button"
                 disabled={cancellation.isPending}
-                onClick={() => cancellation.mutate()}
+                onClick={() => { if (mayControl) cancellation.mutate(); }}
                 title="Stops queued trials; running trials finish and grade."
                 className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
               >
@@ -550,20 +557,22 @@ function GroupRow({
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
             {expanded ? (
-              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} launchable={hasAnalyzableSlots(group)} />
+              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} launchable={hasAnalyzableSlots(group) && mayControl} />
             ) : null}
             {cancellation.error ? (
               <span role="alert" className="text-err">
                 {cancellation.error.message}
               </span>
             ) : null}
-            {hasNonterminalChild ? null : (
+            {hasNonterminalChild || !mayControl ? null : (
               <button
                 type="button"
-                disabled={rerun.isPending}
-                onClick={() => rerun.mutate(group)}
+                disabled={rerun.isPending || !mayRunAgain}
+                onClick={() => { if (mayRunAgain) rerun.mutate(group); }}
                 title={
-                  group.comparisonId
+                  !mayRunAgain
+                    ? "Current execution permission is required to run again."
+                    : group.comparisonId
                     ? "Runs every version of this comparison again, not this one alone, on the source's current tasks."
                     : "Runs this launch again, every target, on the source's current tasks."
                 }
@@ -622,14 +631,14 @@ function GroupRow({
                 <span>
                   {recoverableCount} finished on the VM; only reading the result failed
                 </span>
-                <button
+                {mayControl ? <button
                   type="button"
                   disabled={recover.isPending}
-                  onClick={() => recover.mutate()}
+                  onClick={() => { if (mayControl) recover.mutate(); }}
                   className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
                 >
                   {recover.isPending ? "Recovering…" : "Recover results (free)"}
-                </button>
+                </button> : null}
               </div>
             ) : null}
             {recover.error ? (
@@ -639,14 +648,14 @@ function GroupRow({
             ) : null}
             {retryableCount > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
-                <button
+                {mayControl ? <button
                   type="button"
                   disabled={retry.isPending}
-                  onClick={() => retry.mutate()}
+                  onClick={() => { if (mayControl) retry.mutate(); }}
                   className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
                 >
                   {retry.isPending ? "Retrying…" : "Retry failed"}
-                </button>
+                </button> : null}
                 <span className="text-muted">
                   estimated ${retryEstimate} for {retryableCount} runs
                 </span>
@@ -660,14 +669,14 @@ function GroupRow({
             ) : null}
             {regradableCount > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
-                <button
+                {mayControl ? <button
                   type="button"
                   disabled={regrade.isPending}
-                  onClick={() => regrade.mutate()}
+                  onClick={() => { if (mayControl) regrade.mutate(); }}
                   className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
                 >
                   {regrade.isPending ? "Regrading…" : "Regrade"}
-                </button>
+                </button> : null}
                 <span className="text-muted">
                   {regradableCount} failed at grading; grades them again without running the agent
                 </span>

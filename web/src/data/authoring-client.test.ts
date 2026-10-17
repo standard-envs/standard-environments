@@ -182,8 +182,8 @@ it("carries the task's continuation default to the launch toggle", async () => {
           version: 1,
           digest: `sha256:${"a".repeat(64)}`,
           state: "accepted",
-          provenance: "benchmark_reference",
-          visibility: "benchmark",
+          provenance: "contributed",
+          visibility: "private",
           contributor_id: "dev-admin",
           title: "Crash-proof flash filesystem",
           domain: null,
@@ -197,7 +197,9 @@ it("carries the task's continuation default to the launch toggle", async () => {
         validity_gate: null,
         instruction: "Build it.",
         criteria: { aggregation: "weighted_mean", criteria: [] },
-        can_edit: false,
+        can_edit: true,
+        can_save_private: true,
+        can_run: false,
         continue_until_budget: true,
       }),
     ),
@@ -206,6 +208,8 @@ it("carries the task's continuation default to the launch toggle", async () => {
   const workspace = await loadTaskPreviewWorkspace(TASK_ID);
 
   expect(workspace.task.continueUntilBudget).toBe(true);
+  expect(workspace.task.canSavePrivate).toBe(true);
+  expect(workspace.task.canRun).toBe(false);
 });
 
 // Code review, PR 577: TaskRead always carries visibility; a read without it is a

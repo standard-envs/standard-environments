@@ -1,0 +1,18 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:43:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact check only: fork-source admission changes no claims in these dependent notes. No full reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:43:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact check only: fork-source admission changes no claims in these dependent notes. No full reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:43:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact check only: fork-source admission changes no claims in these dependent notes. No full reread."

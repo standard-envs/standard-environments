@@ -1,0 +1,109 @@
+"""Task and benchmark-grant SQL predicates with no evaluation-service dependency."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import Task, TaskShare
+from ge_api.db.tables.custom_benchmarks import (
+    CustomBenchmark,
+    CustomBenchmarkShare,
+    CustomBenchmarkTask,
+)
+from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
+from ge_core.models.review import ReviewState
+from ge_core.models.task import SHARE_SCOPED, TaskVisibility
+from ge_core.ports.identity import Principal, Role
+
+
+def benchmark_grant(
+    principal: Principal, benchmark_id: Any, *, edit: bool = False
+) -> sa.ColumnElement[bool]:
+    """Match a live grant for this exact account and benchmark."""
+    clauses = [
+        CustomBenchmarkShare.benchmark_id == benchmark_id,
+        CustomBenchmarkShare.user_id == principal.user_id,
+    ]
+    if edit:
+        clauses.append(CustomBenchmarkShare.can_edit.is_(True))
+    return sa.select(1).where(*clauses).correlate_except(CustomBenchmarkShare).exists()
+
+
+def shared_task(
+    principal: Principal, task_id: Any = Task.task_id, *, edit: bool = False
+) -> sa.ColumnElement[bool]:
+    """Grant member reads; edits also require contributor or operator authority."""
+    if edit and not (principal.is_admin or principal.role is Role.CONTRIBUTOR):
+        return sa.false()
+    return (
+        sa.select(1)
+        .select_from(CustomBenchmarkTask)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(
+            CustomBenchmarkTask.task_id == task_id,
+            sa.and_(
+                CustomBenchmark.archived_at.is_(None),
+                CustomBenchmark.deletion_started_at.is_(None),
+            )
+            if edit
+            else sa.true(),
+            ~sa.select(1)
+            .where(
+                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
+                Skill2EnvTaskOrigin.security_approved_at.is_(None),
+            )
+            .correlate_except(Skill2EnvTaskOrigin)
+            .exists(),
+            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
+        )
+        .correlate_except(CustomBenchmarkTask, CustomBenchmark)
+        .exists()
+    )
+
+
+def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """Return the SQL predicate for tasks readable by *principal* (None: a visitor)."""
+    return _task_access(principal, benchmark_edit=False)
+
+
+def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """Preserve task execution rights while requiring Edit for benchmark grants."""
+    return _task_access(principal, benchmark_edit=True)
+
+
+def _task_access(
+    principal: Principal | None, *, benchmark_edit: bool
+) -> sa.ColumnElement[bool]:
+    """Combine existing task access with the required benchmark grant level."""
+    # Generated imports commit their private task and origin in one transaction.
+    # Other sessions cannot read the intermediate row; triggers guard publication.
+    if principal is None:
+        return Task.visibility == TaskVisibility.BENCHMARK
+    if principal.is_admin:
+        # Stated once, here, rather than as a fourth branch at every call site.
+        # An admin who cannot see an unreviewed task cannot moderate one.
+        return sa.true()
+
+    own = Task.contributor_id == principal.user_id
+    curated = Task.visibility == TaskVisibility.BENCHMARK
+    published = sa.and_(
+        Task.visibility == TaskVisibility.LISTED,
+        Task.state == ReviewState.ACCEPTED,
+    )
+    shared = sa.and_(
+        Task.visibility.in_(sorted(SHARE_SCOPED)),
+        sa.exists().where(
+            sa.and_(
+                TaskShare.task_id == Task.task_id,
+                TaskShare.user_id == principal.user_id,
+            )
+        ),
+    )
+    return sa.or_(
+        own, curated, published, shared, shared_task(principal, edit=benchmark_edit)
+    )

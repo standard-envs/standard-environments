@@ -100,6 +100,8 @@ const taskWireSchema = z.object({
     "listed",
   ]),
   contributor_id: z.string().min(1),
+  can_save_private: z.boolean().optional(),
+  can_run: z.boolean().optional(),
   title: z.string().min(1),
   domain: z.string().min(1).nullable(),
   task_format_version: z.string().nullable(),
@@ -503,9 +505,9 @@ export const REVIEWED_VISIBILITIES: ReadonlySet<TaskVisibility> = new Set<TaskVi
 export async function fetchDraftBase(
   taskId: string,
   signal?: AbortSignal,
-): Promise<{ readonly visibility: TaskVisibility; readonly contributorId: string }> {
+): Promise<{ readonly visibility: TaskVisibility; readonly contributorId: string; readonly canSavePrivate?: boolean }> {
   const wire = taskWireSchema.parse(await authoringJson(`/tasks/${taskId}`, { signal }));
-  return { visibility: wire.visibility, contributorId: wire.contributor_id };
+  return { visibility: wire.visibility, contributorId: wire.contributor_id, canSavePrivate: wire.can_save_private };
 }
 
 /** Mints the private task's next version from this revision; returns its task id. */
@@ -1254,6 +1256,7 @@ export async function loadAuthoringWorkspace(
       domain: task.domain,
       harborVersion: task.task_format_version ?? task.profile_version ?? "unknown",
       contributorId: task.contributor_id,
+      canRun: task.can_run,
       updatedAt: task.created_at,
       apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
       gate: gateChecks(draftGate.validity_gate),
@@ -1283,6 +1286,8 @@ export async function loadTaskPreviewWorkspace(
       instruction: z.string(),
       criteria: taskCriteriaWireSchema,
       can_edit: z.boolean(),
+      can_save_private: z.boolean().optional(),
+      can_run: z.boolean().optional(),
       continue_until_budget: z.boolean().nullable().default(null),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
@@ -1309,6 +1314,8 @@ export async function loadTaskPreviewWorkspace(
       provenance: task.provenance,
       visibility: task.visibility,
       canEdit: wire.can_edit,
+      canSavePrivate: wire.can_save_private,
+      canRun: wire.can_run,
       continueUntilBudget: wire.continue_until_budget,
     },
     criteria: mapCriteria({

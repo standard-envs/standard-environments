@@ -1,0 +1,39 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:51:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read shared-group control and sharing sections against GroupRow queries, useRunGroupRetryState, the operator retry-state route/service guard, and separate lineage/evidence endpoints. Unrelated note sections were not revalidated."
+  details: "Shared readers skip operator-only retry-state requests; submitter/admin eligibility and lifecycle controls retain their existing endpoint. Shared lineage and evidence remain available."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:51:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read shared-group control and sharing sections against GroupRow queries, useRunGroupRetryState, the operator retry-state route/service guard, and separate lineage/evidence endpoints. Unrelated note sections were not revalidated."
+  details: "Shared readers skip operator-only retry-state requests; submitter/admin eligibility and lifecycle controls retain their existing endpoint. Shared lineage and evidence remain available."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:52:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read retry projection and retained lifecycle paragraph against operator retry-state route and GroupRow enabled condition; other submission sections were not revalidated."
+  details: "Only submitter/operator rows request operator retry-state; shared lineage and evidence remain separate."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:52:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for retry-state, useRunGroupRetryState and operator retry state; no UI request-policy contract found. Did not reread full notes or validate worker/provider behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:52:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for retry-state, useRunGroupRetryState and operator retry state; no UI request-policy contract found. Did not reread full notes or validate worker/provider behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:52:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for retry-state, useRunGroupRetryState and operator retry state; no UI request-policy contract found. Did not reread full notes or validate worker/provider behavior."

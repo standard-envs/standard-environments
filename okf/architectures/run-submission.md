@@ -941,8 +941,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the group's child is the regrade job. When a regrade job fails, a rerun clones the
   run that executed the agent, never the regrade job (`_agent_run_source`). A refusal
   skips that run and is returned in `skipped_details`. The request digest names the action only for a regrade, so one key
-  cannot stand for both and a rerun's stored keys still replay. Whoever may retry the
-  group may regrade it: the regrade job is queued for the run's owner with the owner's
+  cannot stand for both and a rerun's stored keys still replay. Group owners and authorized operators may regrade retained output without a new
+  agent execution grant: the regrade job is queued for the run's owner with the owner's
   own role (`_owner_principal`), so the task page's visibility rule is the owner's even
   when an admin presses the button. On every lane, a run whose trial already has a
   regrade queued or running from the task page is skipped with "a regrade of this run's
@@ -1701,7 +1701,11 @@ runs once however many of its versions were asked for, then pages them per asked
 
 ## Custom benchmark runs
 
-`GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. Only the benchmark's owner or an admin may use it: a non-owner gets 404, a visitor 401, and naming `dataset` as well is 422.
+`GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. The benchmark owner, an operator or a named benchmark recipient may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
+
+Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
+
+Benchmark View grants authorize task and evaluation reads only. Job admission, runnable-copy forks and dataset task selection require Edit for access obtained through benchmark sharing; existing independent task permissions still apply. Retrying a recipient-owned job or run-group slot rechecks task execution access before a new agent attempt, including automatic group replacements. Downgrade, archive or member removal can remove that access; mixed group retries skip unauthorized slots. The single-run `can_retry_agent` projection applies current task execution access in the existing bounded read. Null-task jobs require a linked revision that remains current in the caller’s own draft; stale revisions and missing draft scope disable retry. Submission enforces the same scope checks. Retry counts and cost estimates apply the same filter, while `can_run_again` reflects current live benchmark Edit access for a fresh group launch. Owned-run cancellation, retained-result recovery and regrade without agent execution keep their existing authorization. The group row requests operator retry state only for its submitter or an operator; other shared readers load lineage and evidence without that request. This boundary applies across execution lanes. Task detail and workspace responses expose `can_run` from the same execution predicate; the workbench refuses launch when it is false.
 
 ## Execution lane registry
 
@@ -2149,9 +2153,10 @@ until its removal, which needs the principal's yes.
 
 ## Retained job logs (2026-09-10)
 
-`GET /jobs/{job_id}/logs` exposes each retained phase's Harbor diagnostics to the
-submitter or an admin, using the same non-disclosing 404 as job status. It does
-not require a Trial row. GCP reads use the phase output manifest and
+`GET /jobs/{job_id}/logs` and job status use one authorization check: the submitter,
+an authorized operator, or a benchmark recipient with readable shared evidence.
+Owner-only evidence stays submitter-only; other callers receive a non-disclosing 404.
+Logs do not require a Trial row. GCP reads use the phase output manifest and
 configured cloud estate (`phase_storage`, which reads a pre-U9 tree only from the CAS once
 `GE_GCPBATCH__LEGACY_TREES_MIGRATED` is set, and `phase_output_digests`: the ingested
 `job_provider_phases` row, else the runner handle in `external_ref`; the trial
@@ -2587,6 +2592,9 @@ missing-value handling and score semantics.
 
 ## In-app plugin runs (2026-10-11)
 
+Expanded run-group controls preserve shared report reads while offering a new GE Analyze
+launch only to the group submitter or an authorized operator.
+
 Task QA's `trace-to-skill` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation
 and human decision. `analyses.skill_overlay_id` freezes a user's adopted private
@@ -2840,6 +2848,6 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses saved comparison-group head `f15c0a8b9e21`, which adds
-nullable `custom_benchmarks.leaderboard_groups` JSONB after task-source revision
-`d842e1c79a30`; it changes no run execution or evidence tables.
+Runtime schema readiness uses benchmark-sharing head `b7e1a6c93f20`, which adds
+`custom_benchmark_shares` after comparison-group revision `f15c0a8b9e21`.
+It changes no run execution or evidence tables.

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.services.benchmark_access import benchmark_access, benchmark_grant
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     task_graded_run_count,
@@ -56,6 +57,7 @@ class OwnedBenchmark:
 
     benchmark: CustomBenchmark
     task_count: int
+    edit_granted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,13 +154,17 @@ async def load_owned(
     *,
     for_update: bool = False,
     for_share: bool = False,
+    edit: bool | None = None,
 ) -> CustomBenchmark:
-    """The benchmark if the caller owns it or is an admin.
-    Anyone else gets not found, never forbidden."""
+    """Load for owners/admins by default; explicit edit opts in to shared access.
+    Anyone without the required access gets not found, never forbidden."""
     query = sa.select(CustomBenchmark).where(
         CustomBenchmark.benchmark_id == benchmark_id
     )
-    if not principal.is_admin:
+    if edit is not None:
+        query = query.where(benchmark_access(principal, edit=edit))
+    elif not principal.is_admin:
+        # Fork targets use this owner-only default; Edit grants require explicit opt-in.
         query = query.where(CustomBenchmark.owner_id == principal.user_id)
     if for_update:
         query = query.with_for_update()
@@ -185,11 +191,16 @@ def require_live(benchmark: CustomBenchmark) -> None:
 MATCH_CANDIDATES = 100
 
 
-def _task_count() -> sa.ScalarSelect[int]:
-    """A correlated count of a benchmark's members, for list queries."""
+def _task_count(principal: Principal) -> sa.ScalarSelect[int]:
+    """Count benchmark members readable by the caller."""
     return (
         sa.select(sa.func.count())
-        .where(CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id)
+        .select_from(CustomBenchmarkTask)
+        .join(Task, Task.task_id == CustomBenchmarkTask.task_id)
+        .where(
+            CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+            visible_to(principal),
+        )
         .correlate(CustomBenchmark)
         .scalar_subquery()
     )
@@ -204,13 +215,30 @@ def _live_owned(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
 
 
 async def list_owned(
-    session: AsyncSession, principal: Principal, *, limit: int, offset: int
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    limit: int,
+    offset: int,
+    shared: bool = False,
 ) -> tuple[list[OwnedBenchmark], int]:
     """One page of the caller's live benchmarks, most recently changed first,
     and how many there are."""
-    live = _live_owned(principal)
+    live = (
+        (
+            benchmark_grant(principal, CustomBenchmark.benchmark_id),
+            CustomBenchmark.owner_id != principal.user_id,
+            CustomBenchmark.archived_at.is_(None),
+        )
+        if shared
+        else _live_owned(principal)
+    )
     rows = await session.execute(
-        sa.select(CustomBenchmark, _task_count())
+        sa.select(
+            CustomBenchmark,
+            _task_count(principal),
+            benchmark_access(principal, edit=True),
+        )
         .where(*live)
         .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc())
         .limit(limit)
@@ -220,7 +248,10 @@ async def list_owned(
         sa.select(sa.func.count()).select_from(CustomBenchmark).where(*live)
     )
     return (
-        [OwnedBenchmark(benchmark, count or 0) for benchmark, count in rows.all()],
+        [
+            OwnedBenchmark(benchmark, count or 0, edit_granted)
+            for benchmark, count, edit_granted in rows.all()
+        ],
         total or 0,
     )
 
@@ -301,13 +332,15 @@ async def owned_detail(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> OwnedBenchmark:
     """The caller's benchmark with its member count."""
-    benchmark = await load_owned(session, principal, benchmark_id)
-    count = await session.scalar(
-        sa.select(sa.func.count()).where(
-            CustomBenchmarkTask.benchmark_id == benchmark_id
+    benchmark = await load_owned(session, principal, benchmark_id, edit=False)
+    count, edit_granted = (
+        await session.execute(
+            sa.select(
+                _task_count(principal), benchmark_access(principal, edit=True)
+            ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
-    )
-    return OwnedBenchmark(benchmark, count or 0)
+    ).one()
+    return OwnedBenchmark(benchmark, count or 0, edit_granted)
 
 
 async def update_custom_benchmark(
@@ -317,7 +350,9 @@ async def update_custom_benchmark(
     fields: BenchmarkFields,
 ) -> CustomBenchmark:
     """Replaces a live benchmark's fields after registry validation."""
-    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    benchmark = await load_owned(
+        session, principal, benchmark_id, for_update=True, edit=True
+    )
     require_live(benchmark)
     valid = validate_fields(fields)
     benchmark.name = valid.name
@@ -336,7 +371,9 @@ async def archive_custom_benchmark(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> CustomBenchmark:
     """Stamps a live benchmark archived; its members and runs are kept."""
-    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    benchmark = await load_owned(
+        session, principal, benchmark_id, for_update=True, edit=True
+    )
     require_live(benchmark)
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
@@ -384,7 +421,9 @@ async def set_member_order(
     expected_task_ids: Sequence[UUID],
 ) -> CustomBenchmark:
     """Reorder or drop existing members without adding tasks."""
-    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    benchmark = await load_owned(
+        session, principal, benchmark_id, for_update=True, edit=True
+    )
     require_live(benchmark)
     if len(set(task_ids)) != len(task_ids):
         raise CustomBenchmarkInvalid("a task may appear only once")
@@ -452,10 +491,10 @@ async def _append_members(
 
 
 async def repoint_members(
-    session: AsyncSession, owner_id: str, old: Task, new: Task
+    session: AsyncSession, principal: Principal, old: Task, new: Task
 ) -> None:
-    """Move the owner's live benchmarks from a superseded version to its successor.
-    Archived ones keep the version they held, since archiving freezes them."""
+    """Move the task owner's live benchmarks only where the caller may edit.
+    Archived and deleting benchmarks retain their pinned versions."""
     moved = (
         await session.scalars(
             sa.select(CustomBenchmark.benchmark_id)
@@ -464,8 +503,10 @@ async def repoint_members(
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
             )
             .where(
-                CustomBenchmark.owner_id == owner_id,
+                CustomBenchmark.owner_id == old.contributor_id,
+                benchmark_access(principal, edit=True),
                 CustomBenchmark.archived_at.is_(None),
+                CustomBenchmark.deletion_started_at.is_(None),
                 CustomBenchmarkTask.task_id == old.task_id,
             )
             # By id, whatever the plan, so saves sharing benchmarks lock them alike.
@@ -515,7 +556,7 @@ async def list_members(
     offset: int,
 ) -> tuple[list[MemberRow], int]:
     """One page of the benchmark's members in ordinal order, and the total."""
-    await load_owned(session, principal, benchmark_id)
+    await load_owned(session, principal, benchmark_id, edit=False)
     query = member_rows_query(benchmark_id, principal)
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(query.order_by(None).subquery())

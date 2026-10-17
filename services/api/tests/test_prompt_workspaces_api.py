@@ -1419,3 +1419,24 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
         )["draft_id"]
         == alpha["draft_id"]
     )
+
+
+async def test_benchmark_editor_cannot_read_repository_prompts(
+    client, session, users, repo
+) -> None:
+    """Benchmark editing grants no access to the owner's private repository."""
+    from ge_api.db.tables import User
+
+    benchmark_id, _ = await _linked(client, repo)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="editor@example.com")
+    )
+    grant = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/shares",
+        headers=as_user(OWNER),
+        json={"email": "editor@example.com", "can_edit": True},
+    )
+    assert grant.status_code == 204, grant.text
+    assert (await _listing(client, benchmark_id, STRANGER)).status_code == 404

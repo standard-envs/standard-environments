@@ -1,0 +1,6 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T21:03:30Z"
+  kind: reread
+  status: pass
+  method: "Scoped task/evaluation predicate module dependency extraction; policy and SQL preserved and checked separately. No full-note or production performance revalidation."

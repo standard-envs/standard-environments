@@ -818,3 +818,9 @@ profile itself stays open, and LinkedIn is optional. Local development fixtures 
 WorkOS profile recovery binds the exact configured provider and subject, preserves saved
 names, and uses a signed token or authenticated WorkOS response for email. Typed email
 cannot link accounts or replace the sign-in email. Existing queued work keeps its authority.
+
+## Explicit benchmark grants
+
+Benchmark grants resolve one active account by complete email, matched case-insensitively after trimming input whitespace and apply View or Edit to that benchmark and its current member tasks. Owners and operators manage grants; editors cannot re-share. Ordinary execution evidence follows the grant across lanes, while owner-only execution evidence, unpublished draft groups and unapproved generated tasks remain excluded. Retry ancestry preserves access to the same pinned task version; a changed task version must also pass task visibility, so a private successor regrade does not inherit the old benchmark grant. Trial streams apply the grant to ordinary shared jobs and recheck authorization while open. Their cache keys distinguish jobs and trial names so one readable trial cannot authorize another. Revocation invalidates cached stream authorization locally and through PostgreSQL notifications, with the existing one-second TTL as fallback.
+
+Benchmark-derived authoring writes lock the task family identity, task/draft rows and granting benchmark rows before rechecking edit access. Grant downgrade, revocation, archive and member removal therefore complete before that check or wait for the write transaction. Task locks use NO KEY UPDATE so launch foreign-key reads remain compatible; the identity lock preserves deletion ordering.

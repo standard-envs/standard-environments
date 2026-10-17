@@ -90,6 +90,8 @@ export async function fetchTaxonomyRegistry(
 const benchmarkWireSchema = z.object({
   benchmark_id: z.string().uuid(),
   owner_id: z.string(),
+  can_edit: z.boolean().optional(),
+  can_share: z.boolean().optional(),
   name: z.string(),
   description: z.string(),
   visibility: z.enum(["private", "public"]),
@@ -116,6 +118,8 @@ export interface CustomBenchmarkFields {
 export interface CustomBenchmark extends CustomBenchmarkFields {
   readonly benchmarkId: string;
   readonly ownerId: string;
+  readonly canEdit?: boolean;
+  readonly canShare?: boolean;
   readonly visibility: "private" | "public";
   readonly taxonomyVersion: string;
   readonly taskCount: number;
@@ -129,6 +133,8 @@ function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): CustomBen
   return {
     benchmarkId: wire.benchmark_id,
     ownerId: wire.owner_id,
+    canEdit: wire.can_edit,
+    canShare: wire.can_share,
     name: wire.name,
     description: wire.description,
     visibility: wire.visibility,
@@ -161,13 +167,15 @@ const benchmarkPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
 });
 
-/** Every one of the caller's live benchmarks, read page by page; nobody else's ever appear. */
+/** Read every live owned benchmark, or shared benchmark when shared is true, page by page. */
 export async function fetchCustomBenchmarks(
   signal?: AbortSignal,
+  shared = false,
 ): Promise<readonly CustomBenchmark[]> {
   const benchmarks: CustomBenchmark[] = [];
   for (;;) {
     const params = new URLSearchParams({ limit: "200", offset: String(benchmarks.length) });
+    if (shared) params.set("shared", "true");
     const page = benchmarkPageWireSchema.parse(
       await fetchCustomBenchmarkJson(`/custom-benchmarks?${params}`, { signal }),
     );
@@ -550,4 +558,31 @@ export function prefillTaxonomy(
     domainKeys: domain ? [domain] : [],
     capabilityKeys: capability ? [capability] : [],
   };
+}
+
+
+const benchmarkShareSchema = z.object({
+  user_id: z.string(), email: z.string().nullable(), display_name: z.string().nullable(), can_edit: z.boolean(),
+});
+export type BenchmarkShare = z.infer<typeof benchmarkShareSchema>;
+
+/** Read recipients without exposing an account directory. */
+export async function fetchBenchmarkShares(id: string, signal?: AbortSignal): Promise<BenchmarkShare[]> {
+  return z.array(benchmarkShareSchema).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${id}/shares`, { signal }));
+}
+
+/** Grant or change one recipient's access by their exact sign-in email. */
+export async function putBenchmarkShare(id: string, email: string, canEdit: boolean) {
+  await fetchCustomBenchmarkJson(`/custom-benchmarks/${id}/shares`, { method: "PUT", body: JSON.stringify({ email, can_edit: canEdit }) });
+}
+
+/** Revoke a benchmark grant without removing separately shared tasks. */
+export async function removeBenchmarkShare(id: string, userId: string) {
+  await fetchCustomBenchmarkJson(`/custom-benchmarks/${id}/shares/${encodeURIComponent(userId)}`, { method: "DELETE" });
+}
+
+
+/** Every live benchmark explicitly shared with the current account. */
+export async function fetchSharedCustomBenchmarks(signal?: AbortSignal) {
+  return fetchCustomBenchmarks(signal, true);
 }

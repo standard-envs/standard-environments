@@ -38,7 +38,11 @@ from ge_api.services.authoring import (
     revert_draft,
     write_draft_file,
 )
-from ge_api.services.bundles import harbor_content_digest, ingest_bundle
+from ge_api.services.bundles import (
+    harbor_content_digest,
+    ingest_bundle,
+    lock_task_identity,
+)
 from ge_api.services.visibility import revoke_share
 from ge_api.testing import API_ROOT, write_bundle
 from ge_core.models.task import TaskVisibility
@@ -388,7 +392,7 @@ async def test_two_sessions_serialize_on_the_draft_row_and_one_writer_conflicts(
     from alembic import command
     from alembic.config import Config
 
-    database_name = f"ge_authoring_race_{uuid4().hex}"
+    database_name = f"ge_test_authoring_race_{uuid4().hex}"
     source_url = sa.engine.make_url(database_url)
     admin_url = source_url.set(database="postgres")
     race_url = source_url.set(database=database_name)
@@ -439,6 +443,7 @@ async def test_two_sessions_serialize_on_the_draft_row_and_one_writer_conflicts(
             await setup.commit()
 
         async with factory() as winner, factory() as loser, factory() as observer:
+            await lock_task_identity(winner, task.org, task.name)
             await winner.execute(
                 sa.select(Task).where(Task.task_id == task_id).with_for_update()
             )

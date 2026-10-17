@@ -61,6 +61,7 @@ export type PlatformJobStatus =
   | "cancelled";
 
 export interface PlatformJob {
+  readonly submittedBy?: string | null;
   readonly id: string;
   readonly taskId?: string;
   readonly draftRevisionId?: string;
@@ -145,6 +146,7 @@ export class ApiRequestError extends Error {
 }
 
 const jobWireSchema = z.object({
+  submitted_by: z.string().nullable().optional(),
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
   submitted_at: z.string().datetime({ offset: true }),
@@ -612,6 +614,7 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
       ? { draftRevisionId: wire.draft_revision_id }
       : {}),
     submittedAt: wire.submitted_at,
+    submittedBy: wire.submitted_by,
     kind: wire.kind,
     status: wire.status,
     stage: wire.stage,

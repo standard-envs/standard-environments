@@ -469,3 +469,9 @@ The Harnesses library uses the shared file tree with `revealSelected` to open th
 
 Progressive chart data uses a separate query cache entry. CSV export waits for the
 complete trace query, so an in-progress chart cannot silently shorten an export.
+
+## Benchmark recipients
+
+My tasks lists explicitly shared benchmarks under Shared with me. The benchmark owner or an operator chooses View or Edit by account email in Share. View shows member tasks and ordinary evaluation evidence; Edit also enables benchmark changes and saving private member versions with the original owner retained. Recipients cannot manage sharing; owner-only evidence and provider credentials stay restricted.
+
+Task and workspace reads expose `can_run` separately from visibility. The workbench disables launch for View recipients and for benchmark editors whose remaining grants no longer permit execution, while preserving task and result inspection. Benchmark Delete also requires contributor write capability; Share remains available to the owner.

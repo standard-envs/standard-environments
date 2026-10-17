@@ -20,6 +20,16 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
+from ge_api.services.benchmark_access import shared_job
+from ge_api.services.task_access import (
+    runnable_to as runnable_to,
+)
+from ge_api.services.task_access import (
+    shared_task,
+)
+from ge_api.services.task_access import (
+    visible_to as visible_to,
+)
 from ge_api.services.task_share_invalidation import (
     publish_task_share_invalidation,
 )
@@ -27,7 +37,7 @@ from ge_api.services.trial_stream_auth_cache import (
     invalidate_trial_stream_authorization,
 )
 from ge_core.models.review import ReviewState
-from ge_core.models.task import NOT_USER_SETTABLE, SHARE_SCOPED, TaskVisibility
+from ge_core.models.task import NOT_USER_SETTABLE, TaskVisibility
 from ge_core.ports.identity import Principal
 
 
@@ -62,35 +72,6 @@ def _invalidate_trial_stream_authorization_for_write(
         _TRIAL_STREAM_INVALIDATION_PENDING, set()
     )
     pending.add(key)
-
-
-def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
-    """Return the SQL predicate for tasks readable by *principal* (None: a visitor)."""
-    # Generated imports commit their private task and origin in one transaction.
-    # Other sessions cannot read the intermediate row; triggers guard publication.
-    if principal is None:
-        return Task.visibility == TaskVisibility.BENCHMARK
-    if principal.is_admin:
-        # Stated once, here, rather than as a fourth branch at every call site.
-        # An admin who cannot see an unreviewed task cannot moderate one.
-        return sa.true()
-
-    own = Task.contributor_id == principal.user_id
-    curated = Task.visibility == TaskVisibility.BENCHMARK
-    published = sa.and_(
-        Task.visibility == TaskVisibility.LISTED,
-        Task.state == ReviewState.ACCEPTED,
-    )
-    shared = sa.and_(
-        Task.visibility.in_(sorted(SHARE_SCOPED)),
-        sa.exists().where(
-            sa.and_(
-                TaskShare.task_id == Task.task_id,
-                TaskShare.user_id == principal.user_id,
-            )
-        ),
-    )
-    return sa.or_(own, curated, published, shared)
 
 
 def private_job(job: JobSubmission) -> bool:
@@ -145,7 +126,11 @@ def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
         return allowed
     return sa.and_(
         allowed,
-        sa.or_(Trial.submitted_by == principal.user_id, public_task_trial_clause()),
+        sa.or_(
+            Trial.submitted_by == principal.user_id,
+            public_task_trial_clause(),
+            shared_job(principal, Trial.job_id),
+        ),
     )
 
 
@@ -201,6 +186,8 @@ def public_task_trial_clause() -> sa.ColumnElement[bool]:
 async def may_edit(session: AsyncSession, task: Task, principal: Principal) -> bool:
     """Return whether *principal* may edit *task*."""
     if principal.is_admin or task.contributor_id == principal.user_id:
+        return True
+    if await session.scalar(sa.select(shared_task(principal, task.task_id, edit=True))):
         return True
     if task.visibility is not TaskVisibility.COLLABORATIVE:
         # The ladder rung and share grant must agree, so other visibility

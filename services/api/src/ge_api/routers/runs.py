@@ -90,7 +90,7 @@ async def _require_custom_benchmark_scope(
     if principal is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="sign in required")
     try:
-        await load_owned(session, principal, custom_benchmark)
+        await load_owned(session, principal, custom_benchmark, edit=False)
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 

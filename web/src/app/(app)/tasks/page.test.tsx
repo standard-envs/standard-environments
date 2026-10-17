@@ -1082,3 +1082,14 @@ describe("TasksPage", () => {
     expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   });
 });
+
+it("lists a recipient's benchmark in Shared with me without a delete action", async () => {
+  mockPageDefaults();
+  mockTaskLists(() => EMPTY_PAGE);
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
+  vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([customBenchmark({ name: "Team benchmark", ownerId: "another-account" })]);
+  renderPage();
+  const section = await screen.findByRole("region", { name: "Shared with me" });
+  expect(within(section).getByRole("link", { name: /Team benchmark/ })).toHaveAttribute("href", `/benchmarks/custom/${BENCHMARK_ID}`);
+  expect(within(section).queryByRole("button", { name: /Actions/ })).not.toBeInTheDocument();
+});

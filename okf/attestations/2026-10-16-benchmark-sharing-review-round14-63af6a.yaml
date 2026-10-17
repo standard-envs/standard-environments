@@ -1,0 +1,20 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:18:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped benchmark evidence and sharing sections against draft revision exclusion and shared_job ancestry/task visibility. Inspected all central group/job/trial/report consumers and the preserved same-version history contract. Unrelated note sections were not revalidated."
+  details: "Unpublished draft groups do not inherit benchmark sharing; cross-version descendants require task read access while pinned same-version and exact legacy trial history remain available."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:18:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped benchmark evidence and sharing sections against draft revision exclusion and shared_job ancestry/task visibility. Inspected all central group/job/trial/report consumers and the preserved same-version history contract. Unrelated note sections were not revalidated."
+  details: "Unpublished draft groups do not inherit benchmark sharing; cross-version descendants require task read access while pinned same-version and exact legacy trial history remain available."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:18:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note body for shared_group, shared_job, benchmark grant and draft evidence. No directly affected predicate contract found. Did not reread full authoring note or execute generation/provider flows."

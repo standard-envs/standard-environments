@@ -1,4 +1,4 @@
-"""One-step forks: a private, runnable copy of each visible task, at once.
+"""One-step forks: a private, runnable copy of each execution-authorized task, at once.
 No draft, gate or review sits in between; review is for publication."""
 
 from __future__ import annotations
@@ -37,12 +37,12 @@ router = APIRouter(prefix="/forks", tags=["forks"])
         409: {"description": "A fork or the benchmark change was refused"},
         422: {"description": "The new benchmark's fields are invalid"},
     },
-    summary="Fork visible tasks into private runnable copies",
+    summary="Fork execution-authorized tasks into private copies",
 )
 async def create_forks(
     body: ForkRequest, principal: Contributor, session: DbSession, storage: Storage
 ) -> ForkResult:
-    """Forks up to 50 visible tasks as private copies.
+    """Forks up to 50 execution-authorized tasks as private copies.
     They may join an existing benchmark or a new one."""
     try:
         batch = await fork_for_user(
@@ -76,7 +76,12 @@ async def create_forks(
     return ForkResult(
         forks=await task_reads(session, batch.forks),
         benchmark=(
-            benchmark_read(detail.benchmark, detail.task_count)
+            benchmark_read(
+                detail.benchmark,
+                detail.task_count,
+                principal,
+                edit_granted=detail.edit_granted,
+            )
             if detail is not None
             else None
         ),

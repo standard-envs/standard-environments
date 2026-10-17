@@ -193,11 +193,13 @@ export function Workbench({
   useEffect(() => () => draftController.current?.abort(), []);
   const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
+  const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
   const startRun = useCallback(() => {
+    if (taskRunRefusal) return;
     setConfiguring(false);
     start();
-  }, [start]);
+  }, [start, taskRunRefusal]);
 
   const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
   useEffect(() => {
@@ -241,7 +243,7 @@ export function Workbench({
   const ownsPrivately =
     capabilities.canWrite &&
     task?.visibility === "private" &&
-    task.contributorId === identity.userId;
+    (task.contributorId === identity.userId || task.canSavePrivate === true);
   const editsPrivately = ownsPrivately && task?.canEdit === true;
   // Review is the way to public (#908): only a public task's version is submitted.
   const offersSubmit =
@@ -323,6 +325,7 @@ export function Workbench({
         <Button
           onClick={startRun}
           disabled={
+            Boolean(taskRunRefusal) ||
             selectedTargets.length === 0 ||
             Boolean(targetRefusal) ||
             runIsActive ||
@@ -331,6 +334,7 @@ export function Workbench({
             !run.canStart
           }
           title={
+            taskRunRefusal ??
             targetRefusal ??
             run.unavailableReason ??
             (targetStudioLoadNotices.length > 0
@@ -457,7 +461,7 @@ export function Workbench({
           {/* A finished run of this task can be analyzed on its own. */}
           {run.job && sourceJobTerminal && !configuring ? (
             <div className="flex shrink-0 items-center justify-end border-b border-border-soft px-3 py-1">
-              <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} />
+              <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} launchable={run.job.submittedBy === identity.userId || capabilities.isAdmin} />
             </div>
           ) : null}
           {trackedJobId && !activeTrial && !configuring ? (
@@ -563,6 +567,7 @@ export function Workbench({
               onRetryJudgeCredentials={() => void retryJudgeCredentials()}
               onRun={startRun}
               disabled={
+                Boolean(taskRunRefusal) ||
                 selectedTargets.length === 0 ||
                 Boolean(targetRefusal) ||
                 runIsActive ||
@@ -572,7 +577,7 @@ export function Workbench({
               }
               status={run.isReentering ? "pending" : run.job?.status}
               jobError={run.job?.lastError ?? null}
-              unavailableReason={targetRefusal ?? run.unavailableReason}
+              unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
             />
           )}
         </section>

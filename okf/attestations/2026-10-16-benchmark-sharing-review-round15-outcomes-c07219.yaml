@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:38:48Z"
+  kind: reread
+  status: pass
+  method: "Scoped check of single-run retry capability and draft admission parity only; no full-note reread or provider execution."

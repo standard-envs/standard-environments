@@ -50,11 +50,14 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmarkTask,
     Dataset,
+    DraftRevision,
+    DraftRevisionRun,
     Job,
     JobGatewayRoute,
     JobSubmission,
     RunGroupAttemptExecution,
     Task,
+    TaskDraft,
     Trial,
     TrialReward,
 )
@@ -90,6 +93,7 @@ from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_api.services.visibility import (
     public_task_trial_clause,
+    runnable_to,
     trial_visible_to,
     visible_to,
 )
@@ -119,6 +123,32 @@ from ge_core.ports.runner import RunStatus
 #: the `harbor_job_config` bundle paths are never projected onto a row at all,
 #: for anyone.
 REDACTED_FIELDS = ("external_ref",)
+
+
+def _retry_execution_access(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """Project current task or owned draft execution access in the existing read."""
+    if principal is None:
+        return sa.false()
+    current_draft = (
+        sa.select(1)
+        .select_from(DraftRevisionRun)
+        .join(DraftRevision, DraftRevision.revision_id == DraftRevisionRun.revision_id)
+        .join(TaskDraft, TaskDraft.draft_id == DraftRevision.draft_id)
+        .where(
+            DraftRevisionRun.job_id == JobSubmission.job_id,
+            TaskDraft.contributor_id == principal.user_id,
+            TaskDraft.current_revision_id == DraftRevisionRun.revision_id,
+        )
+        .correlate_except(DraftRevisionRun, DraftRevision, TaskDraft)
+        .exists()
+    )
+    return sa.and_(
+        JobSubmission.submitted_by == principal.user_id,
+        sa.or_(
+            sa.and_(JobSubmission.task_id.is_(None), current_draft),
+            sa.and_(JobSubmission.task_id.is_not(None), runnable_to(principal)),
+        ),
+    )
 
 
 class RunSort(StrEnum):
@@ -167,6 +197,7 @@ class RunRow:
     trial_rewards: dict[UUID, float | None] | None = None
     retained_cost_usd: float | None = None
     retained_metrics: dict[str, Any] | None = None
+    can_retry_agent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +209,7 @@ class RunRowSeed:
     task: Task | None
     dataset: Dataset | None
     best_reward: float | None
+    can_retry_agent: bool = False
 
 
 # --------------------------------------------------------------------------
@@ -456,6 +488,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         failure_stage=job.failure_stage,
         failure_reason=job.failure_reason,
         failure_retryable=job.failure_retryable,
+        can_retry_agent=row.can_retry_agent,
         retry_of_job_id=job.retry_of_job_id,
         retry_of_trial_id=job.retry_of_trial_id,
         replaced_by_job_id=row.replaced_by_job_id,
@@ -674,7 +707,14 @@ async def list_runs(
     reward_summary = _best_reward_summary(sa.select(candidates.c.job_id))
     best_reward = reward_summary.c.best_reward
     statement = (
-        sa.select(JobSubmission, Job, Task, Dataset, best_reward)
+        sa.select(
+            JobSubmission,
+            Job,
+            Task,
+            Dataset,
+            best_reward,
+            _retry_execution_access(principal),
+        )
         .select_from(candidates)
         .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
         .outerjoin(Job, Job.job_id == JobSubmission.job_id)
@@ -702,6 +742,7 @@ async def list_runs(
                     task=row[2],
                     dataset=row[3],
                     best_reward=row[4],
+                    can_retry_agent=bool(row[5]),
                 )
                 for row in fetched
             ],
@@ -800,6 +841,7 @@ def _graded_runs_by_tasks_statement(
             Dataset,
             reward_summary.c.best_reward,
             candidate_jobs.c.task_id,
+            _retry_execution_access(principal),
         )
         .select_from(candidate_jobs)
         .join(JobSubmission, JobSubmission.job_id == candidate_jobs.c.job_id)
@@ -853,7 +895,7 @@ async def list_graded_runs_by_tasks(
     fetched = (await session.execute(statement)).all()
     grouped: dict[UUID, list[RunRowSeed]] = {task_id: [] for task_id in requested}
     for row in fetched:
-        job, stats, task, dataset, best_reward, task_id = row
+        job, stats, task, dataset, best_reward, task_id, can_retry_agent = row
         grouped[task_id].append(
             RunRowSeed(
                 job=job,
@@ -861,6 +903,7 @@ async def list_graded_runs_by_tasks(
                 task=task,
                 dataset=dataset,
                 best_reward=best_reward,
+                can_retry_agent=bool(can_retry_agent),
             )
         )
 
@@ -1006,6 +1049,7 @@ async def _hydrate_run_rows(
             task=row.task,
             dataset=row.dataset,
             best_reward=row.best_reward,
+            can_retry_agent=row.can_retry_agent,
             trial_ids=trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: rewards.get(trial_id, (None, None))[1]

@@ -204,9 +204,10 @@ async def test_owner_isolation_pagination_and_ties(client, session, users):
     await session.flush()
     assert (await _read(client, benchmark, user=STRANGER)).status_code == 404
     page = (await _read(client, benchmark, user=ADMIN, limit=1, offset=1)).json()
-    assert page["total"] == 3
+    assert page["total"] == 4
     assert len(page["items"]) == 1
-    assert page["items"][0]["rank"] == 1
+    assert page["items"][0]["rank"] == 2
+    assert page["items"][0]["configuration"]["model_name"] in {"a", "b", "c"}
 
 
 async def test_retry_replaces_a_sample_without_adding_rounds(client, session, users):

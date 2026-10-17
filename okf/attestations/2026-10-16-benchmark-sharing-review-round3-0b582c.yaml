@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:57:40Z"
+  kind: reread
+  status: pass
+  method: "Read sharing, private-save and Analyses on a run passages against repoint_members, shared_task, comparison admission and the shared job projection; other sections were not reread."
+  details: "Restrict editor repoints to authorized live benchmarks, expire edit access on archive/deletion, redact shared job operational fields, and correct comparison report privacy."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:57:40Z"
+  kind: reread
+  status: pass
+  method: "Read sharing, private-save and Analyses on a run passages against repoint_members, shared_task, comparison admission and the shared job projection; other sections were not reread."
+  details: "Restrict editor repoints to authorized live benchmarks, expire edit access on archive/deletion, redact shared job operational fields, and correct comparison report privacy."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:58:59Z"
+  kind: reread
+  status: pass
+  method: "Read Custom benchmark runs against jobs._read and the existing published_load_settings projection; remaining sections were not reread."
+  details: "Document shared job polling redaction while preserving published run evidence and diagnostics."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:00:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched job, run-submission and owner references after changing shared job polling documentation; these dependency bodies were not reread."
+  details: "No Task QA or worker orchestration changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:00:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched job, run-submission and owner references after changing shared job polling documentation; these dependency bodies were not reread."
+  details: "No Task QA or worker orchestration changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:00:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched job, run-submission and owner references after changing shared job polling documentation; these dependency bodies were not reread."
+  details: "No Task QA or worker orchestration changes."

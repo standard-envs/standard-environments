@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmark,
+    CustomBenchmarkTask,
     Dataset,
     DraftRevision,
     EnvironmentImage,
@@ -72,11 +73,11 @@ from ge_api.schemas import (
     RunGroupTargetRead,
     RunSkillOverlayRead,
 )
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
     load_owned,
-    member_rows_query,
     require_live,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
@@ -97,7 +98,7 @@ from ge_api.services.sandbox_stage import (
 )
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import counted_evidence
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import runnable_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
@@ -164,6 +165,25 @@ def can_read_run_group(
         group.submitted_by == principal.user_id
         or (principal.is_admin and not group.owner_only)
     )
+
+
+async def _evidence_readable_group_ids(
+    session: AsyncSession, groups: Collection[RunGroup], principal: Principal
+) -> set[UUID]:
+    """Combine owner/operator access with one fresh lookup of benchmark grants."""
+    readable = {
+        group.group_id for group in groups if can_read_run_group(group, principal)
+    }
+    pending = {group.group_id for group in groups} - readable
+    if pending:
+        readable.update(
+            await session.scalars(
+                sa.select(RunGroup.group_id).where(
+                    RunGroup.group_id.in_(pending), shared_group(principal)
+                )
+            )
+        )
+    return readable
 
 
 class RunGroupCohortIneligible(RuntimeError):
@@ -643,12 +663,14 @@ async def _select_custom_tasks(
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
 ) -> TaskSelection:
-    """The live benchmark's whole-membership digest, the selected members, and the
-    member count and full snapshot; a selection naming a non-member is refused."""
+    """Retain the full membership digest and snapshot while checking selected tasks.
+    Refuse any selected non-member or task without current execution authority."""
     try:
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
-        benchmark = await load_owned(session, principal, benchmark_id, for_share=True)
+        benchmark = await load_owned(
+            session, principal, benchmark_id, for_share=True, edit=True
+        )
         require_live(benchmark)
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
@@ -657,19 +679,36 @@ async def _select_custom_tasks(
     # Reviewed (2026-09-30): "all" is uncapped here as for catalog benchmarks, which
     # already run whole at 12k tasks; spend ceilings and worker limits bound a run,
     # and the principal chose no size cap on a custom benchmark.
-    members = tuple(
-        SelectedTask(membership.ordinal, task)
-        for membership, task in await session.execute(
-            member_rows_query(benchmark_id, principal)
+    records = (
+        await session.execute(
+            sa.select(CustomBenchmarkTask, Task, runnable_to(principal))
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CustomBenchmarkTask.task_id,
+                    Task.digest == CustomBenchmarkTask.task_digest,
+                ),
+            )
+            .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal.asc())
         )
+    ).all()
+    members = tuple(
+        SelectedTask(membership.ordinal, task) for membership, task, _ in records
     )
+    # Execution rights gate the selection without shrinking the source snapshot.
+    runnable_ids = {task.task_id for _, task, runnable in records if runnable}
     rows = tuple(
         row
         for row in members
         if selected_ids is None or row.task.task_id in selected_ids
     )
     expected = len(selected_ids) if selected_ids is not None else len(members)
-    if not rows or len(rows) != expected:
+    if (
+        not rows
+        or len(rows) != expected
+        or any(row.task.task_id not in runnable_ids for row in rows)
+    ):
         raise RunGroupRefused("the exact task selection is not runnable")
     digest = custom_benchmark_digest(
         benchmark_id, [(row.ordinal, row.task) for row in members]
@@ -804,7 +843,7 @@ async def select_tasks(
         )
         .where(
             CanonicalDatasetTask.dataset_id == body.dataset_id,
-            visible_to(principal),
+            runnable_to(principal),
         )
         .order_by(CanonicalDatasetTask.ordinal)
     )
@@ -1258,8 +1297,11 @@ async def read_run_group_attempt_slots(
     group_id: UUID,
     principal: Principal,
 ) -> tuple[AttemptSlotRead, ...]:
+    """Read logical slots for an owner, operator or authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if not can_read_run_group(group, principal):
+    if group is None or group_id not in await _evidence_readable_group_ids(
+        session, (group,), principal
+    ):
         raise RunGroupNotFound(f"no run group {group_id}")
     slots = tuple(
         await session.scalars(
@@ -1306,8 +1348,11 @@ async def read_run_group_attempt_slots(
 async def read_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
+    """Read a group for its owner, an operator or an authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if not can_read_run_group(group, principal):
+    if group is None or group_id not in await _evidence_readable_group_ids(
+        session, (group,), principal
+    ):
         raise RunGroupNotFound(f"no run group {group_id}")
     return (await _run_group_reads(session, (group,)))[0]
 
@@ -1335,10 +1380,11 @@ async def read_run_groups(
             sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
         )
     }
+    readable = await _evidence_readable_group_ids(session, found.values(), principal)
     groups = []
     for group_id in group_ids:
         group = found.get(group_id)
-        if not can_read_run_group(group, principal):
+        if group is None or group_id not in readable:
             raise RunGroupNotFound(f"no run group {group_id}")
         groups.append(group)
     return await _run_group_reads(session, tuple(groups))
@@ -1366,7 +1412,9 @@ async def read_run_group_cohort(
 ) -> RunGroupCohortRead:
     """Page receipt-eligible comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
-    if not can_read_run_group(anchor, principal):
+    if anchor is None or group_id not in await _evidence_readable_group_ids(
+        session, (anchor,), principal
+    ):
         raise RunGroupNotFound(f"no run group {group_id}")
     if (
         anchor.comparison_fingerprint_version is None
@@ -1434,6 +1482,9 @@ async def read_run_group_cohort(
         )
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
+            sa.true()
+            if can_read_run_group(anchor, principal)
+            else shared_group(principal),
             RunGroup.comparison_fingerprint_version
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest
@@ -1707,7 +1758,9 @@ async def list_run_groups(
         )
     )
     if not principal.is_admin:
-        filters.append(RunGroup.submitted_by == principal.user_id)
+        filters.append(
+            sa.or_(RunGroup.submitted_by == principal.user_id, shared_group(principal))
+        )
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(RunGroup).where(*filters)
     )
@@ -1730,6 +1783,8 @@ async def _run_group_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
+    # Execution FKs pin each job to its slot's task version, including migrated rows.
+    # External cross-version regrades are not registered here or in slot history.
     lineage_jobs = (
         sa.select(
             RunGroupAttemptExecution.group_id,

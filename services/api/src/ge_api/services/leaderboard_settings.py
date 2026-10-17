@@ -24,12 +24,16 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
 )
-from ge_api.services.leaderboard_sources import comparison_members, task_sources
+from ge_api.services.leaderboard_sources import (
+    comparison_members,
+    source_group_access,
+    task_sources,
+)
 from ge_api.services.run_groups import (
     canonical_run_group_digest,
     retain_benchmark_snapshot,
 )
-from ge_api.services.visibility import run_group_evidence_allowed
+from ge_api.services.visibility import run_group_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
 
 
@@ -60,7 +64,10 @@ async def read_settings(
             CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest, Task.name
         )
         .join(Task, Task.task_id == CustomBenchmarkTask.task_id)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        .where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            visible_to(principal),
+        )
         .order_by(CustomBenchmarkTask.ordinal),
     )
     tasks = [
@@ -143,7 +150,7 @@ async def write_settings(
                 .where(
                     RunGroup.group_id.in_(source_ids),
                     RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                    RunGroup.submitted_by == benchmark.owner_id,
+                    source_group_access(benchmark, principal),
                     run_group_evidence_allowed(principal),
                 )
                 .order_by(RunGroup.group_id)

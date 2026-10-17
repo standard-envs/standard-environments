@@ -1,0 +1,6 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:39:13Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read recipient-list nullability and the sharing dialog callback against the Sharing paragraph. Missing-email recipients retain ID-based removal; permission mutation is guarded. No whole-note or live-browser re-verification."

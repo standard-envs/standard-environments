@@ -17,6 +17,11 @@ from ge_api.services.authoring import (
     _require_editable_revision,
     manifest_entries_at,
 )
+from ge_api.services.benchmark_access import (
+    lock_task_benchmark_grants,
+    may_save_private_task,
+    shared_task,
+)
 from ge_api.services.bundle_stream import UploadRefused
 
 # Reviewed (2026-09-30): the save records the same gate row an ingest does, so it
@@ -29,7 +34,6 @@ from ge_api.services.task_images import inherit_image_bindings
 from ge_api.services.upload_secrets import check_written_files
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -37,8 +41,8 @@ from ge_core.ports.storage import ObjectStorage
 async def _follow(
     session: AsyncSession, principal: Principal, old: Task, new: Task
 ) -> None:
-    """The author's live benchmarks move from *old* to *new*, which keeps the image
-    bindings it still names, so a moved benchmark runs the digests it ran before."""
+    """Move editable live benchmarks from *old* to *new*, retaining image bindings
+    so a moved benchmark runs the digests it ran before."""
     # Reviewed (2026-09-30): a reference the base never bound stays unbound and runs
     # on the newest image of that name, on purpose; the principal: a task should
     # change when its image changes.
@@ -48,7 +52,7 @@ async def _follow(
         new.task_id,
         references=new.runtime_image_references or [],
     )
-    await repoint_members(session, principal.user_id, old, new)
+    await repoint_members(session, principal, old, new)
 
 
 async def follow_pushed_version(
@@ -79,10 +83,13 @@ async def save_private_version(
     expected_revision_id: UUID,
 ) -> Task:
     """Mints the draft's revision as the next private version, or a new draft's first.
-    The owner's benchmarks holding the old version move to it."""
+    Editable live benchmarks holding the old version move to it."""
     owned = sa.select(TaskDraft).where(
         TaskDraft.draft_id == draft_id,
-        TaskDraft.contributor_id == principal.user_id,
+        sa.or_(
+            TaskDraft.contributor_id == principal.user_id,
+            shared_task(principal, TaskDraft.base_task_id, edit=True),
+        ),
     )
     draft = await session.scalar(owned)
     if draft is None:
@@ -144,12 +151,12 @@ async def save_private_version(
             "draft changed since it was read; reload before saving",
             current_revision_id=draft.current_revision_id,
         )
+    if base is not None:
+        await lock_task_benchmark_grants(session, base, principal)
     # A revision under review belongs to that review; its approval mints it.
     await _require_editable_revision(session, draft.current_revision_id)
     if base_task_id is not None and (
-        base is None
-        or base.contributor_id != principal.user_id
-        or base.visibility is not TaskVisibility.PRIVATE
+        base is None or not await may_save_private_task(session, base, principal)
     ):
         raise AuthoringConflict(
             "only your own private task saves here; fork a shared task to edit it"

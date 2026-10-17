@@ -100,7 +100,7 @@ function BenchmarkCard({
           <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
         ) : null}
       </Link>
-      {capabilities.canWrite && canDeleteBenchmark(benchmark, capabilities.isAdmin) ? (
+      {capabilities.canWrite && (benchmark.ownerId === identity.userId || capabilities.isAdmin) && canDeleteBenchmark(benchmark, capabilities.isAdmin) ? (
         <span className="absolute right-1.5 top-1.5">
           <RowMenu
             label={`Actions for ${benchmark.name}`}

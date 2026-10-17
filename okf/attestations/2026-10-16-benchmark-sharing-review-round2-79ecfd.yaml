@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:52:13Z"
+  kind: reread
+  status: pass
+  method: "Read comparison privacy passages against analyses.readable and plugin_runs comparison public_inputs assignment; other sections were not reread."
+  details: "Clarify that shared source access does not disclose creator-private comparison reports; retain existing privacy regressions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:52:13Z"
+  kind: reread
+  status: pass
+  method: "Read comparison privacy passages against analyses.readable and plugin_runs comparison public_inputs assignment; other sections were not reread."
+  details: "Clarify that shared source access does not disclose creator-private comparison reports; retain existing privacy regressions."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:52:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched comparison, analysis and sharing references; analyses.py changes only a review evidence comment and these bodies were not reread."
+  details: "No analysis visibility or outcome behavior changed in this review response."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:52:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched comparison, analysis and sharing references; analyses.py changes only a review evidence comment and these bodies were not reread."
+  details: "No analysis visibility or outcome behavior changed in this review response."

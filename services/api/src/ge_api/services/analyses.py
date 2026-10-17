@@ -26,6 +26,11 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.authoring import MAX_MANIFEST_BYTES
+from ge_api.services.benchmark_access import (
+    may_read_shared_group,
+    shared_analysis,
+    shared_job,
+)
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -185,6 +190,7 @@ async def resolve_target(
     principal: Principal,
     *,
     finished_only: bool = False,
+    shared_read: bool = False,
 ) -> CompletedRound | RunGroup | list[JobSubmission] | list[Analysis]:
     """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
     upload passes *finished_only*, so its jobs must be finished runs."""
@@ -216,7 +222,10 @@ async def resolve_target(
         return round_row
     if spec.kind is AnalysisTarget.RUN_GROUP:
         group = await session.get(RunGroup, spec.group_id)
-        if not can_read_run_group(group, principal):
+        if group is None or not (
+            can_read_run_group(group, principal)
+            or (shared_read and await may_read_shared_group(session, group, principal))
+        ):
             raise AnalysisTargetMissing(f"no run group {spec.group_id}")
         return group
     jobs = list(
@@ -229,7 +238,23 @@ async def resolve_target(
             )
         )
     )
-    found = {job.job_id: job for job in jobs if viewer_owns(job, principal)}
+    shared_ids = (
+        set(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id.in_(spec.job_ids),
+                    shared_job(principal, JobSubmission.job_id),
+                )
+            )
+        )
+        if shared_read
+        else set()
+    )
+    found = {
+        job.job_id: job
+        for job in jobs
+        if viewer_owns(job, principal) or job.job_id in shared_ids
+    }
     missing = next((j for j in spec.job_ids if j not in found), None)
     if missing is not None:
         raise AnalysisTargetMissing(f"no job {missing}")
@@ -411,6 +436,17 @@ async def analysis_facts(
     """Each row's jobs, its round's current revision and whether the caller may read
     it; reads follow the target, while round summaries can be public."""
     ids = [row.analysis_id for row in rows]
+    shared_ids = (
+        set(
+            await session.scalars(
+                sa.select(Analysis.analysis_id).where(
+                    Analysis.analysis_id.in_(ids), shared_analysis(principal)
+                )
+            )
+        )
+        if ids
+        else set()
+    )
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
         pairs = await session.execute(
@@ -563,7 +599,9 @@ async def analysis_facts(
         if private_jobs.intersection(job_ids.get(row.analysis_id, [])):
             return False
         if not row.public_inputs and not (
-            principal.is_admin or row.submitted_by == principal.user_id
+            principal.is_admin
+            or row.submitted_by == principal.user_id
+            or row.target_kind == AnalysisTarget.COMPARISON
         ):
             return False
         if (
@@ -574,6 +612,8 @@ async def analysis_facts(
         if row.target_kind == AnalysisTarget.REFINEMENT:
             return row.analysis_id in refinement_access
         if row.target_kind == AnalysisTarget.COMPARISON:
+            # Comparisons remain launcher/operator-private even when sources are shared.
+            # Source access does not grant access to another launcher's report.
             sources = comparisons.get(row.analysis_id, [])
             return (
                 bool(sources)
@@ -595,12 +635,12 @@ async def analysis_facts(
             )
         if row.target_kind == AnalysisTarget.RUN_GROUP:
             group = groups.get(row.group_id) if row.group_id else None
-            return can_read_run_group(group, principal)
+            return can_read_run_group(group, principal) or row.analysis_id in shared_ids
         named = job_ids.get(row.analysis_id, [])
         # Review (Devin, PR 814), shown harmless: a purge deletes a run's files, not the
         # analysis its owner published; readers stay that owner and admins, the same
         # people who could read the run, so purging widens nothing.
-        if principal.is_admin:
+        if principal.is_admin or row.analysis_id in shared_ids:
             return True
         return bool(named) and all(owners.get(j) == principal.user_id for j in named)
 
@@ -659,7 +699,11 @@ async def list_analyses(
     )
     if not principal.is_admin:
         query = query.where(
-            sa.or_(Analysis.public_inputs, Analysis.submitted_by == principal.user_id)
+            sa.or_(
+                Analysis.public_inputs,
+                Analysis.submitted_by == principal.user_id,
+                shared_analysis(principal),
+            )
         )
     if only is not None:
         query = query.where(Analysis.status == only)
@@ -694,6 +738,7 @@ async def list_analyses(
                 .where(
                     AnalysisJob.analysis_id == Analysis.analysis_id,
                     JobSubmission.submitted_by.is_distinct_from(principal.user_id),
+                    ~shared_job(principal, JobSubmission.job_id),
                 )
                 .exists()
             )
@@ -711,8 +756,6 @@ async def list_analyses(
                 )
             )
         )
-        if not principal.is_admin:
-            query = query.where(Analysis.submitted_by == principal.user_id)
     query = query.where(
         sa.or_(
             Analysis.owner_only.is_(False), Analysis.submitted_by == principal.user_id

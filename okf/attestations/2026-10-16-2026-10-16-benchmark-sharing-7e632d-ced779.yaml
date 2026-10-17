@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:47:51Z"
+  kind: reread
+  status: pass
+  method: "Read sharing and Custom benchmark runs passages against explicit load_owned access modes, task runnable_to admission and retry checks; other note sections were not reread."
+  details: "Keep default benchmark operations owner-only and require Edit for execution obtained through a benchmark grant."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:47:51Z"
+  kind: reread
+  status: pass
+  method: "Read sharing and Custom benchmark runs passages against explicit load_owned access modes, task runnable_to admission and retry checks; other note sections were not reread."
+  details: "Keep default benchmark operations owner-only and require Edit for execution obtained through a benchmark grant."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:47:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for owner, benchmark and visible_to while checking the shared loader and runnable predicate diff; their complete bodies were not reread."
+  details: "Owner-only prompt and Task QA access remains the contract; no worker orchestration or generated-source execution policy changes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:47:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for owner, benchmark and visible_to while checking the shared loader and runnable predicate diff; their complete bodies were not reread."
+  details: "Owner-only prompt and Task QA access remains the contract; no worker orchestration or generated-source execution policy changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:47:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for owner, benchmark and visible_to while checking the shared loader and runnable predicate diff; their complete bodies were not reread."
+  details: "Owner-only prompt and Task QA access remains the contract; no worker orchestration or generated-source execution policy changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:47:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for owner, benchmark and visible_to while checking the shared loader and runnable predicate diff; their complete bodies were not reread."
+  details: "Owner-only prompt and Task QA access remains the contract; no worker orchestration or generated-source execution policy changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:47:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for owner, benchmark and visible_to while checking the shared loader and runnable predicate diff; their complete bodies were not reread."
+  details: "Owner-only prompt and Task QA access remains the contract; no worker orchestration or generated-source execution policy changes."

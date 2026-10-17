@@ -506,3 +506,9 @@ it("marks deferred details and fetches one explicit trial summary batch", async 
   expect(lastRequestUrl()).toContain("/runs/trial-summaries");
   expect(JSON.parse(vi.mocked(fetch).mock.calls.at(-1)![1]!.body as string)).toEqual({ trial_ids: [TRIAL_ID] });
 });
+
+it.each([false, true])("maps current agent retry permission %s", async (allowed) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ can_retry_agent: allowed })])));
+  const result = await fetchRuns();
+  expect(result?.items[0]).toHaveProperty("canRetryAgent", allowed);
+});

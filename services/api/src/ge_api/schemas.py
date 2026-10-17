@@ -382,6 +382,9 @@ class CredentialProvenanceRead(BaseModel):
 class TaskDetail(TaskRead):
     """A task plus everything a detail page needs in one round trip."""
 
+    can_save_private: bool = False
+    can_run: bool = False
+
     validity_gate: ValidityGateRead | None = None
     credential_provenance: CredentialProvenanceRead = Field(
         default_factory=CredentialProvenanceRead
@@ -1557,6 +1560,9 @@ class RunGroupOperatorRetryRead(BaseModel):
 
 
 class RunGroupOperatorRetryStateRead(BaseModel):
+    """Operator retry counts and current authority to launch the source again."""
+
+    can_run_again: bool = False
     active_count: int = Field(ge=0)
     pending_count: int = Field(ge=0)
     retryable_count: int = Field(ge=0)
@@ -2085,6 +2091,8 @@ class CustomBenchmarkRead(BaseModel):
 
     benchmark_id: UUID
     owner_id: str
+    can_edit: bool = False
+    can_share: bool = False
     name: str
     description: str
     visibility: str
@@ -3949,6 +3957,7 @@ class RunRead(BaseModel):
     failure_stage: str | None = None
     failure_reason: str | None = None
     failure_retryable: bool | None = None
+    can_retry_agent: bool = False
     retry_of_job_id: UUID | None = None
     retry_of_trial_id: UUID | None = None
     replaced_by_job_id: UUID | None = None

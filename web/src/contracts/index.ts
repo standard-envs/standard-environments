@@ -803,6 +803,8 @@ export interface Task {
   readonly visibility?: TaskVisibility;
   /** The workspace read's `can_edit`: the current version, and the caller may edit it. */
   readonly canEdit?: boolean;
+  readonly canSavePrivate?: boolean;
+  readonly canRun?: boolean;
   /** The launch toggle's default from task.toml (long-horizon tasks continue). */
   readonly continueUntilBudget?: boolean | null;
 }

@@ -11,9 +11,13 @@ from uuid import UUID
 import asyncpg
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from ge_api.db.cloud_sql import connect_one
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.services.trial_stream_auth_cache import (
+    TrialStreamAuthorizationCache,
+    trial_stream_authorization_cache,
+)
 
 TASK_SHARE_INVALIDATION_CHANNEL = "ge_task_share_invalidation"
 TASK_SHARE_INVALIDATION_APPLICATION = "ge-task-share-invalidation"
@@ -26,12 +30,38 @@ async def publish_task_share_invalidation(
     session: AsyncSession, *, task_id: UUID, user_id: str
 ) -> None:
     """Queue one notification; PostgreSQL delivers it only after commit."""
-    payload = json.dumps(
-        {"task_id": str(task_id), "user_id": user_id}, separators=(",", ":")
-    )
+    await _publish_invalidation(session, {"task_id": str(task_id), "user_id": user_id})
+
+
+_USER_SHARE_INVALIDATIONS = "user_share_invalidations"
+
+
+@sa.event.listens_for(Session, "after_commit")
+@sa.event.listens_for(Session, "after_rollback")
+def _clear_user_share_authorization(session: Session) -> None:
+    """Invalidate local cached reads after user grants commit or roll back."""
+    if not session.in_nested_transaction():
+        for user_id in session.info.pop(_USER_SHARE_INVALIDATIONS, set()):
+            trial_stream_authorization_cache.invalidate_user(user_id)
+
+
+async def invalidate_user_share_authorization(
+    session: AsyncSession, user_id: str
+) -> None:
+    """Invalidate one account locally at transaction boundaries and notify replicas."""
+    trial_stream_authorization_cache.invalidate_user(user_id)
+    session.info.setdefault(_USER_SHARE_INVALIDATIONS, set()).add(user_id)
+    await _publish_invalidation(session, {"scope": "user", "user_id": user_id})
+
+
+async def _publish_invalidation(session: AsyncSession, message: dict[str, str]) -> None:
+    """Queue the shared protocol payload for delivery only after PostgreSQL commits."""
     await session.execute(
         sa.text("SELECT pg_notify(:channel, :payload)"),
-        {"channel": TASK_SHARE_INVALIDATION_CHANNEL, "payload": payload},
+        {
+            "channel": TASK_SHARE_INVALIDATION_CHANNEL,
+            "payload": json.dumps(message, separators=(",", ":")),
+        },
     )
 
 
@@ -144,8 +174,14 @@ class TaskShareAuthorizationListener:
         _channel: str,
         payload: str,
     ) -> None:
+        """Apply a user-wide or task-specific invalidation notification."""
         try:
             message = json.loads(payload)
+            if message.get("scope") == "user" and isinstance(
+                message.get("user_id"), str
+            ):
+                self._cache.invalidate_user(message["user_id"])
+                return
             key = (str(message["user_id"]), UUID(str(message["task_id"])))
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             logger.warning("ignored malformed task-share invalidation")

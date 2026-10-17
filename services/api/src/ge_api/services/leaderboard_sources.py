@@ -16,11 +16,21 @@ from ge_api.db.tables import (
 )
 from ge_api.leaderboard_budget import ReadBudget
 from ge_api.schemas import BenchmarkLeaderboardTask, BenchmarkLeaderboardTaskSource
+from ge_api.services.benchmark_access import benchmark_evaluation_access, shared_group
 from ge_api.services.run_groups import snapshot_digest
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
 ANY_TASK_VERSION = "*"
+
+
+def source_group_access(
+    benchmark: CustomBenchmark, principal: Principal
+) -> sa.ColumnElement[bool]:
+    """Owners/operators retain private sources; recipient choices must be shared."""
+    if principal.is_admin or benchmark.owner_id == principal.user_id:
+        return benchmark_evaluation_access(principal)
+    return shared_group(principal)
 
 
 async def task_sources(
@@ -41,7 +51,7 @@ async def task_sources(
             )
             .where(
                 RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                RunGroup.submitted_by == benchmark.owner_id,
+                source_group_access(benchmark, principal),
                 run_group_evidence_allowed(principal),
             )
             .order_by(RunGroup.created_at.desc(), RunGroup.group_id),
@@ -79,7 +89,7 @@ async def task_sources(
         )
         .where(
             RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-            RunGroup.submitted_by == benchmark.owner_id,
+            source_group_access(benchmark, principal),
             run_group_evidence_allowed(principal),
             RunGroup.group_id == group_id,
         )

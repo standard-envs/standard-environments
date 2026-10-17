@@ -23,6 +23,8 @@ class _InFlightState:
 
 
 class TrialStreamAuthorizationCache:
+    """Cache stream grants with global, per-user and per-key invalidation."""
+
     def __init__(self, *, ttl_seconds: float = 1.0) -> None:
         self._ttl_seconds = ttl_seconds
         self._entries: dict[AuthorizationKey, _Entry] = {}
@@ -68,6 +70,12 @@ class TrialStreamAuthorizationCache:
     def invalidate(self) -> None:
         self._global_generation += 1
         self._entries.clear()
+
+    def invalidate_user(self, user_id: str) -> None:
+        """Drop cached and in-flight grants for one account across its trial streams."""
+        for key in set(self._entries) | set(self._in_flight):
+            if key[0] == user_id:
+                self.invalidate_key(key)
 
     def invalidate_key(self, key: AuthorizationKey) -> None:
         self._entries.pop(key, None)

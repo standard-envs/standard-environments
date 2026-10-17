@@ -32,7 +32,7 @@ import {
   createCustomBenchmark,
   type CustomBenchmarkFields,
 } from "@/data/custom-benchmarks-client";
-import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
+import { customBenchmarkKeys, useCustomBenchmarks, useSharedBenchmarks } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
 import { useDraftList, useOwnTaskRows } from "@/data/hooks";
 import { orgKeys, useOrgs } from "@/data/orgs-hooks";
@@ -189,6 +189,7 @@ function IdentityTasksPage({
   const benchmarkController = useRef<AbortController | undefined>(undefined);
   const queryClient = useQueryClient();
   const benchmarks = useCustomBenchmarks(identity.userId);
+  const sharedBenchmarks = useSharedBenchmarks(identity.userId);
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
   const [benchmarkFields, setBenchmarkFields] =
     useState<CustomBenchmarkFields>(EMPTY_BENCHMARK_FIELDS);
@@ -509,6 +510,16 @@ function IdentityTasksPage({
               into a new one, or create one here.
             </p>
           )}
+        </section>
+      ) : null}
+
+      {sharedBenchmarks.isError ? (
+        <p role="alert" className="mb-4 text-err">Could not load shared benchmarks. <button className="underline" onClick={() => void sharedBenchmarks.refetch()}>Retry</button></p>
+      ) : null}
+      {sharedBenchmarks.data && sharedBenchmarks.data.length > 0 ? (
+        <section aria-label="Shared with me" className="surface-card mb-4 overflow-hidden">
+          <h2 className="section-label border-b border-border-soft px-4 py-2.5">Shared with me</h2>
+          <CustomBenchmarkCards benchmarks={sharedBenchmarks.data} />
         </section>
       ) : null}
 

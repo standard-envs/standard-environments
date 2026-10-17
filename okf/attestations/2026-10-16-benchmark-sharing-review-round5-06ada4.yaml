@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:12:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched comparison/private references; analyses.py only removes a test-history comment while retaining both privacy invariant comments. Full note bodies were not reread."
+  details: "No comparison authorization or Task QA behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:12:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched comparison/private references; analyses.py only removes a test-history comment while retaining both privacy invariant comments. Full note bodies were not reread."
+  details: "No comparison authorization or Task QA behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:12:48Z"
+  kind: reread
+  status: pass
+  method: "Read sharing invalidation paragraph against task_share_invalidation user entry, transaction hooks, shared publisher and benchmark grant/revoke callers; remaining sections were not reread."
+  details: "Centralize user-wide invalidation protocol ownership without changing transaction or replica semantics."

@@ -576,10 +576,10 @@ async def test_a_group_filter_lists_only_that_groups_unattributed_failures(
     assert page["unattributed_failures"] == []
 
 
-async def test_rounds_are_owner_only_and_never_count_anyone_elses_runs(
+async def test_rounds_require_benchmark_access_and_include_all_its_submitters(
     client, session, users
 ) -> None:
-    """Only the owner or an admin reads rounds; another user's runs never count."""
+    """Benchmark access exposes its ordinary runs without exposing it to outsiders."""
     benchmark, tasks = await _benchmark(session, count=1)
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
@@ -590,7 +590,10 @@ async def test_rounds_are_owner_only_and_never_count_anyone_elses_runs(
     owner = (await _rounds(client, benchmark)).json()
     admin = (await _rounds(client, benchmark, user=ADMIN)).json()
 
-    assert [row["group_id"] for row in owner["items"]] == [str(group.group_id)]
+    assert {row["group_id"] for row in owner["items"]} == {
+        str(group.group_id),
+        str(other.group_id),
+    }
     assert admin["items"] == owner["items"]
 
 

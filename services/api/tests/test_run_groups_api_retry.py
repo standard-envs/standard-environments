@@ -1816,6 +1816,7 @@ async def test_group_lineage_projects_server_owned_automatic_retry_state(
 async def test_group_retry_state_projects_bounded_current_slot_counts(
     client, session, users
 ) -> None:
+    """Retry state summarizes current slots without loading all attempt history."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -1834,6 +1835,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     )
     assert active.status_code == 200, active.text
     assert _retry_state(active) == {
+        "can_run_again": True,
         "active_count": 4,
         "pending_count": 0,
         "retryable_count": 0,
@@ -1853,6 +1855,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(pending) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 4,
         "retryable_count": 0,
@@ -1875,6 +1878,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(retryable) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
@@ -1892,6 +1896,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(narrowed) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
@@ -1914,6 +1919,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(unavailable) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 0,

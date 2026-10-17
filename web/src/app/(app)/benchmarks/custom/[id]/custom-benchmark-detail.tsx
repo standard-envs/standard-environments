@@ -1,5 +1,6 @@
 "use client";
 
+import { BenchmarkSharing } from "@/components/benchmark-sharing";
 import { TaskQa } from "@/components/task-qa";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -127,6 +128,7 @@ function CustomBenchmarkDetailView({
   });
   // An order save or a launch pending in the table holds the header's actions too.
   const [tablePending, setTablePending] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const held = busy || tablePending || removal.busy;
   // Archiving freezes the membership, so an unsaved order must be saved or discarded first.
   const [orderDirty, setOrderDirty] = useState(false);
@@ -148,6 +150,7 @@ function CustomBenchmarkDetailView({
   async function refreshFields() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.list(identity.userId), exact: true }),
+      queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.shared(identity.userId), exact: true }),
       queryClient.invalidateQueries({
         queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId),
         exact: true,
@@ -192,7 +195,8 @@ function CustomBenchmarkDetailView({
 
   const data = benchmark.data;
   const archived = data?.archivedAt != null;
-  const editable = capabilities.canWrite && !archived;
+  const mayManage = data?.canShare ?? (capabilities.isAdmin || data?.ownerId === identity.userId);
+  const editable = capabilities.canWrite && (data?.canEdit ?? (capabilities.isAdmin || data?.ownerId === identity.userId)) && !archived;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -210,7 +214,7 @@ function CustomBenchmarkDetailView({
           </>
         }
         actions={
-          capabilities.canWrite && data && !editing ? (
+          (editable || mayManage) && data && !editing ? (
             confirmArchive ? (
               <>
                 <span className="font-mono text-[11px] text-muted">Archive it?</span>
@@ -233,6 +237,7 @@ function CustomBenchmarkDetailView({
                 label="Benchmark actions"
                 disabled={held}
                 items={[
+                  ...(mayManage ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
                   ...(editable
                     ? [
                         { label: "Edit", onSelect: () => setEditing(fieldsOf(data)) },
@@ -244,7 +249,7 @@ function CustomBenchmarkDetailView({
                         },
                       ]
                     : []),
-                  ...(canDeleteBenchmark(data, capabilities.isAdmin)
+                  ...(mayManage && capabilities.canWrite && canDeleteBenchmark(data, capabilities.isAdmin)
                     ? [
                         {
                           label: "Delete…",
@@ -262,6 +267,8 @@ function CustomBenchmarkDetailView({
           ) : undefined
         }
       />
+
+      {sharing && mayManage ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
 
       {!data ? (
         benchmark.error ? (
@@ -401,7 +408,7 @@ function CustomBenchmarkDetailView({
               />
             </div>
           ) : null}
-          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} working={working} /> : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} working={working} canEdit={editable} /> : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
           ) : null}

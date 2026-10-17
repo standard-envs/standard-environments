@@ -183,6 +183,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
       JSON.stringify({
+        can_run_again: false,
         active_count: 0,
         pending_count: 2,
         retryable_count: 3,
@@ -201,6 +202,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
   ).resolves.toEqual({
     activeCount: 0,
     pendingCount: 2,
+    canRunAgain: false,
     retryableCount: 3,
     unavailableCount: 4,
     recoverableCount: 2,

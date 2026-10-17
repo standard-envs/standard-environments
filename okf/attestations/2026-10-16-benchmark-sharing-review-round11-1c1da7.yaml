@@ -1,0 +1,39 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:35:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped sharing and retry/lifecycle sections against run_group_retries, runs SQL projections, retry-state and RunRead schemas, and group/single-run UI controls. Verified current execution versus retained-output authorization; unrelated note sections were not revalidated."
+  details: "New-agent manual/automatic group retries and counts use runnable_to; current-source rerun and bounded single-run retry capabilities drive UI while owned cancellation/recovery/regrade remain available."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:35:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped sharing and retry/lifecycle sections against run_group_retries, runs SQL projections, retry-state and RunRead schemas, and group/single-run UI controls. Verified current execution versus retained-output authorization; unrelated note sections were not revalidated."
+  details: "New-agent manual/automatic group retries and counts use runnable_to; current-source rerun and bounded single-run retry capabilities drive UI while owned cancellation/recovery/regrade remain available."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:35:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped sharing and retry/lifecycle sections against run_group_retries, runs SQL projections, retry-state and RunRead schemas, and group/single-run UI controls. Verified current execution versus retained-output authorization; unrelated note sections were not revalidated."
+  details: "New-agent manual/automatic group retries and counts use runnable_to; current-source rerun and bounded single-run retry capabilities drive UI while owned cancellation/recovery/regrade remain available."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for run_group_retries, automatic retry, Retry failed, execution access and benchmark grant. Worker retry-policy registry mention remains accurate; no dependent contract change found. Did not reread full notes or validate worker/provider behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for run_group_retries, automatic retry, Retry failed, execution access and benchmark grant. Worker retry-policy registry mention remains accurate; no dependent contract change found. Did not reread full notes or validate worker/provider behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for run_group_retries, automatic retry, Retry failed, execution access and benchmark grant. Worker retry-policy registry mention remains accurate; no dependent contract change found. Did not reread full notes or validate worker/provider behavior."

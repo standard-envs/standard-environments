@@ -28,6 +28,7 @@ from ge_api.services.bundles import (
     lock_task_identity,
 )
 from ge_api.services.forks import fork_task
+from ge_api.services.orgs import fork_org
 from ge_api.testing import API_ROOT, as_user, write_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -688,10 +689,14 @@ async def test_two_sessions_serialize_one_fork_identity(
             await setup.commit()
 
         async with factory() as winner, factory() as loser, factory() as observer:
+            destination_org = await fork_org(winner, learner_id, "race")
+            for identity in sorted(
+                {("race", "fork-parent"), (destination_org, "fork-study")}
+            ):
+                await lock_task_identity(winner, *identity)
             await winner.execute(
                 sa.select(Task).where(Task.task_id == parent_id).with_for_update()
             )
-            await lock_task_identity(winner, "race", "fork-study")
             loser_pid = await loser.scalar(sa.text("SELECT pg_backend_pid()"))
             loser_task = asyncio.create_task(
                 create_or_resume_fork_draft(

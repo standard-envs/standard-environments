@@ -197,6 +197,70 @@ describe("workbench run actions", () => {
     expect(runActions[0]).toBeDisabled();
     expect(runActions[1]).toBeDisabled();
   });
+
+  it.each([false, true])("respects task execution permission on both run actions: %s", async (canRun) => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const model = "vendor/model";
+    const agent = openRouterAgent("aider", model);
+    const task: Task = {
+      canRun,
+      id: taskId,
+      org: "acme",
+      name: "catalog-gated-task",
+      version: "1",
+      digest: `sha256:${"a".repeat(64)}`,
+      title: "Catalog gated task",
+      instruction: "Complete the task.",
+      domain: "finance",
+      state: "accepted",
+      harborVersion: "1.4",
+      contributorId: "dev-contributor",
+      updatedAt: "2026-08-31T12:00:00Z",
+      apps: [],
+      gate: [],
+      gatePassed: false,
+      authorRunStatus: "not_applicable",
+      provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    stubAgentRoster({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([{ id: agent.satisfyingCredentialId!, provider: "openrouter", kind: "api_key", label: "Test key", fingerprint: "test", hint: "test", credentialSource: "byo_api_key", health: "valid", usable: true, isDefault: true, createdAt: "2026-10-01T00:00:00Z" }]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const user = userEvent.setup();
+    render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
+
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+
+    const runActions = screen.getAllByRole("button", { name: "▸ Run" });
+    expect(runActions).toHaveLength(2);
+    await waitFor(() => {
+      for (const action of runActions) {
+        if (canRun) expect(action).toBeEnabled();
+        else expect(action).toBeDisabled();
+      }
+    });
+    if (!canRun) expect(runActions[0]).toHaveAttribute("title", "You do not have permission to run this task.");
+  });
 });
 
 describe("editing a private fork", () => {
