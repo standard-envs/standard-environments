@@ -102,15 +102,20 @@ def _strip_comments(command: str) -> str:
     kept: list[str] = []
     quote = ""
     heredocs: list[tuple[bool, str]] = []
+    arithmetic = 0  # open `$((`, where `<<` is a shift, not a heredoc
     index = 0
     while index < len(command):
         char = command[index]
+        if not quote and command.startswith("$((", index):
+            arithmetic += 1
+        elif not quote and arithmetic and command.startswith("))", index):
+            arithmetic -= 1
         if char == "\n" and not quote and heredocs:
             index = _skip_heredocs(command, index, heredocs)
             kept.append("\n")
             index += 1
             continue
-        heredoc = None if quote else _HEREDOC.match(command, index)
+        heredoc = None if quote or arithmetic else _HEREDOC.match(command, index)
         if heredoc and not command.startswith("<<<", index):
             heredocs.append((heredoc.group(1) == "-", heredoc.group(3)))
             index = heredoc.end()

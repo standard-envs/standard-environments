@@ -101,6 +101,7 @@ def test_allows_worktrees_under_dot_worktrees_and_other_commands(
         "git worktree add ../ge-stray\necho '",
         "env -u GIT_DIR git worktree add ../ge-stray",
         "env -i -- git worktree add ../ge-stray",
+        "n=$((1 << 2))\ngit worktree add ../ge-stray",
         "cat > notes.md <<EOF\ntext\nEOF\ngit worktree add ../ge-stray",
         "git \\\nworktree add ../ge-stray",
         "if [ ! -e ../ge-stray ]; then git worktree add ../ge-stray; fi",
