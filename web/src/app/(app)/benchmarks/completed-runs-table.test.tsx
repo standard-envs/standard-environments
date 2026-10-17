@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
 import * as identityStore from "@/lib/identity-store";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
+import harborPassAtK from "./fixtures/harbor-pass-at-k.json";
 
 import {
   CompletedRunsTable,
@@ -540,23 +541,47 @@ it("offers all rounds for a paginated singleton and omits first-job aggregate to
 /** The best trial loads while collapsed; expansion requests the other trials. */
 it("loads the best trial before expansion and keeps pending states explicit", async () => {
   const user = userEvent.setup();
-  let resolve!: (value: Record<string, NonNullable<Run["trialSummaries"]>[string]>) => void;
-  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries").mockImplementation(() => new Promise((done) => { resolve = done; }));
+  const resolve: ((value: Record<string, NonNullable<Run["trialSummaries"]>[string]>) => void)[] = [];
+  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries").mockImplementation(() => new Promise((done) => { resolve.push(done); }));
   renderTable(<CompletedRunsTable ariaLabel="Deferred" runs={[run({
     trialIds: ["first", "second", "third"], trialSummariesDeferred: true,
     trialRewards: { first: 0 },
   })]} />);
-  expect(load).toHaveBeenCalledWith(["first"], expect.any(AbortSignal));
+  await waitFor(() => expect(load).toHaveBeenCalledWith(["first"], expect.any(AbortSignal)));
   expect(screen.getAllByText("Loading usage…")).toHaveLength(2);
   const toggle = screen.getByRole("button", { name: "3 trials" });
   await user.click(toggle);
-  expect(load).toHaveBeenCalledWith(["first", "second", "third"], expect.any(AbortSignal));
   expect(screen.getAllByText("Loading trial details…").length).toBeGreaterThan(0);
   expect(screen.queryByText("Trial details unavailable")).not.toBeInTheDocument();
-  resolve({ first: { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null } });
+  resolve[0]({ first: { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null } });
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(load).toHaveBeenNthCalledWith(2, ["first", "second", "third"], expect.any(AbortSignal));
+  resolve[1]({ first: { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null } });
   expect(await screen.findByRole("link", { name: "View trial 1" })).toHaveAttribute("href", "/trials/first");
   expect(screen.getAllByText("Trial details unavailable")).toHaveLength(2);
   expect(screen.getByRole("button", { name: "3 trials" })).toHaveAttribute("aria-expanded", "true");
+});
+
+
+/** Every collapsed best ID stays ahead of expansion-only IDs across table groups. */
+it("queues every best trial before expansion-only chunks", async () => {
+  const user = userEvent.setup();
+  const configuration = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const expandedIds = Array.from({ length: 150 }, (_, index) => `expanded-${index}`);
+  const expandedRewards = Object.fromEntries(expandedIds.map((id, index) => [id, index === expandedIds.length - 1 ? 1 : 0]));
+  const runs = [
+    run({ jobId: "expanded", taskId: "expanded-task", taskVersion: 1, evaluationConfigurations: [configuration], trialIds: expandedIds, trialRewards: expandedRewards, trialSummariesDeferred: true }),
+    run({ jobId: "collapsed", taskId: "collapsed-task", taskVersion: 1, evaluationConfigurations: [configuration], trialIds: ["collapsed-best"], trialRewards: { "collapsed-best": 1 }, trialSummariesDeferred: true }),
+  ];
+  const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null };
+  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries")
+    .mockRejectedValueOnce(new Error("Temporary failure"))
+    .mockImplementation(async (ids) => Object.fromEntries(ids.map((id) => [id, summary])));
+  renderTable(<CompletedRunsTable ariaLabel="Prioritized summaries" runs={runs} groupRounds />);
+  await screen.findByRole("alert");
+  await user.click(screen.getByRole("button", { name: "150 trials" }));
+  await screen.findByRole("link", { name: "View trial 150" });
+  expect(load.mock.calls[1][0].slice(0, 2)).toEqual(["expanded-149", "collapsed-best"]);
 });
 
 /** The rendered retry control recovers failed detail reads without losing trial rows. */
@@ -636,7 +661,7 @@ it("expands five trials as sibling rows under one header without copying job tot
   expect(rows).toHaveLength(7);
   const columns = within(table).getAllByRole("columnheader").length;
   for (const child of rows.slice(2)) {
-    expect(within(child).getAllByRole("cell")).toHaveLength(columns);
+    expect(Array.from((child as HTMLTableRowElement).cells).reduce((width, cell) => width + cell.colSpan, 0)).toBe(columns);
     expect(child).toHaveAttribute("data-trial-row");
     expect(within(child).queryByText("$42.00")).not.toBeInTheDocument();
   }
@@ -646,6 +671,34 @@ it("expands five trials as sibling rows under one header without copying job tot
   await user.keyboard(" ");
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.getAllByRole("row")).toHaveLength(2);
+});
+
+
+/** Child pass areas use one spanning cell even when every parent k remains visible. */
+it("keeps child pass cells linear for long graded histories", async () => {
+  const user = userEvent.setup();
+  const trialIds = Array.from({ length: 120 }, (_, index) => `trial-${index}`);
+  const trialRewards = Object.fromEntries(trialIds.map((id, index) => [id, index === trialIds.length - 1 ? 1 : 0]));
+  renderTable(<CompletedRunsTable ariaLabel="Long history" runs={[run({ trialIds, trialRewards })]} />);
+  const table = screen.getByRole("table", { name: "Long history" });
+  const headers = within(table).getAllByRole("columnheader");
+  expect(headers.filter((header) => header.textContent?.startsWith("pass@")).map((header) => header.textContent)).toHaveLength(trialIds.length);
+  expect(within(table).getByRole("columnheader", { name: "pass@120" })).toBeInTheDocument();
+  const summary = (table as HTMLTableElement).tBodies[0].rows[0];
+  expect(summary.cells.length).toBe(headers.length);
+  expect(summary.cells[headers.findIndex((header) => header.textContent === "pass@120")].textContent).toBe("100.00%");
+
+  await user.click(screen.getByRole("button", { name: "120 trials" }));
+  const children = Array.from(table.querySelectorAll<HTMLTableRowElement>("[data-trial-row]"));
+  expect(children).toHaveLength(trialIds.length);
+  for (const child of children) {
+    const passCells = Array.from(child.cells).filter((cell) => cell.colSpan === trialIds.length);
+    expect(passCells).toHaveLength(1);
+    expect(passCells[0].textContent).toBe("—");
+    expect(Array.from(child.cells).reduce((width, cell) => width + cell.colSpan, 0)).toBe(headers.length);
+  }
+  const childCellCount = children.reduce((count, child) => count + child.cells.length, 0);
+  expect(childCellCount).toBe(children.length * (headers.length - trialIds.length + 1));
 });
 
 
@@ -725,11 +778,13 @@ it("does not substitute mixed aggregate metrics for best-trial usage", () => {
     known_prompt_tokens: 1000, prompt_tokens_covered_trajectories: 1,
     known_completion_tokens: 20, completion_tokens_covered_trajectories: 1,
     known_cached_tokens: 100, cached_tokens_covered_trajectories: 1 });
-  const modern = run({ taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: ["modern"], retainedMetrics: metrics, inputTokens: 1000, outputTokens: 20, cachedTokens: 100 });
+  const modern = run({ taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: ["modern"], retainedMetrics: metrics, inputTokens: 1000, outputTokens: 20, cachedTokens: 100, costUsd: 2.5 });
   renderTable(<CompletedRunsTable ariaLabel="Mixed token storage" groupRounds runs={[modern,
-    { ...modern, jobId: "legacy", trialIds: ["legacy"], retainedMetrics: null, inputTokens: 200, cachedTokens: 60, outputTokens: 40 },
+    { ...modern, jobId: "legacy", trialIds: ["legacy"], retainedMetrics: null, inputTokens: 200, cachedTokens: 60, outputTokens: 40, costUsd: 1.25 },
     { ...modern, jobId: "missing", trialIds: ["missing"], retainedMetrics: null, inputTokens: null, cachedTokens: null, outputTokens: null }]} />);
   expect(screen.getByLabelText("Token usage not recorded")).toBeInTheDocument();
+  expect(screen.getByTitle("Not recorded")).toBeInTheDocument();
+  expect(screen.queryByText("$2.50")).not.toBeInTheDocument();
   expect(screen.queryByText("1,260 total · partial")).not.toBeInTheDocument();
 });
 
@@ -764,10 +819,11 @@ it("keeps a paginated singleton link and its expanded toggle when history ends",
 /** Best usage follows score and stable ties, while pass rates use unique graded outcomes. */
 it("pairs the best grade with trial usage and computes every eligible pass rate", async () => {
   const evidence = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: 0.37, n_input_tokens: 23_000_000, n_output_tokens: 214_121, n_cache_tokens: 20_000_000 };
-  renderTable(<CompletedRunsTable ariaLabel="Best metrics" runs={[run({
+  const bestRun = run({
     trialIds: ["low", "best", "middle", "best", "ungraded"], trialRewards: { low: 0, best: 1, middle: 0.8, ungraded: null },
     trialSummaries: { best: evidence }, inputTokens: 60_999_179, outputTokens: 476_909, costUsd: 1.07,
-  })]} />);
+  });
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Best metrics" moreRoundsAvailable runs={[bestRun]} />);
   expect(screen.queryByText("Best trial")).not.toBeInTheDocument();
   expect(screen.getByText("23,214,121 total")).toBeInTheDocument();
   expect(screen.getByText("Cached input: 20,000,000")).toBeInTheDocument();
@@ -776,10 +832,31 @@ it("pairs the best grade with trial usage and computes every eligible pass rate"
   expect(screen.getByText("33.33%")).toBeInTheDocument();
   expect(screen.getByText("66.67%")).toBeInTheDocument();
   expect(screen.getByText("100.00%")).toBeInTheDocument();
+  expect(screen.getByText("33.33%").closest("td")).toHaveAttribute("title", "Partial history: loaded graded trials only.");
   expect(screen.queryByRole("columnheader", { name: "pass@4" })).not.toBeInTheDocument();
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Best metrics" runs={[bestRun]} /></QueryClientProvider>);
+  expect(screen.getByText("33.33%").closest("td")).toHaveAttribute("title", "Full-mark success (grade ≥ 1).");
   await userEvent.setup().click(screen.getByRole("button", { name: "4 trials" }));
   const rows = screen.getAllByRole("row");
-  for (const row of rows.slice(1)) expect(within(row).getAllByRole("cell")).toHaveLength(within(rows[0]).getAllByRole("columnheader").length);
+  const columnCount = within(rows[0]).getAllByRole("columnheader").length;
+  for (const row of rows.slice(1)) {
+    expect(Array.from((row as HTMLTableRowElement).cells).reduce((width, cell) => width + cell.colSpan, 0)).toBe(columnCount);
+  }
+});
+
+
+/** Matches pinned Harbor pass@k outputs for every available k. */
+it.each(harborPassAtK.cases)("matches Harbor pass@k fixture: $name", ({ rewards, passAtK }) => {
+  const trialIds = rewards.map((_, index) => `trial-${index}`);
+  const trialRewards = Object.fromEntries(trialIds.map((id, index) => [id, rewards[index]]));
+  renderTable(<CompletedRunsTable ariaLabel="Harbor parity" runs={[run({ trialIds, trialRewards })]} />);
+  const table = screen.getByRole("table", { name: "Harbor parity" });
+  const headers = within(table).getAllByRole("columnheader");
+  const firstPassColumn = headers.findIndex((header) => header.textContent === "pass@1");
+  const summary = (table as HTMLTableElement).tBodies[0].rows[0];
+  expect(passAtK.map((rate, index) => summary.cells[firstPassColumn + index].textContent)).toEqual(
+    passAtK.map((rate) => `${(rate * 100).toFixed(2)}%`),
+  );
 });
 
 /** Fractional ties use trial IDs, including when the highest score is below full marks. */

@@ -161,6 +161,7 @@ function gradedTrials(members: readonly Run[]) {
   return [...trials.values()].sort((a, b) => b.reward - a.reward || a.id.localeCompare(b.id));
 }
 
+// Review: loaded histories pool trials across jobs, which have no retained JobStats projection.
 /** Estimate at least one full-mark success without constructing large combinations. */
 function passRates(rewards: readonly number[]): number[] {
   const n = rewards.length, failures = rewards.filter((reward) => reward < 1).length;
@@ -215,13 +216,19 @@ export function CompletedRunsTable({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const { identity } = useIdentity();
   const groups = completedRunGroups(runs, groupRounds);
-  const requestedTrialIds = [...new Set(groups.flatMap(([key, members]) => {
-    const best = gradedTrials(members)[0];
-    return members.filter((member) => member.trialSummariesDeferred).flatMap((member) =>
-      member.trialIds.filter((id) => !member.trialSummaries?.[id] && (expanded.has(key) || id === best?.id)));
-  }))];
+  const gradedByGroup = new Map(groups.map(([key, members]) => [key, gradedTrials(members)]));
+  const bestTrialIds = groups.flatMap(([key, members]) => {
+    const best = gradedByGroup.get(key)?.[0];
+    const needsSummary = best && members.some((member) =>
+      member.trialSummariesDeferred && member.trialIds.includes(best.id) && !member.trialSummaries?.[best.id]);
+    return best && needsSummary ? [best.id] : [];
+  });
+  const expandedTrialIds = groups.flatMap(([key, members]) => expanded.has(key)
+    ? members.filter((member) => member.trialSummariesDeferred).flatMap((member) => member.trialIds.filter((id) => !member.trialSummaries?.[id]))
+    : []);
+  const requestedTrialIds = [...new Set([...bestTrialIds, ...expandedTrialIds])];
   const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : []);
-  const ks = Array.from({ length: Math.max(0, ...groups.map(([, members]) => gradedTrials(members).length)) }, (_, index) => index + 1);
+  const ks = Array.from({ length: Math.max(0, ...[...gradedByGroup.values()].map((trials) => trials.length)) }, (_, index) => index + 1);
   const headings = [
     "Date ran",
     ...(showTask ? ["Task"] : []),
@@ -265,7 +272,7 @@ export function CompletedRunsTable({
               if (!firstTrialByJob.has(owner.jobId)) firstTrialByJob.set(owner.jobId, trialId);
             }
             const first = members[0];
-            const graded = gradedTrials(members);
+            const graded = gradedByGroup.get(groupKey) ?? [];
             const best = graded[0];
             const rates = passRates(graded.map((trial) => trial.reward));
             const evidence = best ? best.owner.trialSummaries?.[best.id] ?? details.summaries[best.id] : null;
@@ -295,6 +302,7 @@ export function CompletedRunsTable({
             }) : [])];
             return <Fragment key={groupKey}>{rows.map(({ run: row, trialId, detailsState }, index) => {
               const child = trialId !== null;
+              // Review: missing best-trial evidence stays unknown; job totals cannot attribute usage to a trial.
               const usage = !child && trialIds.length > 0 ? bestUsage : row;
               const costTitle = [retainedCostLabel(usage.costUsd, usage.retainedMetrics), usage.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ");
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
@@ -338,9 +346,11 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
                 <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{!child && moreRoundsAvailable ? " · partial history" : ""}</td>
-                {ks.map((k) => <td key={k} className="px-3 py-2" title={!child && moreRoundsAvailable ? "Partial history: loaded graded trials only." : "Full-mark success (grade ≥ 1)."}>
-                  {!child && rates[k - 1] !== undefined ? `${(rates[k - 1] * 100).toFixed(2)}%` : "—"}
-                </td>)}
+                {child
+                  ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
+                  : ks.map((k) => <td key={k} className="px-3 py-2" title={moreRoundsAvailable ? "Partial history: loaded graded trials only." : "Full-mark success (grade ≥ 1)."}>
+                    {rates[k - 1] !== undefined ? `${(rates[k - 1] * 100).toFixed(2)}%` : "—"}
+                  </td>)}
                 <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"
                     className="inline-flex items-center gap-1 underline decoration-dotted" aria-label={`${trialIds.length} ${trialIds.length === 1 ? "trial" : "trials"}`}
                     aria-expanded={expanded.has(groupKey)} onClick={() => {

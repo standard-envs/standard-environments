@@ -7,7 +7,7 @@
  * means the streaming lane and this one do not edit the same file.
  */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
 import { cancelRun, retryAgentRun } from "./client";
@@ -15,12 +15,14 @@ import {
   fetchActiveRuns,
   fetchTaskRunBatch,
   fetchRuns,
-  fetchRunTrialSummaries,
   isActiveRunStatus,
   type RunPage,
   type RunQuery,
   type RunTrialSummary,
 } from "./runs-client";
+import { createRunTrialSummaryLoader } from "./run-trial-summary-loader";
+
+const trialSummaryLoaders = new WeakMap<QueryClient, ReturnType<typeof createRunTrialSummaryLoader>>();
 
 export const runKeys = {
   list: (devUserId: string, query: RunQuery) =>
@@ -33,9 +35,14 @@ export const runKeys = {
   trialSummaries: (userId: string, trialIds: readonly string[]) => ["runs", "trial-summaries", userId, trialIds] as const,
 };
 
-/** Cache completed trial details by viewer and fetch expanded IDs in serial bounded chunks. */
+/** Cache completed details by viewer and share serial bounded reads across mounted tables. */
 export function useRunTrialSummaries(userId: string, trialIds: readonly string[]) {
   const client = useQueryClient();
+  let load = trialSummaryLoaders.get(client);
+  if (!load) {
+    load = createRunTrialSummaryLoader();
+    trialSummaryLoaders.set(client, load);
+  }
   const queryKey = runKeys.trialSummaries(userId, trialIds);
   /** Reuse resolved details, including explicit unavailable results, when groups change. */
   function cached() {
@@ -54,7 +61,7 @@ export function useRunTrialSummaries(userId: string, trialIds: readonly string[]
       for (let offset = 0; offset < missing.length; offset += 100) {
         signal.throwIfAborted();
         const chunk = missing.slice(offset, offset + 100);
-        const response = await fetchRunTrialSummaries(chunk, signal);
+        const response = await load(userId, chunk, signal);
         for (const id of chunk) {
           summaries[id] = response[id] ?? null;
           client.setQueryData(runKeys.trialSummary(userId, id), summaries[id]);

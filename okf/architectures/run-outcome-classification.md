@@ -804,7 +804,10 @@ cost, breaking score ties by trial ID, without falling back to job aggregates.
 The best trial summary loads while collapsed; missing evidence stays unavailable.
 Parent rows show pass@1 through pass@n over unique graded trials (reward >= 1 is
 success), with two-decimal percentages and partial-history labels while older
-pages remain. Null grades are excluded; children and unsupported k show a dash.
+pages remain. Null grades are excluded; unsupported k shows a dash.
+Each child uses one spanning dash cell for the parent-only pass rates, keeping
+expanded cell counts linear. Loaded-cohort estimates follow the pinned Harbor
+formula; they do not replace retained per-job metrics.
 The Trials count and chevron expand one sibling row per unique retained trial,
 with the same columns, a contrasting background and an indented left border.
 Each group opens independently and keeps its count while open. An expanded singleton
@@ -819,7 +822,9 @@ action is synthesized.
 Ordinary run reads retain the trial IDs and set `trial_summaries_deferred` without
 hydrating individual details. Displaying the best trial or expanding a group requests
 lightweight retained evidence from `POST /runs/trial-summaries`, at most 100 IDs per
-request, serially.
+request, serially across tables sharing the query cache. Queued reads batch only
+within one viewer; cancelling one caller leaves other subscribers active.
+Within each table, best-trial IDs precede expansion-only IDs.
 The endpoint applies job visibility and authoritative-trial visibility on every lane.
 Loaded details remain visible during later chunks or errors; collapsing cancels
 pending expanded-only requests while retaining the best-trial request; reopening
