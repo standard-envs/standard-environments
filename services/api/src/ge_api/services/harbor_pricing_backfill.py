@@ -86,7 +86,8 @@ async def backfill_harbor_pricing(
     finally:
         litellm.model_cost = bundled
     for trial, cost in zip(trials, costs, strict=True):
-        if cost is None:
+        # A zero-rate entry is no price: ingestion nulls a $0 harbor_context cost too.
+        if not cost:
             report.skipped_unpriced += 1
             continue
         if dry_run:

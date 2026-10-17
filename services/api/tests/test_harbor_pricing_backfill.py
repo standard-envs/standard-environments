@@ -17,6 +17,7 @@ ARGON_ID = UUID("0a0a0a0a-1111-4222-8333-444444444444")
 UNPRICED_ID = UUID("0b0b0b0b-1111-4222-8333-444444444444")
 COSTED_ID = UUID("0c0c0c0c-1111-4222-8333-444444444444")
 NO_USAGE_ID = UUID("0d0d0d0d-1111-4222-8333-444444444444")
+ZERO_RATE_ID = UUID("0e0e0e0e-1111-4222-8333-444444444444")
 
 # Trial 046fe6f2 (gemini-4-argon, agy 1.4.0, 2026-10-17) as ingestion stored it.
 ARGON_TOKENS = (18_376_771, 17_218_461, 44_016)
@@ -30,6 +31,8 @@ _ARGON_RATES = {
 PUBLISHED_MAP = {
     "gemini/gemini-4-argon": dict(_ARGON_RATES, litellm_provider="gemini"),
     "vertex_ai/gemini-4-argon": dict(_ARGON_RATES, litellm_provider="vertex_ai"),
+    # A free preview listed with zero rates, which ingestion records as no cost.
+    "free-preview-zz9": {"input_cost_per_token": 0, "output_cost_per_token": 0},
 }
 
 
@@ -77,6 +80,7 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
             _trial(COSTED_ID, "gemini-3.8-flash", cost=5.59),
             # A trial that failed before the agent spent tokens stores zeros, not usage.
             _trial(NO_USAGE_ID, "gemini-4-argon", tokens=(0, 0, 0)),
+            _trial(ZERO_RATE_ID, "free-preview-zz9"),
         ]
     )
     await session.commit()
@@ -85,9 +89,9 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP, dry_run=True
     )
     assert (preview.scanned, preview.would_update, preview.skipped_unpriced) == (
+        3,
+        1,
         2,
-        1,
-        1,
     )
     assert (await session.get(Trial, ARGON_ID)).cost_usd is None
 
@@ -108,9 +112,11 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     assert (await session.get(Trial, UNPRICED_ID)).cost_usd is None
     assert (await session.get(Trial, COSTED_ID)).cost_usd == 5.59
     assert (await session.get(Trial, NO_USAGE_ID)).cost_usd is None
+    assert (await session.get(Trial, ZERO_RATE_ID)).cost_usd is None
+    assert await session.get(CostAttribution, ZERO_RATE_ID) is None
 
     again = await backfill_harbor_pricing(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
     )
-    assert (again.scanned, again.updated) == (1, 0)
+    assert (again.scanned, again.updated) == (2, 0)
     assert "gemini/gemini-4-argon" not in litellm.model_cost
