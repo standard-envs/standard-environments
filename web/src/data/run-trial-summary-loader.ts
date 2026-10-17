@@ -11,6 +11,7 @@ type PendingSummaries = {
   cancelTransport?: () => void;
 };
 
+// Review: this factory already had the following JSDoc in the reviewed commit 8d49a5177.
 /** Share serial bounded reads across tables without combining different viewers. */
 export function createRunTrialSummaryLoader() {
   let pending: PendingSummaries[] = [];

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
+const PASS_RATE_COLUMNS = 10;
 
 function targetLabel(
   configurations: readonly EvaluationConfiguration[],
@@ -214,6 +215,7 @@ export function CompletedRunsTable({
   active?: boolean;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [passRateStart, setPassRateStart] = useState(0);
   const { identity } = useIdentity();
   const groups = completedRunGroups(runs, groupRounds);
   const gradedByGroup = new Map(groups.map(([key, members]) => [key, gradedTrials(members)]));
@@ -228,7 +230,9 @@ export function CompletedRunsTable({
     : []);
   const requestedTrialIds = [...new Set([...bestTrialIds, ...expandedTrialIds])];
   const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : []);
-  const ks = Array.from({ length: Math.max(0, ...[...gradedByGroup.values()].map((trials) => trials.length)) }, (_, index) => index + 1);
+  const maxK = Math.max(0, ...[...gradedByGroup.values()].map((trials) => trials.length));
+  const rateStart = Math.min(passRateStart, Math.max(0, Math.floor((maxK - 1) / PASS_RATE_COLUMNS) * PASS_RATE_COLUMNS));
+  const ks = Array.from({ length: Math.min(PASS_RATE_COLUMNS, maxK - rateStart) }, (_, index) => rateStart + index + 1);
   const headings = [
     "Date ran",
     ...(showTask ? ["Task"] : []),
@@ -248,6 +252,11 @@ export function CompletedRunsTable({
     <div className={scrollContained ? undefined : "overflow-x-auto"}>
       {details.error ? <div role="alert" className="text-err">
         Trial details could not be loaded. <Button size="sm" onClick={() => void details.retry()}>Retry trial details</Button>
+      </div> : null}
+      {maxK > PASS_RATE_COLUMNS ? <div role="group" aria-label={`${ariaLabel} pass rates`} className="flex items-center gap-3 py-2">
+        <Button size="sm" disabled={rateStart === 0} onClick={() => setPassRateStart(rateStart - PASS_RATE_COLUMNS)}>Previous pass rates</Button>
+        <span role="status">pass@{rateStart + 1}–pass@{rateStart + ks.length} of {maxK}</span>
+        <Button size="sm" disabled={rateStart + ks.length >= maxK} onClick={() => setPassRateStart(rateStart + PASS_RATE_COLUMNS)}>Next pass rates</Button>
       </div> : null}
       <table aria-label={ariaLabel} className="w-full text-left">
         <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
@@ -272,6 +281,7 @@ export function CompletedRunsTable({
               if (!firstTrialByJob.has(owner.jobId)) firstTrialByJob.set(owner.jobId, trialId);
             }
             const first = members[0];
+            const partialHistory = groupRounds && groupKey !== first.jobId && moreRoundsAvailable;
             const graded = gradedByGroup.get(groupKey) ?? [];
             const best = graded[0];
             const rates = passRates(graded.map((trial) => trial.reward));
@@ -284,7 +294,7 @@ export function CompletedRunsTable({
             const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: best?.reward ?? null } : { ...first, reward: best?.reward ?? first.reward };
-            const expandable = trialIds.length > 1 || expanded.has(groupKey) || (groupRounds && groupKey !== first.jobId && moreRoundsAvailable);
+            const expandable = trialIds.length > 1 || expanded.has(groupKey) || partialHistory;
             // Review: keep the trial projection beside the single shared column renderer.
             // A one-use wrapper would add indirection without changing the tested column contract.
             const rows = [{ run, trialId: null as string | null, detailsState: "available" }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
@@ -332,7 +342,7 @@ export function CompletedRunsTable({
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">
-                  <span title={grouped && !child ? undefined : child ? "Trial start to completion." : "Run start to completion, including setup, waits, and grading."} aria-label={(!grouped || child) && runtime === null ? "Run elapsed not recorded" : undefined}>{grouped && !child ? `${trialIds.length} ${moreRoundsAvailable ? "loaded rounds" : "rounds"}` : runtime ?? "—"}</span>
+                  <span title={grouped && !child ? undefined : child ? "Trial start to completion." : "Run start to completion, including setup, waits, and grading."} aria-label={(!grouped || child) && runtime === null ? "Run elapsed not recorded" : undefined}>{grouped && !child ? `${trialIds.length} ${partialHistory ? "loaded rounds" : "rounds"}` : runtime ?? "—"}</span>
                   {(!grouped || child) && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">
@@ -345,10 +355,10 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{!child && moreRoundsAvailable ? " · partial history" : ""}</td>
+                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{!child && partialHistory ? " · partial history" : ""}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
-                  : ks.map((k) => <td key={k} className="px-3 py-2" title={moreRoundsAvailable ? "Partial history: loaded graded trials only." : "Full-mark success (grade ≥ 1)."}>
+                  : ks.map((k) => <td key={k} className="px-3 py-2" title={partialHistory ? "Partial history: loaded graded trials only." : "Full-mark success (grade ≥ 1)."}>
                     {rates[k - 1] !== undefined ? `${(rates[k - 1] * 100).toFixed(2)}%` : "—"}
                   </td>)}
                 <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"

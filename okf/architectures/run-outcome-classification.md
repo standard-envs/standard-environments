@@ -803,8 +803,12 @@ four-row viewport. A collapsed summary shows the highest graded trial's tokens a
 cost, breaking score ties by trial ID, without falling back to job aggregates.
 The best trial summary loads while collapsed; missing evidence stays unavailable.
 Parent rows show pass@1 through pass@n over unique graded trials (reward >= 1 is
-success), with two-decimal percentages and partial-history labels while older
-pages remain. Null grades are excluded; unsupported k shows a dash.
+success), with two-decimal percentages. Tables with more than ten rates show ten
+columns at a time; Previous/Next pass rates controls reach every k, including n.
+The visible rate window clamps when loaded history shrinks. Partial-history labels
+apply only to rows grouped by task version and one resolved configuration while
+older pages remain; standalone jobs keep their complete-history labels.
+Null grades are excluded; unsupported k shows a dash.
 Each child uses one spanning dash cell for the parent-only pass rates, keeping
 expanded cell counts linear. Loaded-cohort estimates follow the pinned Harbor
 formula; they do not replace retained per-job metrics.

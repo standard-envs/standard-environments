@@ -674,31 +674,69 @@ it("expands five trials as sibling rows under one header without copying job tot
 });
 
 
-/** Child pass areas use one spanning cell even when every parent k remains visible. */
-it("keeps child pass cells linear for long graded histories", async () => {
+/** Every parent rate stays reachable while each page and child row bounds pass cells. */
+it("pages every parent rate and keeps child pass cells linear for long graded histories", async () => {
   const user = userEvent.setup();
   const trialIds = Array.from({ length: 120 }, (_, index) => `trial-${index}`);
   const trialRewards = Object.fromEntries(trialIds.map((id, index) => [id, index === trialIds.length - 1 ? 1 : 0]));
   renderTable(<CompletedRunsTable ariaLabel="Long history" runs={[run({ trialIds, trialRewards })]} />);
   const table = screen.getByRole("table", { name: "Long history" });
+  const controls = screen.getByRole("group", { name: "Long history pass rates" });
+  const previous = within(controls).getByRole("button", { name: "Previous pass rates" });
+  const next = within(controls).getByRole("button", { name: "Next pass rates" });
+  expect(previous).toBeDisabled();
+  for (let start = 1; start <= trialIds.length; start += 10) {
+    const headers = within(table).getAllByRole("columnheader");
+    const passHeaders = headers.filter((header) => header.textContent?.startsWith("pass@"));
+    expect(passHeaders.map((header) => header.textContent)).toEqual(Array.from({ length: 10 }, (_, index) => `pass@${start + index}`));
+    const summary = (table as HTMLTableElement).tBodies[0].rows[0];
+    expect(summary.cells.length).toBe(headers.length);
+    for (const header of passHeaders) {
+      const k = Number(header.textContent!.slice(5));
+      expect(summary.cells[headers.indexOf(header)].textContent).toBe(`${(k / trialIds.length * 100).toFixed(2)}%`);
+    }
+    if (start + 10 <= trialIds.length) await user.click(next);
+  }
+  expect(next).toBeDisabled();
+  previous.focus();
+  await user.keyboard("{Enter}");
+  expect(within(table).getByRole("columnheader", { name: "pass@101" })).toBeInTheDocument();
+  await user.click(next);
   const headers = within(table).getAllByRole("columnheader");
-  expect(headers.filter((header) => header.textContent?.startsWith("pass@")).map((header) => header.textContent)).toHaveLength(trialIds.length);
-  expect(within(table).getByRole("columnheader", { name: "pass@120" })).toBeInTheDocument();
-  const summary = (table as HTMLTableElement).tBodies[0].rows[0];
-  expect(summary.cells.length).toBe(headers.length);
-  expect(summary.cells[headers.findIndex((header) => header.textContent === "pass@120")].textContent).toBe("100.00%");
 
   await user.click(screen.getByRole("button", { name: "120 trials" }));
   const children = Array.from(table.querySelectorAll<HTMLTableRowElement>("[data-trial-row]"));
   expect(children).toHaveLength(trialIds.length);
   for (const child of children) {
-    const passCells = Array.from(child.cells).filter((cell) => cell.colSpan === trialIds.length);
+    const passCells = Array.from(child.cells).filter((cell) => cell.colSpan === 10);
     expect(passCells).toHaveLength(1);
     expect(passCells[0].textContent).toBe("—");
     expect(Array.from(child.cells).reduce((width, cell) => width + cell.colSpan, 0)).toBe(headers.length);
   }
   const childCellCount = children.reduce((count, child) => count + child.cells.length, 0);
-  expect(childCellCount).toBe(children.length * (headers.length - trialIds.length + 1));
+  expect(childCellCount).toBe(children.length * (headers.length - 10 + 1));
+});
+
+/** Large histories mount ten pass columns and clamp the page when loaded trials change. */
+it("bounds thousands of parent pass rates and clamps the page after history shrinks", async () => {
+  const user = userEvent.setup();
+  const trialIds = Array.from({ length: 2001 }, (_, index) => `trial-${index}`);
+  const trialRewards = Object.fromEntries(trialIds.map((id) => [id, 1]));
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Changing history" runs={[run({ trialIds, trialRewards })]} />);
+  expect(screen.getAllByRole("columnheader").filter((header) => header.textContent?.startsWith("pass@"))).toHaveLength(10);
+  expect(screen.getAllByRole("cell")).toHaveLength(20);
+  await user.click(screen.getByRole("button", { name: "Next pass rates" }));
+  await user.click(screen.getByRole("button", { name: "Next pass rates" }));
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Changing history" runs={[run({ trialIds: trialIds.slice(0, 12), trialRewards })]} /></QueryClientProvider>);
+  expect(screen.getByRole("columnheader", { name: "pass@11" })).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "pass@12" })).toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "pass@13" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next pass rates" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Previous pass rates" }));
+  expect(screen.getByRole("columnheader", { name: "pass@1" })).toBeInTheDocument();
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Changing history" runs={[run({ trialIds: trialIds.slice(0, 3), trialRewards })]} /></QueryClientProvider>);
+  expect(screen.queryByRole("group", { name: "Changing history pass rates" })).not.toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "pass@3" })).toBeInTheDocument();
 });
 
 
@@ -832,7 +870,7 @@ it("pairs the best grade with trial usage and computes every eligible pass rate"
   expect(screen.getByText("33.33%")).toBeInTheDocument();
   expect(screen.getByText("66.67%")).toBeInTheDocument();
   expect(screen.getByText("100.00%")).toBeInTheDocument();
-  expect(screen.getByText("33.33%").closest("td")).toHaveAttribute("title", "Partial history: loaded graded trials only.");
+  expect(screen.getByText("33.33%").closest("td")).toHaveAttribute("title", "Full-mark success (grade ≥ 1).");
   expect(screen.queryByRole("columnheader", { name: "pass@4" })).not.toBeInTheDocument();
   rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Best metrics" runs={[bestRun]} /></QueryClientProvider>);
   expect(screen.getByText("33.33%").closest("td")).toHaveAttribute("title", "Full-mark success (grade ≥ 1).");
@@ -846,17 +884,39 @@ it("pairs the best grade with trial usage and computes every eligible pass rate"
 
 
 /** Matches pinned Harbor pass@k outputs for every available k. */
-it.each(harborPassAtK.cases)("matches Harbor pass@k fixture: $name", ({ rewards, passAtK }) => {
+it.each(harborPassAtK.cases)("matches Harbor pass@k fixture: $name", async ({ rewards, passAtK }) => {
+  const user = userEvent.setup();
   const trialIds = rewards.map((_, index) => `trial-${index}`);
   const trialRewards = Object.fromEntries(trialIds.map((id, index) => [id, rewards[index]]));
   renderTable(<CompletedRunsTable ariaLabel="Harbor parity" runs={[run({ trialIds, trialRewards })]} />);
   const table = screen.getByRole("table", { name: "Harbor parity" });
-  const headers = within(table).getAllByRole("columnheader");
-  const firstPassColumn = headers.findIndex((header) => header.textContent === "pass@1");
-  const summary = (table as HTMLTableElement).tBodies[0].rows[0];
-  expect(passAtK.map((rate, index) => summary.cells[firstPassColumn + index].textContent)).toEqual(
-    passAtK.map((rate) => `${(rate * 100).toFixed(2)}%`),
-  );
+  const displayedRates: (string | null)[] = [];
+  for (let start = 1; start <= rewards.length; start += 10) {
+    const headers = within(table).getAllByRole("columnheader");
+    const summary = (table as HTMLTableElement).tBodies[0].rows[0];
+    for (const header of headers.filter((header) => header.textContent?.startsWith("pass@"))) {
+      displayedRates.push(summary.cells[headers.indexOf(header)].textContent);
+    }
+    if (start + 10 <= rewards.length) await user.click(screen.getByRole("button", { name: "Next pass rates" }));
+  }
+  expect(displayedRates).toEqual(passAtK.map((rate) => `${(rate * 100).toFixed(2)}%`));
+});
+
+/** Only configuration groups may gain older trials; standalone jobs already have their history. */
+it.each(["groupable", "unresolved", "multiple", "missing", "ungrouped"])("qualifies partial history only for groupable rows: %s", (kind) => {
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const member = run({ taskId: "task", taskVersion: 1, trialIds: ["one", "two"], trialRewards: { one: 0, two: 1 },
+    evaluationConfigurations: kind === "missing" ? [] : kind === "multiple" ? [config, { ...config, digest: "other" }] : [config],
+    evaluationConfigurationUnresolvedCount: kind === "unresolved" ? 1 : 0 });
+  const groupRounds = kind !== "ungrouped";
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Partial history" runs={[member]} groupRounds={groupRounds} moreRoundsAvailable />);
+  expect(screen.getByText(kind === "groupable" ? "1.00 · partial history" : "1.00")).toBeInTheDocument();
+  expect(screen.getByText("50.00%").closest("td")).toHaveAttribute("title", kind === "groupable" ? "Partial history: loaded graded trials only." : "Full-mark success (grade ≥ 1).");
+  if (kind !== "groupable") expect(screen.queryByText(/partial history/)).not.toBeInTheDocument();
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Partial history" runs={[member]} groupRounds={groupRounds} /></QueryClientProvider>);
+  expect(screen.getByText("1.00")).toBeInTheDocument();
+  expect(screen.queryByText(/partial history/)).not.toBeInTheDocument();
+  expect(screen.getByText("50.00%").closest("td")).toHaveAttribute("title", "Full-mark success (grade ≥ 1).");
 });
 
 /** Fractional ties use trial IDs, including when the highest score is below full marks. */
