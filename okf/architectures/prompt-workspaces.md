@@ -231,8 +231,9 @@ workspace edits. Its editable-file defaults follow the files checked in Prompts,
 using the caller's persisted `PromptWorkspaceView.open_paths` and the API's exact
 source-to-overlay path mapping. The former browser-local selection helper is removed. An explicit empty saved selection stays empty;
 without a saved view it selects all eligible prose. Successful view saves invalidate
-refinement targets, including saves finishing after the workspace unmounts. Returning
-from another browser tab refetches these defaults. Users can adjust the files in refinement before preparation; whole
+refinement targets without waiting for active refetches, so queued selection saves
+can proceed. In-flight saves still invalidate targets after the workspace unmounts.
+Returning from another browser tab refetches these defaults. Users can adjust the files in refinement before preparation; whole
 enabled folders, including unchecked support files, stay in the frozen bundle. Other standalone prompt
 files and task instructions remain in their existing prompt-edit workflow.
 

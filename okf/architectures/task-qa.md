@@ -368,8 +368,9 @@ that benchmark's enabled Prompts skill folders, using the imported eval set's
 `ge.toml` or saved Pick prompts selection. All eligible prose remains available,
 and the caller's database-backed Prompts view defines initial editable files through
 exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
-without a saved view, all eligible prose starts selected. Successful Prompts view
-saves invalidate the target query, including saves completed after leaving Prompts;
+without a saved view, all eligible prose starts selected. Successful Prompts view saves
+start target invalidation without waiting for active refetches, so queued selection
+saves proceed. In-flight saves still refresh targets after the user leaves Prompts;
 returning from another browser tab also refreshes these defaults. Users can adjust
 editable files while the complete enabled skill bundle retains unchecked support
 files. Standalone prompt files, task instructions and unrelated plugin/uploaded

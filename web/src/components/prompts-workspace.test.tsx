@@ -171,11 +171,20 @@ function renderWorkspace(onLaunched = vi.fn(), readOnly = false) {
 }
 
 /** An active Task QA target query sharing the app cache with the prompt picker. */
-function RefinementTargetProbe({ calls, choices = false }: { calls: number[]; choices?: boolean }) {
+function RefinementTargetProbe({
+  calls,
+  choices = false,
+  refreshGate,
+}: {
+  calls: number[];
+  choices?: boolean;
+  refreshGate?: Promise<void>;
+}) {
   const targets = useQuery({
     queryKey: ["refinement-targets", BENCHMARK, "session"],
     queryFn: async () => {
       calls.push(calls.length + 1);
+      if (refreshGate && calls.length > 1) await refreshGate;
       return choices ? `Refinement choices: ${savedOpen().join(",")}` : `Refinement targets ${calls.length}`;
     },
     staleTime: Infinity,
@@ -245,6 +254,37 @@ it.each([false, true])("refreshes refinement choices after an in-flight view sav
   await act(async () => { release(); });
   expect(await screen.findByText(`Refinement choices: ${SKILL}`)).toBeInTheDocument();
   expect(targetCalls).toEqual([1, 2]);
+});
+
+it("saves a pending prompt view while refinement targets are refreshing", async () => {
+  const user = userEvent.setup();
+  const targetCalls: number[] = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let releaseView!: () => void;
+  let releaseRefresh!: () => void;
+  viewGate = new Promise<void>((resolve) => { releaseView = resolve; });
+  const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+  const viewSaves = () => calls.filter((call) => call.method === "PUT" && call.url.endsWith("/prompts/view"));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+      <RefinementTargetProbe calls={targetCalls} choices refreshGate={refreshGate} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("Refinement choices:")).toBeInTheDocument();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await waitFor(() => expect(viewSaves()).toHaveLength(1));
+  await user.click(screen.getByRole("checkbox", { name: SKILL }));
+
+  await act(async () => { releaseView(); });
+  try {
+    await waitFor(() => expect(targetCalls.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(viewSaves()).toHaveLength(2));
+  } finally {
+    await act(async () => { releaseRefresh(); });
+  }
 });
 
 it("reopens the files ticked on this benchmark at the last visit", async () => {
