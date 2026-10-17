@@ -420,6 +420,21 @@ def test_timeout_never_turns_missing_review_into_completion(tmp_path, monkeypatc
     emit.assert_called_once_with({"event": "watch_timeout"})
 
 
+def test_timeout_notifies_exact_terminal_event_with_last_observed_head(
+    tmp_path, monkeypatch
+):
+    """The deadline callback carries the known head and exact terminal event."""
+    monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=[0, 0, 1, 11]))
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    snapshot = Mock(return_value=data(head=OLD))
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    notify = Mock(return_value=False)
+    assert watcher.watch(options(tmp_path, once=False), notify) == 2
+    snapshot.assert_called_once()
+    assert notify.call_count == 2
+    assert notify.call_args.args == ([{"event": "watch_timeout"}], OLD)
+
+
 def test_invalid_state_does_not_rebaseline(tmp_path):
     """Broken or mismatched durable state must fail instead of hiding fresh feedback."""
     args = options(tmp_path)

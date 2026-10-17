@@ -286,6 +286,8 @@ def watch(
             for event in events:
                 emit(event)
             notified = notify(events, data["head"]) if notify else False
+            if not notified and stop and stop():
+                return 0
             save(path, updated)
             previous = updated
             if failures:

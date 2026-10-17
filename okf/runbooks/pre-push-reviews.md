@@ -178,8 +178,10 @@ python3 scripts/watch_pr_hook.py status --thread ORCHESTRATOR_UUID
 python3 scripts/watch_pr_hook.py disarm --thread ORCHESTRATOR_UUID
 ```
 
-Disarming prevents delivery and stops polling at the next interval boundary;
-an in-flight GitHub request can finish first. PR closure, timeout or unrecovered
+Disarming waits for an admitted queue request to finish, then prevents new
+delivery and stops polling at the next interval boundary. An in-flight GitHub
+request can finish first; cancelled delivery leaves its snapshot unseen for a
+later explicit arm. PR closure, timeout or unrecovered
 errors disable rearming. Launch and worker startup persist inactive state when
 the arm expired before a worker could start. To begin a new bounded watch for the
 same PR, explicitly arm the inactive registration again after the old worker has exited; `arm`
@@ -187,7 +189,9 @@ refuses replacement while that worker holds the lock. Its snapshot and receipts
 remain intact; receipt fingerprints include the arm's deadline so a new explicit
 arm can report an identical timeout or failure. A separate registration update
 lock serializes worker startup, shutdown and disarm so a stale worker write
-cannot restore an inactive registration. Notification failures count toward the
+cannot restore an inactive registration. The same lock covers delivery admission
+through queue completion, so a completed disarm cannot be followed by a new
+queue request. Notification failures count toward the
 consecutive error limit even when GitHub polling succeeds; snapshots advance
 only after notification succeeds. A crash can still repeat an accepted batch
 before its receipt is saved, so delivery is at least once and the orchestrator

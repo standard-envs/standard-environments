@@ -216,6 +216,100 @@ def test_disarmed_registration_cannot_deliver(tmp_path, monkeypatch):
     command.assert_not_called()
 
 
+def test_delivery_admission_finishes_before_concurrent_disarm_completes(
+    tmp_path, monkeypatch
+):
+    """Disarm completion excludes queue admission across the active-check window."""
+    path, value = config(tmp_path)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.sys, "argv", ["watch_pr_hook.py", "disarm", "--thread", THREAD]
+    )
+    selecting = hook.actionable
+    started = threading.Event()
+    finished = threading.Event()
+    results = []
+    disarm_thread = None
+
+    def disarm():
+        """Record the exact completion boundary of the operator's disarm command."""
+        started.set()
+        results.append(hook.main())
+        finished.set()
+
+    def select(events, head, actor):
+        """Race disarm after delivery checked activity but before queue admission."""
+        nonlocal disarm_thread
+        disarm_thread = threading.Thread(target=disarm)
+        disarm_thread.start()
+        assert started.wait(timeout=2)
+        disarm_thread.join(timeout=0.1)
+        return selecting(events, head, actor)
+
+    def queue(*args, **kwargs):
+        """A request admitted first must finish before disarm can complete."""
+        assert not finished.is_set()
+        return subprocess.CompletedProcess([], 0, "Queued", "")
+
+    monkeypatch.setattr(hook, "actionable", select)
+    command = Mock(side_effect=queue)
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    try:
+        assert hook.deliver(path, value, [feedback()], HEAD)
+    finally:
+        assert disarm_thread is not None
+        disarm_thread.join(timeout=5)
+    assert not disarm_thread.is_alive()
+    assert results == [0]
+    assert finished.is_set()
+    assert not hook.deliver(path, value, [feedback(id=6)], HEAD)
+    command.assert_called_once()
+
+
+def test_disarm_during_snapshot_preserves_feedback_for_next_arm(tmp_path, monkeypatch):
+    """A cancelled delivery cannot consume feedback before a later explicit arm."""
+    path, value = config(tmp_path)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    response = {
+        "head": HEAD,
+        "state": "open",
+        "records": [
+            {
+                "id": 1,
+                "kind": "issue_comment",
+                "body": "Review feedback",
+                "user": {"login": "reviewer"},
+                "html_url": "https://github.com/o/r/pull/1#review",
+            }
+        ],
+        "checks": [],
+    }
+
+    def snapshot(*args):
+        """Complete a GitHub request after the operator has disarmed its worker."""
+        watcher.save(path, {**value, "active": False})
+        return response
+
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    command = Mock(return_value=subprocess.CompletedProcess([], 0, "owner\n", ""))
+    monkeypatch.setattr(hook.subprocess, "run", command)
+    assert hook.run(path) == 0
+    command.assert_not_called()
+    state = path.with_suffix(".watch.json")
+    assert not state.exists() or not json.loads(state.read_text()).get("seen")
+    hook.arm(
+        hook.argparse.Namespace(
+            thread=THREAD, repo="o/r", pr=1, interval=1, timeout=100
+        )
+    )
+    monkeypatch.setattr(watcher, "snapshot", lambda *_: response)
+    assert hook.run(path) == 0
+    queues = [call for call in command.call_args_list if call.args[0][0] == "codex"]
+    assert len(queues) == 1
+    assert "#review" in queues[0].args[0][-1]
+
+
 @pytest.mark.parametrize("runtime_thread", [CHILD, ""])
 def test_child_hook_cannot_rearm_parent_session(tmp_path, monkeypatch, runtime_thread):
     """Codex supplies parent session_id for child hooks; runtime identity must agree."""
