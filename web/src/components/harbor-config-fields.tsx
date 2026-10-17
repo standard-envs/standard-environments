@@ -171,12 +171,15 @@ export function ScalarField({
   const [editing, setEditing] = useState(false);
   const [jsonError, setJsonError] = useState<string>();
   const draft = !editing && draftState.source !== formattedValue ? formattedValue : draftState.value;
+  /** Starts an edit from the value the field shows now. */
   const beginEditing = () => {
     setDraftState({ source: formattedValue, value: formattedValue });
     setEditing(true);
   };
+  /** Keeps the typed text without staging it. */
   const updateDraft = (next: string) => setDraftState((current) => ({ ...current, value: next }));
 
+  /** Parses the text by the field's type and stages it as a set. */
   const commit = (raw: string) => {
     let next: JsonValue;
     try {

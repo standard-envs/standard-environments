@@ -560,6 +560,9 @@ export async function saveTaskConfigEdits(
   // someone's changes.
   if (draft.digest !== task.digest) throw new DraftHasChangesError(draftId);
   const compiled = await compileDraftAuthoring(draft, schemaDigest, operations, [], abort);
+  // The final save ignores the signal on purpose: leaving the page drops the redirect,
+  // not the version the reader asked for, and an aborted POST could still be written
+  // server-side while leaving the draft compiled but unsaved, which the next save refuses.
   return savePrivateVersion(compiled);
 }
 
