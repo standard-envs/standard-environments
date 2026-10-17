@@ -14816,6 +14816,9 @@
             },
             "title": "Unlisted",
             "type": "array"
+          },
+          "view": {
+            "$ref": "#/components/schemas/PromptViewRead"
           }
         },
         "required": [
@@ -15127,6 +15130,55 @@
           "entries"
         ],
         "title": "PromptTreeRead",
+        "type": "object"
+      },
+      "PromptViewRead": {
+        "description": "The caller's remembered ticks; `saved` is false until they first tick one.",
+        "properties": {
+          "open_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Paths",
+            "type": "array"
+          },
+          "saved": {
+            "default": false,
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "selected_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Selected Task Ids",
+            "type": "array"
+          }
+        },
+        "title": "PromptViewRead",
+        "type": "object"
+      },
+      "PromptViewWrite": {
+        "description": "The caller's ticks on a benchmark's prompts, saved whole on every change.",
+        "properties": {
+          "open_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Paths",
+            "type": "array"
+          },
+          "selected_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Selected Task Ids",
+            "type": "array"
+          }
+        },
+        "title": "PromptViewWrite",
         "type": "object"
       },
       "QaContext": {
@@ -28963,6 +29015,62 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/prompts/view": {
+      "put": {
+        "description": "The caller's own ticks, kept per benchmark so any browser reopens them.",
+        "operationId": "putView",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptViewWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptViewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No repository benchmark of the caller's with this id"
+          },
+          "409": {
+            "description": "The repository is not imported, or GitHub refuses the read"
+          },
+          "422": {
+            "description": "The path or change is not one the workspace can take"
+          },
+          "502": {
+            "description": "GitHub did not answer"
+          }
+        },
+        "summary": "Remember the caller's ticked prompt files and bulk-edit tasks",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/rounds": {
       "get": {
         "description": "Scored rounds of the owner's run groups, complete first; others get 404.",
@@ -41119,6 +41227,7 @@
     },
     "/tasks/{task_id}/fork": {
       "post": {
+        "description": "Create or resume a private fork draft from an execution-authorized task.",
         "operationId": "forkAuthoringDraft",
         "parameters": [
           {
