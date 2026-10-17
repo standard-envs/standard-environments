@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Inspected the exact generated OpenAPI diff and searched governing references; additions are QA Analyze selectors/preview plus pre-existing trial-set observability schema drift. These dependent note bodies were not reread."
   details: "No described run, publication, authentication or roster behavior changed; generated contract additions only."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T23:01:44Z"
+  kind: reread
+  status: pass
+  method: "Read the cleared-group handoff guard and metadata query against the matching Task QA paragraph; unrelated sections were not reread."
+  details: "Resolve the canonical default group after clearing active preference and block stale or pending Analyze evidence before chat creation."

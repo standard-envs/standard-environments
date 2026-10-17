@@ -3,6 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import { qaRequest, type QaAnalyzeSelection, type QaContext } from "./task-qa-client";
+import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
+import { fetchLeaderboardGroupsSummary } from "./custom-benchmark-leaderboard";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 
 /** Keep selections private to the signed-in user and benchmark. */
@@ -51,22 +53,31 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
     const parsed = saved ? JSON.parse(saved) : undefined;
     if (Array.isArray(parsed?.candidate_ids)) selection = parsed;
   } catch { /* The preview query reports invalid browser preferences. */ }
+  const catalog = useQuery({
+    queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), "groups-summary"],
+    enabled: enabled && Boolean(benchmarkId && selection && !navigation.groupId),
+    queryFn: ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId!, signal),
+    refetchOnWindowFocus: false,
+  });
+  const resolvingDefault = Boolean(selection && !navigation.groupId && (catalog.isPending || catalog.isFetching));
+  const effectiveGroupId = navigation.groupId ?? catalog.data?.groups[0]?.group_id;
   const params = new URLSearchParams(saved === null || typeof window === "undefined" ? "" : window.location.search);
   const requested = params.getAll("compare").filter(Boolean).sort();
   const changed = params.has("compare") && JSON.stringify(requested) !== JSON.stringify([...(selection?.candidate_ids ?? [])].sort());
-  const mismatch = selection && ((navigation.groupId && selection.group_id !== navigation.groupId) || (navigation.partitionId && selection.partition_id !== navigation.partitionId));
+  const mismatch = selection && ((!resolvingDefault && selection.group_id !== effectiveGroupId) || (navigation.partitionId && selection.partition_id !== navigation.partitionId));
   const unavailable = changed || mismatch || (selection && params.has("baseline") && params.get("baseline") !== selection.baseline_id);
   const query = useQuery({
     queryKey: ["task-qa-analyze-context", userId, benchmarkId, saved],
-    enabled: enabled && Boolean(benchmarkId && saved) && !unavailable,
+    enabled: enabled && Boolean(benchmarkId && saved) && !unavailable && !resolvingDefault,
     queryFn: ({ signal }) => qaRequest<QaContext>(`/benchmarks/${benchmarkId}/analyze-context`, "POST", JSON.parse(saved!), signal),
     retry: false,
     refetchOnWindowFocus: false,
   });
   return { ...query, selected: Boolean(saved || requested.length),
-    data: unavailable ? undefined : query.data,
-    isPending: unavailable ? false : query.isPending,
-    error: unavailable ? new Error("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.") : query.error };
+    data: unavailable || resolvingDefault ? undefined : query.data,
+    isPending: resolvingDefault || (!unavailable && query.isPending),
+    refetch: !navigation.groupId && catalog.error ? catalog.refetch : query.refetch,
+    error: (!navigation.groupId && catalog.error) || (unavailable ? new Error("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.") : query.error) };
 }
 
 export type QaAnalyzeHandoff = ReturnType<typeof useQaAnalyzeSelection>;

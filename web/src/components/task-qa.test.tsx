@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as qa from "@/data/task-qa-client";
 import { TaskQa } from "./task-qa";
+import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 
 /** The server's canonical two-row preview, including a baseline and exact trial membership. */
@@ -16,6 +17,8 @@ async function analyzePreview() {
     analyze_snapshot: { group_name: "Shared comparison", rows: ["high", "medium"].map((effort) => ({ id: `row:${effort}`, configuration: { model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: effort, harness: "codex", harness_version: "1" }, run_ids: ["run"], trial_ids: [`trial-${effort}`] })) },
   } satisfies qa.QaContext;
 }
+
+vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: vi.fn(async () => ({ groups: [{ group_id: "comparison" }] })) }));
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({
@@ -37,7 +40,8 @@ vi.mock("@/data/task-qa-client", async (importOriginal) => ({
   qaRequest: vi.fn(),
   qaStream: vi.fn(),
 }));
-vi.mock("@/data/dataset-client", () => ({
+vi.mock("@/data/dataset-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/dataset-client")>(),
   fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
 }));
 vi.mock("@/data/analyses-client", () => ({
@@ -784,7 +788,8 @@ it.each(["group", "rows", "baseline", "partition"])("blocks new conversations wh
 
 it("treats server-reordered Analyze selector keys as the same retained selection", async () => {
   const preview = await analyzePreview();
-  const reordered = Object.fromEntries(Object.entries(preview.analyze_selection!).reverse()) as qa.QaAnalyzeSelection;
+  const selected = preview.analyze_selection!;
+  const reordered: qa.QaAnalyzeSelection = { analysis_ids: selected.analysis_ids, evidence_digest: selected.evidence_digest, baseline_id: selected.baseline_id, candidate_ids: selected.candidate_ids, revision: selected.revision, partition_id: selected.partition_id, group_id: selected.group_id };
   row = { ...row, turns: [], context: { ...preview, analyze_selection: reordered } };
   localStorage.setItem("ge.task-qa:admin:benchmark", "session");
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
@@ -801,4 +806,27 @@ it("treats server-reordered Analyze selector keys as the same retained selection
   await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ["task-qa-analyze-context"] })[0]?.state.status).toBe("success"));
   expect(screen.getByText(/Baseline · gpt-6-luna · high/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Update from Analyze" })).not.toBeInTheDocument();
+});
+
+
+it("rejects a stale Analyze selection after clearing the shared group to a different default", async () => {
+  const preview = await analyzePreview();
+  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["comparison", null]));
+  vi.mocked(fetchLeaderboardGroupsSummary).mockResolvedValueOnce({ groups: [{ group_id: "default-group" }] } as Awaited<ReturnType<typeof fetchLeaderboardGroupsSummary>>);
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/analyze-context")) return preview;
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Shared comparison", { selector: "strong" });
+  await act(async () => {
+    localStorage.removeItem("ge.leaderboard-group:admin:benchmark");
+    window.dispatchEvent(new Event("storage"));
+  });
+  await screen.findByText("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.");
+  expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
 });

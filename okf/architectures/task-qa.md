@@ -194,7 +194,8 @@ row identity, harness configuration and membership; unbalanced graded attempts r
 included. Revision or attempt drift refuses the handoff instead of substituting scope.
 Existing chats keep their frozen sources until Update from Analyze is chosen, and
 permission-only changes preserve server provenance. Pending off-page selections block
-handoff until every selected row is resolved; public dataset Analyze has no handoff.
+handoff until every selected row is resolved; clearing the active group resolves its
+canonical default before preview or creation. Public dataset Analyze has no handoff.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that
