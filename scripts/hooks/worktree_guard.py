@@ -127,7 +127,7 @@ def _segments(command: str) -> list[list[str]]:
 
 # This catches an agent's mistaken placement, not deliberate evasion: forms no one
 # writes by mistake (`--git-dir` from outside the repo, a `cd` into a missing
-# `.worktrees/`) are left to the rule itself (review of PR 1028).
+# `.worktrees/`, a symlinked `.worktrees/`) are left to the rule itself.
 def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path | None, Path]]:
     """Each `git worktree add` target in *command*: (resolved path, git's directory)."""
     targets: list[tuple[Path | None, Path]] = []
