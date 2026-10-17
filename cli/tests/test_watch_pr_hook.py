@@ -278,6 +278,46 @@ def test_cli_rejects_nonobject_registration_cleanly(tmp_path, monkeypatch, comma
     assert path.read_text() == "[]"
 
 
+@pytest.mark.parametrize("expired", [False, True])
+def test_status_reports_effective_activity_before_any_worker_launch(
+    tmp_path, monkeypatch, capsys, expired
+):
+    """An arm that expired before Stop cannot appear actively monitored in status."""
+    path, _ = config(tmp_path, expires_at=0 if expired else hook.time.time() + 100)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.sys, "argv", ["watch_pr_hook.py", "status", "--thread", THREAD]
+    )
+    assert hook.main() == 0
+    reported = json.loads(capsys.readouterr().out)
+    assert reported["active"] is (not expired)
+
+
+@pytest.mark.parametrize("expires", ["missing", None, "later", [], True])
+def test_invalid_active_deadline_finalizes_before_watcher_start(
+    tmp_path, monkeypatch, expires
+):
+    """Incomplete active cache objects stop once instead of failing on every Stop."""
+    path, value = config(tmp_path, pid=1234)
+    if expires == "missing":
+        value.pop("expires_at")
+    else:
+        value["expires_at"] = expires
+    watcher.save(path, value)
+    watch = Mock()
+    monkeypatch.setattr(watcher, "watch", watch)
+    assert hook.run(path) == 1
+    watch.assert_not_called()
+    final = json.loads(path.read_text())
+    assert not final["active"]
+    assert final["pid"] is None
+    assert final["exit_code"] == 1
+    launch = Mock()
+    monkeypatch.setattr(hook.subprocess, "Popen", launch)
+    hook.launch(path)
+    launch.assert_not_called()
+
+
 @pytest.mark.parametrize("empty_file", [False, True])
 def test_disarm_without_registration_cannot_create_stub(
     tmp_path, monkeypatch, empty_file

@@ -196,6 +196,9 @@ Disarming an absent or empty registration reports an error without creating a
 partial file. Explicit arm can rebuild an inactive incomplete registration only
 when its saved repository and PR match; missing or different identities are
 rejected, and legacy inactive stubs cannot launch a worker.
+Status reports effective inactivity when an arm expires before any worker starts.
+Worker startup validates the active deadline; a missing or nonnumeric deadline
+reports an error and finalizes inactive with its PID cleared and exit code 1.
 
 Disarming waits for an admitted queue request to finish, then prevents new
 delivery and stops polling at the next interval boundary. An in-flight GitHub

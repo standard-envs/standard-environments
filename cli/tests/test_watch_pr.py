@@ -444,6 +444,8 @@ def test_terminal_notification_retries_without_more_github_polls(
     tmp_path, monkeypatch, terminal, error
 ):
     """Terminal delivery gets bounded retries after the polling deadline or failure."""
+    # options defaults to once=True, so watch_failed follows the first poll error.
+    # Two clock reads suffice; max_errors separately bounds terminal queue retries.
     clock = [0, 11] if terminal == "watch_timeout" else [0, 0]
     monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=clock))
     sleep = Mock()

@@ -47,6 +47,18 @@ def read_object(path: Path) -> dict:
     return value
 
 
+def remaining_seconds(config: dict) -> float:
+    """Validate the saved deadline and return remaining authorized seconds."""
+    expires = config.get("expires_at")
+    if (
+        not isinstance(expires, (int, float))
+        or isinstance(expires, bool)
+        or not math.isfinite(expires)
+    ):
+        raise ValueError("registration expires_at must be a finite number")
+    return expires - time.time()
+
+
 @contextmanager
 def edit_registration(path: Path) -> Iterator[dict]:
     """Serialize registration updates independently of the long-lived worker lock."""
@@ -170,28 +182,27 @@ def run(path: Path) -> int:
                 except BlockingIOError:
                     return 0
                 fcntl.flock(lock, fcntl.LOCK_EX)
-        with edit_registration(path) as config:
-            if not config.get("active", False):
-                return 0
-            remaining = config["expires_at"] - time.time()
-            if remaining <= 0:
-                config["active"] = False
-            if not config["active"] or remaining <= 0:
-                return 0
-            config["pid"] = os.getpid()
-        state_path = path.with_suffix(".watch.json")
-        args = argparse.Namespace(
-            repo=config["repo"],
-            pr=config["pr"],
-            state=state_path,
-            interval=config["interval"],
-            timeout=remaining,
-            once=False,
-            max_errors=5,
-            stop_on_event=True,
-            bot_login=watch_pr.BOT,
-        )
         try:
+            with edit_registration(path) as config:
+                if not config.get("active", False):
+                    return 0
+                remaining = remaining_seconds(config)
+                if remaining <= 0:
+                    config.update(active=False, pid=None)
+                    return 0
+                config["pid"] = os.getpid()
+            state_path = path.with_suffix(".watch.json")
+            args = argparse.Namespace(
+                repo=config["repo"],
+                pr=config["pr"],
+                state=state_path,
+                interval=config["interval"],
+                timeout=remaining,
+                once=False,
+                max_errors=5,
+                stop_on_event=True,
+                bot_login=watch_pr.BOT,
+            )
             result = watch_pr.watch(
                 args,
                 lambda events, head: deliver(path, config, events, head),
@@ -268,18 +279,10 @@ def arm(args: argparse.Namespace) -> None:
                     raise ValueError(
                         "registration is incomplete; disarm before rearming"
                     )
-                if config["active"]:
-                    expires = config.get("expires_at")
-                    if not isinstance(expires, (int, float)) or not math.isfinite(
-                        expires
-                    ):
-                        raise ValueError(
-                            "registration is incomplete; disarm before rearming"
-                        )
-                    if expires > time.time():
-                        raise ValueError(
-                            "registration is already armed; disarm it before rearming"
-                        )
+                if config["active"] and remaining_seconds(config) > 0:
+                    raise ValueError(
+                        "registration is already armed; disarm it before rearming"
+                    )
             actor = subprocess.run(
                 ["gh", "api", "user", "--jq", ".login"],
                 capture_output=True,
@@ -338,6 +341,8 @@ def main() -> int:
                     if not config:
                         raise ValueError("no registration for this thread")
                     config["active"] = False
+            elif config.get("active", False) and remaining_seconds(config) <= 0:
+                config["active"] = False
             print(json.dumps(config))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(
