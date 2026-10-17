@@ -59,9 +59,13 @@ export function TaskTomlPanel({
   const stage = (_operation: AuthoringConfigOperation, fieldEdit: AuthoringConfigOperation) => {
     setEdits((current) => {
       const others = current.filter((item) => item.path.join(".") !== fieldEdit.path.join("."));
-      // Unsetting a field the saved file never had just drops the edit that added it.
-      const undoesAnAdd = fieldEdit.op === "remove" && valueAt(config ?? {}, fieldEdit.path) === undefined;
-      return undoesAnAdd ? others : [...others, fieldEdit];
+      // An edit that leaves the field as saved (unsetting an absent one, or setting it back) drops out.
+      const saved = valueAt(config ?? {}, fieldEdit.path);
+      const restoresSaved =
+        fieldEdit.op === "remove"
+          ? saved === undefined
+          : saved !== undefined && JSON.stringify(saved) === JSON.stringify(fieldEdit.value ?? null);
+      return restoresSaved ? others : [...others, fieldEdit];
     });
     setSaveError(null);
   };

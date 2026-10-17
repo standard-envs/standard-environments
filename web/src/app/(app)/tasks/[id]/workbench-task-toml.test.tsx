@@ -87,6 +87,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   navigation.push.mockReset();
+  navigation.replace.mockReset();
   window.history.replaceState(null, "", "/");
 });
 
@@ -146,6 +147,16 @@ it("never navigates back to the saved task after the reader leaves mid-save", as
 
   expect((save.mock.calls[0][3] as AbortSignal).aborted).toBe(true);
   expect(navigation.push).not.toHaveBeenCalled();
+});
+
+it("keeps task.toml open when New run returns to the bare task", async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", `/tasks/${TASK_ID}?job=${JOB_ID}&toml=1`);
+  renderWorkbench(TASK, true);
+
+  await user.click(await screen.findByRole("button", { name: "New run" }));
+
+  expect(navigation.replace).toHaveBeenCalledWith(`/tasks/${TASK_ID}?toml=1`);
 });
 
 it("shows a public task's task.toml without Edit", async () => {

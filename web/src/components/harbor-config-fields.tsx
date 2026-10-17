@@ -58,9 +58,9 @@ function hintFor(node: SchemaNode) {
   return pieces.filter(Boolean).join(" ");
 }
 
-/** Whether the field is fixed for the task's life (its qualified name). */
+/** Whether a config edit cannot change the field: the task's name, or a step's, which names its folder. */
 function isImmutablePath(path: ConfigPath): boolean {
-  return path.join(".") === "task.name";
+  return path.join(".") === "task.name" || (path.length === 3 && path[0] === "steps" && path[2] === "name");
 }
 
 /** The value at a path, or undefined when any part of the path is missing. */

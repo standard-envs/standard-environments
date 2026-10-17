@@ -87,6 +87,7 @@ const taskWireSchema = z.object({
   task_id: uuid,
   org: z.string().min(1),
   name: z.string().min(1),
+  archive_digest: digest.nullable().optional(),
   version: z.number().int().positive(),
   digest,
   state: reviewState,
@@ -367,6 +368,8 @@ export interface DraftAuthoringWorkspace {
   readonly draftId: string;
   readonly revisionId: string;
   readonly sequence: number;
+  /** The revision's whole-tree manifest; a fresh draft's equals its task's archive digest. */
+  readonly manifestDigest: string;
   readonly org: string;
   readonly name: string;
   readonly state: TaskState;
@@ -452,6 +455,7 @@ export async function loadDraftAuthoringWorkspace(
     draftId: wire.draft.draft_id,
     revisionId: wire.revision_id,
     sequence: wire.sequence,
+    manifestDigest: wire.manifest_digest,
     org: wire.draft.org,
     name: wire.draft.name,
     state: wire.draft.state,
@@ -546,7 +550,7 @@ export class DraftHasChangesError extends Error {
  * instruction edit takes (open, compile, save), returning the new task id.
  */
 export async function saveTaskConfigEdits(
-  task: Pick<Task, "id" | "digest">,
+  task: Pick<Task, "id" | "archiveDigest">,
   schemaDigest: string,
   operations: readonly AuthoringConfigOperation[],
   signal?: AbortSignal,
@@ -554,15 +558,18 @@ export async function saveTaskConfigEdits(
   const abort = signal ?? new AbortController().signal;
   const draftId = await openTaskDraft(task.id, abort);
   const draft = await loadDraftAuthoringWorkspace(draftId, abort);
-  // A fresh draft is seeded with the task's own digest; any other means pending edits.
+  // A fresh draft is seeded with the task's archive, and a save mints its manifest as the
+  // new task's archive; any other manifest means pending edits, in any file.
   // Refused even when they match these after a failed save: the error links to that
   // draft, whose own Save version finishes the job, and guessing "same edit" could ship
   // someone's changes.
-  if (draft.digest !== task.digest) throw new DraftHasChangesError(draftId);
-  const compiled = await compileDraftAuthoring(draft, schemaDigest, operations, [], abort);
-  // The final save ignores the signal on purpose: leaving the page drops the redirect,
-  // not the version the reader asked for, and an aborted POST could still be written
-  // server-side while leaving the draft compiled but unsaved, which the next save refuses.
+  if (!task.archiveDigest || draft.manifestDigest !== task.archiveDigest) {
+    throw new DraftHasChangesError(draftId);
+  }
+  // From compile on the signal is ignored: leaving the page drops the redirect, not the
+  // version the reader asked for, and an aborted POST could still land server-side while
+  // leaving the draft compiled but unsaved, which the next save refuses.
+  const compiled = await compileDraftAuthoring(draft, schemaDigest, operations, [], new AbortController().signal);
   return savePrivateVersion(compiled);
 }
 
@@ -1344,6 +1351,7 @@ export async function loadTaskPreviewWorkspace(
       name: task.name,
       version: String(task.version),
       digest: task.digest,
+      archiveDigest: task.archive_digest ?? null,
       title: task.title,
       instruction: wire.instruction,
       domain: task.domain,

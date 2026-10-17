@@ -807,6 +807,8 @@ export interface Task {
   readonly canRun?: boolean;
   /** The launch toggle's default from task.toml (long-horizon tasks continue). */
   readonly continueUntilBudget?: boolean | null;
+  /** Where the task's bytes are stored; a draft untouched since this version has it as its manifest. */
+  readonly archiveDigest?: string | null;
   /** The workspace read's raw task.toml and its parsed form; null when it no longer parses. */
   readonly taskToml?: string;
   readonly config?: Readonly<Record<string, JsonValue>> | null;

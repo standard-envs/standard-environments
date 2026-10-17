@@ -64,6 +64,14 @@ function verifierQueryKey(trialId: string, devUserId?: string) {
   return ["trial", trialId, "verifier", devUserId] as const;
 }
 
+/** This task's address with *query*, keeping `?toml=1` when the address has it. */
+function sameTaskHref(taskId: string, query: Record<string, string> = {}): string {
+  const params = new URLSearchParams(query);
+  if (new URL(window.location.href).searchParams.get("toml") === "1") params.set("toml", "1");
+  const search = params.toString();
+  return `/tasks/${taskId}${search ? `?${search}` : ""}`;
+}
+
 export function Workbench({
   taskId,
   initialJobId,
@@ -150,7 +158,7 @@ export function Workbench({
     setDeletedJobIds((previous) => new Set([...previous, ...jobIds]));
     if ((trackedJobId && jobIds.includes(trackedJobId)) ||
         (visibleInitialJobId && jobIds.includes(visibleInitialJobId))) {
-      router.replace(`/tasks/${taskId}`);
+      router.replace(sameTaskHref(taskId));
     }
   }, [router, taskId, trackedJobId, visibleInitialJobId]);
 
@@ -163,7 +171,7 @@ export function Workbench({
     () => ({
       openTrial: (trialId: string) => router.push(`/trials/${trialId}`),
       openCriterion: (criterionId: string) =>
-        router.push(`/tasks/${taskId}?criterion=${criterionId}`),
+        router.push(sameTaskHref(taskId, { criterion: criterionId })),
     }),
     [router, taskId],
   );
@@ -349,7 +357,7 @@ export function Workbench({
             variant="ghost"
             onClick={() => {
               if (initialJobId) {
-                router.replace(`/tasks/${taskId}`);
+                router.replace(sameTaskHref(taskId));
                 return;
               }
               setConfiguring(true);

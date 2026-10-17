@@ -249,6 +249,35 @@ describe("TaskTomlPanel", () => {
     expect(await screen.findByRole("button", { name: "Edit verifier.environment_mode" })).toBeInTheDocument();
   });
 
+  it("drops an edit that puts the saved value back", async () => {
+    stubSchema();
+    const user = userEvent.setup();
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={vi.fn()} />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Edit verifier.environment_mode" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "separate");
+    expect(screen.getByText("1 change staged")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit verifier.environment_mode" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "shared");
+
+    expect(screen.queryByText(/changes? staged/)).not.toBeInTheDocument();
+  });
+
+  it("offers no Edit for a step's name, which also names its folder", async () => {
+    stubSchema();
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={vi.fn()} />,
+      { wrapper: wrapper() },
+    );
+
+    expect(await screen.findByRole("button", { name: "Edit verifier.environment_mode" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: `Edit steps.${SECURITY}.name` })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit task.name" })).not.toBeInTheDocument();
+  });
+
   it("offers no Edit without a save path", async () => {
     stubSchema();
     render(<TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" />, {

@@ -303,10 +303,12 @@ describe("saveTaskConfigEdits", () => {
     { op: "set" as const, path: ["steps", 0, "verifier"], value: { environment_mode: "shared" } },
   ];
   /** A draft revision row as the API sends it. */
-  const revision = (revisionId: string, harborDigest: string) => ({
+  const ARCHIVE = `sha256:${"b".repeat(64)}`;
+  const TASK = { id: TASK_ID, digest: TASK_DIGEST, archiveDigest: ARCHIVE };
+  const revision = (revisionId: string, harborDigest: string, manifestDigest = ARCHIVE) => ({
     revision_id: revisionId,
     sequence: revisionId === REVISION_ID ? 1 : 2,
-    manifest_digest: `sha256:${"b".repeat(64)}`,
+    manifest_digest: manifestDigest,
     harbor_digest: harborDigest,
   });
   /** The draft detail `POST /tasks/{id}/drafts` returns. */
@@ -319,16 +321,20 @@ describe("saveTaskConfigEdits", () => {
   });
 
   /** A fake API for the save path that records each call in order. */
-  function routes(draftDigest: string) {
+  function routes(draftDigest: string, manifestDigest = ARCHIVE, onCompile?: () => void) {
     const calls: string[] = [];
     let revisionId = REVISION_ID;
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
+      // Like the browser's fetch, an aborted signal rejects the request.
+      if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
       calls.push(`${method} ${url.replace(apiUrl(""), "")}`);
       if (url.endsWith(`/tasks/${TASK_ID}/drafts`)) return response(draft(revisionId, draftDigest));
       if (url.endsWith(`/drafts/${DRAFT_ID}/workspace`)) {
-        const current = revision(revisionId, revisionId === REVISION_ID ? draftDigest : `sha256:${"d".repeat(64)}`);
+        const current = revisionId === REVISION_ID
+          ? revision(revisionId, draftDigest, manifestDigest)
+          : revision(revisionId, `sha256:${"d".repeat(64)}`, `sha256:${"f".repeat(64)}`);
         const base = draftWorkspaceWire();
         return response(draftWorkspaceWire({
           draft: { ...base.draft, current },
@@ -344,6 +350,7 @@ describe("saveTaskConfigEdits", () => {
         }));
       }
       if (url.endsWith(`/drafts/${DRAFT_ID}/compile`)) {
+        onCompile?.();
         revisionId = nextRevision;
         return response({
           draft: draft(nextRevision, `sha256:${"d".repeat(64)}`),
@@ -384,7 +391,7 @@ describe("saveTaskConfigEdits", () => {
     const { fetch, calls } = routes(TASK_DIGEST);
 
     const nextTaskId = await authoringApi.saveTaskConfigEdits(
-      { id: TASK_ID, digest: TASK_DIGEST },
+      TASK,
       schemaDigest,
       operations,
     );
@@ -408,11 +415,30 @@ describe("saveTaskConfigEdits", () => {
     expect(JSON.parse(String(save?.[1]?.body))).toEqual({ expected_revision_id: nextRevision });
   });
 
+  it("refuses a draft whose only edits are files outside Harbor's digest", async () => {
+    const { calls } = routes(TASK_DIGEST, `sha256:${"c".repeat(64)}`);
+
+    await expect(authoringApi.saveTaskConfigEdits(TASK, schemaDigest, operations)).rejects.toBeInstanceOf(
+      authoringApi.DraftHasChangesError,
+    );
+    expect(calls).not.toContain(`POST /drafts/${DRAFT_ID}/compile`);
+  });
+
+  it("finishes the save once compiling has started, even if the caller aborts", async () => {
+    const controller = new AbortController();
+    const { calls } = routes(TASK_DIGEST, ARCHIVE, () => controller.abort());
+
+    await expect(authoringApi.saveTaskConfigEdits(TASK, schemaDigest, operations, controller.signal)).resolves.toBe(
+      NEXT_TASK_ID,
+    );
+    expect(calls.at(-1)).toBe(`POST /drafts/${DRAFT_ID}/versions`);
+  });
+
   it("refuses without compiling when the draft already differs from the task", async () => {
-    const { calls } = routes(`sha256:${"e".repeat(64)}`);
+    const { calls } = routes(`sha256:${"e".repeat(64)}`, `sha256:${"e".repeat(64)}`);
 
     const saving = authoringApi.saveTaskConfigEdits(
-      { id: TASK_ID, digest: TASK_DIGEST },
+      TASK,
       schemaDigest,
       operations,
     );
@@ -495,6 +521,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "gate",
     "gatePassed",
     "kind",
+    "manifestDigest",
     "name",
     "org",
     "parentTaskId",
