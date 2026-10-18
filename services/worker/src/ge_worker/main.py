@@ -71,6 +71,7 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities
 from ge_worker.verifier_parity import assert_verifier_parity
+from ge_worker.watchdog import LoopWatchdog
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
@@ -83,10 +84,20 @@ logger = logging.getLogger("ge_worker")
 
 
 async def run() -> None:
-    """Start the worker: take the queue locks, check the schema and serve its queues."""
+    """Serve under a stall watchdog: a loop silent past the heartbeat limit exits."""
     settings = get_worker_settings()
     configure_process_logging(settings.log_level)
+    # Temporal already counts this process's activities lost after the same silence.
+    watchdog = LoopWatchdog(settings.activity_heartbeat_seconds)
+    watchdog.start()
+    try:
+        await serve(settings)
+    finally:
+        watchdog.stop()
 
+
+async def serve(settings: WorkerSettings) -> None:
+    """Start the worker: take the queue locks, check the schema and serve its queues."""
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
     # Job queues, the dispatcher and its sweeps are this deployment's alone.
