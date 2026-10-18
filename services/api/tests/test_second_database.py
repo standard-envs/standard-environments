@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -13,6 +14,76 @@ from harbor_dataset_test_support import create_second_database
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_api.testing import API_ROOT, _drop, _rebuild, migrate_test_database
+
+
+def _wait_for_closed_backends(url: sa.URL, pids: set[int]) -> None:
+    """Wait for test-owned closed clients to leave the server's activity relation."""
+    if not pids:
+        return
+    admin = sa.create_engine(
+        url.set(database="postgres", drivername="postgresql+psycopg"),
+        isolation_level="AUTOCOMMIT",
+    )
+    deadline = time.monotonic() + 5
+    observed = False
+    try:
+        with admin.connect() as connection:
+            while True:
+                remaining = list(
+                    connection.execute(
+                        sa.text(
+                            "SELECT pid, state, left(query, 160) AS query "
+                            "FROM pg_catalog.pg_stat_activity "
+                            "WHERE datname = :database AND pid = ANY(:closed_pids)"
+                        ),
+                        {"database": url.database, "closed_pids": sorted(pids)},
+                    ).mappings()
+                )
+                if not remaining:
+                    return
+                if not observed:
+                    print(
+                        "Waiting for closed test-owned PostgreSQL backends:", remaining
+                    )
+                    observed = True
+                assert time.monotonic() < deadline, (
+                    f"Closed test-owned PostgreSQL backends did not exit: {remaining}"
+                )
+                time.sleep(0.01)
+    finally:
+        admin.dispose()
+
+
+@pytest.fixture(autouse=True)
+def settled_backends(migrated_database: str, monkeypatch):
+    """Keep client close timing out of the real database-occupancy assertions."""
+    base = sa.engine.make_url(migrated_database).database
+    opened: list[tuple[str, int, sa.Connection]] = []
+
+    def record(connection: sa.Connection) -> None:
+        """Retain only this test's sibling identities before their clients close."""
+        name = connection.engine.url.database
+        if name is not None and base is not None and name.startswith(base + "_"):
+            native = connection.connection.driver_connection
+            assert native is not None
+            opened.append((name, native.info.backend_pid, connection))
+
+    def rebuild(url: sa.URL) -> None:
+        """Drain already-closed test clients before applying the unmodified guard."""
+        closed = {
+            pid
+            for name, pid, client in opened
+            if name == url.database and client.closed
+        }
+        _wait_for_closed_backends(url, closed)
+        _rebuild(url)
+
+    sa.event.listen(sa.Engine, "engine_connect", record)
+    monkeypatch.setattr("ge_api.testing._rebuild", rebuild)
+    try:
+        yield rebuild
+    finally:
+        sa.event.remove(sa.Engine, "engine_connect", record)
 
 
 @contextmanager
@@ -197,7 +268,7 @@ def test_only_a_ge_test_database_is_ever_rebuilt(migrated_database: str) -> None
     [("autovacuum worker", False), ("logical replication worker", True), (None, True)],
 )
 def test_rebuild_ignores_only_autovacuum_workers(
-    migrated_database: str, backend_type: str | None, refused: bool
+    migrated_database: str, backend_type: str | None, refused: bool, settled_backends
 ) -> None:
     """A system vacuum row does not impersonate another run's connection."""
     with _sibling(migrated_database, "autovacuum") as engine:
@@ -231,7 +302,7 @@ def test_rebuild_ignores_only_autovacuum_workers(
         )
         try:
             try:
-                _rebuild(engine.url)
+                settled_backends(engine.url)
             except RuntimeError as error:
                 refusal = str(error)
         finally:
