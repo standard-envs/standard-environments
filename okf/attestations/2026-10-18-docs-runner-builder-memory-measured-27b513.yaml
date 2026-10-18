@@ -1,0 +1,7 @@
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/docs/runner-builder-memory-measured"
+  at: "2026-10-18T18:44:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Still open memory item against measurements taken on ge-dev-temporal on 2026-10-18 after release b895bd4 was installed: VmRSS/VmHWM of ge-runner-image-builder and temporal-server, MemAvailable, and a ru_maxrss run of runner_build_executor.source_archive plus ge_core.file_digest.sha256_file against two real Git bundles (319 MB), next to a replay of the pre-1042 whole-file reads. Other sections were not reread."
+  details: "The signer item now records measured figures after PR 1042: idle 132 MB, archive-and-hash peak 87 MB (old path 378 MB, same archive hash)."
