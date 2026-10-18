@@ -5899,6 +5899,28 @@ async def test_a_local_trial_regrades_on_gcpbatch_from_its_shipped_tree(
     ]
 
 
+async def test_a_local_trial_missing_from_its_shipped_tree_is_refused_on_gcpbatch(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Review (gitar): a docker trial the shipped tree does not hold is refused on
+    gcpbatch as on docker, at submit rather than on the Batch VM."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="local-to-remote-missing"
+    )
+    trial.trial_name = f"{trial.trial_name}-never-shipped"
+    await session.flush()
+    _admit_on(monkeypatch, [], {"project_id": "p", "region": "r"})
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"environment": "gcpbatch"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "retained agent outputs" in response.json()["detail"]
+
+
 async def test_a_remote_trial_regrades_on_docker_from_its_retained_tree(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:

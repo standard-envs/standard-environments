@@ -1721,6 +1721,9 @@ async def retry_grading_job(
         tree = source_output_tree(source)
         if tree is None:
             raise JobSubmissionRefused(GRADING_OUTPUTS_UNAVAILABLE)
+        if source.environment in WORKER_LOCAL_ENVIRONMENTS:
+            # The presence and completeness check a docker target gets (review).
+            await _local_regrade_evidence_digest(source, trial, storage)
         if not single_slot_config(source.harbor_job_config):
             raise JobSubmissionRefused(GRADING_REMOTE_MULTI_REFUSAL)
         evidence_digest = f"cas:{tree[0]}:{tree[1]}"

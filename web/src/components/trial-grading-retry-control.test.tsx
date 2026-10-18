@@ -197,6 +197,30 @@ it("shows no version choice for a task with one version", async () => {
   expect(screen.queryByRole("combobox")).toBeNull();
 });
 
+it("disables a lane that is unavailable and cannot prepare", async () => {
+  /** Review: as the run selector does, an unavailable lane is shown but not offered. */
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (String(url).endsWith("/run-groups/readiness")) {
+        return Response.json({
+          lanes: [
+            LANES.lanes[0],
+            { ...LANES.lanes[1], ready: false, can_prepare: false, reason: "no project" },
+          ],
+        });
+      }
+      return Response.json(retryState([]));
+    }),
+  );
+  mount();
+
+  const select = await screen.findByRole("combobox", { name: "Lane to grade on" });
+  const gcp = [...select.querySelectorAll("option")].find((o) => o.value === "gcpbatch");
+  expect(gcp?.disabled).toBe(true);
+  expect(gcp?.textContent).toBe("GCP Batch — unavailable: no project");
+});
+
 it("grades on the chosen lane", async () => {
   /** Picking a lane sends it with the retry; leaving it keeps the run's own. */
   // 9936ea3f ran on Docker; its v4 grader builds only on amd64, so GCP Batch.

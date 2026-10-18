@@ -233,8 +233,14 @@ export function TrialGradingRetryControl({
         >
           <option value="">the run&apos;s lane</option>
           {lanes.map((lane) => (
-            <option key={lane.provider} value={lane.provider}>
-              {lane.label}
+            <option
+              key={lane.provider}
+              value={lane.provider}
+              disabled={!lane.ready && !lane.canPrepare}
+            >
+              {lane.ready || lane.canPrepare
+                ? lane.label
+                : `${lane.label} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
             </option>
           ))}
         </select>
