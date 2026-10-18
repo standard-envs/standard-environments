@@ -183,7 +183,9 @@ def task_section(run: ra_report.Run, task_id: str) -> str:
     ]
     state, messages = run.results.get(task_id, ("", []))
     if state == "invalid":
-        lines.append(f"- your previous analysis of this task was refused; fix: {'; '.join(messages)}")
+        # The messages echo what the last agent wrote from untrusted files: one line each.
+        reasons = "; ".join(ra_common.one_line(message) for message in messages)
+        lines.append(f"- your previous analysis of this task was refused; fix: {reasons}")
     lines.append("- executions:")
     for e in run.by_task[task_id]:
         result = f"{e['outcome']}, reward {e['reward']}, {'passed' if e['passed'] else 'did not pass'}"

@@ -537,7 +537,8 @@ def write_single_summary(run: Run) -> None:
     """SUMMARY.md for one job: its numbers, the verdicts and where its one analysis is; scripts only."""
     task_ids = [t for t in run.index["tasks"] if run.by_task[t]]
     names = ", ".join(ra_common.one_line(run.index["tasks"][t]["name"]) for t in task_ids)
-    analyses = "\n".join(f"- `{ra_common.analysis_path(run.index, t)}`" for t in task_ids)
+    analyses = "\n".join(f"- `{path}`" for path in run.valid_analyses(task_ids)) or "(none is valid)"
+    missing = run.unanalyzed()
     ra_common.write_text(
         run.out / "SUMMARY.md",
         "\n".join(
@@ -558,6 +559,7 @@ def write_single_summary(run: Run) -> None:
                 "",
                 analyses,
                 "",
+                *(["## Tasks not analyzed", "", missing, ""] if missing != "(none)" else []),
             ]
         ),
     )

@@ -273,6 +273,22 @@ def test_single_job_writes_the_csv_and_no_group_or_master_brief(api, out, capsys
     assert rows(out)[0]["run_group_id"] == "" and rows(out)[0]["benchmark_id"] == ""
 
 
+def test_a_one_job_partial_report_names_its_missing_analysis_instead_of_linking_it(api, out, capsys):
+    """Review (PR B): a one-job app run with no analysis files under --partial, but its
+    SUMMARY.md names the task as not analyzed rather than linking a file that is absent."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    path = ra_common.analysis_path(index, TASK_PASSED_ONCE)
+
+    code, printed = report("finish", out, capsys, "--partial")
+
+    summary = (out / "SUMMARY.md").read_text()
+    assert code == 0 and printed["unanalyzed"] == [path]
+    assert "## Tasks not analyzed" in summary and f"- `{path}`: pending" in summary
+    assert summary.split("## The analysis")[1].split("##")[0].strip() == "(none is valid)"
+
+
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
     """Csv is byte identical across runs and complete only with all three levels."""
     assert report("finish", out, capsys)[0] == 1
