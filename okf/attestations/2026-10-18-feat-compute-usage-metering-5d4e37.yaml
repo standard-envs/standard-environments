@@ -132,3 +132,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because layer 3's openapi.json gained the compute-usage admin fields (ended, unmatched, billed_per_run) and the close's 409 and 502; searched the note for compute usage and /admin/ routes: it names only the books revision head (e689f6cb0dec, unchanged here) and the run purge routes; the rest was not reread."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T22:11:31Z"
+  kind: reread
+  status: pass
+  method: "Reread the billing paragraph (line 678) against .env.local.example, infra/main-vm/env.example and ge_api/settings.py billing_export_table: it names GE_API_BILLING_EXPORT_TABLE beside the worker's table, as layer 3 adds it to the local template. The rest of the note was not reread."
+  details: "No text change: the note already names the API's billing export table setting."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T22:11:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md, which it depends on, gained one clause on the API's billing_export_table setting; searched this note for compute usage and billing: it names neither; the rest was not reread."
