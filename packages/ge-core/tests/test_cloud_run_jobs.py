@@ -239,3 +239,19 @@ async def test_an_execution_outside_this_job_is_refused_before_any_call(
     with pytest.raises(ValueError, match="not an execution of"):
         await _jobs(session).cancel(name)
     assert session.calls == []
+
+
+async def test_an_unreadable_template_still_records_the_execution_unpriced() -> None:
+    """PR 1048 review: a 503 on the template read records the attempt with no shape,
+    so its close still lands and the estimate says unpriced."""
+    session = _Session("unavailable", "run-short")
+    seen: list[JobShape] = []
+
+    async def record(shape: JobShape) -> None:
+        """Keep the shape the launch was recorded with."""
+        seen.append(shape)
+
+    await _jobs(session).run({}, timeout_seconds=60, record=record)
+
+    ((shape,),) = [seen]
+    assert (shape.region, shape.vcpus, shape.memory_mib) == ("us-east1", None, None)

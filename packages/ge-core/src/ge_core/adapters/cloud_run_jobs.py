@@ -123,7 +123,12 @@ class CloudRunJobs:
         """Record the launch, then start one execution with *env* added; its name.
         A failed record is logged, never a refused launch (`LaunchMeter`)."""
         try:
-            await record(await self.shape())
+            shape = await self.shape()
+        except Exception:  # noqa: BLE001 -- an unknown shape is recorded unpriced
+            logger.warning("template unreadable for %s", self._job, exc_info=True)
+            shape = JobShape(self._job_id, self._region, None, None)
+        try:
+            await record(shape)
         except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
             logger.warning("usage record failed for %s", self._job, exc_info=True)
         overrides = {
