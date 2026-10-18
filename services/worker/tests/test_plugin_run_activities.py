@@ -338,6 +338,35 @@ async def test_a_poll_stops_an_execution_its_launcher_cancelled(
     assert jobs.cancelled == [EXECUTION]
 
 
+@pytest.mark.parametrize("status", [AnalysisStatus.FAILED, AnalysisStatus.READY])
+async def test_a_poll_stops_an_execution_whose_analysis_was_filed(
+    sessions, store, tmp_path, status
+) -> None:
+    """A second execution still running once its analysis was filed (2f4c470b) is
+    stopped by the next look, so it spends nothing after the report."""
+    analysis_id = await _seed(sessions, store)
+    filed = {"status": status, "ended_at": sa.func.now()}
+    if status is AnalysisStatus.READY:
+        # A ready analysis has its report tree, as filing stores it.
+        filed |= {"manifest_digest": "sha256:" + "0" * 64, "file_count": 1}
+        filed |= {"unpacked_bytes": 1}
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis_id)
+            .values(**filed)
+        )
+    jobs = FakeJobs(ExecutionState.RUNNING)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    seen = await activities.poll(str(analysis_id), EXECUTION)
+
+    assert seen.state is ExecutionState.RUNNING
+    assert jobs.cancelled == [EXECUTION]
+
+
 async def test_a_finish_files_the_result_and_deletes_the_secret(
     sessions, store, tmp_path
 ) -> None:

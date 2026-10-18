@@ -446,8 +446,8 @@ class PluginRunActivities:
 
     @activity.defn(name="plugin_run_poll")
     async def poll(self, analysis_id: str, execution: str) -> Seen:
-        """One look at the execution; a run cancelled, or whose launcher or payer is
-        suspended or deleted since it started, is stopped here."""
+        """One look at the execution; a run filed or cancelled, or whose launcher
+        or payer is suspended or deleted since it started, is stopped here."""
         deps = self._ready()
         async with deps.sessions() as session, session.begin():
             row = (
@@ -476,7 +476,8 @@ class PluginRunActivities:
                     )
                     .values(status=AnalysisStatus.CANCELLED, ended_at=datetime.now(UTC))
                 )
-            stop = row is None or gone or row.status == AnalysisStatus.CANCELLED
+            # A filed analysis has no running execution left spending on it.
+            stop = row is None or gone or row.status != AnalysisStatus.QUEUED
         view = await deps.jobs.get(execution)
         if view is None:
             return Seen(state=ExecutionState.FAILED, message="the execution is gone")
