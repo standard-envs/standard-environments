@@ -28,6 +28,7 @@ from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.models.credential import CredentialKind
 from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_worker.metering import close_cloud_run, cloud_run_recorder, task_qa_attempt_key
 from ge_worker.plugin_runs import PluginRunDeps, Seen
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,7 @@ class TaskQaActivities:
                     within=timedelta(hours=1),
                 )
             secret_ref = credential.secret_ref
+            owner = row.owner_id
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
             order = SessionOrder(
                 session_id=UUID(session_id),
@@ -158,7 +160,16 @@ class TaskQaActivities:
         )
         order.secret_version = version
         execution = await deps.jobs.run(
-            {SESSION_ORDER_ENV: order.model_dump_json()}, timeout_seconds=7200
+            {SESSION_ORDER_ENV: order.model_dump_json()},
+            timeout_seconds=7200,
+            record=cloud_run_recorder(
+                deps.sessions,
+                attempt_key=task_qa_attempt_key(session_id, generation),
+                user_id=owner,
+                feature="task_qa",
+                subject_kind="task_qa_session",
+                subject_id=session_id,
+            ),
         )
         try:
             async with deps.sessions() as db, db.begin():
@@ -277,6 +288,10 @@ class TaskQaActivities:
                     execution = execution or row.execution or ""
         if execution and error:
             await self.deps.jobs.cancel(execution)
+            # As plugin-run finish: the secret and usage close wait until it stopped.
+            stopped = await self.deps.jobs.get(execution)
+            if stopped is not None and stopped.state is ExecutionState.RUNNING:
+                raise RuntimeError("Task QA execution is still stopping; retry finish")
         try:
             try:
                 await self.publish_rotation(session_id, generation)
@@ -301,6 +316,14 @@ class TaskQaActivities:
                         row,
                         error or "Runtime stopped before saving its final checkpoint",
                     )
+            # Last, inside the guard: the close fails open, and the secret below is
+            # deleted even if a books error escapes it.
+            await close_cloud_run(
+                self.deps.sessions,
+                self.deps.jobs,
+                task_qa_attempt_key(session_id, generation),
+                execution,
+            )
         finally:
             await self.deps.secrets.delete_secret(
                 f"ge-task-qa-{session_id}-{generation}"

@@ -28,6 +28,8 @@ from ge_core.gcp_batch.client import (
     BatchJobExists,
     BatchJobMissing,
     BatchJobRequest,
+    BatchJobView,
+    event_times,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
@@ -38,7 +40,15 @@ from ge_core.plugins.skill2env.contracts import (
     GenerationResult,
 )
 from ge_core.plugins.skill2env.plugin import PLUGIN
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.runner import (
+    JobSpec,
+    LaunchMeter,
+    LaunchRecord,
+    PhaseEnding,
+    RunHandle,
+    RunStatus,
+    RuntimeState,
+)
 from ge_core.runner_code import RunnerCode
 from ge_core.runner_contract import image_contract_digest, worker_runner_contract_digest
 from ge_core.runner_images import (
@@ -119,6 +129,7 @@ class Skill2EnvGcpRunner:
         self._job_id: UUID | None = None
         self._image_probe_owner = self
         self._admit_image: Callable[[UUID, str, str], Awaitable[None]] | None = None
+        self._meter: LaunchMeter | None = None
         self._prepared_runner_image: str | None = None
         self._launch_runner_image: ContextVar[tuple[UUID | None, str, str] | None] = (
             ContextVar("skill2env_phase_runner_image", default=None)
@@ -278,6 +289,10 @@ class Skill2EnvGcpRunner:
             if replacement is not None:
                 return [], replacement
         return [reason], None
+
+    def use_launch_meter(self, meter: LaunchMeter) -> None:
+        """Report every later phase VM to *meter*; job-local copies inherit it."""
+        self._meter = meter
 
     def for_phase_admission(
         self, admit: Callable[[UUID], Awaitable[None]]
@@ -668,6 +683,22 @@ class Skill2EnvGcpRunner:
         created_name = state.batch_name
         if self._admit_image is not None:
             await self._admit_image(state.job_id, phase.runner_image_policy_key, image)
+        # Every launch is metered: `JobService._runner_for` binds the meter on the
+        # shared runner before `for_preparation`/`for_runner_image` copy it, and the
+        # copies keep `_meter` (PR 1048 review asked whether skill2env skips it).
+        if self._meter is not None:
+            await self._meter.launched(
+                LaunchRecord(
+                    job_id=state.job_id,
+                    attempt_key=request.job_id,
+                    phase=state.phase,
+                    attempt=0,
+                    machine_type=request.machine_type,
+                    region=request.region,
+                    provisioning_model=request.provisioning_model,
+                    boot_disk_gib=request.boot_disk_gb,
+                )
+            )
         try:
             created_name = (await c.batch.create_job(request)).name
         except BatchJobExists as exc:
@@ -853,6 +884,7 @@ class Skill2EnvGcpRunner:
                 if state.phase == "generation":
                     if not state.auth_reconciled or state.secret_version is not None:
                         return await self._save(state)
+                    await self._end_phase(state, view)
                     state.phase, state.batch_name = (
                         "validation",
                         self._batch_name(state.job_id, "validation"),
@@ -862,6 +894,23 @@ class Skill2EnvGcpRunner:
                     return self._handle(state)
                 state.status = RunStatus.SUCCEEDED
         return await self._save(state)
+
+    async def _end_phase(
+        self, state: ConversionHandle, view: BatchJobView | None
+    ) -> None:
+        """Close a finished phase's attempt at its own VM times.
+        The last phase is closed by the job's terminal reconciliation."""
+        if self._meter is None or view is None:
+            return
+        running_at, ended_at = event_times(view)
+        await self._meter.ended(
+            PhaseEnding(
+                attempt_key=state.batch_name.rsplit("/", 1)[-1],
+                running_at=running_at,
+                ended_at=ended_at or datetime.now(UTC),
+                completed=True,
+            )
+        )
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
         """Journal cancellation before sending it, and wait for proof the VM stopped."""

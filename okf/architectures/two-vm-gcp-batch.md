@@ -581,6 +581,11 @@ the row's handle at the tree's `<job_id>/handle.json`, which `batch_evidence.bat
 recognises a batch tree by (`test_ingest_recognises_the_tree_the_runner_itself_materialised`);
 nothing is written to the worker's disk.
 
+The runner also reports to the compute usage books through the record-only
+`RunnerLaunchMetering` port: each phase attempt before `_create_job`, and from
+`_write_handle` each phase the new handle shows succeeded or replaced. A failed record
+is logged and never stops the launch (`compute-usage-metering.md`).
+
 ## The batch bucket is the record (453)
 
 **Since U9 (2026-10-02) the record is wherever the handle says.** `GcpBatchHandle.trees`

@@ -45,7 +45,6 @@ class CostRecord(BaseModel):
     n_cache_tokens: int | None = None
     n_output_tokens: int | None = None
     cost_usd: float | None = None
-    compute_seconds: float | None = None  # billed alongside model spend, SPEC 5.5
     litellm_key: str | None = None  # the virtual key this was attributed through
     #: The vault credential that paid, when a BYO tier did (ticket 101). NULL
     #: for platform-metered spend, which has no user credential. Present on the

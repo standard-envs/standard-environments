@@ -1,0 +1,133 @@
+"""The Batch runner records each attempt before its create and closes what ends."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+
+from ge_core.gcp_batch.client import CANCELLED, RUNNING, SCHEDULED, SUCCEEDED
+from ge_core.gcp_batch.handle import batch_job_id
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.testing import REGION, Harness
+from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunnerLaunchMetering
+
+
+class RecordingMeter:
+    """Keeps each event with how many creates Batch had seen when it arrived."""
+
+    def __init__(self, harness: Harness) -> None:
+        """Watch *harness*'s fake Batch."""
+        self.harness = harness
+        self.launched_at: list[tuple[LaunchRecord, int]] = []
+        self.endings: list[PhaseEnding] = []
+
+    async def launched(self, record: LaunchRecord) -> None:
+        """Note the launch and the creates already made."""
+        self.launched_at.append((record, len(self.harness.batch.requests)))
+
+    async def ended(self, ending: PhaseEnding) -> None:
+        """Note the ending."""
+        self.endings.append(ending)
+
+
+def _metered(tmp_path: Path) -> tuple[Harness, RecordingMeter]:
+    """A harness whose runner reports to a recording meter."""
+    h = Harness(tmp_path)
+    meter = RecordingMeter(h)
+    assert isinstance(h.runner, RunnerLaunchMetering)
+    h.runner.use_launch_meter(meter)
+    return h, meter
+
+
+async def test_each_phase_is_recorded_before_its_create(tmp_path: Path) -> None:
+    """Agent and grader each get a record before Batch sees the create request."""
+    h, meter = _metered(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent, RUNNING)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(agent, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    assert [(r.attempt_key, seen) for r, seen in meter.launched_at] == [
+        (batch_job_id(spec.job_id, BatchPhase.AGENT), 0),
+        (batch_job_id(spec.job_id, BatchPhase.GRADER), 1),
+    ]
+    first = meter.launched_at[0][0]
+    assert (first.phase, first.machine_type, first.region) == (
+        "agent",
+        h.batch.requests[0].machine_type,
+        REGION,
+    )
+    assert first.provisioning_model == "STANDARD"
+    # The agent phase's close lands before the grader runs, with its own times.
+    (ending,) = meter.endings
+    assert ending.attempt_key == batch_job_id(spec.job_id, BatchPhase.AGENT)
+    assert ending.completed and ending.running_at is not None
+    assert ending.machine_type == h.batch.requests[0].machine_type
+
+
+async def test_a_replaced_attempt_is_closed_and_the_new_one_recorded(
+    tmp_path: Path,
+) -> None:
+    """A stalled placement re-creates the job: the first attempt closes, -r1 records."""
+    h, meter = _metered(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.launch(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, SCHEDULED, at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(first, CANCELLED)
+    handle = await h.runner.status(handle)
+
+    assert [r.attempt_key for r, _ in meter.launched_at] == [
+        batch_job_id(spec.job_id, BatchPhase.AGENT),
+        batch_job_id(spec.job_id, BatchPhase.AGENT, 1),
+    ]
+    assert meter.launched_at[1][0].attempt == 1
+    (ending,) = meter.endings
+    assert ending.attempt_key == batch_job_id(spec.job_id, BatchPhase.AGENT)
+    assert not ending.completed and ending.running_at is None
+
+
+async def test_a_job_local_copy_keeps_reporting_to_the_shared_meter(
+    tmp_path: Path,
+) -> None:
+    """A per-job image pin copies the runner; the copy still reports its launches."""
+    h, meter = _metered(tmp_path)
+    h.runner = h.runner.for_runner_image(h.settings.runner_image or "")
+    await h.launch(h.spec())
+    assert len(meter.launched_at) == 1
+
+
+async def test_a_failed_meter_only_read_never_blocks_the_handle_write(
+    tmp_path: Path,
+) -> None:
+    """PR 1048 review: the prior-handle read exists only for the meter, so its
+    failure is logged and the handle is still saved before the provider call."""
+    h, meter = _metered(tmp_path)
+    spec = h.spec()
+    await h.launch(spec)
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None
+    saved: list[str] = []
+    real_save = h.handles.save
+
+    async def broken_load(job_id):  # noqa: ANN001, ANN202
+        """The handle row cannot be read."""
+        raise ConnectionError("database down")
+
+    async def save(job_id, provider, raw):  # noqa: ANN001, ANN202
+        """Save through the fake, noting the write."""
+        saved.append(raw)
+        await real_save(job_id, provider, raw)
+
+    h.handles.load = broken_load  # type: ignore[method-assign]
+    h.handles.save = save  # type: ignore[method-assign]
+    await h.runner._write_handle(typed)
+
+    assert saved and meter.endings == []

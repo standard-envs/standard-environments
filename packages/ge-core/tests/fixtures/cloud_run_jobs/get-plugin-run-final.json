@@ -1,0 +1,73 @@
+{
+  "status": 200,
+  "body": {
+    "name": "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-plugin-run/executions/ge-plugin-run-lwfjb",
+    "uid": "11838c64-4697-45a2-8aa2-78b7028e3c44",
+    "generation": "1",
+    "createTime": "2026-10-17T18:34:18.511739Z",
+    "completionTime": "2026-10-17T18:40:13.910681Z",
+    "updateTime": "2026-10-17T18:34:18.511739Z",
+    "launchStage": "BETA",
+    "job": "ge-plugin-run",
+    "parallelism": 1,
+    "taskCount": 1,
+    "template": {
+      "containers": [
+        {
+          "image": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run@sha256:72cdf9601307ffddfec68af3bcd52cd71c5469eb230502a3264b6b389dac4a21",
+          "env": [
+            {
+              "name": "GE_PLUGIN_ORDER",
+              "value": "{\"analysis_id\":\"ef982763-448a-40d3-9896-7f55a4ae0df7\",\"plugin\":\"trace-to-skill\",\"version\":\"0.2.0\",\"target\":\"refinement\",\"target_ids\":[\"ef982763-448a-40d3-9896-7f55a4ae0df7\"],\"skill\":\"cas:sha256:86326134a9a8813134ab5d47e949ce52afa757f1c5c4330732ee47b11d230ac8/trace-to-skill\",\"cli\":\"codex\",\"model\":\"gpt-6-luna\",\"effort\":null,\"credential\":\"signin\",\"secret_version\":\"projects/453345977606/secrets/ge-plugin-ef982763-448a-40d3-9896-7f55a4ae0df7/versions/1\",\"cas_bucket\":\"general-envs-poc-20260824-cas\",\"cas_project\":\"general-envs-poc-20260824\"}"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "2",
+              "memory": "8Gi"
+            }
+          },
+          "sandboxLauncher": true
+        }
+      ],
+      "maxRetries": 0,
+      "timeout": "3300s",
+      "serviceAccount": "ge-dev-plugin-run@general-envs-poc-20260824.iam.gserviceaccount.com",
+      "executionEnvironment": "EXECUTION_ENVIRONMENT_GEN2"
+    },
+    "conditions": [
+      {
+        "type": "Started",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Started deployed execution in 19.14s.",
+        "lastTransitionTime": "2026-10-17T18:35:02.551421Z"
+      },
+      {
+        "type": "Completed",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Execution completed successfully in 5m28.41s.",
+        "lastTransitionTime": "2026-10-17T18:40:13.910681Z"
+      },
+      {
+        "type": "ContainerReady",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Imported container image in 24.79s.",
+        "lastTransitionTime": "2026-10-17T18:34:43.306150Z"
+      },
+      {
+        "type": "ResourcesAvailable",
+        "state": "CONDITION_SUCCEEDED",
+        "message": "Provisioned imported containers.",
+        "lastTransitionTime": "2026-10-17T18:34:43.403845Z"
+      }
+    ],
+    "observedGeneration": "1",
+    "succeededCount": 1,
+    "startTime": "2026-10-17T18:34:45.495914Z",
+    "logUri": "https://console.cloud.google.com/logs/viewer?project=general-envs-poc-20260824&advancedFilter=resource.type%3D%22cloud_run_job%22%0Aresource.labels.job_name%3D%22ge-plugin-run%22%0Aresource.labels.location%3D%22us-east1%22%0Alabels.%22run.googleapis.com/execution_name%22%3D%22ge-plugin-run-lwfjb%22",
+    "creator": "ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "client": "gcloud",
+    "clientVersion": "589.0.0",
+    "etag": "\"CKr_ztYGEPiIgvQB/cHJvamVjdHMvZ2VuZXJhbC1lbnZzLXBvYy0yMDI2MDgyNC9sb2NhdGlvbnMvdXMtZWFzdDEvam9icy9nZS1wbHVnaW4tcnVuL2V4ZWN1dGlvbnMvZ2UtcGx1Z2luLXJ1bi1sd2ZqYg\""
+  }
+}

@@ -730,3 +730,7 @@ Early indexed failures recover missing harness pins only from a uniquely matchin
 job agent. Unindexed jobs use the retained slot revision digest, falling back to the frozen run
 task digest when no draft override exists. Clear run evidence
 returns to task-only context; the picker height is capped to leave the transcript visible.
+
+## Compute usage metering (2026-10-18)
+
+Each Task QA generation is one compute usage attempt (`task_qa:<session>:<generation>`), recorded with the plugin job's template shape before `:run` and closed from the execution's own times (`compute-usage-metering.md`).

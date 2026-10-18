@@ -6,7 +6,7 @@ import io
 import json
 import tarfile
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -974,3 +974,60 @@ async def test_auth_version_fetch_closes_transport(monkeypatch, failure):
         assert await runtime.read_auth_version(version) == "{}"
     read.assert_called_once_with(name=version)
     close.assert_called_once_with()
+
+
+class _RecordingMeter:
+    """Keeps every launch and ending the runner reports."""
+
+    def __init__(self) -> None:
+        """Start with nothing recorded."""
+        self.launched_keys: list[str] = []
+        self.endings: list = []
+
+    async def launched(self, record) -> None:  # noqa: ANN001
+        """Note the launch."""
+        self.launched_keys.append(record.attempt_key)
+
+    async def ended(self, ending) -> None:  # noqa: ANN001
+        """Note the ending."""
+        self.endings.append(ending)
+
+
+@pytest.mark.asyncio
+async def test_generation_closes_at_its_own_end_when_validation_starts(harness):
+    """PR 1048 review: generation's attempt ends with its VM, not at the job's end,
+    so it never takes validation's runtime or outcome."""
+    runner, batch, _, named, request, spec = harness
+    meter = _RecordingMeter()
+    runner.use_launch_meter(meter)
+    handle = await runner.submit(spec)
+    state = ConversionHandle.model_validate_json(handle.external_ref)
+    ran = datetime(2026, 8, 28, 12, 1, tzinfo=UTC)
+    done = datetime(2026, 8, 28, 12, 9, tzinfo=UTC)
+    batch.set_state(state.batch_name, "RUNNING", at=ran)
+    batch.set_state(state.batch_name, "SUCCEEDED", at=done)
+    await named.write(
+        object_name(request.job_id, "generation", "done.json"),
+        json.dumps({"job_id": str(request.job_id), "phase": "generation"}).encode(),
+    )
+    await runner.status(handle)
+    await runner.release_auth_rotation(request.job_id)
+    await runner.status(handle)
+
+    generation = state.batch_name.rsplit("/", 1)[-1]
+    assert meter.launched_keys == [
+        generation,
+        f"ge-s2e-{request.job_id.hex}-validation",
+    ]
+    (ending,) = meter.endings
+    assert (
+        ending.attempt_key,
+        ending.running_at,
+        ending.ended_at,
+        ending.completed,
+    ) == (
+        generation,
+        ran,
+        done,
+        True,
+    )

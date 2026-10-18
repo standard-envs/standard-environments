@@ -42,7 +42,11 @@ from ge_api.services.credentials import (
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import parties_active, queued_run_refusal
-from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+from ge_core.adapters.cloud_run_jobs import (
+    ExecutionState,
+    ExecutionView,
+    LaunchRecorder,
+)
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
 from ge_core.gcp_batch.objects import NamedObjectStore
@@ -61,6 +65,11 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, plugin, plugins_root
 from ge_core.scrubber import scrub
 from ge_worker.activity_heartbeat import heartbeating
+from ge_worker.metering import (
+    close_cloud_run,
+    cloud_run_recorder,
+    plugin_run_attempt_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -95,8 +104,10 @@ def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
 class _Jobs(Protocol):
     """The part of `CloudRunJobs` a run uses."""
 
-    async def run(self, env: dict[str, str], *, timeout_seconds: int) -> str:
-        """Start one execution; its name."""
+    async def run(
+        self, env: dict[str, str], *, timeout_seconds: int, record: LaunchRecorder
+    ) -> str:
+        """Record the launch, then start one execution; its name."""
         ...
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -337,6 +348,7 @@ class PluginRunActivities:
             if not self._owns(analysis):
                 return Launched(execution="", secret_version="", secret_ref="")
             found = _plugin(analysis)
+            launcher, feature = analysis.submitted_by, found.name
             if f"{found.name}@{found.version}" != analysis.producer:
                 # A deploy between staging and launch: the skill is the older version's.
                 raise PluginRunUnavailable(
@@ -401,7 +413,16 @@ class PluginRunActivities:
         # so one that has not read it yet exits with no sign-in; matching executions by
         # label would add a reconcile path for that rare case.
         execution = await deps.jobs.run(
-            {ORDER_ENV: order.model_dump_json()}, timeout_seconds=timeout
+            {ORDER_ENV: order.model_dump_json()},
+            timeout_seconds=timeout,
+            record=cloud_run_recorder(
+                deps.sessions,
+                attempt_key=plugin_run_attempt_key(analysis_id),
+                user_id=launcher,
+                feature=feature,
+                subject_kind="analysis",
+                subject_id=analysis_id,
+            ),
         )
         try:
             async with deps.sessions() as session, session.begin():
@@ -508,6 +529,8 @@ class PluginRunActivities:
             )
         if owner is not None and owner != self._deployment:
             # Another stack owns this run: stop only an execution this workflow started.
+            # Review note (PR 1048): no usage close here; the attempt key is per
+            # analysis, so the owning stack's finish closes it from the run it made.
             if launched is not None and launched.execution:
                 await deps.jobs.cancel(launched.execution)
             return
@@ -538,6 +561,10 @@ class PluginRunActivities:
                     raise RuntimeError(
                         "plugin execution is still stopping; retry finish"
                     )
+            # Closed before any delete path below: usage outlives the analysis (R20).
+            await close_cloud_run(
+                deps.sessions, deps.jobs, plugin_run_attempt_key(analysis_id), execution
+            )
             async with deps.sessions() as session:
                 kept = await session.scalar(
                     sa.select(Analysis.analysis_id).where(
