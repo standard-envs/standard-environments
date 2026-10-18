@@ -433,7 +433,7 @@ VM's own resolver: Tailscale joins with `--accept-dns=false`, because on 2026-10
 migration wedged `tailscaled`, whose MagicDNS was then the only resolver, and the proxy
 lost `sqladmin.googleapis.com` until DNS was restored. Namespace `ge-dev`, 30-day
 retention. The frontend requires mTLS: the API, worker and orchestrator connect
-through `ge_api.services.temporal_control.connect_temporal`, which presents the
+through `ge_api.temporal_client.connect_temporal`, which presents the
 `GE_TEMPORAL__TLS_*` certificate when set and connects in plaintext otherwise
 (the local dev server). See [the server runbook](../runbooks/temporal-server.md) and
 [control-plane hosting](gcp-control-plane.md).

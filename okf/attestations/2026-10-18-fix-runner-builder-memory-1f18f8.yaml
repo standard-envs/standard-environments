@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
   details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:39:04Z"
+  kind: reread
+  status: pass
+  method: "Read the shared connection-helper sentence against ge_api/temporal_client.py and its three importers (orchestrator main, worker main, runner_main). The rest of the note was not reread."
+  details: "The shared Temporal connection helper is now ge_api.temporal_client.connect_temporal (moved from ge_api.services.temporal_control)."
