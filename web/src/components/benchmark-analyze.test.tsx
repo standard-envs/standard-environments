@@ -20,7 +20,7 @@ const LOW_ROW = "row:sha256:ad55d4efe660b640bb26265318a837946d24e3a3eeb1eb11bf36
 const SECOND = "22222222-2222-4222-8222-222222222222";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
-vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView }: { launchable?: boolean; target: unknown; onView?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}</> }));
+vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}</> }));
 const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
@@ -588,6 +588,18 @@ it("analyzes a row pooled from several runs by its jobs, launchable only when th
   const pooled = await waitFor(() => screen.getAllByText("Analyze control").find((control) => control.getAttribute("data-target") === target)!);
   await waitFor(() => expect(fetchRunGroup).toHaveBeenCalledWith(other.group_id, expect.anything()));
   expect(pooled).toHaveAttribute("data-launchable", "false");
+});
+
+it("shows the analysis picked on a row below the table and keeps the pick in the URL", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "Pick older" })[index]);
+  expect(await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeInTheDocument();
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("analysis")).toEqual([`${XHIGH_ROW}:55555555-5555-4555-8555-555555555555`]));
 });
 
 it("shows a row's report below the table when its View analysis is clicked", async () => {

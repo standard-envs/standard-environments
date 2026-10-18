@@ -288,13 +288,17 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
 
 /** One row per model and reasoning setting of the selected group; each row expands to the runs it pools,
  *  or, for GE Analyze, carries its own analysis status, report and launch with nothing to select. */
-function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, select, limit, launchable, analyze = false, onView }: {
+function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, select, limit, launchable, analyze = false, onView, picks = {}, onPick }: {
   rows: Candidate[];
   /** Rows and runs whose every run the viewer submitted, or any for an admin. */
   launchable: ReadonlySet<string>;
   analyze?: boolean;
   /** Shows a row's report below the table. */
   onView?: (id: string) => void;
+  /** The analysis each row shows when not its newest, by row id. */
+  picks?: Readonly<Record<string, string | undefined>>;
+  /** Shows the chosen one of a row's analyses below the table. */
+  onPick?: (id: string, analysisId: string) => void;
   selected: string[];
   selectedCount: number;
   limit?: number;
@@ -327,7 +331,7 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
       <thead><tr><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Analysis</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} className="border-t border-border-soft align-top">
         {settings(row)}
-        <td className="py-2">{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} /> : null}</td>
+        <td className="py-2">{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
       </tr>)}</tbody>
     </table>
   </div>;
@@ -794,7 +798,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {workspace === "metrics" ? <p className="text-sm text-muted">Compare up to {MAX_METRICS_RUNS} {custom ? "rows or runs" : "runs"} at a time.</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
-    {custom ? <ModelRowSelector analyze={analyzeRows} onView={setViewed} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
+    {custom ? <ModelRowSelector analyze={analyzeRows} onView={setViewed} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed(id); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
       : null}
     {custom && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
     {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}

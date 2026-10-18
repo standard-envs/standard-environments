@@ -204,3 +204,24 @@ it("gives the next analysis its own Cancel after an earlier one was cancelled", 
   );
   expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 });
+
+it("picks among a target's ready analyses, newest first, when it shows reports in place", async () => {
+  const user = userEvent.setup();
+  const older = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+    analysis({ createdAt: "2026-10-12T20:00:00Z", model: "gpt-6-luna" }),
+    analysis({ analysisId: "f0e1d2c3-b4a5-4697-8879-6a5b4c3d2e1f", status: "failed", createdAt: "2026-10-11T20:00:00Z" }),
+    analysis({ analysisId: older, createdAt: "2026-10-10T20:00:00Z" }),
+  ]);
+  const onPick = vi.fn();
+  const onView = vi.fn();
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={onView} onPick={onPick} />);
+  const picker = await screen.findByRole("combobox", { name: "Analysis to view" });
+  expect(picker).toHaveValue("d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
+  // A failed analysis has no report to view, so only the two ready ones are offered.
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  await user.selectOptions(picker, older);
+  expect(onPick).toHaveBeenCalledWith(older);
+  await user.click(screen.getByRole("button", { name: "View analysis" }));
+  expect(onView).toHaveBeenCalledTimes(1);
+});

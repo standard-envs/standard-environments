@@ -118,13 +118,17 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
 
 /** An Analyze button for one target that also links its newest analysis, polling
  *  while that one is running, with Cancel beside it. */
-export function AnalyzeControl({ target, label = "GE analyze", launchable = true, onView }: {
+export function AnalyzeControl({ target, label = "GE analyze", launchable = true, onView, picked, onPick }: {
   target: AnalysisTarget;
   label?: string;
   /** False hides only the launch button; earlier reports and a queued analysis's Cancel stay. */
   launchable?: boolean;
   /** Shows the report in place instead of opening its page. */
   onView?: () => void;
+  /** The ready analysis chosen to view, when not the newest. */
+  picked?: string;
+  /** Chooses one of the target's ready analyses to view, newest by default. */
+  onPick?: (analysisId: string) => void;
 }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
@@ -144,6 +148,7 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
   const newest = analyses.data?.[0];
   // A newer launch that failed or still runs does not hide the last report.
   const report = analyses.data?.find((entry) => entry.status === "ready");
+  const ready = analyses.data?.filter((entry) => entry.status === "ready") ?? [];
 
   return (
     <span className="inline-flex items-center gap-2">
@@ -151,9 +156,25 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
         <AnalysisState key={newest.analysisId} newest={newest} onCancelled={() => void queryClient.invalidateQueries({ queryKey: key })} />
       ) : null}
       {report && onView ? (
-        <button type="button" onClick={onView} className="font-mono text-[11px] text-accent underline">
-          View analysis
-        </button>
+        <>
+          {onPick && ready.length > 1 ? (
+            <select
+              aria-label="Analysis to view"
+              className="rounded border border-border-soft bg-panel px-1 py-0.5 font-mono text-[11px]"
+              value={ready.some((entry) => entry.analysisId === picked) ? picked : report.analysisId}
+              onChange={(event) => onPick(event.target.value)}
+            >
+              {ready.map((entry, index) => (
+                <option key={entry.analysisId} value={entry.analysisId}>
+                  {index === 0 ? "Newest · " : ""}{new Date(entry.createdAt).toLocaleString()}{entry.model ? ` · ${entry.model}` : ""}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <button type="button" onClick={onView} className="font-mono text-[11px] text-accent underline">
+            View analysis
+          </button>
+        </>
       ) : report ? (
         <Link href={`/benchmarks/analyses/${report.analysisId}`} className="font-mono text-[11px] text-accent underline">
           View analysis
