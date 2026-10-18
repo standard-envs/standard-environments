@@ -1775,3 +1775,34 @@ async def test_usage_never_falls_below_what_the_cli_itself_reported(
         "cached_input_tokens": CODEX_SESSIONS_USAGE["cached_input_tokens"],
         "output_tokens": CODEX_SESSIONS_USAGE["output_tokens"],
     }
+
+
+async def test_a_run_cancelled_midway_through_conversion_leaves_no_harbor_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gitar (PR 1051): sessions converted before a cancellation are still the run's to
+    clean, so no `harbor-*` copy of a session outlives it in the work folder."""
+    from ge_core import plugin_exec
+
+    real = plugin_exec.harbor_conversion
+    calls: list[str] = []
+
+    def cancelled_second(path, identity, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Convert the first session, then stop as a cancelled task does."""
+        calls.append(path.name)
+        if len(calls) == 2:
+            raise asyncio.CancelledError
+        return real(path, identity, **kwargs)
+
+    monkeypatch.setattr(plugin_exec, "harbor_conversion", cancelled_second)
+
+    with pytest.raises(asyncio.CancelledError):
+        await _run(
+            tmp_path,
+            CredentialKind.SIGNIN,
+            then=COPY_CODEX_SESSIONS,
+            events=_lead_events("codex"),
+        )
+
+    assert len(calls) == 2
+    assert list((tmp_path / "work").glob("harbor-*")) == []

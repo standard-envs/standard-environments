@@ -590,10 +590,11 @@ def convert_traces(
     logs: Path,
     globs: Sequence[str],
     convert: Callable[[Path, tuple[int, int]], Converted],
+    conversions: dict[tuple[int, int], Converted] | None = None,
 ) -> dict[tuple[int, int], Converted]:
-    """Each HOME session file converted once, keyed by its identity; a conversion that
-    raises is kept as a `Converted` naming the failure's type."""
-    conversions: dict[tuple[int, int], Converted] = {}
+    """Each HOME session file converted once into *conversions* by identity, so a caller
+    cancelled midway still holds what to remove; a raise is kept as its type name."""
+    conversions = {} if conversions is None else conversions
     try:
         files = _trace_files(home, logs, globs)
     except Exception as exc:
@@ -1007,7 +1008,7 @@ async def run_plugin(
         # only in its own file, and the result is written before any trace is uploaded.
         conversion = _conversion(row.run, order.model, logs.parent)
         if conversion is not None:
-            conversions = convert_traces(home, logs, row.run.traces, conversion)
+            convert_traces(home, logs, row.run.traces, conversion, conversions)
         lead = parse_usage(stdout_path)
         usage = session_usage(conversions) if conversions else lead
         if usage is not None and conversions and lead:
