@@ -7,7 +7,7 @@ import io
 import os
 import zipfile
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -87,7 +87,7 @@ async def _set_up(client, launch: str = "everyone") -> str:  # noqa: ANN001
 async def _launch(client, user: str = OWNER, **target):  # noqa: ANN001, ANN003
     """POST /analyses/launch for one target."""
     body = {key: str(value) for key, value in target.items()}
-    for key in ("job_ids", "analysis_ids"):
+    for key in ("job_ids", "analysis_ids", "trial_ids"):
         if key in target:
             body[key] = [str(value) for value in target[key]]
     return await client.post("/analyses/launch", json=body, headers=as_user(user))
@@ -420,6 +420,84 @@ async def test_a_launch_reads_every_job_it_names(client, session, users) -> None
 
     assert launched.status_code == 201, launched.text
     assert len(launched.json()["job_ids"]) == 201
+
+
+async def _two_model_job(session, owner: str = OWNER):  # noqa: ANN001, ANN202
+    """One task's job of a two-model run: each target slot is a trial in the job."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import Job, Trial
+    from ge_core.models.market import CredentialSource
+
+    job = await _job(session, owner)
+    session.add(Job(job_id=job.job_id, n_total_trials=2))
+    await session.flush()
+    trials = [
+        Trial(
+            trial_id=uuid4(),
+            job_id=job.job_id,
+            trial_name=f"widget__{model}",
+            trial_uri=f"file:///never/{model}",
+            task_name="acme/widget",
+            agent_name="codex",
+            model_name=model,
+            model_provider="openai",
+            submitted_by=owner,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+        for model in ("gpt-6-luna", "gpt-6-astra")
+    ]
+    session.add_all(trials)
+    await session.commit()
+    return job, trials
+
+
+async def test_a_launch_narrowed_to_one_models_trials_keeps_that_trial_set(
+    client, session, users
+) -> None:
+    """A row of a multi-model run launches on its own trials: the set is stored and
+    read back, and a second click on that exact set returns the queued launch."""
+    await _set_up(client)
+    job, (luna, astra) = await _two_model_job(session)
+
+    first = await _launch(client, job_ids=[job.job_id], trial_ids=[luna.trial_id])
+    again = await _launch(client, job_ids=[job.job_id], trial_ids=[luna.trial_id])
+    other = await _launch(client, job_ids=[job.job_id], trial_ids=[astra.trial_id])
+    listed = await client.get(
+        "/analyses", params={"job_id": str(job.job_id)}, headers=as_user(OWNER)
+    )
+
+    assert first.status_code == 201, first.text
+    assert first.json()["trial_ids"] == [str(luna.trial_id)]
+    assert again.json()["analysis_id"] == first.json()["analysis_id"]
+    assert other.json()["analysis_id"] != first.json()["analysis_id"]
+    assert {(a["analysis_id"], tuple(a["trial_ids"])) for a in listed.json()} == {
+        (first.json()["analysis_id"], (str(luna.trial_id),)),
+        (other.json()["analysis_id"], (str(astra.trial_id),)),
+    }
+
+
+async def test_a_narrowed_launch_refuses_a_trial_outside_its_jobs(
+    client, session, users
+) -> None:
+    """A trial from another job, or a named job none of the trials belong to, is a
+    target the launcher did not name; nothing is queued."""
+    await _set_up(client)
+    job, (luna, _) = await _two_model_job(session)
+    elsewhere, (stray, _) = await _two_model_job(session)
+    before = await _counts(session)
+
+    outside = await _launch(client, job_ids=[job.job_id], trial_ids=[stray.trial_id])
+    uncovered = await _launch(
+        client, job_ids=[job.job_id, elsewhere.job_id], trial_ids=[luna.trial_id]
+    )
+    no_jobs = await _launch(client, group_id=uuid4(), trial_ids=[luna.trial_id])
+
+    assert outside.status_code == 404, outside.text
+    assert uncovered.status_code == 404, uncovered.text
+    assert no_jobs.status_code == 422, no_jobs.text
+    assert await _counts(session) == before
 
 
 async def test_a_revoked_credential_is_refused_and_queues_nothing(

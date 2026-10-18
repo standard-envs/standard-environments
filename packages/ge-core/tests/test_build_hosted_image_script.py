@@ -5,12 +5,28 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+
+
+@pytest.fixture(autouse=True)
+def _no_host_images(monkeypatch) -> None:
+    """Keep every test off the host's Docker image store; tests that read it stub it."""
+    real_run = subprocess.run
+
+    def run(command, *args, **kwargs):
+        """Answer `docker image` as an empty store, running anything else for real."""
+        if command[:2] == ["docker", "image"]:
+            missing = command[2] == "inspect"
+            return subprocess.CompletedProcess(command, int(missing), "", "")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
 
 
 def _load():
@@ -608,3 +624,195 @@ def test_fetch_node_refuses_a_tarball_whose_checksum_differs(tmp_path: Path) -> 
             dist=(tmp_path / "dist").as_uri(),
         )
     assert not (tmp_path / "out").exists()
+
+
+def _local_store(
+    monkeypatch, mod, listing: str, *, rm_status: int = 0, ids: list[str] | None = None
+) -> list[list[str]]:
+    """`docker image ls <repository>` as beast printed it on 2026-10-18, the tag's
+    image *ids* in inspection order, and the removals asked for."""
+    calls: list[list[str]] = []
+    real_run = mod.subprocess.run
+    inspected = list(ids or [])
+
+    def run(command, *args, **kwargs):
+        """Answer the image store's listing, inspection and removal from the fixture."""
+        if command[:3] == ["docker", "image", "inspect"]:
+            found = inspected.pop(0) if inspected else ""
+            return mod.subprocess.CompletedProcess(command, int(not found), found, "")
+        if command[:3] == ["docker", "image", "ls"]:
+            calls.append(command)
+            return mod.subprocess.CompletedProcess(command, 0, listing, "")
+        if command[:3] == ["docker", "image", "rm"]:
+            calls.append(command)
+            return mod.subprocess.CompletedProcess(command, rm_status, "", "in use\n")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    return calls
+
+
+def _pushing_build(mod, digest: str):
+    """A buildx push that reports *digest* in its metadata file."""
+
+    def build(command: list[str]) -> int:
+        """Write the pushed digest where buildx's --metadata-file points."""
+        metadata = Path(command[command.index("--metadata-file") + 1])
+        metadata.write_text(json.dumps({"containerimage.digest": digest}))
+        return 0
+
+    return build
+
+
+BEAST_WEB = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/web"
+
+
+def test_a_push_drops_the_repositorys_older_local_copies(monkeypatch) -> None:
+    """Beast's Docker disk filled on 2026-10-18 with ~965 pushed release copies; the
+    registry keeps every tag, so only the one just pushed stays local."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(
+        mod.subprocess, "call", _pushing_build(mod, "sha256:" + "e" * 64)
+    )
+    calls = _local_store(
+        monkeypatch,
+        mod,
+        f"{BEAST_WEB}:sha-new 82a1f7479d6f\n"
+        f"{BEAST_WEB}:sha-old1 727516c0324b\n"
+        f"{BEAST_WEB}:sha-old2 d620635a3dac\n"
+        f"{BEAST_WEB}:<none> 5b0c1f2a9e44\n",
+    )
+
+    status = mod.main(
+        ["web", "--registry", BEAST_WEB.rsplit("/", 1)[0], "--image-version", "sha-new"]
+    )
+
+    assert status == 0
+    assert calls[0][:4] == ["docker", "image", "ls", BEAST_WEB]
+    assert calls[1] == [
+        "docker",
+        "image",
+        "rm",
+        f"{BEAST_WEB}:sha-old1",
+        f"{BEAST_WEB}:sha-old2",
+        "5b0c1f2a9e44",
+    ]
+
+
+def test_a_copy_still_in_use_never_fails_the_build(monkeypatch, capsys) -> None:
+    """A container running an old copy keeps it; the release still gets its digest."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(
+        mod.subprocess, "call", _pushing_build(mod, "sha256:" + "f" * 64)
+    )
+    _local_store(
+        monkeypatch,
+        mod,
+        f"{BEAST_WEB}:sha-new 82a1f7479d6f\n{BEAST_WEB}:sha-old 727516c0324b\n",
+        rm_status=1,
+    )
+
+    status = mod.main(
+        ["web", "--registry", BEAST_WEB.rsplit("/", 1)[0], "--image-version", "sha-new"]
+        + ["--json"]
+    )
+
+    assert status == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["ref"] == (
+        f"{BEAST_WEB}@sha256:{'f' * 64}"
+    )
+
+
+def test_a_local_build_keeps_every_copy(monkeypatch) -> None:
+    """--no-push loads the image to try it out, so nothing local is removed."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(mod.subprocess, "call", lambda _command: 0)
+    calls = _local_store(monkeypatch, mod, f"{BEAST_WEB}:sha-old 727516c0324b\n")
+
+    assert mod.main(["web", "--no-push"]) == 0
+    assert calls == []
+
+
+def test_a_stray_listing_line_never_costs_the_pushed_record(
+    monkeypatch, capsys
+) -> None:
+    """PR 1050 review: a line that is not `ref id` is skipped, so Deploy still reads the
+    JSON record of an image that is already pushed."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(
+        mod.subprocess, "call", _pushing_build(mod, "sha256:" + "9" * 64)
+    )
+    calls = _local_store(
+        monkeypatch,
+        mod,
+        f"WARNING: daemon is low on space\n{BEAST_WEB}:sha-old 727516c0324b\n",
+    )
+
+    status = mod.main(
+        ["web", "--registry", BEAST_WEB.rsplit("/", 1)[0], "--image-version", "sha-new"]
+        + ["--json"]
+    )
+
+    assert status == 0
+    assert calls[1] == ["docker", "image", "rm", f"{BEAST_WEB}:sha-old"]
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["ref"] == (
+        f"{BEAST_WEB}@sha256:{'9' * 64}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("after", "removed"), [("sha256:new", True), ("sha256:old", False)]
+)
+def test_a_same_tag_rebuild_drops_the_image_it_displaced(
+    monkeypatch, after: str, removed: bool
+) -> None:
+    """A manual rebuild at the same tag leaves the image it replaced dangling, which the
+    repository listing never shows; an identical rebuild keeps its one image."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(
+        mod.subprocess, "call", _pushing_build(mod, "sha256:" + "8" * 64)
+    )
+    calls = _local_store(
+        monkeypatch,
+        mod,
+        f"{BEAST_WEB}:sha-new 82a1f7479d6f\n",
+        ids=["sha256:old", after],
+    )
+
+    status = mod.main(
+        ["web", "--registry", BEAST_WEB.rsplit("/", 1)[0], "--image-version", "sha-new"]
+    )
+
+    assert status == 0
+    removals = [call for call in calls if call[:3] == ["docker", "image", "rm"]]
+    assert removals == ([["docker", "image", "rm", "sha256:old"]] if removed else [])

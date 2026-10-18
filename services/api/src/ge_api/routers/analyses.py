@@ -103,6 +103,7 @@ def _spec(
     *,
     analysis_ids: list[UUID] | None = None,
     baseline_analysis_id: UUID | None = None,
+    trial_ids: list[UUID] | None = None,
 ) -> AnalysisTargetSpec:
     """The one target the query names, or 422."""
     try:
@@ -113,6 +114,7 @@ def _spec(
             max_jobs=max_jobs,
             analysis_ids=analysis_ids or [],
             baseline_analysis_id=baseline_analysis_id,
+            trial_ids=trial_ids or [],
         )
     except AnalysisRefused as exc:
         raise HTTPException(
@@ -170,6 +172,7 @@ def analysis_read(
         previous_analysis_id=row.previous_analysis_id,
         baseline_analysis_id=row.baseline_analysis_id,
         job_ids=facts.job_ids.get(row.analysis_id, []),
+        trial_ids=facts.trial_ids.get(row.analysis_id, []),
         file_count=row.file_count,
         unpacked_bytes=row.unpacked_bytes,
         producer=row.producer,
@@ -421,6 +424,7 @@ async def launch_analysis(
         max_jobs=None,
         analysis_ids=body.analysis_ids,
         baseline_analysis_id=body.baseline_analysis_id,
+        trial_ids=body.trial_ids,
     )
     try:
         row = await launch_plugin_run(

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   AnalysisActionError,
   AnalysisLaunchError,
+  analyzedTarget,
   cancelAnalysis,
   deleteAnalysis,
   fetchAnalyses,
@@ -86,6 +87,26 @@ it("names a jobs target once per job, and a launch posts the target alone", asyn
   expect(url).toBe("/api/ge/analyses/launch");
   // The agent, model and credential are the admin's; a launch names only its target.
   expect(JSON.parse(init.body)).toEqual({ job_ids: ["a", "b"] });
+});
+
+it("launches a row on its own trials and lists only reports of that exact trial set", async () => {
+  const jobs = ["a1a1a1a1-0000-4000-8000-000000000001"];
+  const luna = "b2b2b2b2-0000-4000-8000-000000000002";
+  const astra = "c3c3c3c3-0000-4000-8000-000000000003";
+  const read = (trialIds: string[]) =>
+    wire({ target_kind: "jobs", round_id: null, round_revision: null, current_revision: null, job_ids: jobs, trial_ids: trialIds });
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify([read([luna]), read([astra]), read([])]), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(read([luna])), { status: 202 }));
+  vi.stubGlobal("fetch", fetch);
+  const row = { kind: "jobs", jobIds: jobs, trialIds: [luna] } as const;
+
+  const listed = await fetchAnalyses(row);
+  await launchAnalysis(row);
+
+  // Another model's row and the whole jobs share these jobs but are not this row's report.
+  expect(listed.map((entry) => analyzedTarget(entry, row))).toEqual([true, false, false]);
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ job_ids: jobs, trial_ids: [luna] });
 });
 
 it("carries a refused launch's message and code", async () => {
