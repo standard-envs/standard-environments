@@ -509,8 +509,12 @@ job, because an agent retry job is not a member. The root is looked up in
 replacement (a group Retry, automatic or by an operator, of a failed attempt) has no
 `retry_of_job_id` and no `run_group_jobs` row, so it counts through its execution row on
 every lane, in the Leaderboard, saved comparison groups, Run scores and Analyze rows
-alike. Until 2026-10-18 such a replacement was dropped, so a task whose launch failed
-left its configuration short of a complete round. Completed-round members name a
+alike. The retry lineage (`agent_receipts._parent_job`) follows a replacement's
+`predecessor_job_id` where an agent retry follows `retry_of_job_id`. A slot's failed
+attempts are therefore superseded once a later attempt succeeds: they count as attempts
+and retained usage but not as error trials, on private rounds and the public dataset
+leaderboard alike. Until 2026-10-18 a replacement was dropped, so a task whose launch
+failed left its configuration short of a complete round. Completed-round members name a
 replacement's group the same way. Only the owner's (or an admin's view of the owner's) groups count.
 Owner-only groups, trials and marked execution jobs remain visible only to their
 submitter, including for peer admins. The viewer predicate runs before lineage

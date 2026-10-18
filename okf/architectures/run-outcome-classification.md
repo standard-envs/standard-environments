@@ -970,7 +970,9 @@ history, under one `round_pool` key (`community`; a solo-round option would chan
 only that key). Failed, invalid, and otherwise ineligible attempts therefore
 consume no scored-round position. Ordering anchors an agent
 retry chain to its root job's earliest trial finish, so a successful retry fills
-the position its failed predecessor could not score. A regrade likewise keeps
+the position its failed predecessor could not score. A run group's slot replacement
+joins the chain through its `predecessor_job_id` (`agent_receipts._parent_job`), so it
+is ordered, counted and superseded the same way (2026-10-18). A regrade likewise keeps
 the original attempt's submitter and position. Importing older eligible history,
 or a retry of an older root, can shift later scored ordinals for everyone, since
 rounds are recomputed from currently eligible trials. At each ordinal, only

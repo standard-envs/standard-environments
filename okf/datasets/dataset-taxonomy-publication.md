@@ -494,8 +494,8 @@ row lists its `judges` with a trial count), so catalog metadata is not used to g
 whether two historical evaluations are comparable. Snapshot sequencing counts
 only eligible completed grades, so failed or invalid trials cannot shift anyone's
 scored rounds; jobs with no submitter pool like any other run and are credited
-"Imported". A successful agent retry retains its retry chain's root ordering and can
-fill the position its failed predecessor never scored. The public
+"Imported". A successful agent retry, or a run group's slot replacement, retains its
+retry chain's root ordering and can fill the position its failed predecessor never scored. The public
 response projects only display-safe model, quantization, harness, reasoning,
 option, and judge selectors; it does not expose credential or funding-route
 fields from that persisted identity. The shared mapper in

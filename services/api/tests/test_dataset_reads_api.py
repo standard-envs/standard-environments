@@ -24,6 +24,7 @@ import hashlib
 import json
 import shutil
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -49,6 +50,13 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RegistryComponent,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
+    RunGroupTask,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
@@ -764,6 +772,131 @@ async def test_leaderboard_counts_agent_retry_jobs_as_attempts(
             job,
             task,
             seed=f"agent-retry-{index}",
+            config_version="1.0.0",
+            finished_at=finished_at,
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 1
+    assert page["items"][0]["round_number"] == 1
+    assert page["items"][0]["attempt_count"] == 4
+
+
+async def _slot_replacement(
+    session, dataset_id, task, failed: JobSubmission, replacement: JobSubmission
+) -> None:
+    """Bind `replacement` to `failed`'s run-group slot as the retry service does: an
+    execution row naming its predecessor, with no retry_of_job_id."""
+    digest = "sha256:" + hashlib.sha256(uuid4().bytes).hexdigest()
+    group = RunGroup(
+        dataset_id=dataset_id,
+        dataset_manifest_digest=digest,
+        submitted_by=failed.submitted_by,
+        idempotency_key=uuid4().hex,
+        request_digest=digest,
+        task_set_digest=digest,
+        n_attempts=1,
+        selected_task_count=1,
+        target_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=Decimal(0),
+        planned_trial_count=1,
+        environment="docker",
+    )
+    session.add(group)
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=task.archive_digest,
+        )
+    )
+    session.add(
+        RunGroupTarget(
+            group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
+        )
+    )
+    session.add(
+        RunGroupSampleOrdinal(group_id=group.group_id, sample_ordinal=0, n_attempts=1)
+    )
+    await session.flush()
+    session.add(
+        RunGroupJob(group_id=group.group_id, task_id=task.task_id, job_id=failed.job_id)
+    )
+    slot = RunGroupAttemptSlot(
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    session.add(slot)
+    await session.flush()
+    ids = dict(slot_id=slot.slot_id, group_id=group.group_id, task_id=task.task_id)
+    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=failed.job_id))
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            **ids,
+            attempt_number=1,
+            job_id=replacement.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=failed.job_id,
+        )
+    )
+    await session.flush()
+
+
+async def test_leaderboard_counts_a_slot_replacement_like_an_agent_retry(
+    client, session, two_publications
+) -> None:
+    """A run group's slot replacement supersedes and counts its failed predecessor."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    assert all(task is not None for task in tasks)
+    finished_at = datetime(2026, 9, 20, tzinfo=UTC)
+    failed = await _run(session, tasks[0], status=RunStatus.FAILED)
+    await _score(
+        session,
+        failed,
+        tasks[0],
+        seed="slot-replacement-failed",
+        config_version="1.0.0",
+        finished_at=finished_at - timedelta(minutes=1),
+    )
+    replacement = await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
+    await _slot_replacement(
+        session, two_publications["alpha"], tasks[0], failed, replacement
+    )
+    await _score(
+        session,
+        replacement,
+        tasks[0],
+        seed="slot-replacement",
+        config_version="1.0.0",
+        finished_at=finished_at,
+    )
+    for index, task in enumerate(tasks[1:], start=1):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"slot-replacement-{index}",
             config_version="1.0.0",
             finished_at=finished_at,
         )

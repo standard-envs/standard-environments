@@ -47,3 +47,24 @@
   status: pass
   method: "Read the paragraph against private_group_scope.rounds, run_group_membership.group_job_membership, completed_rounds.round_members and run_group_retries._create_run_group_attempt_replacement. test_a_slot_replacement_completes_the_round, test_a_slot_replacement_counts_in_a_saved_group, test_a_slot_replacement_scores_its_task_in_the_round and test_a_completed_round_names_a_replacements_run_group fail before and pass after. A read-only run on benchmark c01beb85 moved Argon from incomplete 9/10 to ranked 10/10. The rest of the note was not re-read."
   details: "Leaderboard replacement attempts (2026-10-18): the Run scores paragraph says private_group_scope looks a lineage root up in group_job_membership (run_group_jobs plus run_group_attempt_executions), so a slot replacement counts in the Leaderboard, saved groups, Run scores and Analyze rows, and completed-round members name its group; sources list run_group_membership.py."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:15:31Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against agent_receipts._parent_job and agent_receipt_lineage, dataset_leaderboard.eligible_round_trials (successful_retry_ancestors, agent_root_order, attempt counts) and leaderboard_usage. test_a_replaced_slots_failed_attempts_are_not_errors_or_lost_attempts (error_trials 2 then 0) and test_leaderboard_counts_a_slot_replacement_like_an_agent_retry (attempt_count 3 then 4) fail on the prior lineage and pass after. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts review fix (2026-10-18): the retry lineage (agent_receipts._parent_job) follows a slot replacement's predecessor_job_id where an agent retry follows retry_of_job_id, so a slot's failed attempts are superseded by a later success (counted as attempts and usage, not errors) and a replacement keeps its chain's root ordering, on private rounds and the public dataset leaderboard."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:15:31Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against agent_receipts._parent_job and agent_receipt_lineage, dataset_leaderboard.eligible_round_trials (successful_retry_ancestors, agent_root_order, attempt counts) and leaderboard_usage. test_a_replaced_slots_failed_attempts_are_not_errors_or_lost_attempts (error_trials 2 then 0) and test_leaderboard_counts_a_slot_replacement_like_an_agent_retry (attempt_count 3 then 4) fail on the prior lineage and pass after. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts review fix (2026-10-18): the retry lineage (agent_receipts._parent_job) follows a slot replacement's predecessor_job_id where an agent retry follows retry_of_job_id, so a slot's failed attempts are superseded by a later success (counted as attempts and usage, not errors) and a replacement keeps its chain's root ordering, on private rounds and the public dataset leaderboard."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:15:31Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against agent_receipts._parent_job and agent_receipt_lineage, dataset_leaderboard.eligible_round_trials (successful_retry_ancestors, agent_root_order, attempt counts) and leaderboard_usage. test_a_replaced_slots_failed_attempts_are_not_errors_or_lost_attempts (error_trials 2 then 0) and test_leaderboard_counts_a_slot_replacement_like_an_agent_retry (attempt_count 3 then 4) fail on the prior lineage and pass after. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts review fix (2026-10-18): the retry lineage (agent_receipts._parent_job) follows a slot replacement's predecessor_job_id where an agent retry follows retry_of_job_id, so a slot's failed attempts are superseded by a later success (counted as attempts and usage, not errors) and a replacement keeps its chain's root ordering, on private rounds and the public dataset leaderboard."
