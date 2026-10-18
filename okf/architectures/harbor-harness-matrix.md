@@ -366,9 +366,14 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `42931676`
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `739a29aa`
 (fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
-2026-10-15, `c507634d` until 2026-10-17). What moved:
+2026-10-15, `c507634d` until 2026-10-17, `42931676` until 2026-10-18). What moved:
+
+- 2026-10-18, harbor-patches#36, patch `prompt-cache-writes`: Harbor's LiteLLM client
+  records each call's cache writes, and every Terminus-2 agent step carries them as
+  `metrics.extra.cache_write_input_tokens`. A RewardKit judge on a Claude model marks its
+  system prompt for caching.
 
 - 2026-10-17, harbor-patches#34: antigravity-cli no longer refuses an effort by model
   name. Upstream allowed `minimal` and `medium` only on names containing `flash`, so

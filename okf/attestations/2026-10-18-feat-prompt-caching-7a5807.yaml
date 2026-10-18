@@ -124,3 +124,38 @@
   status: unknown
   method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
   details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:30:13Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock and harbor-patches patched/v0.24.0 at 739a29aa (harbor_update.py status and read_stack accept the stack). Other sections were not reread."
+  details: "Pin moves from 42931676 to 739a29aa, harbor-patches#36 (patch prompt-cache-writes)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:30:13Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock and harbor-patches patched/v0.24.0 at 739a29aa (harbor_update.py status and read_stack accept the stack). Other sections were not reread."
+  details: "Pin moves from 42931676 to 739a29aa, harbor-patches#36 (patch prompt-cache-writes)."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:30:13Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock and harbor-patches patched/v0.24.0 at 739a29aa (harbor_update.py status and read_stack accept the stack). Other sections were not reread."
+  details: "Pin moves from 42931676 to 739a29aa, harbor-patches#36 (patch prompt-cache-writes)."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:30:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The lock diff moves only the harbor and harbor-rewardkit git revisions (42931676 to 739a29aa); searched both bodies for harbor, rewardkit and the old revision; neither names the Harbor pin. Not reread otherwise."
+  details: "uv.lock moves the Harbor fork revision only; no package these notes track changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:30:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The lock diff moves only the harbor and harbor-rewardkit git revisions (42931676 to 739a29aa); searched both bodies for harbor, rewardkit and the old revision; neither names the Harbor pin. Not reread otherwise."
+  details: "uv.lock moves the Harbor fork revision only; no package these notes track changed."
