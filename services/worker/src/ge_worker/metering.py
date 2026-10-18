@@ -264,6 +264,8 @@ async def close_job_attempts(
     if not open_attempts:
         return
     unavailable: tuple[str, ...] = ()
+    # Review note (PR 1048): no provider I/O inside the transaction; the one lane
+    # with a report (Batch) builds it from its `runner_handles` row in this database.
     try:
         report = await metadata()
     except Exception:  # noqa: BLE001 -- metering must not fail a finished job
