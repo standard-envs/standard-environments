@@ -149,6 +149,8 @@ async def freeze_analyze_context(
         benchmark_id,
         QaAnalyzeSelection.model_validate(context["analyze_selection"]),
     )
+    # Report IDs must agree between the two request scopes; authorize_context
+    # separately verifies readiness, visibility and selected-run membership.
     for field in ("task_ids", "group_ids", "trial_ids", "analysis_ids"):
         if set(context.get(field) or []) != set(resolved[field]):
             raise HTTPException(
@@ -179,6 +181,8 @@ def retain_analyze_snapshot(
         "analysis_ids",
         "selected_jobs",
     )
+    # Permission-only edits retain immutable evidence and its source revision,
+    # including after the group changes or disappears.
     if previous.get("analyze_snapshot") and all(
         context.get(field) == previous.get(field) for field in fields
     ):

@@ -2,13 +2,15 @@
 
 import hashlib
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_leaderboard_groups import _save, _settings
+from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.run_groups import canonical_run_group_digest
@@ -182,3 +184,96 @@ async def test_preview_route_authorizes_and_returns_server_snapshot_without_runn
         headers=as_user("dev-admin"),
     )
     assert history.json()["items"] == []
+
+
+@pytest.mark.parametrize("race", [None, "revision", "turn"])
+async def test_update_resolves_before_lock_and_rechecks_racing_writes(
+    client, session, engine, selected, qa, monkeypatch, race
+):
+    """Canonical reads hold no session lock; a later write still wins admission."""
+    from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+    from ge_api.services import task_qa_analyze
+
+    benchmark, principal, _, selection = selected
+    row, _ = qa
+    stored = await session.get(TaskQaSession, UUID(row["session_id"]))
+    stored.benchmark_id = benchmark.benchmark_id
+    await session.commit()
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+    context.pop("analyze_snapshot")
+    order = []
+    original = task_qa_analyze.analyze_context
+
+    def record_lock(connection, cursor, statement, parameters, execution_context, many):
+        """Observe actual SQL rather than assuming a helper takes the row lock."""
+        if "task_qa_sessions" in statement and "FOR UPDATE" in statement:
+            order.append("lock")
+
+    async def resolve(*args, **kwargs):
+        """Simulate a concurrent context edit or new turn during canonical IO."""
+        order.append("resolve")
+        if race == "revision":
+            await session.execute(
+                sa.update(TaskQaSession)
+                .where(TaskQaSession.session_id == stored.session_id)
+                .values(context_revision=2)
+                .execution_options(synchronize_session=False)
+            )
+        elif race == "turn":
+            session.add(
+                TaskQaTurn(
+                    session_id=stored.session_id,
+                    request_id=uuid4(),
+                    message="racing turn",
+                    context=stored.context,
+                    context_revision=1,
+                )
+            )
+            await session.flush()
+        return await original(*args, **kwargs)
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", record_lock)
+    monkeypatch.setattr(task_qa_analyze, "analyze_context", resolve)
+    try:
+        response = await client.put(
+            f"/task-qa/sessions/{row['session_id']}/context",
+            json={"expected_revision": 1, "context": context},
+            headers=as_user("dev-admin"),
+        )
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", record_lock)
+    assert order == ["resolve", "lock"]
+    assert response.status_code == (409 if race else 200), response.text
+    if race:
+        await session.refresh(stored)
+        assert stored.context.get("analyze_snapshot") is None
+    if race == "revision":
+        assert "another tab" in response.text
+    elif race == "turn":
+        assert "active turn" in response.text
+    else:
+        assert response.json()["context_revision"] == 2
+        assert response.json()["context"]["analyze_snapshot"]
+
+
+async def test_analyze_analysis_ids_require_matching_scope_and_authorization(
+    client, session, selected
+):
+    """Nested report IDs agree with the context and still require independent access."""
+    benchmark, principal, _, selection = selected
+    selection.analysis_ids = [uuid4()]
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+    context.pop("analyze_snapshot")
+    context["analysis_ids"] = []
+    with pytest.raises(HTTPException, match="Evidence must match"):
+        await authorize_context(session, principal, benchmark.benchmark_id, context)
+    route = f"/task-qa/benchmarks/{benchmark.benchmark_id}/analyze-context"
+    response = await client.post(
+        route, headers=as_user("dev-admin"), json=selection.model_dump(mode="json")
+    )
+    assert response.status_code == 404, response.text
+    assert "analysis is unavailable" in response.text

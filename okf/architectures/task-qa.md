@@ -195,7 +195,10 @@ leaderboard eligibility and checks the exact graded-attempt checksum before free
 row identity, harness configuration and membership; unbalanced graded attempts remain
 included. Revision or attempt drift refuses the handoff instead of substituting scope.
 Existing chats keep their frozen sources until Update from Analyze is chosen, and
-permission-only changes preserve server provenance. Pending off-page selections block
+permission-only changes preserve server provenance and the original source revision,
+even if that group changes or disappears. Context updates resolve new canonical
+Analyze evidence before locking the session, then reread its revision under lock
+and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
 

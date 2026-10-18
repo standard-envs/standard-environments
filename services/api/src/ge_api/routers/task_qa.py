@@ -300,10 +300,24 @@ async def update_context(
     storage: Storage,
 ) -> dict[str, Any]:
     """Explicit selection changes affect future turns, never an in-flight question."""
-    row = await session_for(db, principal, session_id, lock=True)
+    from ge_api.services.task_qa_analyze import (
+        freeze_analyze_context,
+        retain_analyze_snapshot,
+    )
+
+    row = await owned_session(db, principal, session_id)
     await validate_execution_capacity(
         db, body.context.model_dump(mode="json"), principal
     )
+    if row.context_revision != body.expected_revision:
+        raise HTTPException(409, "Evidence selection changed in another tab")
+    requested = retain_analyze_snapshot(
+        body.context.model_dump(mode="json"), row.context
+    )
+    requested = await freeze_analyze_context(db, principal, row.benchmark_id, requested)
+    # Refresh under the lock so an intervening update replaces the identity-map row.
+    await db.refresh(row, with_for_update=True)
+    row = await session_for(db, principal, session_id)
     if row.context_revision != body.expected_revision:
         raise HTTPException(409, "Evidence selection changed in another tab")
     if await db.scalar(
@@ -312,11 +326,6 @@ async def update_context(
         )
     ):
         raise HTTPException(409, "Wait for the active turn before changing evidence")
-    from ge_api.services.task_qa_analyze import retain_analyze_snapshot
-
-    requested = retain_analyze_snapshot(
-        body.context.model_dump(mode="json"), row.context
-    )
     context = await authorize_context(db, principal, row.benchmark_id, requested)
     await validate_execution_capacity(db, context, principal)
     await _validate_editable_paths(db, storage, principal, github, row, context)

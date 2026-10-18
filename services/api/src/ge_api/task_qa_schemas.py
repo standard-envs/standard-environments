@@ -68,7 +68,10 @@ class QaAnalyzeSelection(QaModel):
 
     group_id: UUID
     partition_id: str | None = Field(default=None, max_length=160)
-    revision: str = Field(max_length=160)
+    revision: str = Field(
+        max_length=160,
+        description="Frozen handoff revision; retained chats do not track live groups.",
+    )
     candidate_ids: list[str] = Field(min_length=1, max_length=100)
     baseline_id: str = Field(max_length=200)
     evidence_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
