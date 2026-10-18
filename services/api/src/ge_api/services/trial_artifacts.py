@@ -1459,6 +1459,23 @@ def read_sealed_trajectory(
     return source.document if source is not None else None
 
 
+def read_root_trajectory_source(
+    resolved: ResolvedTrialArtifacts,
+) -> TrajectoryMetricsSource | None:
+    """Read only the retained root trajectory without synthesizing combined steps."""
+    if resolved.tree is None:
+        document = read_trajectory_source(Path(resolved.trial_dir))
+        return _trajectory_metrics_source(document, [("root", document)])
+    if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
+        return None
+    try:
+        return _read_bounded_trajectories(
+            [_trajectory_entry(resolved.trial_dir, resolved.tree)]
+        )
+    finally:
+        _TRAJECTORY_READ_SLOTS.release()
+
+
 def read_trajectory_metrics_source(
     resolved: ResolvedTrialArtifacts,
     *,

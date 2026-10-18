@@ -816,3 +816,63 @@ def test_a_same_tag_rebuild_drops_the_image_it_displaced(
     assert status == 0
     removals = [call for call in calls if call[:3] == ["docker", "image", "rm"]]
     assert removals == ([["docker", "image", "rm", "sha256:old"]] if removed else [])
+
+
+def test_web_build_forwards_only_declared_public_build_arguments(
+    tmp_path: Path,
+) -> None:
+    """The pilot URL reaches the web build without forwarding either signing secret."""
+    mod = _load()
+    environment = {
+        "NEXT_PUBLIC_GE_ZERO_URL": "https://zero.example.test",
+        "GE_API_ZERO_SIGNING_SECRET": "private-api-secret",
+        "ZERO_ADMIN_PASSWORD": "private-admin-secret",
+    }
+    command = mod.build_command(
+        mod.IMAGES["web"],
+        "r/web:test",
+        "abc",
+        tmp_path,
+        push=False,
+        build_environment=environment,
+    )
+    assert "NEXT_PUBLIC_GE_ZERO_URL=https://zero.example.test" in command
+    assert not any("private-" in argument for argument in command)
+    disabled = mod.build_command(
+        mod.IMAGES["web"],
+        "r/web:test",
+        "abc",
+        tmp_path,
+        push=False,
+        build_environment={},
+    )
+    assert not any(
+        argument.startswith("NEXT_PUBLIC_GE_ZERO_URL=") for argument in disabled
+    )
+
+
+def test_web_shared_source_staging_excludes_the_zero_server(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Only client schema/query modules cross into the web image's build context."""
+    mod = _load()
+    paths: list[str] = []
+
+    def archive(context: Path, *selected: str) -> None:
+        """Record the source paths selected for the real git archive."""
+        assert context == tmp_path
+        paths.extend(selected)
+
+    monkeypatch.setattr(mod, "_archive", archive)
+    mod._stage_web(tmp_path)
+    assert [path for path in paths if path.startswith("services/zero")] == [
+        "services/zero/src/schema.ts",
+        "services/zero/src/queries.ts",
+    ]
+    build = (WEB_IMAGE / "Dockerfile").read_text()
+    assert (
+        "COPY services/zero/src/schema.ts services/zero/src/queries.ts "
+        "/repo/services/zero/src/" in build
+    )
+    assert "ln -s /repo/web/node_modules /repo/services/zero/node_modules" in build
+    assert build.index("COPY services/zero/") < build.index("RUN pnpm build")

@@ -1,0 +1,71 @@
+---
+type: architecture
+title: "Prepared task and trajectory reads"
+description: "Derived Postgres display content, bounded playback reads, and optional Zero authorization."
+resource: "services/api/src/ge_api/services/trial_display.py"
+tags: [architecture, performance, transcripts]
+status: draft
+sources:
+  - "services/api/src/ge_api/services/task_display.py"
+  - "services/api/src/ge_api/services/trial_display.py"
+  - "services/api/src/ge_api/services/display_preparation.py"
+  - "services/api/src/ge_api/db/tables/display_projections.py"
+  - "services/api/src/ge_api/services/sync_reads.py"
+  - "services/api/src/ge_api/db/tables/sync_reads.py"
+  - "web/src/data/prepared-display.ts"
+  - "web/src/data/prepared-display-hooks.tsx"
+  - "web/src/lib/zero-reads.tsx"
+related:
+  - "okf/architectures/run-submission.md"
+  - "okf/adrs/adr-0002-content-addressed-task-store.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Prepared task and trajectory reads
+
+Task workspace reads reuse verified instruction, configuration and criteria from
+Postgres when the task digest, archive digest and projector version match. The API
+still evaluates current caller permissions and mutable workspace gates on every read.
+A cold workspace read can prepare and store content from the original bundle.
+
+Completed trajectory playback stores scrubbed metadata separately from ordered ATIF
+steps. A normal step fits one chunk; larger steps use ordered fragments, each no more
+than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
+steps as they arrive. The root trajectory and each retained step trajectory use the
+same contract across harnesses and lanes. Live runs keep their streaming path.
+
+A durable database queue leases preparation to a serial control-worker consumer.
+Publication, terminal ingestion and source changes enqueue work. Preparation publishes
+one complete revision atomically. Queue generations preserve an update that arrives
+during a lease; expired leases can be retried. Five failed attempts leave a visible
+failure state until re-enqueued. Historical backfill scans bounded UUID-ordered pages.
+A failed scrub-material lookup withholds content. Purge deletes derived playback as
+well as pending preparation work.
+
+The page shell no longer waits for its transcript. Transcript loading and errors stay
+inside the viewer. Viewport loading requests later chunk pages; offscreen transcript
+segments unmount while retaining their measured placeholder height. Inactive playback
+queries are bounded by count, bytes and time, and keys include user and revision.
+
+## Optional Zero pilot
+
+Zero is disabled unless both deployment configuration and the browser endpoint enable
+it. The browser obtains a dedicated five-minute token through the existing authenticated
+API bridge. The token contains identity and expiry, with no provider credential or role.
+Browser replica storage is memory-only and closes on identity changes.
+
+Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
+current account and applies the existing task, trial, job and run-group read policies.
+This includes benchmark grants, retry lineage, private drafts, generated tasks and
+owner-only evidence. The API issues resource grants at the current authorization epoch.
+Permission changes increment that epoch transactionally; every replicated query joins
+its grants to the active epoch, so old grants stop matching. Authorization holds a
+shared epoch lock through grant commit to serialize with concurrent revocation.
+
+Zero replicates a column allowlist for metadata and prepared displays. It does not
+replicate raw credentials or the complete evidence store. Chunk bodies remain behind
+the bounded authenticated API. REST remains available when the replica is absent.
+The pilot's infrastructure is opt-in; a code change alone does not provision it or
+establish a measured latency improvement.

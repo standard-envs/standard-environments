@@ -34,6 +34,11 @@ from ge_api.services.authoring_criteria import (
 )
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.task_capabilities import read_task_capabilities
+from ge_api.services.task_display import (
+    store_task_display,
+    stored_task_display,
+    task_source_revision,
+)
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
     DIGEST_FILES,
@@ -307,9 +312,26 @@ async def read_task_workspace(
     if task.archive_digest is None:
         raise AuthoringValidationError("task bundle is absent from object storage")
     cache_key = (task.task_id, task.archive_digest, task.digest)
-    projection = await await_without_cancelling(
-        _projection_task(storage, task.archive_digest, task.digest, cache_key)
-    )
+    projection = await stored_task_display(session, task)
+    if projection is None:
+        revision = task_source_revision(task)
+        projection = await await_without_cancelling(
+            _projection_task(storage, task.archive_digest, task.digest, cache_key)
+        )
+        current = await session.scalar(
+            sa.select(Task)
+            .where(Task.task_id == task_id, visible_to(principal))
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if current is None:
+            raise AuthoringNotFound(f"no task {task_id}")
+        if task_source_revision(current) != revision:
+            raise AuthoringStorageUnavailable(
+                "task source changed during preparation; retry"
+            )
+        task = current
+        await store_task_display(session, task, projection)
     instruction, task_toml, criteria = projection
     validity_gate = await session.get(ValidityGateResult, task.task_id)
     capabilities = await read_task_capabilities(session, task, principal)

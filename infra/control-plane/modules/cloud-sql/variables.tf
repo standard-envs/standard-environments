@@ -73,3 +73,9 @@ variable "operator_impersonator_member" {
     error_message = "operator_impersonator_member must be one user: or serviceAccount: IAM member."
   }
 }
+
+variable "logical_decoding_enabled" {
+  description = "Enable pgoutput for the optional Zero pilot; Cloud SQL restarts when this flag changes."
+  type        = bool
+  default     = false
+}

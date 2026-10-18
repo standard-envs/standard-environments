@@ -89,6 +89,14 @@ resource "google_sql_database_instance" "this" {
       value = "on"
     }
 
+    dynamic "database_flags" {
+      for_each = var.logical_decoding_enabled ? ["on"] : []
+      content {
+        name  = "cloudsql.logical_decoding"
+        value = database_flags.value
+      }
+    }
+
     insights_config {
       query_insights_enabled  = true
       query_string_length     = 1024

@@ -1077,3 +1077,17 @@ Comparison analyses wait in staging while a source is queued, checking again eve
 ## Compute usage metering (2026-10-18)
 
 Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `billing_sync_enabled` is set, the `billing-sync` and `usage-allocate` sweeps run every 6 hours, and `usage-allocate` first closes the open attempts of jobs that finished without the ack. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
+
+## Prepared display queue (2026-10-18)
+
+A worker serving the `control` queue also runs one serial display-preparation consumer.
+It leases `display_projection_jobs` for 300 seconds and stops with the worker. Source
+updates preserve a new queue generation while a lease is active, so the consumer
+cannot acknowledge content it did not prepare. Failures back off and stop after five
+attempts; the display retry endpoint can explicitly re-enqueue a failed projection.
+
+`ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
+page and prints its next cursor; pass that UUID with `--after` for the next page.
+`--drain` prepares queued work serially, and `--dry-run` rolls back the enqueue writes.
+Use the release's worker restart after deploying this code; an old worker process has
+no display consumer. Raw task bundles and run artifacts remain in their original stores.

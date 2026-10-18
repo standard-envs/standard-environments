@@ -19,6 +19,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { TranscriptReadContext, usePreparedDisplay } from "@/data/prepared-display-hooks";
+import { PreparedDisplayUnsupported } from "@/data/prepared-display";
+import { TranscriptReadStatus } from "@/components/transcript-read-status";
+
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
@@ -112,7 +116,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
     [associatedTaskId, router],
   );
 
-  const { resources, actions, isLoading, error } = useWorkspace(
+  const { resources, actions, isLoading, error, transcriptRead } = useWorkspace(
     apiTrial ? undefined : TASK_ID,
     trialId,
     intents,
@@ -232,6 +236,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
           rows={traces.data}
         >
           {transcript ? (
+            <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               layout={trialReviewLayout}
               slot="transcript"
@@ -239,6 +244,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
               actions={actions}
               capabilities={capabilities}
             />
+            </TranscriptReadContext.Provider>
+          ) : transcriptRead?.isPending || transcriptRead?.error ? (
+            <TranscriptReadStatus state={transcriptRead} />
           ) : (
             <Absent
               title="No transcript yet"
@@ -422,23 +430,29 @@ export function Traces({
   capabilities: ModuleCapabilities;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const trajectoryOpen = rows?.some((row) => row.name === open && row.kind === "agent-trajectory") ?? false;
+  const prepared = usePreparedDisplay(trialId, devUserId, trajectoryOpen, open ?? TRAJECTORY);
+  const legacyTrajectory = prepared.metadata.error instanceof PreparedDisplayUnsupported ||
+    prepared.metadata.data?.state === "failed" || prepared.metadata.data?.state === "unavailable";
   const content = useQuery({
     queryKey: ["trial", trialId, "trace", open, devUserId],
     queryFn: ({ signal }) => fetchTrialTrace(trialId, open as string, signal),
-    enabled: open !== null,
+    enabled: open !== null && (!trajectoryOpen || legacyTrajectory),
     // A whole trace leaves memory once it is closed; reopening reads it again.
     gcTime: 0,
   });
   const parsedTranscript = useMemo(() => {
-    if (!content.data) return null;
-    const trajectory = parseRecordedTrajectoryText(content.data.text);
+    const trajectory = trajectoryOpen && !legacyTrajectory
+      ? prepared.trajectory
+      : content.data ? parseRecordedTrajectoryText(content.data.text) : null;
     if (!trajectory) return null;
     const status =
       transcript?.status === "queued"
         ? "running"
         : (transcript?.status ?? "complete");
-    return transcriptFromAtif(trialId, trajectory, status);
-  }, [content.data, transcript, trialId]);
+    const projected = transcriptFromAtif(trialId, trajectory, trajectoryOpen && !legacyTrajectory && prepared.hasMore ? "running" : status);
+    return { ...projected, status };
+  }, [content.data, transcript, trialId, trajectoryOpen, legacyTrajectory, prepared.trajectory, prepared.hasMore]);
 
   return (
     <section className="border-t border-border">
@@ -475,6 +489,7 @@ export function Traces({
             </div>
             {open === row.name && parsedTranscript ? (
               <div className="mx-3 mb-2.5 overflow-hidden rounded-[var(--radius)] border border-border bg-panel">
+                <TranscriptReadContext.Provider value={trajectoryOpen && !legacyTrajectory ? prepared.state : undefined}>
                 <ModuleHost
                   layout={trialReviewLayout}
                   slot="transcript"
@@ -482,7 +497,10 @@ export function Traces({
                   actions={{}}
                   capabilities={capabilities}
                 />
+                </TranscriptReadContext.Provider>
               </div>
+            ) : open === row.name && trajectoryOpen && !legacyTrajectory ? (
+              <TranscriptReadStatus state={prepared.state} />
             ) : open === row.name ? (
               <pre className="mx-3 mb-2.5 max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11px] leading-[1.55] text-muted">
                 {content.isPending

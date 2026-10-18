@@ -1,0 +1,46 @@
+---
+type: architecture
+title: "Zero Display Sync Pilot"
+description: "Read-only task, trial, job and run-group metadata sync with Python authorization and live epoch revocation."
+resource: "services/zero/src/launcher.ts"
+tags:
+  - architecture
+  - database
+  - authorization
+  - display
+timestamp: "2026-10-18T23:31:00Z"
+status: draft
+sources:
+  - resource: "services/zero/src/schema.ts"
+  - resource: "services/zero/src/queries.ts"
+  - resource: "services/zero/src/handler.ts"
+  - resource: "infra/zero/bootstrap.sql"
+  - resource: "infra/control-plane/dev/zero.tf"
+covers:
+  - "services/zero/**"
+  - "infra/zero/**"
+  - "infra/control-plane/dev/zero.tf"
+  - "infra/control-plane/dev/tests/zero.tftest.hcl"
+related:
+  - "okf/architectures/gcp-control-plane.md"
+  - "okf/runbooks/main-vm.md"
+depends_on:
+  - "okf/architectures/gcp-control-plane.md"
+implements: []
+supersedes: []
+stale_after: "2026-11-17T00:00:00Z"
+---
+
+# Zero Display Sync Pilot
+
+The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.
+
+The service pins Zero 1.9.0 and Google's Node Cloud SQL Connector 1.12.0. The Node launcher owns a mode-0700 Unix socket created by the connector's `startLocalProxy` adapter, then starts the query service and official cache process. This is an application-owned driver adapter: the connector authenticates Cloud SQL IAM/TLS and the launcher stops all children together. No external database proxy or direct Cloud SQL TCP connection is configured, and connector enforcement remains REQUIRED.
+
+The API enables token minting only with `GE_API_ZERO_ENABLED=true` and its own at-least-32-byte signing secret, separate from the cache admin password. `NEXT_PUBLIC_GE_ZERO_URL` is a declared web-image build argument and remains absent by default. The hosted image stages only shared schema/query sources, resolving their dependencies from the web package. The browser presents a dedicated five-minute sync token. The query handler sends it and the bounded resource IDs to Python `/sync/authorize`, which resolves the current principal and normal REST visibility rules. Server transformations filter the returned allowed subset and join account/resource read grants to the current authorization epoch. Authorization-changing transactions increment that epoch, removing old results as the transaction replicates. Five-second retransforms reauthorize unchanged access; revocation is bounded by replication lag. Downloaded offline content cannot be recalled.
+
+Named queries never return authorization tables or relationships. The REPLICATION role is privileged infrastructure and can expose WAL beyond ordinary SELECT grants; the publication is a configured payload limit, not a credential isolation guarantee. Production enablement needs explicit acceptance of that boundary and the logical restart. The publication lists safe columns for tasks, trials, job submissions and run groups, plus prepared display and grant/epoch tables. Job configuration, launch requests, provider credentials, raw Harbor payloads and playback chunks are excluded. Task content requires projector version 1; trial metadata also requires scrub version 1. Projection source/scrub changes delete old rows before replacement. Legacy query and mutation schema features are disabled, legacy permissions grant no rows, and CRUD mutation handling is disabled.
+
+Terraform defaults the pilot off. Enabling it creates an e2-standard-2 in us-east1-b, a 50 GiB SSD replica disk and a separate IAM service account. It also enables Cloud SQL logical decoding, which requires a reviewed restart window. The working monthly estimate is about $63 before variable traffic, logging and WAL/storage growth; region-specific pricing must be confirmed before provisioning. The new VM accepts cache traffic only from the main VM and SSH only from IAP. The main VM tunnel must route only the Zero sync path, leaving inspector, statz and the query endpoint private.
+
+`services/zero/README.md` defines the shared schema/query contract. `infra/zero/README.md` records the publication/bootstrap sequence, deployment prerequisites, cost assumptions and rollback. No infrastructure, shared database flag, publication or live client was deployed as part of these files. Static checks and mocked authorization tests cannot establish provider replication or browser acceptance.

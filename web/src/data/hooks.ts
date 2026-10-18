@@ -1,5 +1,7 @@
 "use client";
 
+import { useZeroTaskDisplay } from "@/lib/zero-reads";
+
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
@@ -58,7 +60,10 @@ import {
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
+import { taskPreviewQuery } from "./task-preview-query";
 import { trialDetailQuery } from "./trial-detail-query";
+import { usePreparedDisplay, type TranscriptReadState } from "./prepared-display-hooks";
+import { PreparedDisplayUnsupported } from "./prepared-display";
 import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
@@ -952,6 +957,7 @@ export interface NavigationIntents {
 }
 
 export interface Workspace {
+  transcriptRead?: TranscriptReadState;
   isLoading: boolean;
   error: Error | null;
   resources: ResourceEnvelope;
@@ -1111,11 +1117,15 @@ export function useWorkspace(
   const fixtureTask = taskId === fixtures.TASK_ID;
   const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
   const previewWorkspace = useQuery({
-    queryKey: queryKeys.previewWorkspace(taskId, devUserId),
-    queryFn: () =>
-      authoringApi.loadTaskPreviewWorkspace(taskId as string),
+    ...taskPreviewQuery(taskId as string, devUserId),
     enabled: liveWorkspace && !authoringMode,
   });
+  const syncedTask = useZeroTaskDisplay(taskId, liveWorkspace && !authoringMode);
+  const syncedTaskRevision = syncedTask && typeof syncedTask === "object" && "sourceRevision" in syncedTask
+    ? String(syncedTask.sourceRevision) : undefined;
+  useEffect(() => {
+    if (syncedTaskRevision) void queryClient.invalidateQueries({ queryKey: taskPreviewQuery(taskId as string, devUserId).queryKey });
+  }, [syncedTaskRevision, taskId, devUserId, queryClient]);
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),
@@ -1170,53 +1180,55 @@ export function useWorkspace(
     },
     enabled: Boolean(taskId),
   });
-  const liveTranscript = useLiveTranscript(trialId, devUserId);
+  const recordedDetail = useQuery({
+    ...trialDetailQuery(trialId ?? "", devUserId ?? ""),
+    enabled: Boolean(trialId && devUserId && api.isApiTrialId(trialId)),
+  });
+  const liveTranscript = useLiveTranscript(trialId, devUserId, liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at);
   // A live reference has no recorded row until its terminal event names the ingested trial.
   const recordedTrialId = liveReference ? liveTranscript.recordedTrialId : trialId;
   const transcript = useQuery({
     queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
-    queryFn: async ({ signal }) => {
+    queryFn: async () => {
       const detail = devUserId && api.isApiTrialId(recordedTrialId as string)
         ? await queryClient.fetchQuery(trialDetailQuery(recordedTrialId as string, devUserId))
         : undefined;
       const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId, detail);
       // A queued trial has no transcript yet; that is absence, not an error.
       if (recorded === null) return null;
-      // `fetchTranscript` returns authoritative run metadata with an empty
-      // timeline: the trials API promotes rewards, never ATIF steps. The
-      // recorded trajectory does exist — sealed in the trial directory — so an
-      // ingested trial shows its trajectory whether or not it ever graded,
-      // which is the principal's round-2 requirement verbatim.
-      if (
-        recorded.steps.length > 0 ||
-        !devUserId ||
-        !api.isApiTrialId(recordedTrialId as string)
-      ) {
-        return recorded;
-      }
-      const source = await fetchRecordedTrajectory(recordedTrialId as string, signal, undefined, detail);
-      if (source === null) return recorded;
-      const projected = transcriptFromAtif(
-        recorded.trialId,
-        source.trajectory,
-        recorded.status === "queued" ? "running" : recorded.status,
-        recorded.costUsd,
-      );
-      // The row's own metadata wins over anything derived from the document:
-      // `cost_usd` is what the platform was billed, and a subscription-billed
-      // run legitimately reports zero.
-      return {
-        ...recorded,
-        steps: projected.steps,
-        ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}),
-      };
+      // Completed body evidence is paged separately; this read supplies current run metadata.
+      return recorded;
     },
     enabled: Boolean(recordedTrialId),
-    // A whole transcript leaves memory once nothing shows it; reopening reads it again.
-    gcTime: 0,
+    gcTime: 5 * 60_000,
     // A queued trial is polled until it starts, so the page leaves "queued" by itself.
     refetchInterval: (query) => (query.state.data === null ? TRANSCRIPT_QUEUED_POLL_MS : false),
   });
+  const preparedEnabled = Boolean(recordedTrialId && devUserId && api.isApiTrialId(recordedTrialId) &&
+    transcript.data && transcript.data.status !== "queued" && transcript.data.status !== "running" && transcript.data.steps.length === 0);
+  const prepared = usePreparedDisplay(recordedTrialId, devUserId, preparedEnabled);
+  const fallback = useQuery({
+    queryKey: [...queryKeys.transcript(recordedTrialId ?? "", devUserId), "fallback"],
+    queryFn: ({ signal }) => fetchRecordedTrajectory(recordedTrialId as string, signal, undefined, recordedDetail.data),
+    enabled: preparedEnabled && (prepared.metadata.error instanceof PreparedDisplayUnsupported ||
+      prepared.metadata.data?.state === "unavailable" || prepared.metadata.data?.state === "failed"),
+    gcTime: 0,
+  });
+  const recordedTranscript = useMemo(() => {
+    const recorded = transcript.data;
+    const trajectory = fallback.data?.trajectory ?? (prepared.isPending ? null : prepared.trajectory);
+    if (!recorded || !trajectory) return recorded;
+    const projected = transcriptFromAtif(recorded.trialId, trajectory, prepared.hasMore && !fallback.data || recorded.status === "queued" ? "running" : recorded.status, recorded.costUsd);
+    return { ...recorded, steps: projected.steps, ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}) };
+  }, [transcript.data, fallback.data, prepared.isPending, prepared.trajectory, prepared.hasMore]);
+  const transcriptRead: TranscriptReadState = {
+    ...prepared.state,
+    isPending: transcript.isPending && transcript.fetchStatus !== "idle" || liveTranscript.isPending || prepared.isPending || fallback.isFetching,
+    error: transcript.error ?? liveTranscript.error ?? fallback.error ??
+      (prepared.metadata.error instanceof PreparedDisplayUnsupported ? null : prepared.error),
+    /** Retry the failed panel reads without blocking the loaded task. */
+    retry: () => { void transcript.refetch(); if (fallback.isError) void fallback.refetch(); prepared.retry(); },
+  };
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),
     queryFn: async () => {
@@ -1357,8 +1369,8 @@ export function useWorkspace(
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
         transcript: withTranscriptContext(
-          withRecordedVersion(liveTranscript.transcript, transcript.data ?? undefined) ??
-            transcript.data ??
+          withRecordedVersion(liveTranscript.transcript, recordedTranscript ?? undefined) ??
+            recordedTranscript ??
             undefined,
           context,
         ),
@@ -1371,7 +1383,7 @@ export function useWorkspace(
       taskData,
       criteriaData,
       trials.data,
-      transcript.data,
+      recordedTranscript,
       liveTranscript.transcript,
       grade.data,
       context,
@@ -1445,44 +1457,11 @@ export function useWorkspace(
     ],
   );
 
-  const queries = [
-    authoring,
-    previewWorkspace,
-    task,
-    criteria,
-    trials,
-    transcript,
-    grade,
-  ];
-
-  /* Only the task load is page-fatal (with identity: the preview-workspace
-     query); every other resource renders its own absence. */
-  const gatingQueries = queries.filter(
-    // A live reference's stream gates loading; its recorded lookup only adds versions.
-    // The grade is optional per-panel data: a failed trial has none, and a grade error must not blank the page.
-    (q) => q !== trials && q !== grade && !(liveReference && q === transcript),
-  );
+  const taskQueries = authoringMode ? [authoring] : liveWorkspace ? [previewWorkspace] : [task, criteria];
   return {
-    /* Runs column is auxiliary for loading too — a slow fetch must not
-       block first paint (Devin, PR 101). */
-    isLoading:
-      gatingQueries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
-      (liveReference && liveTranscript.isPending),
-    error:
-      ((authoringMode
-        ? authoring.error
-        : liveWorkspace
-          ? previewWorkspace.error
-          : task.error) as Error | null) ??
-      /* A stream that FAILS with nothing rendered is fatal; a hidden/absent
-         stream (404) is not — job state still renders (PR 102 + 137). */
-      (liveReference &&
-      !liveTranscript.transcript &&
-      liveTranscript.error &&
-      !(liveTranscript.error instanceof TrialStreamError &&
-        liveTranscript.error.status === 404)
-        ? liveTranscript.error
-        : null),
+    transcriptRead,
+    isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle"),
+    error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
     resources,
     actions,
   };
@@ -1523,9 +1502,10 @@ function withRecordedVersion(
 export function useLiveTranscript(
   trialId: string | undefined,
   devUserId: string | undefined,
+  enabled = true,
 ): LiveTranscriptResult {
   const streamable = Boolean(
-    trialId &&
+    enabled && trialId &&
       devUserId &&
       (api.isApiTrialId(trialId) || isLiveTrialReference(trialId)),
   );

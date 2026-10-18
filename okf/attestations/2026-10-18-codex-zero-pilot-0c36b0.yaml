@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:32:14Z"
+  kind: reread
+  status: pass
+  method: "Read Zero schema, query handler and connector launcher; read publication bootstrap, optional Terraform and startup assets. Read the main-vm overview and new pilot passage, and gcp-control-plane database transport and new pilot passage; other historical sections were not reverified."
+  details: "Added optional read-only Zero pilot architecture, application-owned IAM socket adapter, explicit safe publication, epoch grant revocation, restart and cost prerequisites; nothing provisioned."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:32:14Z"
+  kind: reread
+  status: pass
+  method: "Read Zero schema, query handler and connector launcher; read publication bootstrap, optional Terraform and startup assets. Read the main-vm overview and new pilot passage, and gcp-control-plane database transport and new pilot passage; other historical sections were not reverified."
+  details: "Added optional read-only Zero pilot architecture, application-owned IAM socket adapter, explicit safe publication, epoch grant revocation, restart and cost prerequisites; nothing provisioned."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:32:14Z"
+  kind: reread
+  status: pass
+  method: "Read Zero schema, query handler and connector launcher; read publication bootstrap, optional Terraform and startup assets. Read the main-vm overview and new pilot passage, and gcp-control-plane database transport and new pilot passage; other historical sections were not reverified."
+  details: "Added optional read-only Zero pilot architecture, application-owned IAM socket adapter, explicit safe publication, epoch grant revocation, restart and cost prerequisites; nothing provisioned."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:32:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched logical, wal_level, socket and in-process claims after the optional database flag change; the cutover procedure does not describe Zero. Read the section 5 runtime transport passage; the historical cutover was not rerun."
+  details: "The optional Zero flag and its separate IAM connector do not alter the existing API or cutover transport."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:38:22Z"
+  kind: reread
+  status: pass
+  method: "Read the pilot note and main-vm optional pilot passage against API sync settings, web provider, hosted builder registry/staging, Dockerfile and env templates; historical main-vm sections were not reverified."
+  details: "Recorded dedicated API signing key, explicit off-by-default public web build URL and schema/query-only source staging. Node7 boundary checks, Terraform2 mock plans and disposable actual-schema publication/grant checks passed; Linux image and live replication still pending."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:38:22Z"
+  kind: reread
+  status: pass
+  method: "Read the pilot note and main-vm optional pilot passage against API sync settings, web provider, hosted builder registry/staging, Dockerfile and env templates; historical main-vm sections were not reverified."
+  details: "Recorded dedicated API signing key, explicit off-by-default public web build URL and schema/query-only source staging. Node7 boundary checks, Terraform2 mock plans and disposable actual-schema publication/grant checks passed; Linux image and live replication still pending."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:39:13Z"
+  kind: reread
+  status: pass
+  method: "Read task and trial display query predicates against the backend pending/retry contract and projector/scrub versions; pending or failed rows cannot return old prepared documents."
+  details: "Prepared display queries now require ready state as well as supported projector/scrub versions."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-18T23:45:09Z"
+  kind: reread
+  status: pass
+  method: "Read metadata trust boundary TB2, replica/database IAM claims, supply-chain/operations invariants and the appended Zero section against zero.tf, bootstrap grants, launcher, query auth and env templates; the remainder of the threat model and deployed IAM were not reverified."
+  details: "Added the privileged replication/WAL credential boundary, default-off production acceptance, dedicated secret scope, live epoch revocation and remaining deployment/browser proof."

@@ -1,0 +1,157 @@
+locals {
+  zero_pilot = var.zero_enabled ? toset(["ge-dev-zero"]) : toset([])
+}
+
+variable "zero_enabled" {
+  description = "Create the self-hosted Zero pilot and enable Cloud SQL logical decoding; requires a reviewed plan and database restart window."
+  type        = bool
+  default     = false
+}
+
+variable "zero_image" {
+  description = "Immutable Artifact Registry image digest built from services/zero/Dockerfile."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.zero_image == "" || can(regex("@sha256:[0-9a-f]{64}$", var.zero_image))
+    error_message = "zero_image must be an immutable image digest."
+  }
+}
+
+resource "google_service_account" "zero" {
+  for_each     = local.zero_pilot
+  account_id   = each.key
+  display_name = "GE Zero read replica pilot"
+}
+
+resource "google_project_iam_member" "zero" {
+  for_each = var.zero_enabled ? toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser", "roles/logging.logWriter"]) : toset([])
+  project  = var.project_id
+  role     = each.value
+  member   = "serviceAccount:${google_service_account.zero["ge-dev-zero"].email}"
+}
+
+resource "google_sql_user" "zero" {
+  for_each        = local.zero_pilot
+  project         = var.project_id
+  name            = trimsuffix(google_service_account.zero[each.key].email, ".gserviceaccount.com")
+  instance        = module.ge_database.instance_name
+  type            = "CLOUD_IAM_SERVICE_ACCOUNT"
+  deletion_policy = "ABANDON"
+}
+
+resource "google_secret_manager_secret" "zero_env" {
+  for_each  = local.zero_pilot
+  secret_id = "${each.key}-env"
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "zero_env" {
+  for_each  = local.zero_pilot
+  secret_id = google_secret_manager_secret.zero_env[each.key].id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.zero[each.key].email}"
+}
+
+resource "google_artifact_registry_repository_iam_member" "zero_pull" {
+  for_each   = local.zero_pilot
+  location   = var.region
+  repository = "ge"
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.zero[each.key].email}"
+}
+
+resource "google_compute_firewall" "zero_iap_ssh" {
+  for_each      = local.zero_pilot
+  name          = "${each.key}-iap-ssh"
+  project       = var.project_id
+  network       = google_compute_network.app.name
+  source_ranges = [local.iap_tcp_source]
+  target_tags   = [each.key]
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+resource "google_compute_instance" "zero" {
+  for_each     = local.zero_pilot
+  name         = each.key
+  project      = var.project_id
+  zone         = "us-east1-b"
+  machine_type = "e2-standard-2"
+  tags         = [each.key]
+  boot_disk {
+    initialize_params {
+      image = "debian-cloud/debian-12"
+      size  = 20
+      type  = "pd-balanced"
+    }
+  }
+  attached_disk {
+    source      = google_compute_disk.zero_data[each.key].id
+    device_name = "ge-zero-data"
+  }
+  network_interface {
+    subnetwork = google_compute_subnetwork.app.id
+    access_config {}
+  }
+  service_account {
+    email  = google_service_account.zero[each.key].email
+    scopes = ["cloud-platform"]
+  }
+  shielded_instance_config {
+    enable_secure_boot          = true
+    enable_vtpm                 = true
+    enable_integrity_monitoring = true
+  }
+  metadata = {
+    enable-oslogin         = "TRUE"
+    block-project-ssh-keys = "TRUE"
+    ge-zero-image          = var.zero_image
+    ge-zero-env-secret     = google_secret_manager_secret.zero_env[each.key].secret_id
+    ge-zero-registry       = "${var.region}-docker.pkg.dev"
+    ge-zero-compose        = file("${path.module}/../../zero/compose.yaml")
+    startup-script         = file("${path.module}/../../zero/startup.sh")
+  }
+  allow_stopping_for_update = true
+  lifecycle {
+    precondition {
+      condition     = var.zero_image != "" && var.region == "us-east1"
+      error_message = "Zero pilot requires an immutable image and the approved us-east1 region."
+    }
+  }
+  depends_on = [google_secret_manager_secret_iam_member.zero_env, google_artifact_registry_repository_iam_member.zero_pull]
+}
+
+resource "google_compute_disk" "zero_data" {
+  for_each = local.zero_pilot
+  name     = "${each.key}-data"
+  project  = var.project_id
+  zone     = "us-east1-b"
+  type     = "pd-ssd"
+  size     = 50
+}
+
+output "zero_service_account" {
+  value = var.zero_enabled ? google_service_account.zero["ge-dev-zero"].email : null
+}
+
+resource "google_compute_firewall" "zero_from_main" {
+  for_each    = local.zero_pilot
+  name        = "${each.key}-from-main"
+  project     = var.project_id
+  network     = google_compute_network.app.name
+  source_tags = [local.app_vm_tag]
+  target_tags = [each.key]
+  allow {
+    protocol = "tcp"
+    ports    = ["4848"]
+  }
+}
+
+output "zero_internal_ip" {
+  value = var.zero_enabled ? google_compute_instance.zero["ge-dev-zero"].network_interface[0].network_ip : null
+}

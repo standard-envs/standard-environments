@@ -1,0 +1,55 @@
+import {defineQueries, defineQuery} from '@rocicorp/zero';
+import {z} from 'zod';
+import {zql} from './schema.ts';
+
+const taskId = z.object({taskId: z.uuid()});
+const trialId = z.object({trialId: z.uuid()});
+const taskIds = z.object({taskIds: z.array(z.uuid()).min(1).max(100)});
+const trialIds = z.object({trialIds: z.array(z.uuid()).min(1).max(100)});
+
+// Every root query joins grants to the current epoch; revocation removes rows via replication.
+export const queries = defineQueries({
+  tasks: {
+    get: defineQuery(taskId, ({args, ctx}) => zql.tasks.where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId])
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'task')
+        .whereExists('activeEpoch', e => e.where('id', 1))).one()),
+    viewport: defineQuery(taskIds, ({args, ctx}) => zql.tasks.where('taskId', 'IN', args.taskIds).where('taskId', 'IN', ctx.allowedTasks ?? args.taskIds)
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'task')
+        .whereExists('activeEpoch', e => e.where('id', 1))).limit(100)),
+    display: defineQuery(taskId, ({args, ctx}) => zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId])
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'task')
+        .whereExists('activeEpoch', e => e.where('id', 1))).one()),
+  },
+  trials: {
+    get: defineQuery(trialId, ({args, ctx}) => zql.trials.where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId])
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'trial')
+        .whereExists('activeEpoch', e => e.where('id', 1))).one()),
+    viewport: defineQuery(trialIds, ({args, ctx}) => zql.trials.where('trialId', 'IN', args.trialIds).where('trialId', 'IN', ctx.allowedTrials ?? args.trialIds)
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'trial')
+        .whereExists('activeEpoch', e => e.where('id', 1))).limit(100)),
+    display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
+      ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 1).where('scrubVersion', 1).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
+        .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'trial')
+          .whereExists('activeEpoch', e => e.where('id', 1))).one()),
+  },
+  jobs: {
+    get: defineQuery(z.object({jobId: z.uuid()}), ({args, ctx}) => zql.jobs.where('jobId', args.jobId)
+      .where('jobId', 'IN', ctx.allowedJobs ?? [args.jobId])
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'job')
+        .whereExists('activeEpoch', e => e.where('id', 1))).one()),
+    viewport: defineQuery(z.object({jobIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.jobs.where('jobId', 'IN', args.jobIds)
+      .where('jobId', 'IN', ctx.allowedJobs ?? args.jobIds)
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'job')
+        .whereExists('activeEpoch', e => e.where('id', 1))).limit(100)),
+  },
+  runGroups: {
+    get: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroups.where('groupId', args.groupId)
+      .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId])
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'run_group')
+        .whereExists('activeEpoch', e => e.where('id', 1))).one()),
+    viewport: defineQuery(z.object({groupIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.runGroups.where('groupId', 'IN', args.groupIds)
+      .where('groupId', 'IN', ctx.allowedGroups ?? args.groupIds)
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'run_group')
+        .whereExists('activeEpoch', e => e.where('id', 1))).limit(100)),
+  },
+});

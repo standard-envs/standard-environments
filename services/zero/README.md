@@ -1,0 +1,42 @@
+# Self-hosted Zero display pilot
+
+Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
+
+The exact `@rocicorp/zero` pin is **1.9.0**, published **2026-08-14T22:14:25.905Z**, resolved on 2026-10-18 from the npm registry. The lockfile was resolved with `npm install --before=2026-10-04T00:00:00Z`; dependencies meet the repository's 14-day cutoff. Use Node 24, which Zero's SQLite addon supports, rather than the workstation's Node 26.
+
+## Identity and authorization
+
+The main API must explicitly set `GE_API_ZERO_ENABLED=true` and a dedicated `GE_API_ZERO_SIGNING_SECRET` of at least 32 bytes. This signing secret stays on the API, differs from `ZERO_ADMIN_PASSWORD`, and is never sent to Zero or the browser. Set `NEXT_PUBLIC_GE_ZERO_URL=https://<zero-hostname>` when building the web image; the hosted image builder forwards that one declared build argument, and an absent URL leaves the pilot off.
+
+The browser obtains a dedicated five-minute sync token from the authenticated `/sync/token` API bridge. WorkOS credentials stay on the web server. Zero forwards that scoped token to this service, which submits at most 100 exact resource IDs to `/sync/authorize`; Python resolves the current principal and applies the same task, trial, private-evidence and recursive benchmark grants as normal REST reads.
+
+Every named query restricts its IDs to the API's allowed subset and joins `sync_read_grants` for that verified account to the current singleton `sync_authorization_epoch.version`. Authorization-affecting transactions advance the epoch; the old join stops matching and Zero removes its rows when that transaction replicates. Retransforms run every five seconds to refresh grants for resources that remain readable. Authorization changes can briefly empty a view for everyone; this conservative pilot trades uninterrupted display for reuse of Python's full permission contract. Network/replication lag still bounds removal, as for every replicated authorization design. Previously downloaded content cannot be recalled from a disconnected device.
+
+Named query registry: `tasks.get`, `tasks.viewport`, `tasks.display`, `trials.get`, `trials.viewport`, `trials.display`, `jobs.get`, `jobs.viewport`, `runGroups.get`, and `runGroups.viewport`. Discovery, capability flags, mutation controls and historical transcript chunks stay in REST. Prepared content requires projector version 1; trial metadata also requires scrub version 1. Source/scrub changes delete stale projections transactionally before replacement. Both legacy schema features are disabled; the app's default legacy permission set grants no rows. `ZERO_ENABLE_CRUD_MUTATIONS=false`, and the query server has no mutate handler.
+
+`schema.ts` and `queries.ts` are shared with the web client. Grant/epoch tables participate in `EXISTS` predicates without being returned as related data; no public query exposes the authorization tables themselves.
+
+## Cloud SQL connection
+
+`launcher.ts` owns Google's Node connector and the official Zero process tree. Google's `Connector.startLocalProxy` API adapts its IAM/TLS connection into a mode-0700 Unix socket used by Zero's postgres.js driver, which has no supported direct Cloud SQL connector integration. This socket is inside the application runtime; there is no external proxy process, sidecar, database TCP listener or relaxed connector policy. `sslmode=disable` covers only the local Unix socket; the connector owns authenticated TLS to Cloud SQL. The launcher terminates the query/cache children and connector together.
+
+The production authorization URL is the web server’s narrow `/api/zero/authorize` bridge to its loopback Python API. The bridge forwards only the dedicated bearer token and resource body; it does not require or forward a WorkOS session. The API still validates the token and live principal.
+
+The PostgreSQL REPLICATION role is privileged infrastructure: logical decoding can expose WAL beyond ordinary SELECT grants. The publication allowlist limits the configured cache payload, not the authority of a compromised replication credential. Production enablement requires explicit acceptance of that role and the logical-decoding restart.
+
+The dedicated VM service account receives only Cloud SQL client/instanceUser, log writer, its own environment secret, and registry read access. It does not receive API runtime access to CAS, WorkOS, KMS or provider credentials. `infra/zero/bootstrap.py` applies `bootstrap.sql` through the existing Python connector as an explicitly configured migrator. The SQL grants column-scoped reads plus the replication/database-schema privileges Zero requires. It creates an explicit publication: safe task/trial columns, prepared display rows and grant/epoch rows. It never publishes job configuration, launch requests, raw task metadata, `trials.harbor_payload`, credentials, queue payloads or playback chunks.
+
+## Run and validate
+
+```sh
+cd services/zero
+npm ci
+npm run type-check
+npm test
+```
+
+For isolated local development, export `ZERO_UPSTREAM_DB` naming a loopback `ge_test*` database with `wal_level=logical`, `GE_ZERO_AUTHORIZE_URL=http://127.0.0.1:8001/sync/authorize`, and `ZERO_REPLICA_FILE` inside a repository-owned local data directory. `npm start` launches query port 4849 on loopback and Zero port 4848. Production requires `GE_API_CLOUD_SQL_INSTANCE`, `GE_ZERO_DATABASE_USER`, `GE_ZERO_DATABASE_NAME`, `GE_ZERO_AUTHORIZE_URL`, and `ZERO_ADMIN_PASSWORD`; see `infra/zero/env.example`.
+
+Local web development also needs `npm ci --prefix services/zero` to resolve shared-source imports. The hosted web image stages only `schema.ts` and `queries.ts`, using its own pinned Zero/Zod packages to compile them.
+
+Build from the repository root with `docker build -f services/zero/Dockerfile -t IMAGE .`. The base is the official Zero 1.9.0 image so its SQLite native runtime matches the cache version. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.

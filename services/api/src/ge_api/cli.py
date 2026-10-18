@@ -589,6 +589,15 @@ def build_parser() -> argparse.ArgumentParser:
     metrics_backfill.add_argument(
         "--dry-run", action="store_true", help="Count trials without saving."
     )
+    display_backfill = sub.add_parser(
+        "display-backfill",
+        help="Enqueue a resumable page of prepared task or completed trial displays.",
+    )
+    display_backfill.add_argument("--kind", choices=("task", "trial"), required=True)
+    display_backfill.add_argument("--after", type=UUID, default=None)
+    display_backfill.add_argument("--limit", type=int, default=100)
+    display_backfill.add_argument("--drain", action="store_true")
+    display_backfill.add_argument("--dry-run", action="store_true")
     pricing_backfill = sub.add_parser(
         "pricing-backfill",
         help="Price stored tokens of uncosted trials as their Harbor adapter does.",
@@ -3760,6 +3769,40 @@ async def _run_cost_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_display_backfill(args: argparse.Namespace) -> int:
+    """Enqueue one bounded UUID page and optionally prepare queued work serially."""
+    from ge_api.services.display_preparation import (
+        backfill_display_jobs,
+        prepare_one_display,
+    )
+
+    if not 1 <= args.limit <= 1000:
+        print("error: --limit must be between 1 and 1000", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        scanned, cursor = await backfill_display_jobs(
+            session, kind=args.kind, after=args.after, limit=args.limit
+        )
+        if args.dry_run:
+            await session.rollback()
+    print(f"scanned {scanned} next_cursor {cursor or '-'}")
+    if args.drain and not args.dry_run:
+        settings = get_settings()
+        storage = build_object_storage(settings)
+        secrets = build_secret_store(settings)
+        outputs = lane_output_storage_for(settings, storage)
+        from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+
+        original = build_private_evidence_storage(settings, get_api_settings(), storage)
+        prepared = 0
+        while await prepare_one_display(
+            get_sessionmaker(), storage, secrets, outputs, original
+        ):
+            prepared += 1
+        print(f"prepared {prepared}")
+    return 0
+
+
 async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
     """Save trace metrics for finished trials whose saved copy is missing or old."""
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
@@ -5001,6 +5044,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_job_submit(args)
         if args.command == "cost-backfill":
             return await _run_cost_backfill(args)
+        if args.command == "display-backfill":
+            return await _run_display_backfill(args)
         if args.command == "trace-metrics-backfill":
             return await _run_trace_metrics_backfill(args)
         if args.command == "pricing-backfill":

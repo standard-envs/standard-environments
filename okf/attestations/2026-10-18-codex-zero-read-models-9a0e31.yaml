@@ -1,0 +1,126 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read the prepared-content services, chunk client, scoped sync authorization and the affected storage sections; this is a scoped implementation review, not a production deployment attestation."
+  details: "Document derived Postgres task and scrubbed ATIF content, queue recovery, progressive rendering, freshness and optional replica authorization."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read the prepared-content services, chunk client, scoped sync authorization and the affected storage sections; this is a scoped implementation review, not a production deployment attestation."
+  details: "Document derived Postgres task and scrubbed ATIF content, queue recovery, progressive rendering, freshness and optional replica authorization."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read the prepared-content services, chunk client, scoped sync authorization and the affected storage sections; this is a scoped implementation review, not a production deployment attestation."
+  details: "Document derived Postgres task and scrubbed ATIF content, queue recovery, progressive rendering, freshness and optional replica authorization."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read the prepared-content services, chunk client, scoped sync authorization and the affected storage sections; this is a scoped implementation review, not a production deployment attestation."
+  details: "Document derived Postgres task and scrubbed ATIF content, queue recovery, progressive rendering, freshness and optional replica authorization."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the changed-source impact registry and reviewed the source diff for prepared reads and Zero configuration. These dependent notes were not reread in full; their execution, grading, identity and dataset contracts are unchanged."
+  details: "Prepared-content reads and an optional read replica add no launch, grading, provider authentication or dataset publication behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-18T23:35:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed control-worker startup, display preparation loop, backfill CLI and slow-page section; the rest of this large runbook was not reread."
+  details: "Add lease, retry, shutdown, historical backfill and worker-restart behavior for derived displays."

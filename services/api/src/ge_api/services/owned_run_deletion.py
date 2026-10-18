@@ -15,6 +15,7 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    DisplayProjectionJob,
     JobProviderPhase,
     JobSubmission,
     RunGroupAttemptCurrentExecution,
@@ -23,6 +24,7 @@ from ge_api.db.tables import (
     Trial,
     TrialAnalysis,
     TrialCriterionResult,
+    TrialDisplayProjection,
     TrialMetricProjection,
     TrialReward,
     TrialTranscriptProjection,
@@ -362,6 +364,20 @@ async def delete_owned_runs(
             await session.execute(
                 sa.delete(TrialMetricProjection).where(
                     TrialMetricProjection.trial_id.in_(trial_ids)
+                )
+            )
+            await session.execute(
+                sa.delete(TrialDisplayProjection).where(
+                    TrialDisplayProjection.trial_id.in_(
+                        sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+                    )
+                )
+            )
+            await session.execute(
+                sa.delete(DisplayProjectionJob).where(
+                    DisplayProjectionJob.trial_id.in_(
+                        sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+                    )
                 )
             )
             await session.execute(

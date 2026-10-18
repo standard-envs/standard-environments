@@ -56,6 +56,7 @@ module "ge_database" {
   availability_type            = "ZONAL"
   backup_start_time            = var.backup_start_time
   operator_impersonator_member = var.operator_impersonator_member
+  logical_decoding_enabled     = var.zero_enabled
 
   depends_on = [google_project_service.required]
 }
