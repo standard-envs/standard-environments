@@ -825,7 +825,7 @@ it("rejects a stale Analyze selection after clearing the shared group to a diffe
   await screen.findByText("Shared comparison", { selector: "strong" });
   await act(async () => {
     localStorage.removeItem("ge.leaderboard-group:admin:benchmark");
-    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:admin:benchmark" }));
   });
   await screen.findByText("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.");
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();

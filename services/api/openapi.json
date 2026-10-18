@@ -15339,6 +15339,7 @@
             "title": "Partition Id"
           },
           "revision": {
+            "description": "Frozen handoff revision; retained chats do not track live groups.",
             "maxLength": 160,
             "title": "Revision",
             "type": "string"
