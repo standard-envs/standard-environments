@@ -1,0 +1,191 @@
+"""Freeze Analyze row and run selections from canonical leaderboard evidence."""
+
+import asyncio
+import hashlib
+import json
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api import leaderboard_admission
+from ge_api.leaderboard_budget import MAX_READ_ROWS, LeaderboardCapacityExceeded
+from ge_api.services.custom_benchmark_leaderboard import (
+    BenchmarkRevisionNotFound,
+    benchmark_leaderboard,
+)
+from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.leaderboard_groups import saved_groups
+from ge_api.task_qa_schemas import QaAnalyzeSelection, QaContext
+from ge_core.ports.identity import Principal
+
+
+async def analyze_context(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    selection: QaAnalyzeSelection,
+) -> dict[str, Any]:
+    """Resolve selected rows without widening their exact eligible attempt set."""
+    try:
+        benchmark = await load_owned(db, principal, benchmark_id)
+        slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+            principal.user_id, asyncio.Semaphore(1)
+        )
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
+            async with leaderboard_admission.admission(slot):
+                page = await benchmark_leaderboard(
+                    db,
+                    benchmark,
+                    principal,
+                    revision=selection.revision,
+                    group_id=selection.group_id,
+                    partition_id=selection.partition_id,
+                    limit=MAX_READ_ROWS,
+                    offset=0,
+                    include_usage=False,
+                )
+    except CustomBenchmarkNotFound as exc:
+        raise HTTPException(404, "Private benchmark not found") from exc
+    except BenchmarkRevisionNotFound as exc:
+        raise HTTPException(
+            409, "Analyze group changed; refresh Analyze and select evidence again"
+        ) from exc
+    except (LeaderboardCapacityExceeded, TimeoutError) as exc:
+        raise HTTPException(
+            503, "Could not resolve Analyze evidence; retry after refreshing Analyze"
+        ) from exc
+    if (
+        page.revision != selection.revision
+        or page.partition_id != selection.partition_id
+    ):
+        raise HTTPException(
+            409, "Analyze group changed; refresh Analyze and select evidence again"
+        )
+    rows = {
+        f"row:{row.configuration_id}": row for row in [*page.items, *page.incomplete]
+    }
+    chosen = []
+    jobs: dict[str, set[str]] = {}
+    tasks: set[str] = set()
+    trials: set[str] = set()
+    for candidate_id in dict.fromkeys(selection.candidate_ids):
+        row_id, _, run_id = candidate_id.partition("/run:")
+        row = rows.get(row_id)
+        if row is None:
+            raise HTTPException(409, "An Analyze row is unavailable; refresh Analyze")
+        evidence = [
+            item for item in row.evidence if not run_id or str(item.group_id) == run_id
+        ]
+        if not evidence:
+            raise HTTPException(
+                409, "An Analyze row or run is unavailable; refresh Analyze"
+            )
+        for item in evidence:
+            jobs.setdefault(str(item.group_id), set()).add(str(item.job_id))
+            tasks.add(str(item.task_id))
+            trials.add(str(item.trial_id))
+        chosen.append(
+            {
+                "id": candidate_id,
+                "configuration": row.configuration.model_dump(
+                    mode="json",
+                    include={
+                        "model_name",
+                        "model_provider",
+                        "reasoning_effort",
+                        "harness",
+                        "harness_version",
+                    },
+                ),
+                "run_ids": sorted({str(item.group_id) for item in evidence}),
+                "trial_ids": sorted({str(item.trial_id) for item in evidence}),
+            }
+        )
+    digest = hashlib.sha256(
+        json.dumps(sorted(trials), separators=(",", ":")).encode()
+    ).hexdigest()
+    if digest != selection.evidence_digest:
+        raise HTTPException(
+            409, "Analyze attempts changed; refresh Analyze before using this selection"
+        )
+    if selection.baseline_id not in selection.candidate_ids:
+        raise HTTPException(422, "The Analyze baseline must be selected")
+    group = next(
+        (g for g in saved_groups(benchmark) if g.group_id == selection.group_id), None
+    )
+    return {
+        **QaContext().model_dump(mode="json"),
+        "task_ids": sorted(tasks),
+        "group_ids": sorted(jobs),
+        "selected_jobs": {key: sorted(values) for key, values in jobs.items()},
+        "trial_ids": sorted(trials),
+        "analysis_ids": list(map(str, selection.analysis_ids)),
+        "analyze_selection": selection.model_dump(mode="json"),
+        "analyze_snapshot": {
+            "group_name": group.name if group else "Leaderboard group",
+            "rows": chosen,
+        },
+    }
+
+
+async def freeze_analyze_context(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID | None,
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Only server resolution creates provenance; retained snapshots stay immutable."""
+    if (
+        not context.get("analyze_selection")
+        or context.get("analyze_snapshot") is not None
+    ):
+        return context
+    if benchmark_id is None:
+        raise HTTPException(422, "Analyze selections require a private benchmark")
+    resolved = await analyze_context(
+        db,
+        principal,
+        benchmark_id,
+        QaAnalyzeSelection.model_validate(context["analyze_selection"]),
+    )
+    # Report IDs must agree between the two request scopes; authorize_context
+    # separately verifies readiness, visibility and selected-run membership.
+    for field in ("task_ids", "group_ids", "trial_ids", "analysis_ids"):
+        if set(context.get(field) or []) != set(resolved[field]):
+            raise HTTPException(
+                422, "Evidence must match the selected Analyze rows and runs"
+            )
+    requested = {
+        key: set(values) for key, values in (context.get("selected_jobs") or {}).items()
+    }
+    if requested != {
+        key: set(values) for key, values in resolved["selected_jobs"].items()
+    } or context.get("job_ids"):
+        raise HTTPException(
+            422, "Executions must match the selected Analyze rows and runs"
+        )
+    return {**context, "analyze_snapshot": resolved["analyze_snapshot"]}
+
+
+def retain_analyze_snapshot(
+    context: dict[str, Any], previous: dict[str, Any]
+) -> dict[str, Any]:
+    """Permission-only updates may retain server provenance for unchanged evidence."""
+    fields = (
+        "analyze_selection",
+        "task_ids",
+        "group_ids",
+        "job_ids",
+        "trial_ids",
+        "analysis_ids",
+        "selected_jobs",
+    )
+    # Permission-only edits retain immutable evidence and its source revision,
+    # including after the group changes or disappears.
+    if previous.get("analyze_snapshot") and all(
+        context.get(field) == previous.get(field) for field in fields
+    ):
+        return {**context, "analyze_snapshot": previous["analyze_snapshot"]}
+    return context

@@ -65,6 +65,7 @@ covers:
   - "services/api/src/ge_api/services/analyses.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/task_qa.py"
+  - "services/api/src/ge_api/services/task_qa_analyze.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
   - "services/api/src/ge_api/services/task_qa_tools.py"
   - "services/api/src/ge_api/services/trial_projection.py"
@@ -97,6 +98,8 @@ covers:
   - "web/src/components/task-qa/conversation.module.css"
   - "web/src/components/task-qa/evidence-picker.tsx"
   - "web/src/components/task-qa/group-picker.tsx"
+  - "web/src/components/task-qa/analyze-selection.tsx"
+  - "web/src/data/task-qa-analyze.ts"
   - "web/src/lib/leaderboard-group-selection.ts"
   - "services/api/src/ge_api/services/task_qa_choices.py"
   - "web/src/components/task-qa/experiment.tsx"
@@ -187,6 +190,22 @@ from the exact draft, the picker labels it retained evidence and offers Update f
 Apply retains those displayed sources, including older contexts without an explicit job map.
 Empty drafts offer Use active group without staging evidence automatically.
 Apply is required to change a retained chat.
+
+Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
+rows, individual runs and baseline into new Task QA chats. The server reuses canonical
+leaderboard eligibility and checks the exact graded-attempt checksum before freezing
+row identity, harness configuration and membership; unbalanced graded attempts remain
+included. Handoffs read canonical membership without usage-receipt enrichment;
+legacy and saved-group leaderboards keep their normal page usage summaries.
+Both paths retain their shared row and byte budgets. Revision or attempt drift
+refuses the handoff instead of substituting scope.
+Existing chats keep their frozen sources until Update from Analyze is chosen, and
+permission-only changes preserve server provenance and the original source revision,
+even if that group changes or disappears. Context updates resolve new canonical
+Analyze evidence before locking the session, then reread its revision under lock
+and reject intervening edits or turns before saving. Pending off-page selections block
+handoff until every selected row is resolved; clearing the active group resolves its
+canonical default before preview or creation. Public dataset Analyze has no handoff.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that

@@ -507,7 +507,7 @@ it("keeps a row ticked on one page selected after paging to the next", async () 
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, "row:page-two-row"]));
 });
 
-it("forgets a row a refreshed leaderboard no longer lists, even from another page", async () => {
+it("keeps refreshed selections unresolved until every leaderboard page confirms a row is absent", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   let first: typeof groupPage = { ...groupPage, total: 51, limit: 50 };
   const second = { ...groupPage, items: [], incomplete: [], offset: 50, total: 51, limit: 50 };
@@ -522,6 +522,9 @@ it("forgets a row a refreshed leaderboard no longer lists, even from another pag
   // An edit drops the xhigh row from page one while the viewer is on page two.
   first = { ...first, items: first.items.filter((row) => row !== xhigh) };
   await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.");
+  expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
+  await user.click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
 });
 
@@ -1016,4 +1019,41 @@ it("preserves a restored group snapshot while cleaning unavailable Analyze rows"
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain("missing-row"));
   expect(window.history.state).toMatchObject(state);
   expect(writes.mock.calls.every(([data]) => !data?.__NA && !data?._N)).toBe(true);
+});
+
+
+it("hands Task QA the displayed ready report when a URL pick belongs to another selected run", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  const runs = [xhigh.evidence[0].group_id, low.evidence[0].group_id];
+  const [first, second] = [`${XHIGH_ROW}/run:${runs[0]}`, `${LOW_ROW}/run:${runs[1]}`];
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => {
+    const analyses = await original(target, ...args);
+    return analyses.map((analysis) => ({ ...analysis, analysisId: target.kind === "run_group" && target.groupId === runs[0] ? NEWER : OLDER }));
+  });
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  window.history.replaceState(null, "", `/?compare=${encodeURIComponent(first)}&compare=${encodeURIComponent(second)}&analysis=${encodeURIComponent(`${first}:${OLDER}`)}`);
+  mount("custom");
+  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.any(AbortSignal)));
+  await waitFor(() => {
+    const selection = JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null");
+    expect(selection?.analysis_ids.sort()).toEqual([NEWER, OLDER].sort());
+  });
+});
+
+
+it("hands Task QA no saved report while Metrics ignores an analysis URL pick", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const run = `${XHIGH_ROW}/run:${xhigh.evidence[0].group_id}`;
+  window.history.replaceState(null, "", `/?compare=${encodeURIComponent(run)}&analysis=${encodeURIComponent(`${run}:${OLDER}`)}`);
+  mount("custom");
+  await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalled());
+  await waitFor(() => {
+    const selection = JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null");
+    expect(selection?.candidate_ids).toEqual([run]);
+    expect(selection?.analysis_ids).toEqual([]);
+  });
+  expect(fetchAnalyses).not.toHaveBeenCalled();
 });

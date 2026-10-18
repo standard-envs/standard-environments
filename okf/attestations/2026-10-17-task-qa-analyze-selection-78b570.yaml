@@ -1,0 +1,70 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Analyze transfer and retained-evidence paragraphs against benchmark-analyze.tsx, task-qa-analyze.ts, QA request schemas, canonical resolver and workspace/picker code; unrelated sections were not reread."
+  details: "Freeze exact graded trials and model/reasoning baseline membership from both private Analyze workspaces, seed new chats, preserve existing chats until explicit update, and refuse unresolved or changed scope."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Analyze transfer and retained-evidence paragraphs against benchmark-analyze.tsx, task-qa-analyze.ts, QA request schemas, canonical resolver and workspace/picker code; unrelated sections were not reread."
+  details: "Freeze exact graded trials and model/reasoning baseline membership from both private Analyze workspaces, seed new chats, preserve existing chats until explicit update, and refuse unresolved or changed scope."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Analyze transfer and retained-evidence paragraphs against benchmark-analyze.tsx, task-qa-analyze.ts, QA request schemas, canonical resolver and workspace/picker code; unrelated sections were not reread."
+  details: "Freeze exact graded trials and model/reasoning baseline membership from both private Analyze workspaces, seed new chats, preserve existing chats until explicit update, and refuse unresolved or changed scope."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the exact generated OpenAPI diff and searched governing references; additions are QA Analyze selectors/preview plus pre-existing trial-set observability schema drift. These dependent note bodies were not reread."
+  details: "No described run, publication, authentication or roster behavior changed; generated contract additions only."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the exact generated OpenAPI diff and searched governing references; additions are QA Analyze selectors/preview plus pre-existing trial-set observability schema drift. These dependent note bodies were not reread."
+  details: "No described run, publication, authentication or roster behavior changed; generated contract additions only."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the exact generated OpenAPI diff and searched governing references; additions are QA Analyze selectors/preview plus pre-existing trial-set observability schema drift. These dependent note bodies were not reread."
+  details: "No described run, publication, authentication or roster behavior changed; generated contract additions only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the exact generated OpenAPI diff and searched governing references; additions are QA Analyze selectors/preview plus pre-existing trial-set observability schema drift. These dependent note bodies were not reread."
+  details: "No described run, publication, authentication or roster behavior changed; generated contract additions only."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the exact generated OpenAPI diff and searched governing references; additions are QA Analyze selectors/preview plus pre-existing trial-set observability schema drift. These dependent note bodies were not reread."
+  details: "No described run, publication, authentication or roster behavior changed; generated contract additions only."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T22:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the exact generated OpenAPI diff and searched governing references; additions are QA Analyze selectors/preview plus pre-existing trial-set observability schema drift. These dependent note bodies were not reread."
+  details: "No described run, publication, authentication or roster behavior changed; generated contract additions only."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-17T23:01:44Z"
+  kind: reread
+  status: pass
+  method: "Read the cleared-group handoff guard and metadata query against the matching Task QA paragraph; unrelated sections were not reread."
+  details: "Resolve the canonical default group after clearing active preference and block stale or pending Analyze evidence before chat creation."

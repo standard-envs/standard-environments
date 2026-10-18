@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-18T00:23:47Z"
+  kind: reread
+  status: pass
+  method: "Read the Conversation and evidence authorization, retained Analyze handoff, revision and capacity paragraphs against update_context, freeze_analyze_context, authorize_context and schemas; unrelated sections were not reread."
+  details: "Resolve fresh Analyze selections before session locking; reread revision under lock; retain immutable permission-only snapshot provenance and describe the handoff revision."

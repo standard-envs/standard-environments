@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-analyze-selection"
+  at: "2026-10-18T01:13:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze handoff and bounded evidence paragraphs against analyze_context, benchmark_leaderboard, comparison_leaderboard, populate_usage and the real ReadBudget regression; unrelated architecture sections were not reread."
+  details: "Task QA resolves canonical membership with usage receipt enrichment disabled in both saved and legacy groups; ordinary page reads retain usage by default and all read budgets remain enforced."

@@ -4,7 +4,21 @@ import { requestErrorDetail } from "./client";
 export interface QaEvidenceFilter {
   comparison_id: string; model: string; harness: string; version: string; run_id: string;
 }
+export interface QaAnalyzeSelection {
+  group_id: string;
+  partition_id: string | null;
+  revision: string;
+  candidate_ids: string[];
+  baseline_id: string;
+  evidence_digest: string;
+  analysis_ids: string[];
+}
 export interface QaContext {
+  analyze_selection?: QaAnalyzeSelection | null;
+  analyze_snapshot?: {
+    group_name: string;
+    rows: { id: string; configuration: { model_name: string; model_provider: string; reasoning_effort: string | null; harness: string; harness_version: string | null }; run_ids: string[]; trial_ids: string[] }[];
+  };
   selected_jobs?: Record<string, string[]> | null;
   trial_ids?: string[] | null;
   evidence_filter?: QaEvidenceFilter | null;
@@ -13,6 +27,17 @@ export interface QaContext {
   job_ids: string[];
   analysis_ids: string[];
   editable_paths: string[];
+}
+
+/** Send explicit request fields; server-owned snapshots never return as client provenance. */
+export function qaContextRequest(context: QaContext): QaContext {
+  return {
+    task_ids: context.task_ids, group_ids: context.group_ids, job_ids: context.job_ids,
+    analysis_ids: context.analysis_ids, editable_paths: context.editable_paths,
+    selected_jobs: context.selected_jobs, trial_ids: context.trial_ids,
+    evidence_filter: context.evidence_filter,
+    ...(context.analyze_selection === undefined ? {} : { analyze_selection: context.analyze_selection }),
+  };
 }
 export interface QaTurn {
   request_id?: string;

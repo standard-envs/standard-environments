@@ -11,6 +11,8 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { GroupPicker, MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, executionIdentityCount, taskScope, clearRunEvidence } from "./group-picker";
 import type { TaskOption } from "./types";
+import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
+import { AnalyzeSelection } from "./analyze-selection";
 
 /** Explicit evidence and edit selection, independent of Analyze's URL selection. */
 export function EvidencePicker({
@@ -21,6 +23,7 @@ export function EvidencePicker({
   disabled,
   saving,
   onSave,
+  analyze,
 }: {
   row: QaSession;
   benchmarkId?: string;
@@ -29,6 +32,7 @@ export function EvidencePicker({
   disabled: boolean;
   saving: boolean;
   onSave: (context: QaContext) => Promise<void>;
+  analyze?: QaAnalyzeHandoff;
 }) {
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
@@ -73,6 +77,11 @@ export function EvidencePicker({
         signal,
       ),
   });
+  /** Compare selector values after database JSON objects reorder their keys. */
+  function selectionKey(context?: QaContext) {
+    const selected = context?.analyze_selection;
+    return selected ? JSON.stringify([selected.group_id, selected.partition_id, selected.revision, [...selected.candidate_ids].sort(), selected.baseline_id, selected.evidence_digest, [...selected.analysis_ids].sort()]) : "";
+  }
   const oversized = draft.group_ids.length > MAX_SELECTED_RUNS ||
     executionIdentityCount(draft) > MAX_SELECTED_EXECUTION_IDENTITIES;
   const analyses = useQuery({
@@ -107,7 +116,7 @@ export function EvidencePicker({
       const values = current[field].includes(value)
         ? current[field].filter((id) => id !== value)
         : [...current[field], value];
-      return { ...current, ...(field === "task_ids" ? taskScope(current, values) : { [field]: values }) };
+      return { ...current, ...(field === "editable_paths" || !current.analyze_selection ? {} : { analyze_selection: null, analyze_snapshot: undefined }), ...(field === "task_ids" ? taskScope(current, values) : { [field]: values }) };
     });
   }
   return (
@@ -122,6 +131,13 @@ export function EvidencePicker({
           Selections apply to future messages. Reports and trajectories are
           readable; only selected prompt text can be proposed for editing.
         </p>
+        <AnalyzeSelection context={row.context} />
+        {analyze?.data && selectionKey(analyze.data) !== selectionKey(row.context) ? <div className="space-y-2 rounded border border-border-soft p-3">
+          <p>Current Analyze selection · updates future messages.</p>
+          <AnalyzeSelection context={analyze.data} />
+          <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids) })}>Update from Analyze</button>
+        </div> : null}
+        {analyze?.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
         {benchmarkId ? (
           <GroupPicker
             benchmarkId={benchmarkId}
@@ -236,6 +252,7 @@ export function EvidencePicker({
               selected_jobs: draft.selected_jobs,
               trial_ids: draft.trial_ids,
               evidence_filter: draft.evidence_filter,
+              analyze_selection: draft.analyze_selection,
               task_ids: draft.task_ids,
               job_ids: draft.job_ids,
               group_ids: draft.group_ids,
