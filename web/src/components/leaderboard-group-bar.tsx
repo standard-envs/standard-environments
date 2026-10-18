@@ -142,11 +142,12 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
       {editorLoading && <p role="status">Loading editor choices…</p>}
       {editorError && <p role="alert">{editorError}</p>}
       {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
-        openEditor(); chooseComparison(id);
+        openEditor();
         await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
         // Groups extend this prefix, so this refreshes their list and save token too.
         await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
         await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
+        chooseComparison(id);
       }} />}
     </>}
     {(!selectedGroup || selectedGroup.legacy) && <>

@@ -338,7 +338,9 @@ Admission validates prior recommendation objects before queuing. Comparison stag
 preflights a 32 MiB aggregate source budget and uses two slots per worker.
 
 The Analyze selector, metrics workspace and report workspace render separately in
-the same module; query, mutation and URL state retain one owner. The large-metrics
+the same module; query, mutation and URL state retain one owner. URL selection rewrites
+retain entry-specific group snapshots while Next refreshes search parameters, in
+Metrics and GE Analyze. The large-metrics
 publication regression checks the saved manifest entry, byte count and stored bytes,
 so omitting `metrics.json` from the published report fails the test.
 

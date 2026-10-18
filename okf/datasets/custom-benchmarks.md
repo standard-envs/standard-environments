@@ -749,7 +749,9 @@ changes. A Task QA group change stages a new selection for Apply without rewriti
 the chat's retained evidence, and group saves invalidate its cached inventory.
 Back restores the previous group even when that history entry omitted its group
 parameter, and Forward restores an explicit clear to the default. A later shared
-choice or fresh mount uses the latest preference rather than that entry marker. Each shared group
+choice or fresh mount uses the latest preference rather than that entry marker. History
+restoration never rewrites the shared preference; unrelated storage keys and Analyze
+URL cleanup preserve the entry snapshot. Each shared group
 transition resets historical revision and page, including returning to a previous group.
 Task QA refetches missing externally created groups before staging; changed inventory
 labels an existing draft retained evidence until Update from group is chosen.
@@ -822,8 +824,8 @@ retry-root deduplication; each partition ranks only balanced complete rounds wit
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
 comparisons through `leaderboard_scoring.py`. Explicit groups also show pass@1
 with one or more complete rounds, using Harbor's estimator at k=1: the mean
-full-mark fraction per selected task. Higher k values keep Harbor's existing
-eligibility rule; legacy comparisons keep their existing columns.
+full-mark fraction per selected task. Higher k values keep Harbor's eligibility
+rule plus k equal to the completed rounds, in groups and legacy comparisons alike.
 Public leaderboard, Run scores and
 both private scorers share the unchanged public configuration/judge mapper in
 `leaderboard_serialization.py`; shared scoring does not import a dataset mapper.
@@ -974,15 +976,18 @@ from observed original-execution timestamps, retaining separate coverage counts.
 Agent time uses its parent phase or every multistep agent phase; a missing or invalid
 step leaves that attempt unknown. Regrades use the original trial's timestamps.
 Trial completion includes setup and grading; both durations exclude queue time and
-earlier retries. The table shows total completion time; evidence shows each attempt's duration and
-Details exposes its average.
+earlier retries. `usage.per_round` divides each sample total (tokens, cost, completion
+time) by `usage.rounds`, the row's complete rounds, so a three-round row reads like a
+one-round row; the table shows these per-round means, Details also shows the sample
+totals, and evidence shows each attempt's duration and Details its average.
 These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;
 means equal to twelve decimal places share a rank. The UI shows twelve decimals
 when four-decimal labels on a page would conceal distinct ranks; every mean also
 exposes twelve decimals in its title. Pass@k is secondary: full marks (score >= 1) supplies a
-separate binary indicator to Harbor's pass@k estimator and supported k selection.
+separate binary indicator to Harbor's pass@k estimator and supported k selection,
+plus k equal to the completed rounds (Harbor's ladder skips values such as 3).
 No fractional reward is overwritten and no pass/fail task status is introduced.
 Unavailable k values remain absent. Rows expose configuration details and per-task
 round grades linked to their trials and groups. The API paginates ranked rows and

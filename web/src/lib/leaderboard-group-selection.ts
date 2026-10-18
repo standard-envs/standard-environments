@@ -17,7 +17,11 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
     /** Restore entry-specific choices only for an actual history traversal. */
     const restore = () => { restoringHistory.current = true; listener(); };
     /** Let subsequent shared choices supersede a restored implicit entry. */
-    const shared = () => { restoringHistory.current = false; listener(); };
+    const shared = (event: Event) => {
+      if (event instanceof StorageEvent && event.key !== key) return;
+      if (event instanceof CustomEvent && event.detail?.key !== key) return;
+      restoringHistory.current = false; listener();
+    };
     window.addEventListener("storage", shared);
     window.addEventListener("popstate", restore);
     window.addEventListener("ge-leaderboard-group", shared);
@@ -26,7 +30,7 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
       window.removeEventListener("popstate", restore);
       window.removeEventListener("ge-leaderboard-group", shared);
     };
-  }, []);
+  }, [key]);
   const read = useCallback(() => {
     if (!enabled) return "";
     const params = new URLSearchParams(window.location.search);
@@ -46,7 +50,7 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
     }
   } catch { /* An absent or invalid preference uses the canonical catalog default. */ }
   useEffect(() => {
-    if (!enabled || !saved) return;
+    if (!enabled || !saved || restoringHistory.current) return;
     try { localStorage.setItem(key, saved); } catch { /* Shared URLs work without browser storage. */ }
   }, [key, saved, enabled]);
   /** Save one active comparison without modifying its definition or any chat evidence. */
@@ -60,7 +64,7 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
     if (partition) url.searchParams.set("leaderboard_partition", partition); else url.searchParams.delete("leaderboard_partition");
     try { localStorage.setItem(key, id ? JSON.stringify([id, partition]) : ""); } catch { /* The URL remains the active selection. */ }
     window.history.pushState(id ? null : { geLeaderboardSelection: { [key]: [null, null] } }, "", url);
-    window.dispatchEvent(new Event("ge-leaderboard-group"));
+    window.dispatchEvent(new CustomEvent("ge-leaderboard-group", { detail: { key } }));
   }
   return { groupId, partitionId, chooseComparison, hydrated: saved !== null };
 }

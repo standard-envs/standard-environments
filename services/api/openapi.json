@@ -3285,6 +3285,16 @@
             ],
             "title": "Output Tokens"
           },
+          "per_round": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardRoundUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "retained_metrics": {
             "anyOf": [
               {
@@ -3294,6 +3304,12 @@
                 "type": "null"
               }
             ]
+          },
+          "rounds": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Rounds",
+            "type": "integer"
           },
           "scored_attempts": {
             "default": 0,
@@ -12256,6 +12272,79 @@
           "groups"
         ],
         "title": "LeaderboardGroupsWrite",
+        "type": "object"
+      },
+      "LeaderboardRoundUsage": {
+        "description": "Sample usage divided by complete rounds, so multi-round rows compare evenly.",
+        "properties": {
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
+          "completion_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Seconds"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          }
+        },
+        "title": "LeaderboardRoundUsage",
         "type": "object"
       },
       "MatchedBenchmarkRead": {

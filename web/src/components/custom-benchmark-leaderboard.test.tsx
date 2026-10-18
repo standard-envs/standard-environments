@@ -292,7 +292,7 @@ it("starts an externally selected comparison at its first page and current revis
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
   await act(async () => {
     localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([SECOND, null]));
-    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: `ge.leaderboard-group:owner:${ID}` }));
   });
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => {
     const params = new URL(url, "http://localhost").searchParams;
@@ -304,7 +304,7 @@ it("starts an externally selected comparison at its first page and current revis
   })).toBe(false);
   await act(async () => {
     localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([ID, null]));
-    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: `ge.leaderboard-group:owner:${ID}` }));
   });
   await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(ID));
   expect(screen.getByLabelText("Benchmark revision")).toHaveValue(CURRENT);
@@ -562,9 +562,10 @@ it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (g
 });
 
 
-it("shows scoped totals, partial costs, independent timing coverage and cache inclusion", async () => {
-  mount(() => page({ items: [row({ usage: {
-    scored_attempts: 20, retained_metrics: null,
+it("shows per-round means, partial costs, independent timing coverage and cache inclusion", async () => {
+  mount(() => page({ items: [row({ completed_rounds: 2, usage: {
+    scored_attempts: 20, rounds: 2, retained_metrics: null,
+    per_round: { input_tokens: 100, output_tokens: 10, cached_input_tokens: 80, total_tokens: 110, cost_usd: 0.25, completion_seconds: 1200 },
     input_tokens: 200, input_covered_attempts: 20,
     output_tokens: 20, output_covered_attempts: 20,
     cached_input_tokens: 160, cached_input_covered_attempts: 20,
@@ -573,12 +574,14 @@ it("shows scoped totals, partial costs, independent timing coverage and cache in
     average_agent_seconds: 90, agent_duration_covered_attempts: 19,
     total_completion_seconds: 2400, average_completion_seconds: 120, completion_duration_covered_attempts: 20,
   } })] }));
-  expect(await screen.findByRole("columnheader", { name: "Total tokens" })).toBeInTheDocument();
-  expect(screen.getByText("220")).toBeInTheDocument();
-  expect(screen.getByText("$0.50 estimated · partial")).toBeInTheDocument();
-  expect(screen.getByText("40:00")).toBeInTheDocument();
+  expect(await screen.findByRole("columnheader", { name: "Tokens / round" })).toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "110" })).toBeInTheDocument();
+  expect(screen.queryByRole("cell", { name: "220" })).not.toBeInTheDocument();
+  expect(screen.getByText("$0.25 estimated · partial")).toBeInTheDocument();
+  expect(screen.getByText("20:00")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
-  expect(screen.getByText(/Cached input: 160 \(included in input\)/)).toBeInTheDocument();
+  expect(screen.getByText(/cached input 80 \(included in input\)/)).toBeInTheDocument();
+  expect(screen.getByText(/Across all 20 scored attempts, including underlying agent retries: 220 tokens · \$0.50 estimated · partial/)).toBeInTheDocument();
   expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
   expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
 });
@@ -598,5 +601,49 @@ it.each(["group", "settings"])("refreshes mounted Task QA inventory after a %s s
     fireEvent.click(await screen.findByRole("button", { name: kind === "group" ? "Edit group" : "Leaderboard settings" }));
     fireEvent.click(await screen.findByRole("button", { name: kind === "group" ? "Save group and recalculate" : "Save and recalculate" }));
     await waitFor(() => expect(inventory).toHaveBeenCalledTimes(2));
+  } finally { unsubscribe(); }
+});
+
+it("shows no per-round usage for an in-progress row with no complete round", async () => {
+  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 3, pass_at_k: {}, usage: {
+    scored_attempts: 0, rounds: 0, per_round: null, retained_metrics: null,
+    input_tokens: null, input_covered_attempts: 0, output_tokens: null, output_covered_attempts: 0,
+    cached_input_tokens: null, cached_input_covered_attempts: 0, total_tokens: null, total_tokens_covered_attempts: 0,
+    cost_usd: null, cost_covered_attempts: 0, cost_complete_attempts: 0, cost_is_estimated: false,
+    average_agent_seconds: null, agent_duration_covered_attempts: 0,
+    total_completion_seconds: null, average_completion_seconds: null, completion_duration_covered_attempts: 0,
+  } })] }));
+  fireEvent.click(await screen.findByText("Details", { selector: "summary" }));
+  expect(screen.queryByText(/Means per complete round/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Per round:/)).not.toBeInTheDocument();
+});
+
+
+it("refreshes edited inactive group evidence before sharing its selection", async () => {
+  let settings = groupSettings();
+  const fetch = mount((url, init) => {
+    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (init?.method === "PUT") settings = { ...settings, version: "saved", groups: JSON.parse(String(init.body)).groups };
+    return settings;
+  });
+  let finish!: (value: object) => void;
+  const result = { groups: groupSettings().groups.map((group) => ({ id: group.group_id, name: group.name, unavailable: false, choices: [] })), executions: [] };
+  const inventory = vi.fn<() => Promise<object>>().mockResolvedValueOnce(result).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  const observer = new QueryObserver(fetch.client, { queryKey: qaEvidenceChoicesKey("owner", ID), queryFn: inventory, staleTime: Infinity });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+    fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Edited first group" } });
+    await act(async () => {
+      window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}`);
+      localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([SECOND, null]));
+      window.dispatchEvent(new StorageEvent("storage", { key: `ge.leaderboard-group:owner:${ID}` }));
+    });
+    await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(SECOND));
+    fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+    await waitFor(() => expect(inventory).toHaveBeenCalledTimes(2));
+    expect(new URL(window.location.href).searchParams.get("leaderboard_group")).toBe(SECOND);
+    await act(async () => { finish(result); });
+    await waitFor(() => expect(new URL(window.location.href).searchParams.get("leaderboard_group")).toBe(ID));
   } finally { unsubscribe(); }
 });

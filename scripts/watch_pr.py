@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -146,14 +147,25 @@ def transition(previous: dict, data: dict, bot: str = BOT) -> tuple[dict, list[d
     head = data["head"]
     codex = codex_states(data, bot)
     if baseline:
-        backlog = [
-            r.get("html_url", "")
+        backlog_records = [
+            r
             for r in data["records"]
             if r.get("body") and (r["kind"] != "review" or r.get("submitted_at"))
         ]
         events.append(
-            {"event": "baseline", "head": head, "codex": codex, "backlog": backlog}
+            {
+                "event": "baseline",
+                "head": head,
+                "codex": codex,
+                "backlog": [r.get("html_url", "") for r in backlog_records],
+                "backlog_authors": {
+                    r.get("html_url", ""): (r.get("user") or {}).get("login") or ""
+                    for r in backlog_records
+                },
+            }
         )
+        if data["state"] != "open":
+            events.append({"event": "pr_state", "state": data["state"], "head": head})
     elif previous["head"] != head:
         events.append({"event": "head_changed", "head": head})
     for record in data["records"]:
@@ -171,6 +183,7 @@ def transition(previous: dict, data: dict, bot: str = BOT) -> tuple[dict, list[d
                 "id": record["id"],
                 "author": (record.get("user") or {}).get("login") or "",
                 "url": record.get("html_url", ""),
+                "fingerprint": digest,
             }
             if event["author"].lower() == bot.lower() and is_quota_notice(body):
                 event["diagnostic"] = "quota (comment does not prove head coverage)"
@@ -251,7 +264,38 @@ def emit(event: dict) -> None:
     print(json.dumps(event, separators=(",", ":")), flush=True)
 
 
-def watch(args: argparse.Namespace) -> int:
+def notify_terminal(
+    args: argparse.Namespace,
+    notify: Callable[[list[dict], str], bool] | None,
+    event: str,
+    head: str,
+) -> None:
+    """Retry terminal delivery within a bounded grace period without more polling."""
+    if notify is None:
+        return
+    for attempt in range(args.max_errors):
+        try:
+            notify([{"event": event}], head)
+            return
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            emit(
+                {
+                    "event": "terminal_notification_error",
+                    "terminal": event,
+                    "attempt": attempt + 1,
+                    "detail": str(error)[:500],
+                }
+            )
+            if attempt + 1 == args.max_errors:
+                raise
+            time.sleep(min(args.interval, 1))
+
+
+def watch(
+    args: argparse.Namespace,
+    notify: Callable[[list[dict], str], bool] | None = None,
+    stop: Callable[[], bool] | None = None,
+) -> int:
     """Poll with bounded backoff and persist only fully collected snapshots."""
     path = args.state
     identity = f"{args.repo}#{args.pr}"
@@ -262,22 +306,29 @@ def watch(args: argparse.Namespace) -> int:
     failures = 0
     last_error = None
     while time.monotonic() < deadline:
+        if stop and stop():
+            return 0
         try:
             data = snapshot(args.repo, args.pr, deadline)
             updated, events = transition(previous, data, args.bot_login)
             updated["target"] = identity
+            for event in events:
+                emit(event)
+            notified = notify(events, data["head"]) if notify else False
+            if not notified and stop and stop():
+                return 0
+            save(path, updated)
+            previous = updated
             if failures:
                 emit({"event": "poll_recovered"})
             failures = 0
             last_error = None
-            for event in events:
-                emit(event)
-            save(path, updated)
-            previous = updated
             if args.once or data["state"] != "open":
                 return 0
-            if args.stop_on_event and any(
-                e["event"] != "baseline" or e.get("backlog") for e in events
+            if args.stop_on_event and (
+                notified
+                if notify
+                else any(e["event"] != "baseline" or e.get("backlog") for e in events)
             ):
                 return 0
             delay = args.interval
@@ -293,10 +344,12 @@ def watch(args: argparse.Namespace) -> int:
                 emit({"event": "poll_error", "detail": detail})
                 save(path, previous)
             if args.once or failures >= args.max_errors:
+                notify_terminal(args, notify, "watch_failed", previous.get("head", ""))
                 return 1
             delay = min(args.interval * 2 ** min(failures, 8), 300)
         time.sleep(min(delay, max(0, deadline - time.monotonic())))
     emit({"event": "watch_timeout"})
+    notify_terminal(args, notify, "watch_timeout", previous.get("head", ""))
     return 2
 
 

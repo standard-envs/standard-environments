@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-review"
+  at: "2026-10-17T21:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read the registered Codex event hook section against watch_pr_hook registration, delivery and lifecycle writes plus watch_pr callback persistence and bounded errors; other runbook sections were not reread."
+  details: "Scoped delivery deduplication to each explicit arm, serialized registration writes against disarm, bounded callback failures, and documented existing authorization for autonomous review handling."

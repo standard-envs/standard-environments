@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-delivery-review"
+  at: "2026-10-17T22:04:02Z"
+  kind: reread
+  status: pass
+  method: "Read delivery and disarm locking and watch notification/persistence boundaries against the registered hook lifecycle section; verified exact timeout callback/head with deterministic clock and callback-removal mutation; other runbook sections were not reread."
+  details: "Serialized queue admission/completion against disarm and retained unseen snapshots when disarm cancels delivery; added deterministic timeout callback coverage."

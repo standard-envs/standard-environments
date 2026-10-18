@@ -741,7 +741,7 @@ async def test_saved_separate_harness_settings_read_and_score_as_combined(
     )
     assert high["completed_rounds"] == 3
     assert high["mean_score"] == pytest.approx((0.2 + 0.8 + 0.6) / 3)
-    assert high["pass_at_k"] == {"1": 0.0, "2": 0.0}
+    assert high["pass_at_k"] == {"1": 0.0, "2": 0.0, "3": 0.0}
     old_partition = canonical_run_group_digest(
         {
             "group_id": group["group_id"],
@@ -900,7 +900,11 @@ async def test_groups_pool_model_and_reasoning_across_all_execution_settings(
     high = rows["high"]
     assert high["completed_rounds"] == 3
     assert high["mean_score"] == pytest.approx((0.2 + 0.8 + 1) / 3)
-    assert high["pass_at_k"] == {"1": pytest.approx(1 / 3), "2": pytest.approx(2 / 3)}
+    assert high["pass_at_k"] == {
+        "1": pytest.approx(1 / 3),
+        "2": pytest.approx(2 / 3),
+        "3": pytest.approx(1),
+    }
     assert len(high["evidence"]) == 6
     assert len(high["original_configurations"]) == 3
     assert high["configuration"]["model_quantization"].startswith("Mixed")

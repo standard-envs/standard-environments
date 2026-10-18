@@ -14,6 +14,7 @@ from ge_api.leaderboard_budget import ReadBudget
 from ge_api.schemas import (
     BenchmarkLeaderboardRow,
     BenchmarkLeaderboardUsage,
+    LeaderboardRoundUsage,
     RetainedMetricsRead,
 )
 from ge_api.services.agent_receipts import agent_receipt_lineage
@@ -145,9 +146,11 @@ def _source_cost(source: dict[str, Any]) -> tuple[int | float | None, bool, bool
     return known, False, False
 
 
-def aggregate_usage(rows: list[dict[str, Any]]) -> BenchmarkLeaderboardUsage:
+def aggregate_usage(
+    rows: list[dict[str, Any]], rounds: int = 0
+) -> BenchmarkLeaderboardUsage:
     """Sum distinct agent receipts and completion durations for scored roots."""
-    result = BenchmarkLeaderboardUsage(scored_attempts=len(rows))
+    result = BenchmarkLeaderboardUsage(scored_attempts=len(rows), rounds=rounds)
     summaries = []
     tokens: dict[str, list[int | float]] = {
         kind: [] for kind in ("input", "output", "cached_input")
@@ -241,6 +244,20 @@ def aggregate_usage(rows: list[dict[str, Any]]) -> BenchmarkLeaderboardUsage:
         if completion_durations
         else None
     )
+    if rounds:
+        result.per_round = LeaderboardRoundUsage(
+            **{
+                field: value / rounds if value is not None else None
+                for field, value in (
+                    ("input_tokens", result.input_tokens),
+                    ("output_tokens", result.output_tokens),
+                    ("cached_input_tokens", result.cached_input_tokens),
+                    ("total_tokens", result.total_tokens),
+                    ("cost_usd", result.cost_usd),
+                    ("completion_seconds", result.total_completion_seconds),
+                )
+            }
+        )
     return result
 
 
@@ -325,4 +342,4 @@ async def populate_usage(
                 data["source_started_at"], data["source_finished_at"]
             )
             selected.append(data)
-        row.usage = aggregate_usage(selected)
+        row.usage = aggregate_usage(selected, row.completed_rounds)
