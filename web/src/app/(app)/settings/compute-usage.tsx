@@ -85,7 +85,7 @@ export function ComputeUsage() {
       {months.data && listed.length === 0 ? <Status>No compute is recorded yet.</Status> : null}
       {months.error ? <ErrorLine error={months.error} /> : null}
 
-      {month ? <MonthBooks month={month} closed={listed.find((each) => each.month === month)?.closed ?? false} /> : null}
+      {month ? <MonthBooks month={month} summary={listed.find((each) => each.month === month)} /> : null}
     </div>
   );
 }
@@ -179,12 +179,13 @@ function Figure({ label, micros }: { label: string; micros: number | null }) {
 }
 
 /** One month's books: its lines, the people, accuracy, Cloud Run by day and the drill-down. */
-function MonthBooks({ month, closed }: { month: string; closed: boolean }) {
+function MonthBooks({ month, summary }: { month: string; summary: UsageMonthSummary | undefined }) {
+  const closed = summary?.closed ?? false;
   const drill = useDrill();
   const books = useUsageMonth(month);
   return (
     <>
-      {books.data ? <Lines books={books.data} closed={closed} /> : null}
+      {books.data ? <Lines books={books.data} closed={closed} ended={summary?.ended ?? false} /> : null}
       {books.error ? <ErrorLine error={books.error} /> : null}
       <Users month={month} />
       <Accuracy month={month} />
@@ -200,7 +201,7 @@ function Money({ micros }: { micros: number | null }) {
 }
 
 /** The month's summary band, where the bill went, the gap, and the close control. */
-function Lines({ books, closed }: { books: UsageMonth; closed: boolean }) {
+function Lines({ books, closed, ended }: { books: UsageMonth; closed: boolean; ended: boolean }) {
   const services = Object.entries(books.alwaysOnByService);
   return (
     <Section
@@ -258,7 +259,13 @@ function Lines({ books, closed }: { books: UsageMonth; closed: boolean }) {
           </div>
         </div>
         <div className="px-4 pb-4">
-          {books.close ? <ClosedMonth books={books} /> : closed ? null : <CloseMonth books={books} />}
+          {books.close ? (
+            <ClosedMonth books={books} />
+          ) : closed ? null : ended ? (
+            <CloseMonth books={books} />
+          ) : (
+            <Status>Closes once the month has ended</Status>
+          )}
         </div>
       </div>
     </Section>

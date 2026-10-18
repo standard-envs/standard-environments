@@ -147,8 +147,9 @@ no money and sets no threshold.
 
 ## The month close and the owner's page
 
-`POST /admin/compute-usage/months/{month}/close` (owner only) refuses a closed month
-before reading anything, reads Google's invoice total live (a failed read answers 502),
+`POST /admin/compute-usage/months/{month}/close` (owner only) refuses a month that has
+not ended on the bill day's calendar (the page offers no close until then; principal, Q13,
+2026-10-18) and a closed month before reading anything, reads Google's invoice total live (a failed read answers 502),
 then under the import lock, which every `usage-allocate` write also takes, writes one
 close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the

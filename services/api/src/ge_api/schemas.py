@@ -4226,6 +4226,7 @@ class ComputeMonthSummaryRead(BaseModel):
 
     month: str
     closed: bool
+    ended: bool
     latest_usage_date: date | None
 
 

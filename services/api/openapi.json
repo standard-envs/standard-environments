@@ -5329,6 +5329,10 @@
             "title": "Closed",
             "type": "boolean"
           },
+          "ended": {
+            "title": "Ended",
+            "type": "boolean"
+          },
           "latest_usage_date": {
             "anyOf": [
               {
@@ -5349,6 +5353,7 @@
         "required": [
           "month",
           "closed",
+          "ended",
           "latest_usage_date"
         ],
         "title": "ComputeMonthSummaryRead",
@@ -26995,7 +27000,7 @@
   "paths": {
     "/admin/compute-usage/months": {
       "get": {
-        "description": "Every month the books hold, marked open or closed, and the current markup.",
+        "description": "Every month the books hold, marked open or closed and whether it has ended,\nand the current markup.",
         "operationId": "readMonths",
         "responses": {
           "200": {
@@ -27109,7 +27114,7 @@
     },
     "/admin/compute-usage/months/{month}/close": {
       "post": {
-        "description": "Lock the month against Google's invoice; later restatements book later.",
+        "description": "Lock an ended month against Google's invoice; later restatements book later.",
         "operationId": "close",
         "parameters": [
           {
@@ -27135,7 +27140,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The month is already closed"
+            "description": "The month is already closed, or has not ended"
           },
           "422": {
             "content": {

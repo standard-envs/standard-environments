@@ -129,8 +129,8 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
   "GET /months": () =>
     response({
       months: [
-        { month: "2026-09", closed: false, latest_usage_date: "2026-09-30" },
-        { month: "2026-08", closed: true, latest_usage_date: "2026-08-31" },
+        { month: "2026-09", closed: false, ended: true, latest_usage_date: "2026-09-30" },
+        { month: "2026-08", closed: true, ended: true, latest_usage_date: "2026-08-31" },
       ],
       markup: MARKUP,
     }),
@@ -375,6 +375,21 @@ describe("ComputeUsage", () => {
     const confirm = screen.getByRole("group", { name: "Confirm close" });
     await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
     expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
+  });
+
+  it("offers no Close control for a month that has not ended", async () => {
+    serve({
+      ...base(),
+      "GET /months": () =>
+        response({
+          months: [{ month: "2026-09", closed: false, ended: false, latest_usage_date: "2026-09-18" }],
+          markup: MARKUP,
+        }),
+    });
+    mount();
+
+    expect(await screen.findByText("Closes once the month has ended")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close month" })).toBeNull();
   });
 
   it("shows a closed month's differences and no Close control", async () => {

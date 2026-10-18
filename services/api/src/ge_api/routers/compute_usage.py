@@ -40,6 +40,7 @@ from ge_api.services.compute_usage import (
     cloud_run_days,
     current_markup,
     month_close,
+    month_ended,
     month_lines,
     months,
     totals_by,
@@ -54,6 +55,14 @@ Month = Annotated[str, Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
 PLATFORM_USER = "platform"
 #: Attempts per drill-down page.
 PAGE_SIZE = 50
+
+
+def get_now() -> datetime:
+    """The current time, for whether a month has ended; tests pin it."""
+    return datetime.now(UTC)
+
+
+Now = Annotated[datetime, Depends(get_now)]
 
 
 def get_invoice_totals(api: ApiConfig) -> InvoiceTotals | None:
@@ -119,13 +128,19 @@ async def _markup(session: DbSession) -> Markup | None:
 
 
 @router.get("/months", response_model=ComputeMonthsRead)
-async def read_months(principal: Owner, session: DbSession) -> ComputeMonthsRead:
-    """Every month the books hold, marked open or closed, and the current markup."""
+async def read_months(
+    principal: Owner, session: DbSession, now: Now
+) -> ComputeMonthsRead:
+    """Every month the books hold, marked open or closed and whether it has ended,
+    and the current markup."""
     del principal
     return ComputeMonthsRead(
         months=[
             ComputeMonthSummaryRead(
-                month=month, closed=closed, latest_usage_date=latest
+                month=month,
+                closed=closed,
+                ended=month_ended(month, now),
+                latest_usage_date=latest,
             )
             for month, closed, latest in await months(session)
         ],
@@ -303,15 +318,17 @@ def _attempt(view: AttemptView, markup: Markup | None) -> ComputeAttemptRead:
     response_model=ComputeMonthCloseRead,
     status_code=status.HTTP_201_CREATED,
     responses={
-        409: {"description": "The month is already closed"},
+        409: {"description": "The month is already closed, or has not ended"},
         502: {"description": "Google's invoice could not be read from the export"},
         503: {"description": "No billing export table is configured to total from"},
     },
 )
 async def close(
-    month: Month, principal: Owner, session: DbSession, invoices: Invoices
+    month: Month, principal: Owner, session: DbSession, invoices: Invoices, now: Now
 ) -> ComputeMonthCloseRead:
-    """Lock the month against Google's invoice; later restatements book later."""
+    """Lock an ended month against Google's invoice; later restatements book later."""
+    if not month_ended(month, now):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{month} has not ended")
     if invoices is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,

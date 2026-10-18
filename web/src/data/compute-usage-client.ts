@@ -42,7 +42,12 @@ const totalsWireSchema = z.object(totalsWireShape);
 
 const monthsWireSchema = z.object({
   months: z.array(
-    z.object({ month: z.string(), closed: z.boolean(), latest_usage_date: z.string().nullable() }),
+    z.object({
+      month: z.string(),
+      closed: z.boolean(),
+      ended: z.boolean(),
+      latest_usage_date: z.string().nullable(),
+    }),
   ),
   markup: markupWireSchema.nullable(),
 });
@@ -168,6 +173,8 @@ export interface UsageTotals {
 export interface UsageMonthSummary {
   readonly month: string;
   readonly closed: boolean;
+  /** Over on the bill day's calendar; only an ended month can be closed. */
+  readonly ended: boolean;
   readonly latestUsageDate: string | null;
 }
 
@@ -351,6 +358,7 @@ export async function fetchUsageMonths(signal?: AbortSignal): Promise<UsageMonth
     months: wire.months.map((each) => ({
       month: each.month,
       closed: each.closed,
+      ended: each.ended,
       latestUsageDate: each.latest_usage_date,
     })),
     markup: markup(wire.markup),

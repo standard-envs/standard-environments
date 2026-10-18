@@ -47,6 +47,17 @@ def invoice(api_app):
     api_app.dependency_overrides.pop(get_invoice_totals, None)
 
 
+@pytest.fixture(autouse=True)
+def now(api_app):
+    """Pin the API's clock to mid-November, so September and October have ended."""
+    from ge_api.routers.compute_usage import get_now
+
+    clock = {"now": datetime(2026, 11, 15, 12, tzinfo=UTC)}
+    api_app.dependency_overrides[get_now] = lambda: clock["now"]
+    yield clock
+    api_app.dependency_overrides.pop(get_now, None)
+
+
 def _line(
     micros: int,
     cost_class: CostClass,
@@ -291,3 +302,23 @@ async def test_the_invoice_is_read_with_no_transaction_open(
         await session.commit()
 
     assert seen == [False]
+
+
+async def test_a_month_that_has_not_ended_is_never_closed(
+    client, session, users, invoice, now
+) -> None:
+    """Q13 (principal, 2026-10-18): a month closes only once it has ended on the bill
+    day's calendar; until then the page offers no close and the route refuses one."""
+    session.add(_line(1_000_000, CostClass.ALWAYS_ON, invoice_month=OCT))
+    await session.flush()
+    now["now"] = datetime(2026, 10, 18, 12, tzinfo=UTC)
+
+    refused = await _close(client, OCT)
+    months = (
+        await client.get("/admin/compute-usage/months", headers=as_user(OWNER))
+    ).json()["months"]
+
+    assert refused.status_code == 409
+    assert "has not ended" in refused.json()["detail"]
+    assert {row["month"]: row["ended"] for row in months}[OCT] is False
+    assert (await _close(client, "2026-12")).status_code == 409

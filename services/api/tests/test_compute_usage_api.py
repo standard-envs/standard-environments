@@ -193,6 +193,7 @@ async def test_a_month_lists_each_user_with_three_numbers_at_the_markup(
     assert months["months"][0] == {
         "month": SEPT,
         "closed": False,
+        "ended": True,
         "latest_usage_date": "2026-09-14",
     }
 

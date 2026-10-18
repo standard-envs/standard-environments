@@ -36,6 +36,7 @@ from ge_core.metering.usage import (
     IMPORT_LOCK,
     PLATFORM_COMPUTE_ACCOUNT,
     AmountKind,
+    month_of,
 )
 
 MICROS_PER_CENT = 10_000
@@ -47,6 +48,11 @@ class InvoiceTotals(Protocol):
     async def invoice_total(self, month: str) -> tuple[int, int]:
         """The month's gross cost and credits, in micro-dollars."""
         ...
+
+
+def month_ended(month: str, now: datetime) -> bool:
+    """Whether *month* (`YYYY-MM`) is over on the bill day's calendar at *now*."""
+    return month < month_of(now)
 
 
 class MonthAlreadyClosed(Exception):
