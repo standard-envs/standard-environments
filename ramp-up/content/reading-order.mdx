@@ -1,0 +1,43 @@
+# Reading order and exercises
+
+import { Callout } from 'nextra/components'
+
+The days below are a suggested pacing, not a measured one. The order follows the likeliest first task (add one job field, show it in the web UI, ship it) and puts the pages the first pull request touches before the ones you only need to read.
+
+## Reading order
+
+| Day | Read | You should be able to say |
+| --- | --- | --- |
+| 1 | [Home](/), [Get it running](/get-running), then [the API request path](/tour/api-request-path) steps 1-3 | why `POST /jobs` answers 202 with a `pending` row and nothing else; which setup steps fail without Harbor access |
+| 2 | API path steps 4-5, then [the web data layer](/tour/web-data-layer) | the ordered file list for a new job field; why an unknown wire field silently disappears; page or module |
+| 3 | [Contribution loop](/tour/contribution-loop) | which checks your PR triggers; which OKF note you must edit or attest; how `ge_test_<ticket>` is created |
+| 4 | [Job lifecycle](/tour/job-lifecycle) | what each `Phase` means and which row columns decide it; why a crash mid-launch never double-runs Harbor |
+| 5 | [Results ingest](/tour/results-ingest), then start the first slice | the four outcomes and who decides each; where a criterion score originates |
+
+Reading `service.py` (5.5k lines) and `services/jobs.py` (3.7k lines) end to end is not where to start; every page lists the line ranges to read instead.
+
+## Try-it exercises
+
+Each one says what you should see. "Predicted" means derived from the code, not run.
+
+| # | Exercise | Where | You should see |
+| --- | --- | --- | --- |
+| 1 | Run the web seam tests and trigger the module lint rule (no edits) | [web page, Try it A](/tour/web-data-layer#try-it) | `Test Files 2 passed (2), Tests 51 passed (51)`; then 1 eslint error "Modules must not reach the data layer", exit 1 |
+| 2 | Add a web field end to end and discard it with `git restore` | [web page, Try it B](/tour/web-data-layer#try-it) | (predicted) "maps the wire row to camel case" fails with `+ "shinyNewField": null`; passes after you extend the expectation; `pnpm type-check` clean |
+| 3 | Check your own database's migration state | [API page, Try it](/tour/api-request-path#try-it) | `current` prints the revision in `ALEMBIC_HEAD` with `(head)`, `heads` prints one line, `check` prints `No new upgrade operations detected.` |
+| 4 | Add `rampup_note` to a job on a branch | [API page, Try it](/tour/api-request-path#try-it) | `export_openapi.py` adds a `rampup_note` property (`anyOf string/null`) to `JobSubmissionRead`; `alembic check` is clean (predicted) |
+| 5 | Make the OKF gate fail, then pass | [Contribution loop, Try it](/tour/contribution-loop#try-it) (POSIX; on Windows only the `impact` step runs) | `FAILED` naming `run-submission.md`; after two `attest` commands, `PASSED` and one new `okf/attestations/*.yaml` with two records |
+| 6 | Watch one row walk through every phase, then crash and resume | [Job lifecycle, Try it](/tour/job-lifecycle#try-it) | phase column `ADMIT, ADMIT, ADMIT, LAUNCH, POLL, TERMINALIZE, DONE`; `job_launch count = 2 \| job_recover_launch = 1`; `attempts = 1` after the orphan restart |
+| 7 | Run the outcome classifier suite and flip one counter | [Results ingest, Try it](/tour/results-ingest#try-it) | `128 passed, 2 failed` on Windows (symlinks), `0 failed` on macOS/Linux; changing case 3's `n_output_tokens` to `1` flips it from failed to scored (predicted) |
+
+Exercises 5 and 6 need a POSIX machine (or WSL) with `uv`, `make` and a Postgres you own, plus Harbor access for anything that imports `ge_core`. Use only your own `ge_test_<ticket>` database; never the database named in `.env`.
+
+<Callout type="info">
+**Before your first push.** Fast-forward the root `main`, never commit on `main`, run `uv run ruff format .`, keep ruff, mypy, `tsc` and eslint clean, give every function a docstring (comments and docstrings at most 2 lines), write a test that fails before your fix, bump `ALEMBIC_HEAD`, re-export `openapi.json`, attest or edit the OKF notes your diff touches, and run the headless review that produces the receipt. The gate runs once, on the first push.
+</Callout>
+
+## Where the open questions are
+
+- The Python half has never been run end to end on the machine that produced this guide; treat every "read" label as a claim to verify on your first working checkout.
+- `openapi.json` at HEAD may already differ by one description line from what `export_openapi.py` generates (`POST /tasks/{task_id}/fork`); not diagnosed.
+- `hooks.test.tsx` has 10 live-trial failures on Windows that were not isolated.

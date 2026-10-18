@@ -1,0 +1,28 @@
+== A. the happy path: one row, seven writes, read back by phase_of each time ==
+1 enqueue (API submit)                 status=pending   wait_reason=None      ref=None     terminal=None      cancel=-   attempts=0 owner=None  ==> Phase.ADMIT
+   dispatcher start_workflows selects: orchestration='temporal' workflow_run_id IS NULL -> True
+2 bind (service.py:4862)               status=pending   wait_reason=None      ref=None     terminal=None      cancel=-   attempts=0 owner=run-A  ==> Phase.ADMIT
+   store.claim before mark_waiting -> None  (wait_reason is not in ADMISSIBLE_WAIT_REASONS)
+3 mark_waiting (service.py:4953)       status=pending   wait_reason=capacity  ref=None     terminal=None      cancel=-   attempts=0 owner=run-A  ==> Phase.ADMIT
+4 store.claim = admit                  status=running   wait_reason=None      ref=None     terminal=None      cancel=-   attempts=1 owner=run-A  ==> Phase.LAUNCH
+   fence: require_run(job, 'run-B') -> StaleRun: job 40beb89a-0bab-43ac-9b6d-8db4381427cd is not owned by workflow run run-B
+   fence: require_run(job, 'run-A') -> ok
+5 record_handle (after submit)         status=running   wait_reason=None      ref=pid:4242 terminal=None      cancel=-   attempts=1 owner=run-A  ==> Phase.POLL
+6 terminal checkpoint (:4098)          status=running   wait_reason=None      ref=pid:4242 terminal=succeeded cancel=-   attempts=1 owner=run-A  ==> Phase.TERMINALIZE
+7 ack (_cleanup_and_ack_terminal)      status=succeeded wait_reason=None      ref=pid:4242 terminal=succeeded cancel=-   attempts=1 owner=run-A  ==> Phase.DONE
+
+== B. crash between claim and record_handle (RUNNING, no external_ref) ==
+claimed, worker dies before handle     status=running   wait_reason=None      ref=None     terminal=None      cancel=-   attempts=1 owner=run-A  ==> Phase.LAUNCH
+   workflow resumed: last phase != ADMIT -> job_recover_launch, never a blind relaunch
+recover_launch -> requeue (:5031)      status=pending   wait_reason=None      ref=None     terminal=None      cancel=-   attempts=1 owner=run-A  ==> Phase.ADMIT
+   last_error = 'launch interrupted; returned to the queue'; attempts stays 1 (the claim was charged)
+
+== C. every other phase_of branch, built from real rows ==
+pending, nothing set                   status=pending   wait_reason=None      ref=None     terminal=None      cancel=-   attempts=0 owner=None  ==> Phase.ADMIT
+available_at in the future             status=pending   wait_reason=None      ref=None     terminal=None      cancel=-   attempts=0 owner=None  ==> Phase.WAIT not_before=+89s
+wait_reason=image_publish              status=pending   wait_reason=image_publish ref=None     terminal=None      cancel=-   attempts=0 owner=None  ==> Phase.PREPARE
+cancel_requested (PENDING)             status=pending   wait_reason=capacity  ref=None     terminal=None      cancel=set attempts=0 owner=None  ==> Phase.CANCEL
+RUNNING+cancel+terminal (cancel wins)  status=running   wait_reason=capacity  ref=pid:1    terminal=failed    cancel=set attempts=0 owner=None  ==> Phase.CANCEL
+RUNNING+terminal_status                status=running   wait_reason=capacity  ref=pid:1    terminal=failed    cancel=-   attempts=0 owner=None  ==> Phase.TERMINALIZE
+RUNNING+handle                         status=running   wait_reason=capacity  ref=pid:1    terminal=None      cancel=-   attempts=0 owner=None  ==> Phase.POLL
+FAILED                                 status=failed    wait_reason=capacity  ref=pid:1    terminal=None      cancel=-   attempts=0 owner=None  ==> Phase.DONE

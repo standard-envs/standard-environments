@@ -1,0 +1,85 @@
+# general-environments in one screen
+
+import { Callout } from 'nextra/components'
+
+**What it is for.** An open market for *verifiable agent tasks*. People author a task (or import a benchmark), run agent programs ("harnesses") with chosen models against it, a deterministic grader scores the result, and the platform compares runs. **Harbor** (external, a private fork) owns execution and grading; this repo owns the marketplace around it: catalog, calibration, credentials and routing, authoring, and the UI.
+
+```mermaid
+flowchart TB
+  subgraph Browser["Browser"]
+    web["web/ (Next.js 16)<br/>app/(app)/* pages, data/*-client.ts, modules/*"]
+  end
+  bridge["web/src/app/api/ge/[...path]/route.ts<br/>/api/ge bridge: attaches identity"]
+  api["services/api (FastAPI)<br/>main.py create_app, routers/jobs.py create_job"]
+  svc["services/api services/jobs.py<br/>submit_task_job: writes job_submissions row"]
+  db[("Postgres via Alembic<br/>job_submissions, trials, tasks ...<br/>local: ge_test_rampup")]
+  disp["services/worker Dispatcher<br/>activities.py: start_workflows + admit"]
+  temporal{{"Temporal<br/>JobWorkflow (job_workflow.py)"}}
+  wsvc["services/worker service.py<br/>launch, poll_once, terminalize"]
+  core["packages/ge-core<br/>ports/runner.py JobRunner, adapters/factory.py"]
+  docker["Docker lane<br/>adapters/local_runner.py"]
+  batch["gcpbatch lane (agent VM + grader VM)<br/>adapters/gcp_batch_runner.py"]
+  harbor["Harbor (private fork, black box)<br/>harbor run + rewardkit grading"]
+  crit["packages/ge-criteria<br/>@criterion graders"]
+  results["services/api services/results.py<br/>ingest_job_result + core harbor/attempt_outcome.py"]
+  cas[("Content-addressed storage<br/>local sha256 or GCS")]
+  orch["services/orchestrator<br/>dataset + image workflows"]
+  gw["Model gateway<br/>services/gateway-runtime, LiteLLM"]
+  cli["cli/ ge_cli (ge)<br/>local harbor wrapper, no API"]
+  web -->|"fetch /api/ge/jobs"| bridge
+  bridge -->|"HTTP + X-Dev-User or WorkOS token"| api
+  api --> svc
+  svc -->|"INSERT status=pending"| db
+  disp -->|"scan unowned rows"| db
+  disp -->|"start_workflow"| temporal
+  temporal -->|"activities"| wsvc
+  wsvc -->|"JobRunner.submit/status/collect"| core
+  core --> docker
+  core --> batch
+  docker --> harbor
+  batch --> harbor
+  harbor --> crit
+  harbor -->|"model calls"| gw
+  wsvc -->|"terminalize: collect result"| results
+  results -->|"trials + outcome"| db
+  results -.->|"reads task trees"| cas
+  api -->|"reads"| db
+  web -.->|"poll jobs, runs, trials"| bridge
+  orch -.-> cas
+  cli -.->|"same harbor, local"| harbor
+```
+
+*Overview of the system. Solid arrows are the main path of one job; dotted nodes are off it.*
+
+## The path of one job, in five sentences
+
+1. The browser calls the Next.js **bridge** (`/api/ge/...`), never the API directly; the bridge attaches identity.
+2. The **API** validates the request and writes one `job_submissions` row with `status=pending`, then answers `202`. After commit it sends a best-effort wake to Temporal's dispatcher; it does not launch the job itself.
+3. The **worker** finds that row by scanning the database, starts one Temporal `JobWorkflow` per row, admits it under a capacity ceiling, and launches `harbor run` on a **lane** (local Docker, or two GCP Batch VMs).
+4. When Harbor finishes, the worker **ingests** the result directory into `trials`, reward and criterion rows, and classifies each trial: scored, no answer, failed attempt, or void.
+5. The web UI reads those rows back through the same bridge and renders runs, trial pages and criterion scores.
+
+## Four rules that explain most of the code
+
+- **The database row is the state machine.** Temporal is only a durable pacemaker; a crashed worker is recovered by re-reading the row.
+- **App code takes ports, not adapters.** `ge_core/ports/*` define interfaces; only `ge_core/adapters/factory.py` imports concrete adapters.
+- **Modules never fetch.** `web/src/modules/**` receive props; data fetching lives in `web/src/data/*` and pages (eslint enforces it).
+- **The pre-push hook is the test record.** GitHub Actions runs no tests, and every PR must keep the OKF notes it touches truthful.
+
+<Callout type="warning">
+**What was run and what was read.** The private `harbor` fork could not be installed on the machine this guide was built on, so the Python API, worker and CLI never started. Every page labels its evidence: **RAN** (executed, output captured), **REPLAY** (real functions plus hand-ported glue), **MOCK** (real web code against an invented API), **READ** (from code only).
+</Callout>
+
+<Callout type="warning">
+**Known gaps.** These were found by the check stage and not fixed, so don't over-trust these parts.
+
+- **Python backend never ran here.** The API, worker, CLI and Python test suites could not start (the `harbor` fork is private), so their behaviour is read from code, or replayed with hand-ported glue. `ingest_job_result` and `ingest_trial_result` in particular were never executed.
+- **`create_job` outputs on the API tour page** come from a probe against the real `ge_api` app with `harbor` placeholders. You cannot repeat them without the fork.
+- **About 10 `hooks.test.tsx` failures on Windows** were never isolated (see Get it running).
+- **The overview diagram above is dense** at this width. Open `/media/overview.svg` for the full-size version.
+- **Cosmetic:** the browser logs a 404 for `/favicon.ico`.
+</Callout>
+
+## How to use this site
+
+Follow the sidebar: [Get it running](/get-running), then [the tour](/tour) (five areas, ordered for a first task that adds one field to a job and shows it in the web UI), the [glossary](/glossary), and finally [the reading order and exercises](/reading-order), and last [Check yourself](/check-yourself), twelve questions with the answers hidden.

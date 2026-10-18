@@ -1,0 +1,19 @@
+sequenceDiagram
+    autonumber
+    participant P as RunsTable page<br/>runs-table.tsx:125
+    participant H as useRuns<br/>runs-hooks.ts:77
+    participant C as fetchRuns and runsPage<br/>runs-client.ts:568 and :453
+    participant X as proxy.ts and route.ts<br/>Next server port 3000
+    participant A as FastAPI<br/>GET /runs returns RunRead
+    P->>H: useRuns(devUserId, query)
+    H->>C: queryFn(signal) calls fetchRuns(query)
+    C->>X: fetch /api/ge/runs?... (api-base.ts:6)
+    Note over X: proxy.ts:7 workosEnabled() false means pass-through<br/>route.ts:48 handle checks loopback (:65), reads cookie ge-dev-user-PORT<br/>forwardDevHeaderRequest (api-transport.ts:240) adds X-Dev-User
+    X->>A: GET localhost:8001/runs?... plus X-Dev-User
+    A-->>X: 200 snake_case page
+    X-->>C: same body, Cache-Control no-store
+    Note over C: runPageWireSchema.parse (:466)<br/>unknown keys stripped, defaults filled<br/>wrong type throws ZodError, never a silent drop
+    C->>C: items.map(runFromWire) (:475) snake to camel, hand written
+    C-->>H: RunPage with camelCase Run items
+    H-->>P: query.data (5 s refetch while a row is active)
+    Note over P: renders run.stage, run.reward, run.lastError<br/>runs-table.tsx:389

@@ -1,0 +1,255 @@
+# 5. Results ingest, outcome classification and grading
+
+import { Callout, Steps } from 'nextra/components'
+
+When Harbor finishes a job it leaves a directory of per-trial files. This area turns that directory into rows: a `jobs` row, one `trials` row per attempt, one `trial_rewards` row per reward dimension, one `trial_criterion_results` row per grader criterion, and a cost row. While doing it, it decides what *kind* of result each trial is: **scored**, **scored with no answer**, **failed attempt**, or **void**. The decision is made once at ingest, stored in the trial's `harbor_payload`, and read back unchanged by the run list, the run-group panel and the trial page. Harbor saying "job succeeded" only means its pipeline ran.
+
+<Callout type="warning">
+**Evidence, in three labels.** **RAN**: the classifier functions (`attempt_outcome`, `verifier_details`, `reward_details`, `reward_dimensions`) and their unit suites (196 passed, 3 Windows-only symlink failures). **REPLAY**: real classifier calls inside a hand-ported copy of the ingest glue; `ge_api.services.results` and `ge_worker.service` could not be imported (private `harbor`), so those two files were never executed. **MOCK**: the real Next trial page driven by a Playwright-route mock API. Everything about `results.py` itself is **read**.
+</Callout>
+
+## Step 1: the whole flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant W as worker service.py<br/>terminalize :5072
+    participant FT as _finish_terminal :3479
+    participant R as JobRunner.collect<br/>+ phase_tree
+    participant IJ as ingest_job_result<br/>results.py :1073
+    participant FS as trial dir on disk<br/>(or shipped manifests)
+    participant IT as ingest_trial_result<br/>results.py :1512
+    participant AO as attempt_outcome.py<br/>(ge-core)
+    participant DB as Postgres
+
+    W->>FT: job reached a terminal RunStatus
+    FT->>R: collect(handle) :3534
+    R-->>FT: Harbor JobResult dict (+ output_dir / ManifestPath for remote lanes)
+    FT->>IJ: ingest_job_result(session, job_id, result, output_dir=...) :3563
+    IJ->>FS: _read_trial_results :1127 : */result.json, lock.json, verifier/*, agent/trajectory.json
+    FS-->>IJ: _TrialCandidate[] = result + _TrialEvidence (authority, reward_details, reward_errors, stdout, ATIF calls)
+    IJ->>DB: SELECT job_submissions FOR UPDATE :1145
+    IJ->>DB: upsert jobs (payload minus trial_results) :1247
+    loop each trial, inside begin_nested :1395
+        IJ->>IT: ingest_trial_result(...)
+        IT->>AO: classify_agent_record / step_failures / agent_phase / verifier_phase / grader_attestation :1670
+        AO-->>IT: AttemptFailure or None
+        IT->>AO: classify_score_reason(reward_details) :1795
+        IT->>DB: upsert trials (harbor_payload + _ge_* marks) :2369
+        IT->>DB: replace trial_rewards :2454 (errored/agent_failed if failed)
+        IT->>DB: replace trial_criterion_results :2467 (skipped if failed)
+        IT->>DB: upsert cost_attributions :2501
+    end
+    IJ->>DB: project_retained_job_metrics :1449
+    IJ-->>FT: IngestSummary(n_trials, n_rewards, quarantined)
+    FT->>FT: _promote_graded_timeouts :3652
+    FT->>FT: _reconcile_model_usage :3654
+    FT->>FT: _demote_failed_attempts :3671
+    FT->>FT: _record_terminal_failure :3686
+    FT->>DB: commit :3696
+    FT->>FT: _cleanup_and_ack_terminal :3698
+```
+
+*Worker → ingest → classifiers → tables, with file:line. Every step below is a line in this diagram.*
+
+<Steps>
+
+### Worker collects
+
+`_finish_terminal` (`service.py:3479`): if a `jobs` row already exists, skip to cleanup (replay-safe). Otherwise `runner.collect(handle)` returns Harbor's `JobResult`; remote lanes read the shipped phase manifests instead of a local directory. Then `ingest_job_result` (`:3563`).
+
+### Ingest reads trial directories
+
+`ingest_job_result` (`services/results.py:1073`) reads `*/result.json` per trial, **strips any `_ge_*` keys** Harbor-side input might carry (forgery guard), and asks an evidence classifier for an *authority* (`host_attested`, `batch_attested`, `legacy_unverified`, `absent`, `invalid`). Only if the authority allows it does it read the sidecars: `verifier/reward-errors.json`, a details file (`reward-details.json` first), the last 256 KiB of `verifier/test-stdout.txt`, and `agent/trajectory.json`.
+
+### Lock, upsert, per-trial savepoint
+
+`SELECT job_submissions ... FOR UPDATE`, upsert `jobs`, then each trial runs `ingest_trial_result` in a savepoint; a bad trial is quarantined with a value-free reason instead of losing its siblings.
+
+### Classify (first non-`None` wins)
+
+See Step 2.
+
+### Write rows
+
+`trials` (upsert on Harbor's own `trial_id`, so re-ingest cannot double-count), `trial_rewards`, `trial_criterion_results`, `cost_attributions`.
+
+### Worker finishes
+
+`_promote_graded_timeouts`, `_reconcile_model_usage`, `_demote_failed_attempts`, then **one commit** (`:3696`), and only then irreversible cleanup and `ack`.
+
+</Steps>
+
+## Step 2: how a trial gets its outcome
+
+```mermaid
+flowchart TD
+    T[("trial result.json + sidecars<br/>read from disk")]
+    T --> A{"classify_agent_record<br/>step_failures<br/>agent_phase<br/>verifier_phase<br/>grader_attestation<br/>(first non-None wins, results.py:1670)"}
+    A -- "AttemptFailure" --> F["harbor_payload._ge_attempt_outcome = failed<br/>_ge_attempt_failure = phase, code, message, retryable<br/>rewards rewritten to errored / agent_failed<br/>criterion rows deleted"]
+    A -- "None" --> S{"classify_score_reason<br/>every detail = score 0, criteria [],<br/>note says 'judge not invoked'?"}
+    S -- "yes" --> NA["harbor_payload._ge_score_reason = no_answer<br/>(still a scored 0)"]
+    S -- "no" --> OK["rewards scored from verifier_result.rewards<br/>criterion rows from reward-details.json"]
+    F --> Q
+    NA --> Q
+    OK --> Q
+    Q{"run-group outcome CASE<br/>services/run_groups.py:2064-2100<br/>first match wins"}
+    Q -- "_ge_attempt_outcome = failed" --> O1(["failed"])
+    Q -- "exception_type set OR any errored reward row" --> O2(["void"])
+    Q -- "any scored reward row" --> O3(["scored<br/>(no_answer is a subset)"])
+    Q -- "otherwise" --> O4(["unscored"])
+```
+
+*The classifier cascade, the payload marks, and the run-group SQL CASE.*
+
+Order in `ingest_trial_result` (`results.py:1657-1701`); the first non-`None` result wins:
+
+1. `ungraded_agent_timeout` / `graded_agent_timeout`: does an agent timeout count as a finished attempt?
+2. `classify_agent_record`: the agent VM's own record raised (Batch regrades).
+3. `classify_step_failures`: a multi-step trial where a step raised.
+4. `classify_agent_phase` (`ge_core/harbor/attempt_outcome.py:82`): finished agent with every usage counter present and `0`, or gateway says 0 answered requests → `agent_no_model_calls`.
+5. `classify_verifier_phase` (`:413`): `[verifier] NOT SCORED` in stdout and no rewards → `verifier_not_scored`, or `judge_credential_unusable` / `judge_model_unsupported` (non-retryable) when the judge CLI output says 401, expired or unsupported model.
+6. `classify_grader_attestation`: a Batch grader attested `batch_grader_incomplete`.
+
+Result: an `AttemptFailure(phase, code, message, retryable)` or `None`. Marks stored in the trial payload: failure → `_ge_attempt_outcome="failed"` and `_ge_attempt_failure={...}`; otherwise `_ge_timeout_zero` for a timeout scored 0, and `_ge_score_reason="no_answer"` when every detail is `score 0`, `criteria []` and a note says "judge not invoked" or "no agent output".
+
+**Void is not decided by `attempt_outcome.py`.** The run-group outcome is a SQL CASE (`services/run_groups.py:2064-2100`): `failed` if `_ge_attempt_outcome == 'failed'`; else `void` if `exception_type IS NOT NULL` or any errored reward row; else `scored` if any scored reward row; else `unscored`. `no_answer` is a flag counted *inside* scored.
+
+## Step 3: six trial shapes (REPLAY)
+
+![Terminal screenshot of replay_ingest.py output: six trial shapes, their attempt failure, extra mark, rows written and run-group outcome](/media/results-ingest/replay-terminal.png)
+
+*Six Harbor-shaped trial directories built from a real checked-in `result.json` and a real rewardkit `reward-details.json` (7 criteria). The real classifier functions ran on each; rows were written to the local DB inside one transaction and rolled back. Cases 2-6 are edits of the real trial, not captured Harbor runs.*
+
+| Case | Change from the real trial | Attempt failure | Mark | Rows | Run-group outcome |
+| --- | --- | --- | --- | --- | --- |
+| 1 scored | none | none | | `reward=1.0` + 7 criterion rows | scored |
+| 2 no answer | details: score 0, `criteria: []`, "judge not invoked" | none | `_ge_score_reason=no_answer` | `reward=0.0`, 0 criteria | scored (no_answer) |
+| 3 failed agent | usage counters all 0 | `agent/agent_no_model_calls` (retryable) | `_ge_attempt_outcome=failed` | reward rewritten to errored / `agent_failed`, 0 criteria | failed |
+| 4 failed verifier | stdout has `[verifier] NOT SCORED` + 401 | `verifier/judge_credential_unusable` | failed | no reward rows | failed |
+| 5 void | `exception_info=RuntimeError`, no verifier result | none | | no reward rows, `exception_type=RuntimeError` | void |
+| 6 timeout, no reward | `AgentTimeoutError`, verifier started, no rewards | none | `_ge_timeout_zero` | `reward=0.0`, `exception_type` cleared | scored |
+
+## Step 4: the tables
+
+```mermaid
+erDiagram
+    job_submissions ||--o| jobs : "job_id (CASCADE)"
+    jobs ||--o{ trials : "job_id (SET NULL)"
+    trials ||--o{ trial_rewards : "trial_id (CASCADE)"
+    trials ||--o{ trial_criterion_results : "trial_id (CASCADE)"
+    trials ||--o| cost_attributions : "trial_id is its PK, no DB FK"
+    agents ||--o{ trials : "agent_id"
+    models ||--o{ trials : "model_id"
+    tasks ||--o{ trials : "task_id"
+    jobs {
+        uuid job_id PK
+        jsonb harbor_payload "JobResult minus trial_results"
+        int n_total_trials
+        float cost_usd
+    }
+    trials {
+        uuid trial_id PK "Harbor TrialResult.id reused"
+        uuid job_id FK
+        text exception_type "effective, null for graded timeout"
+        jsonb harbor_payload "result + _ge_attempt_outcome / _ge_attempt_failure / _ge_score_reason / _ge_timeout_zero"
+        text task_digest
+        text artifacts_digest
+        float cost_usd
+    }
+    trial_rewards {
+        uuid trial_id PK
+        text dimension PK
+        float value
+        text status "scored or errored"
+        text error
+        text kind "agent_failed, aggregate ..."
+    }
+    trial_criterion_results {
+        uuid trial_id PK
+        text dimension PK
+        text criterion_id PK
+        float score
+        float weight
+        bool passed
+        text reasoning
+        text status "scored or errored"
+    }
+```
+
+*Tables and foreign keys, read from the migrated local schema. `cost_attributions` has no FK to `trials`.*
+
+- If the attempt failed, every scored `trial_rewards` row is rewritten to `errored`, `kind="agent_failed"`, `error=<failure code>` (`results.py:2605-2614`), and criterion rows are skipped (the delete still runs, so a prior scored ingest does not survive a failed regrade).
+- An errored criterion has `score=NULL`, `passed=NULL` (DB check `outcome_shape`); the web shows it as a note, never a failed criterion.
+- Rewards and criteria are deleted and re-inserted only when the new evidence is authoritative.
+
+**Where criterion scores come from.** Not the platform: the verifier container runs `ge-rewardkit` (`ge_criteria/verifier.py:781 run`), which loads the task's `tests/` folder, evaluates each `@criterion` (programmatic like `sheet_cell_matches`, or an LLM judge), and writes `reward.json`, `reward-details.json` and `reward-errors.json`. Errors go to the sidecar first so a crash cannot leave a plausible partial score. The platform only parses those files. (Read; `rewardkit` is a private fork and no `@criterion` ran.)
+
+## Step 5: how the trial page reads it back (MOCK API)
+
+`GET /trials/{id}` → `routers/trials.py:759` → `load_trial_detail` → `_attach_attempt_outcome` copies the payload marks into `attempt_outcome`, `attempt_failure`, `score_reason`. A viewer who is not the submitter gets `trial_uri`, `submitted_by`, `harbor_payload` withheld, `redacted=true`, and the failure `message` nulled. The web side: `trial-review.tsx:98` fetches the detail (zod `trialWireSchema`, `client.ts:184`), then `fetchTrialVerifier` (`trial-stream.ts:1367`), and merges retained report details with stored criterion results (`lib/verifier.ts:234, 278`).
+
+The real Next.js trial page for each outcome, fed by the replay's rows through a mock API:
+
+![Trial page: scored, reward 1.0 with seven criteria](/media/results-ingest/shots/trial-1-scored.png)
+
+*1. Scored: headline reward and the seven criterion rows.*
+
+![Trial page: scored with a no answer chip](/media/results-ingest/shots/trial-2-scored-no-answer.png)
+
+*2. Scored, no answer: header chip "no answer" comes from `scoreReason`; the verifier panel says `Not graded` with "No agent output was available to judge."*
+
+![Trial page: failed agent, agent phase failed with agent_no_model_calls](/media/results-ingest/shots/trial-3-failed-agent-no-model-calls.png)
+
+*3. Failed attempt (agent): the chip "agent failed · agent_no_model_calls" comes from `attemptFailure` (`trial-review.tsx:180-190`); a red banner reads "AGENT ATTEMPT FAILED agent_no_model_calls retryable"; the panel says `No score recorded`.*
+
+![Trial page: failed verifier, verifier_not_scored / judge credential unusable](/media/results-ingest/shots/trial-4-failed-verifier-not-scored.png)
+
+*4. Failed attempt (verifier): chip "verifier failed · judge_credential_unusable", the banner quotes the judge CLI's `401 Unauthorized, token is expired`, and nothing is scored (`No score recorded`).*
+
+![Trial page: void after a Harbor exception](/media/results-ingest/shots/trial-5-void-harbor-exception.png)
+
+*5. Void: reward is null and an exception is set; there is no failure chip; the panel says `No score` and "void — RuntimeError raised before a reward file was written. Not a score. Excluded from metrics", and the headline is a dash, never `0.00`.*
+
+![Trial page: agent timeout with no reward, scored as zero](/media/results-ingest/shots/trial-6-agent-timeout-no-reward.png)
+
+*6. Agent timeout, no reward: scored 0 (`_ge_timeout_zero`), exception cleared.*
+
+<video controls preload="metadata" style={{ width: '100%' }}>
+  <source src="/media/results-ingest/trial-page-outcomes.mp4" type="video/mp4" />
+</video>
+
+*49 s. The same six pages in sequence, captioned as mock.*
+
+## Conventions and gotchas
+
+- **Job status and trial outcome are different axes.** Job status is Harbor's pipeline; outcome is per trial. `_demote_failed_attempts` is the one place the job follows its trials.
+- If you add a failed-attempt code, the reward rewrite, criterion suppression, job demotion and web chips all key on `_ge_attempt_outcome == "failed"`, not on the code string.
+- **Unknown proves nothing.** Zero model calls is concluded only when every usage counter is present and `0` (or the gateway's own count is 0). A `None` counter means no verdict.
+- `_ge_*` keys are ours; anything arriving from Harbor is stripped.
+- Everything is scrubbed before persistence, but criterion ids and dimensions are never rewritten (they join to `gt_grades`); a credential-shaped id quarantines the trial.
+- Without an allowed evidence authority the aggregate is stored but criterion rows are not.
+- The `trials` row is the cache of the classification; reclassifying history is a backfill (`attempt-outcome-backfill`), not a read-time recompute.
+- The 3 Windows-only failures in the unit suites are symlink privilege (`WinError 1314`).
+
+## Where to start reading
+
+1. `okf/architectures/run-outcome-classification.md` lines 223-260 (classification table) and 397-424 (two axes). The note is 1.6k lines; stop there.
+2. `ge_core/harbor/attempt_outcome.py:82-132`, `:413-456`, `:575-606`, and `packages/ge-core/tests/test_attempt_outcome.py` for example inputs.
+3. `services/results.py:1657-1801`, then `:2589-2704`.
+4. `services/results.py:489-679` (what is read from disk).
+5. `db/tables/harbor.py:375` and `grading.py:34` (shape and check constraints).
+6. `services/trial_projection.py:93-200`, then `routers/trials.py:759`.
+7. `services/run_groups.py:2064-2100`.
+8. `web/src/data/trial-stream.ts:1367`, `lib/verifier.ts:234-340`, `modules/verifier-panel/module.tsx:33-110`.
+9. `ge_criteria/verifier.py:755-838` and one criterion, e.g. `structured.py:45`.
+
+## Try it
+
+```sh
+# workspace root (Windows: .venv/Scripts/python.exe -m pytest ... instead of uv run pytest)
+export PYTHONDONTWRITEBYTECODE=1
+uv run pytest packages/ge-core/tests/test_attempt_outcome.py -q -p no:cacheprovider
+```
+
+Expect `128 passed, 2 failed` on Windows (2 symlink tests; `0 failed` on macOS/Linux). The replay script ([replay_ingest.py](/media/results-ingest/replay_ingest.py)) writes only to a local database and rolls back; its raw output is [replay-output.txt](/media/results-ingest/replay-output.txt). Exercise: in the script, change case 3's `ZERO_USAGE` `n_output_tokens` from `0` to `1` and rerun. Case 3 should flip from `agent/agent_no_model_calls -> failed` to `reward=0.0 -> scored` with criterion rows and no attempt failure: a model call is evidence the agent ran, so a 0 grade is a real score. (Predicted from the code; not re-run after the edit.)

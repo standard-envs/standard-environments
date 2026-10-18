@@ -1,0 +1,1179 @@
+{
+ "report": [
+  {
+   "case": "1-scored",
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "files": [
+    "agent/trajectory.json",
+    "result.json",
+    "verifier/reward-details.json"
+   ],
+   "failure": null,
+   "score_reason": null,
+   "timeout_zero": false,
+   "scored_timeout": false,
+   "exception_type": null,
+   "atif_agent_calls": 5,
+   "rewards": [
+    {
+     "dimension": "reward",
+     "value": 1.0,
+     "status": "scored",
+     "error": null,
+     "kind": null
+    }
+   ],
+   "n_criteria": 7,
+   "db_outcome": "scored",
+   "db_no_answer": null
+  },
+  {
+   "case": "2-scored-no-answer",
+   "trial_id": "162c97c6-665e-57ef-a8ab-16521e4075f4",
+   "files": [
+    "agent/trajectory.json",
+    "result.json",
+    "verifier/reward-details.json"
+   ],
+   "failure": null,
+   "score_reason": "no_answer",
+   "timeout_zero": false,
+   "scored_timeout": false,
+   "exception_type": null,
+   "atif_agent_calls": 5,
+   "rewards": [
+    {
+     "dimension": "reward",
+     "value": 0.0,
+     "status": "scored",
+     "error": null,
+     "kind": null
+    }
+   ],
+   "n_criteria": 0,
+   "db_outcome": "scored",
+   "db_no_answer": true
+  },
+  {
+   "case": "3-failed-agent-no-model-calls",
+   "trial_id": "8b95a385-9a65-58e7-9874-1c61d3c621d9",
+   "files": [
+    "result.json",
+    "verifier/reward-details.json"
+   ],
+   "failure": {
+    "phase": "agent",
+    "code": "agent_no_model_calls",
+    "message": null,
+    "retryable": true
+   },
+   "score_reason": null,
+   "timeout_zero": false,
+   "scored_timeout": false,
+   "exception_type": null,
+   "atif_agent_calls": null,
+   "rewards": [
+    {
+     "dimension": "reward",
+     "value": null,
+     "status": "errored",
+     "error": "agent_no_model_calls",
+     "kind": "agent_failed"
+    }
+   ],
+   "n_criteria": 0,
+   "db_outcome": "failed",
+   "db_no_answer": null
+  },
+  {
+   "case": "4-failed-verifier-not-scored",
+   "trial_id": "e9bdd919-664f-513f-a733-c373b6a2319e",
+   "files": [
+    "agent/trajectory.json",
+    "result.json",
+    "verifier/test-stdout.txt"
+   ],
+   "failure": {
+    "phase": "verifier",
+    "code": "judge_credential_unusable",
+    "message": "ERROR: agent CLI 'codex' exited with code 1: 401 Unauthorized, token is expired",
+    "retryable": false
+   },
+   "score_reason": null,
+   "timeout_zero": false,
+   "scored_timeout": false,
+   "exception_type": null,
+   "atif_agent_calls": 5,
+   "rewards": [],
+   "n_criteria": 0,
+   "db_outcome": "failed",
+   "db_no_answer": null
+  },
+  {
+   "case": "5-void-harbor-exception",
+   "trial_id": "0eb53969-fbf0-5149-82aa-47ac6a317fec",
+   "files": [
+    "agent/trajectory.json",
+    "result.json"
+   ],
+   "failure": null,
+   "score_reason": null,
+   "timeout_zero": false,
+   "scored_timeout": false,
+   "exception_type": "RuntimeError",
+   "atif_agent_calls": 5,
+   "rewards": [],
+   "n_criteria": 0,
+   "db_outcome": "void",
+   "db_no_answer": null
+  },
+  {
+   "case": "6-agent-timeout-no-reward",
+   "trial_id": "58625264-b816-5809-b5b9-d8c43d930035",
+   "files": [
+    "agent/trajectory.json",
+    "result.json"
+   ],
+   "failure": null,
+   "score_reason": null,
+   "timeout_zero": true,
+   "scored_timeout": true,
+   "exception_type": null,
+   "atif_agent_calls": 5,
+   "rewards": [
+    {
+     "dimension": "reward",
+     "value": 0.0,
+     "status": "scored",
+     "error": null,
+     "kind": null
+    }
+   ],
+   "n_criteria": 0,
+   "db_outcome": "scored",
+   "db_no_answer": null
+  }
+ ],
+ "trials": [
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "trial_name": "1-scored",
+   "task_name": "ge/demo-mcp",
+   "agent_name": "claude-code",
+   "model_name": "inclusionai/ling-3.0-flash-fin:free",
+   "exception_type": null,
+   "started_at": "2026-09-08 19:40:38.371498+00:00",
+   "finished_at": "2026-09-08 19:41:45.877730+00:00",
+   "n_input_tokens": 85459,
+   "n_cache_tokens": null,
+   "n_output_tokens": 719,
+   "cost_usd": 0.13912599999999997,
+   "cost_measurement_source": "harbor_context",
+   "harbor_payload": {
+    "id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+    "config": {
+     "task": {
+      "ref": null,
+      "name": null,
+      "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+      "source": null,
+      "git_url": null,
+      "overwrite": false,
+      "download_dir": null,
+      "git_commit_id": null
+     },
+     "agent": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "name": "claude-code",
+      "kwargs": {},
+      "skills": [],
+      "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "import_path": null,
+      "mcp_servers": [],
+      "n_concurrent": null,
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "concurrency_group": null,
+      "resume_trajectory": false,
+      "extra_allowed_hosts": [],
+      "override_timeout_sec": null,
+      "override_setup_timeout_sec": null
+     },
+     "job_id": "382c7de7-08b6-43d7-9450-fbebf3e44b13",
+     "verifier": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "disable": false,
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+     },
+     "artifacts": [],
+     "trial_name": "demo-mcp__ksrsiPa",
+     "trials_dir": "jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8",
+     "user_agent": null,
+     "environment": {
+      "type": "docker",
+      "delete": true,
+      "kwargs": {},
+      "mounts": null,
+      "force_build": false,
+      "import_path": null,
+      "override_tpu": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "extra_allowed_hosts": [],
+      "override_storage_mb": null,
+      "extra_docker_compose": [],
+      "cpu_enforcement_policy": "auto",
+      "memory_enforcement_policy": "auto"
+     },
+     "install_only": false,
+     "source_trial": null,
+     "extra_instructions": [],
+     "timeout_multiplier": 1.0,
+     "extra_instruction_paths": [],
+     "agent_timeout_multiplier": null,
+     "verifier_timeout_multiplier": null,
+     "agent_setup_timeout_multiplier": null,
+     "environment_build_timeout_multiplier": null
+    },
+    "source": null,
+    "task_id": {
+     "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "verifier": {
+     "started_at": "2026-09-08T19:41:37.817462Z",
+     "finished_at": "2026-09-08T19:41:45.877681Z"
+    },
+    "task_name": "ge/demo-mcp",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/demo-mcp__ksrsiPa",
+    "agent_info": {
+     "name": "claude-code",
+     "version": "2.1.263",
+     "model_info": {
+      "name": "inclusionai/ling-3.0-flash-fin:free",
+      "provider": "anthropic"
+     }
+    },
+    "started_at": "2026-09-08T19:40:38.371498Z",
+    "trial_name": "1-scored",
+    "agent_setup": {
+     "started_at": "2026-09-08T19:40:40.451142Z",
+     "finished_at": "2026-09-08T19:41:21.956237Z"
+    },
+    "finished_at": "2026-09-08T19:41:45.877730Z",
+    "agent_result": {
+     "cost_usd": 0.13912599999999997,
+     "metadata": null,
+     "n_cache_tokens": 68032,
+     "n_input_tokens": 85459,
+     "n_output_tokens": 719,
+     "rollout_details": null
+    },
+    "step_results": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "exception_info": null,
+    "agent_execution": {
+     "started_at": "2026-09-08T19:41:21.956444Z",
+     "finished_at": "2026-09-08T19:41:33.077662Z"
+    },
+    "verifier_result": {
+     "rewards": {
+      "reward": 1.0
+     }
+    },
+    "environment_setup": {
+     "started_at": "2026-09-08T19:40:38.464548Z",
+     "finished_at": "2026-09-08T19:40:40.451072Z"
+    },
+    "verifier_environment_mode": "separate"
+   }
+  },
+  {
+   "trial_id": "162c97c6-665e-57ef-a8ab-16521e4075f4",
+   "trial_name": "2-scored-no-answer",
+   "task_name": "ge/demo-mcp",
+   "agent_name": "claude-code",
+   "model_name": "inclusionai/ling-3.0-flash-fin:free",
+   "exception_type": null,
+   "started_at": "2026-09-08 19:40:38.371498+00:00",
+   "finished_at": "2026-09-08 19:41:45.877730+00:00",
+   "n_input_tokens": 85459,
+   "n_cache_tokens": null,
+   "n_output_tokens": 719,
+   "cost_usd": 0.13912599999999997,
+   "cost_measurement_source": "harbor_context",
+   "harbor_payload": {
+    "id": "162c97c6-665e-57ef-a8ab-16521e4075f4",
+    "config": {
+     "task": {
+      "ref": null,
+      "name": null,
+      "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+      "source": null,
+      "git_url": null,
+      "overwrite": false,
+      "download_dir": null,
+      "git_commit_id": null
+     },
+     "agent": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "name": "claude-code",
+      "kwargs": {},
+      "skills": [],
+      "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "import_path": null,
+      "mcp_servers": [],
+      "n_concurrent": null,
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "concurrency_group": null,
+      "resume_trajectory": false,
+      "extra_allowed_hosts": [],
+      "override_timeout_sec": null,
+      "override_setup_timeout_sec": null
+     },
+     "job_id": "382c7de7-08b6-43d7-9450-fbebf3e44b13",
+     "verifier": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "disable": false,
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+     },
+     "artifacts": [],
+     "trial_name": "demo-mcp__ksrsiPa",
+     "trials_dir": "jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8",
+     "user_agent": null,
+     "environment": {
+      "type": "docker",
+      "delete": true,
+      "kwargs": {},
+      "mounts": null,
+      "force_build": false,
+      "import_path": null,
+      "override_tpu": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "extra_allowed_hosts": [],
+      "override_storage_mb": null,
+      "extra_docker_compose": [],
+      "cpu_enforcement_policy": "auto",
+      "memory_enforcement_policy": "auto"
+     },
+     "install_only": false,
+     "source_trial": null,
+     "extra_instructions": [],
+     "timeout_multiplier": 1.0,
+     "extra_instruction_paths": [],
+     "agent_timeout_multiplier": null,
+     "verifier_timeout_multiplier": null,
+     "agent_setup_timeout_multiplier": null,
+     "environment_build_timeout_multiplier": null
+    },
+    "source": null,
+    "task_id": {
+     "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "verifier": {
+     "started_at": "2026-09-08T19:41:37.817462Z",
+     "finished_at": "2026-09-08T19:41:45.877681Z"
+    },
+    "task_name": "ge/demo-mcp",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/demo-mcp__ksrsiPa",
+    "agent_info": {
+     "name": "claude-code",
+     "version": "2.1.263",
+     "model_info": {
+      "name": "inclusionai/ling-3.0-flash-fin:free",
+      "provider": "anthropic"
+     }
+    },
+    "started_at": "2026-09-08T19:40:38.371498Z",
+    "trial_name": "2-scored-no-answer",
+    "agent_setup": {
+     "started_at": "2026-09-08T19:40:40.451142Z",
+     "finished_at": "2026-09-08T19:41:21.956237Z"
+    },
+    "finished_at": "2026-09-08T19:41:45.877730Z",
+    "agent_result": {
+     "cost_usd": 0.13912599999999997,
+     "metadata": null,
+     "n_cache_tokens": 68032,
+     "n_input_tokens": 85459,
+     "n_output_tokens": 719,
+     "rollout_details": null
+    },
+    "step_results": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "exception_info": null,
+    "agent_execution": {
+     "started_at": "2026-09-08T19:41:21.956444Z",
+     "finished_at": "2026-09-08T19:41:33.077662Z"
+    },
+    "verifier_result": {
+     "rewards": {
+      "reward": 0.0
+     }
+    },
+    "_ge_score_reason": "no_answer",
+    "environment_setup": {
+     "started_at": "2026-09-08T19:40:38.464548Z",
+     "finished_at": "2026-09-08T19:40:40.451072Z"
+    },
+    "verifier_environment_mode": "separate"
+   }
+  },
+  {
+   "trial_id": "8b95a385-9a65-58e7-9874-1c61d3c621d9",
+   "trial_name": "3-failed-agent-no-model-calls",
+   "task_name": "ge/demo-mcp",
+   "agent_name": "claude-code",
+   "model_name": "inclusionai/ling-3.0-flash-fin:free",
+   "exception_type": null,
+   "started_at": "2026-09-08 19:40:38.371498+00:00",
+   "finished_at": "2026-09-08 19:41:45.877730+00:00",
+   "n_input_tokens": 0,
+   "n_cache_tokens": null,
+   "n_output_tokens": 0,
+   "cost_usd": null,
+   "cost_measurement_source": null,
+   "harbor_payload": {
+    "id": "8b95a385-9a65-58e7-9874-1c61d3c621d9",
+    "config": {
+     "task": {
+      "ref": null,
+      "name": null,
+      "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+      "source": null,
+      "git_url": null,
+      "overwrite": false,
+      "download_dir": null,
+      "git_commit_id": null
+     },
+     "agent": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "name": "claude-code",
+      "kwargs": {},
+      "skills": [],
+      "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "import_path": null,
+      "mcp_servers": [],
+      "n_concurrent": null,
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "concurrency_group": null,
+      "resume_trajectory": false,
+      "extra_allowed_hosts": [],
+      "override_timeout_sec": null,
+      "override_setup_timeout_sec": null
+     },
+     "job_id": "382c7de7-08b6-43d7-9450-fbebf3e44b13",
+     "verifier": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "disable": false,
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+     },
+     "artifacts": [],
+     "trial_name": "demo-mcp__ksrsiPa",
+     "trials_dir": "jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8",
+     "user_agent": null,
+     "environment": {
+      "type": "docker",
+      "delete": true,
+      "kwargs": {},
+      "mounts": null,
+      "force_build": false,
+      "import_path": null,
+      "override_tpu": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "extra_allowed_hosts": [],
+      "override_storage_mb": null,
+      "extra_docker_compose": [],
+      "cpu_enforcement_policy": "auto",
+      "memory_enforcement_policy": "auto"
+     },
+     "install_only": false,
+     "source_trial": null,
+     "extra_instructions": [],
+     "timeout_multiplier": 1.0,
+     "extra_instruction_paths": [],
+     "agent_timeout_multiplier": null,
+     "verifier_timeout_multiplier": null,
+     "agent_setup_timeout_multiplier": null,
+     "environment_build_timeout_multiplier": null
+    },
+    "source": null,
+    "task_id": {
+     "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "verifier": {
+     "started_at": "2026-09-08T19:41:37.817462Z",
+     "finished_at": "2026-09-08T19:41:45.877681Z"
+    },
+    "task_name": "ge/demo-mcp",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/demo-mcp__ksrsiPa",
+    "agent_info": {
+     "name": "claude-code",
+     "version": "2.1.263",
+     "model_info": {
+      "name": "inclusionai/ling-3.0-flash-fin:free",
+      "provider": "anthropic"
+     }
+    },
+    "started_at": "2026-09-08T19:40:38.371498Z",
+    "trial_name": "3-failed-agent-no-model-calls",
+    "agent_setup": {
+     "started_at": "2026-09-08T19:40:40.451142Z",
+     "finished_at": "2026-09-08T19:41:21.956237Z"
+    },
+    "finished_at": "2026-09-08T19:41:45.877730Z",
+    "agent_result": {
+     "cost_usd": null,
+     "metadata": null,
+     "n_cache_tokens": 0,
+     "n_input_tokens": 0,
+     "n_output_tokens": 0,
+     "rollout_details": null
+    },
+    "step_results": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "exception_info": null,
+    "agent_execution": {
+     "started_at": "2026-09-08T19:41:21.956444Z",
+     "finished_at": "2026-09-08T19:41:33.077662Z"
+    },
+    "verifier_result": {
+     "rewards": {
+      "reward": 0.0
+     }
+    },
+    "environment_setup": {
+     "started_at": "2026-09-08T19:40:38.464548Z",
+     "finished_at": "2026-09-08T19:40:40.451072Z"
+    },
+    "_ge_attempt_failure": {
+     "code": "agent_no_model_calls",
+     "phase": "agent",
+     "message": null,
+     "retryable": true
+    },
+    "_ge_attempt_outcome": "failed",
+    "verifier_environment_mode": "separate"
+   }
+  },
+  {
+   "trial_id": "e9bdd919-664f-513f-a733-c373b6a2319e",
+   "trial_name": "4-failed-verifier-not-scored",
+   "task_name": "ge/demo-mcp",
+   "agent_name": "claude-code",
+   "model_name": "inclusionai/ling-3.0-flash-fin:free",
+   "exception_type": null,
+   "started_at": "2026-09-08 19:40:38.371498+00:00",
+   "finished_at": "2026-09-08 19:41:45.877730+00:00",
+   "n_input_tokens": 85459,
+   "n_cache_tokens": null,
+   "n_output_tokens": 719,
+   "cost_usd": 0.13912599999999997,
+   "cost_measurement_source": "harbor_context",
+   "harbor_payload": {
+    "id": "e9bdd919-664f-513f-a733-c373b6a2319e",
+    "config": {
+     "task": {
+      "ref": null,
+      "name": null,
+      "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+      "source": null,
+      "git_url": null,
+      "overwrite": false,
+      "download_dir": null,
+      "git_commit_id": null
+     },
+     "agent": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "name": "claude-code",
+      "kwargs": {},
+      "skills": [],
+      "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "import_path": null,
+      "mcp_servers": [],
+      "n_concurrent": null,
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "concurrency_group": null,
+      "resume_trajectory": false,
+      "extra_allowed_hosts": [],
+      "override_timeout_sec": null,
+      "override_setup_timeout_sec": null
+     },
+     "job_id": "382c7de7-08b6-43d7-9450-fbebf3e44b13",
+     "verifier": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "disable": false,
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+     },
+     "artifacts": [],
+     "trial_name": "demo-mcp__ksrsiPa",
+     "trials_dir": "jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8",
+     "user_agent": null,
+     "environment": {
+      "type": "docker",
+      "delete": true,
+      "kwargs": {},
+      "mounts": null,
+      "force_build": false,
+      "import_path": null,
+      "override_tpu": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "extra_allowed_hosts": [],
+      "override_storage_mb": null,
+      "extra_docker_compose": [],
+      "cpu_enforcement_policy": "auto",
+      "memory_enforcement_policy": "auto"
+     },
+     "install_only": false,
+     "source_trial": null,
+     "extra_instructions": [],
+     "timeout_multiplier": 1.0,
+     "extra_instruction_paths": [],
+     "agent_timeout_multiplier": null,
+     "verifier_timeout_multiplier": null,
+     "agent_setup_timeout_multiplier": null,
+     "environment_build_timeout_multiplier": null
+    },
+    "source": null,
+    "task_id": {
+     "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "verifier": {
+     "started_at": "2026-09-08T19:41:37.817462Z",
+     "finished_at": "2026-09-08T19:41:45.877681Z"
+    },
+    "task_name": "ge/demo-mcp",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/demo-mcp__ksrsiPa",
+    "agent_info": {
+     "name": "claude-code",
+     "version": "2.1.263",
+     "model_info": {
+      "name": "inclusionai/ling-3.0-flash-fin:free",
+      "provider": "anthropic"
+     }
+    },
+    "started_at": "2026-09-08T19:40:38.371498Z",
+    "trial_name": "4-failed-verifier-not-scored",
+    "agent_setup": {
+     "started_at": "2026-09-08T19:40:40.451142Z",
+     "finished_at": "2026-09-08T19:41:21.956237Z"
+    },
+    "finished_at": "2026-09-08T19:41:45.877730Z",
+    "agent_result": {
+     "cost_usd": 0.13912599999999997,
+     "metadata": null,
+     "n_cache_tokens": 68032,
+     "n_input_tokens": 85459,
+     "n_output_tokens": 719,
+     "rollout_details": null
+    },
+    "step_results": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "exception_info": null,
+    "agent_execution": {
+     "started_at": "2026-09-08T19:41:21.956444Z",
+     "finished_at": "2026-09-08T19:41:33.077662Z"
+    },
+    "verifier_result": {
+     "rewards": {}
+    },
+    "environment_setup": {
+     "started_at": "2026-09-08T19:40:38.464548Z",
+     "finished_at": "2026-09-08T19:40:40.451072Z"
+    },
+    "_ge_attempt_failure": {
+     "code": "judge_credential_unusable",
+     "phase": "verifier",
+     "message": "ERROR: agent CLI 'codex' exited with code 1: 401 Unauthorized, token is expired",
+     "retryable": false
+    },
+    "_ge_attempt_outcome": "failed",
+    "verifier_environment_mode": "separate"
+   }
+  },
+  {
+   "trial_id": "0eb53969-fbf0-5149-82aa-47ac6a317fec",
+   "trial_name": "5-void-harbor-exception",
+   "task_name": "ge/demo-mcp",
+   "agent_name": "claude-code",
+   "model_name": "inclusionai/ling-3.0-flash-fin:free",
+   "exception_type": "RuntimeError",
+   "started_at": "2026-09-08 19:40:38.371498+00:00",
+   "finished_at": "2026-09-08 19:41:45.877730+00:00",
+   "n_input_tokens": 85459,
+   "n_cache_tokens": null,
+   "n_output_tokens": 719,
+   "cost_usd": 0.13912599999999997,
+   "cost_measurement_source": "harbor_context",
+   "harbor_payload": {
+    "id": "0eb53969-fbf0-5149-82aa-47ac6a317fec",
+    "config": {
+     "task": {
+      "ref": null,
+      "name": null,
+      "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+      "source": null,
+      "git_url": null,
+      "overwrite": false,
+      "download_dir": null,
+      "git_commit_id": null
+     },
+     "agent": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "name": "claude-code",
+      "kwargs": {},
+      "skills": [],
+      "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "import_path": null,
+      "mcp_servers": [],
+      "n_concurrent": null,
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "concurrency_group": null,
+      "resume_trajectory": false,
+      "extra_allowed_hosts": [],
+      "override_timeout_sec": null,
+      "override_setup_timeout_sec": null
+     },
+     "job_id": "382c7de7-08b6-43d7-9450-fbebf3e44b13",
+     "verifier": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "disable": false,
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+     },
+     "artifacts": [],
+     "trial_name": "demo-mcp__ksrsiPa",
+     "trials_dir": "jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8",
+     "user_agent": null,
+     "environment": {
+      "type": "docker",
+      "delete": true,
+      "kwargs": {},
+      "mounts": null,
+      "force_build": false,
+      "import_path": null,
+      "override_tpu": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "extra_allowed_hosts": [],
+      "override_storage_mb": null,
+      "extra_docker_compose": [],
+      "cpu_enforcement_policy": "auto",
+      "memory_enforcement_policy": "auto"
+     },
+     "install_only": false,
+     "source_trial": null,
+     "extra_instructions": [],
+     "timeout_multiplier": 1.0,
+     "extra_instruction_paths": [],
+     "agent_timeout_multiplier": null,
+     "verifier_timeout_multiplier": null,
+     "agent_setup_timeout_multiplier": null,
+     "environment_build_timeout_multiplier": null
+    },
+    "source": null,
+    "task_id": {
+     "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "verifier": {
+     "started_at": "2026-09-08T19:41:37.817462Z",
+     "finished_at": "2026-09-08T19:41:45.877681Z"
+    },
+    "task_name": "ge/demo-mcp",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/demo-mcp__ksrsiPa",
+    "agent_info": {
+     "name": "claude-code",
+     "version": "2.1.263",
+     "model_info": {
+      "name": "inclusionai/ling-3.0-flash-fin:free",
+      "provider": "anthropic"
+     }
+    },
+    "started_at": "2026-09-08T19:40:38.371498Z",
+    "trial_name": "5-void-harbor-exception",
+    "agent_setup": {
+     "started_at": "2026-09-08T19:40:40.451142Z",
+     "finished_at": "2026-09-08T19:41:21.956237Z"
+    },
+    "finished_at": "2026-09-08T19:41:45.877730Z",
+    "agent_result": {
+     "cost_usd": 0.13912599999999997,
+     "metadata": null,
+     "n_cache_tokens": 68032,
+     "n_input_tokens": 85459,
+     "n_output_tokens": 719,
+     "rollout_details": null
+    },
+    "step_results": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "exception_info": {
+     "exception_type": "RuntimeError",
+     "exception_message": "container exited 137",
+     "exception_traceback": "..."
+    },
+    "agent_execution": {
+     "started_at": "2026-09-08T19:41:21.956444Z",
+     "finished_at": "2026-09-08T19:41:33.077662Z"
+    },
+    "verifier_result": null,
+    "environment_setup": {
+     "started_at": "2026-09-08T19:40:38.464548Z",
+     "finished_at": "2026-09-08T19:40:40.451072Z"
+    },
+    "verifier_environment_mode": "separate"
+   }
+  },
+  {
+   "trial_id": "58625264-b816-5809-b5b9-d8c43d930035",
+   "trial_name": "6-agent-timeout-no-reward",
+   "task_name": "ge/demo-mcp",
+   "agent_name": "claude-code",
+   "model_name": "inclusionai/ling-3.0-flash-fin:free",
+   "exception_type": null,
+   "started_at": "2026-09-08 19:40:38.371498+00:00",
+   "finished_at": "2026-09-08 19:41:45.877730+00:00",
+   "n_input_tokens": 85459,
+   "n_cache_tokens": null,
+   "n_output_tokens": 719,
+   "cost_usd": 0.13912599999999997,
+   "cost_measurement_source": "harbor_context",
+   "harbor_payload": {
+    "id": "58625264-b816-5809-b5b9-d8c43d930035",
+    "config": {
+     "task": {
+      "ref": null,
+      "name": null,
+      "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+      "source": null,
+      "git_url": null,
+      "overwrite": false,
+      "download_dir": null,
+      "git_commit_id": null
+     },
+     "agent": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "name": "claude-code",
+      "kwargs": {},
+      "skills": [],
+      "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "import_path": null,
+      "mcp_servers": [],
+      "n_concurrent": null,
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "concurrency_group": null,
+      "resume_trajectory": false,
+      "extra_allowed_hosts": [],
+      "override_timeout_sec": null,
+      "override_setup_timeout_sec": null
+     },
+     "job_id": "382c7de7-08b6-43d7-9450-fbebf3e44b13",
+     "verifier": {
+      "env": {
+       "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+       "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+      },
+      "disable": false,
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+     },
+     "artifacts": [],
+     "trial_name": "demo-mcp__ksrsiPa",
+     "trials_dir": "jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8",
+     "user_agent": null,
+     "environment": {
+      "type": "docker",
+      "delete": true,
+      "kwargs": {},
+      "mounts": null,
+      "force_build": false,
+      "import_path": null,
+      "override_tpu": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "extra_allowed_hosts": [],
+      "override_storage_mb": null,
+      "extra_docker_compose": [],
+      "cpu_enforcement_policy": "auto",
+      "memory_enforcement_policy": "auto"
+     },
+     "install_only": false,
+     "source_trial": null,
+     "extra_instructions": [],
+     "timeout_multiplier": 1.0,
+     "extra_instruction_paths": [],
+     "agent_timeout_multiplier": null,
+     "verifier_timeout_multiplier": null,
+     "agent_setup_timeout_multiplier": null,
+     "environment_build_timeout_multiplier": null
+    },
+    "source": null,
+    "task_id": {
+     "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "verifier": {
+     "started_at": "2026-09-08T19:41:37.817462Z",
+     "finished_at": "2026-09-08T19:41:45.877681Z"
+    },
+    "task_name": "ge/demo-mcp",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/demo-mcp__ksrsiPa",
+    "agent_info": {
+     "name": "claude-code",
+     "version": "2.1.263",
+     "model_info": {
+      "name": "inclusionai/ling-3.0-flash-fin:free",
+      "provider": "anthropic"
+     }
+    },
+    "started_at": "2026-09-08T19:40:38.371498Z",
+    "trial_name": "6-agent-timeout-no-reward",
+    "agent_setup": {
+     "started_at": "2026-09-08T19:40:40.451142Z",
+     "finished_at": "2026-09-08T19:41:21.956237Z"
+    },
+    "finished_at": "2026-09-08T19:41:45.877730Z",
+    "agent_result": {
+     "cost_usd": 0.13912599999999997,
+     "metadata": null,
+     "n_cache_tokens": 68032,
+     "n_input_tokens": 85459,
+     "n_output_tokens": 719,
+     "rollout_details": null
+    },
+    "step_results": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "exception_info": {
+     "exception_type": "AgentTimeoutError",
+     "exception_message": "agent exceeded 600s",
+     "exception_traceback": "..."
+    },
+    "agent_execution": {
+     "started_at": "2026-09-08T19:41:21.956444Z",
+     "finished_at": "2026-09-08T19:41:33.077662Z"
+    },
+    "verifier_result": null,
+    "_ge_timeout_zero": true,
+    "environment_setup": {
+     "started_at": "2026-09-08T19:40:38.464548Z",
+     "finished_at": "2026-09-08T19:40:40.451072Z"
+    },
+    "verifier_environment_mode": "separate"
+   }
+  }
+ ],
+ "rewards": [
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "value": 1.0,
+   "status": "scored",
+   "error": null,
+   "attempts": null,
+   "kind": null
+  },
+  {
+   "trial_id": "162c97c6-665e-57ef-a8ab-16521e4075f4",
+   "dimension": "reward",
+   "value": 0.0,
+   "status": "scored",
+   "error": null,
+   "attempts": null,
+   "kind": null
+  },
+  {
+   "trial_id": "8b95a385-9a65-58e7-9874-1c61d3c621d9",
+   "dimension": "reward",
+   "value": null,
+   "status": "errored",
+   "error": "agent_no_model_calls",
+   "attempts": null,
+   "kind": "agent_failed"
+  },
+  {
+   "trial_id": "58625264-b816-5809-b5b9-d8c43d930035",
+   "dimension": "reward",
+   "value": 0.0,
+   "status": "scored",
+   "error": null,
+   "attempts": null,
+   "kind": null
+  }
+ ],
+ "criteria": [
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "criterion_id": "file_exists:summary.csv",
+   "criterion_name": "file_exists:summary.csv",
+   "score": 1.0,
+   "weight": 1.0,
+   "passed": true,
+   "raw": "true",
+   "reasoning": null,
+   "description": "Check that summary.csv exists in the workspace",
+   "status": "scored",
+   "error": null,
+   "attempts": 1,
+   "kind": "programmatic",
+   "judge_agent": null,
+   "judge_model": null
+  },
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "criterion_id": "header-region",
+   "criterion_name": "header-region",
+   "score": 1.0,
+   "weight": 1.0,
+   "passed": true,
+   "raw": "true",
+   "reasoning": null,
+   "description": "summary.csv[A1] exact_match expected=Region min=None max=None",
+   "status": "scored",
+   "error": null,
+   "attempts": 1,
+   "kind": "programmatic",
+   "judge_agent": null,
+   "judge_model": null
+  },
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "criterion_id": "header-revenue",
+   "criterion_name": "header-revenue",
+   "score": 1.0,
+   "weight": 1.0,
+   "passed": true,
+   "raw": "true",
+   "reasoning": null,
+   "description": "summary.csv[B1] exact_match expected=Revenue min=None max=None",
+   "status": "scored",
+   "error": null,
+   "attempts": 1,
+   "kind": "programmatic",
+   "judge_agent": null,
+   "judge_model": null
+  },
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "criterion_id": "north-revenue",
+   "criterion_name": "north-revenue",
+   "score": 1.0,
+   "weight": 1.0,
+   "passed": true,
+   "raw": "true",
+   "reasoning": null,
+   "description": "summary.csv[B2] equals_number expected=1200.5 min=None max=None",
+   "status": "scored",
+   "error": null,
+   "attempts": 1,
+   "kind": "programmatic",
+   "judge_agent": null,
+   "judge_model": null
+  },
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "criterion_id": "revenues-above-900",
+   "criterion_name": "revenues-above-900",
+   "score": 1.0,
+   "weight": 2.0,
+   "passed": true,
+   "raw": "1.0",
+   "reasoning": null,
+   "description": "summary.csv[B2:B4] greater_than expected=None min=900 max=None",
+   "status": "scored",
+   "error": null,
+   "attempts": 1,
+   "kind": "programmatic",
+   "judge_agent": null,
+   "judge_model": null
+  },
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "criterion_id": "row-count",
+   "criterion_name": "row-count",
+   "score": 1.0,
+   "weight": 1.0,
+   "passed": true,
+   "raw": "true",
+   "reasoning": null,
+   "description": "summary.csv row count equals_number 4",
+   "status": "scored",
+   "error": null,
+   "attempts": 1,
+   "kind": "programmatic",
+   "judge_agent": null,
+   "judge_model": null
+  },
+  {
+   "trial_id": "ced09a2d-3338-5ef6-a0e1-04504edb62a5",
+   "dimension": "reward",
+   "criterion_id": "mcp-tool-used",
+   "criterion_name": "mcp-tool-used",
+   "score": 1.0,
+   "weight": 1.0,
+   "passed": true,
+   "raw": "true",
+   "reasoning": null,
+   "description": "Check that mcp-tool-used.txt exists in the workspace",
+   "status": "scored",
+   "error": null,
+   "attempts": 1,
+   "kind": "programmatic",
+   "judge_agent": null,
+   "judge_model": null
+  }
+ ]
+}

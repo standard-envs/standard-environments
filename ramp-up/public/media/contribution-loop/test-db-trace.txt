@@ -1,0 +1,16 @@
+GE_API_TEST_DATABASE_URL -> postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_rampup_t123
+DEFAULT_TEST_DSN        -> postgresql+asyncpg://ge:ge@localhost:5432/ge_test (used when the env var is unset)
+worker gw3 derives      -> postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_rampup_t123_gw3
+worker 'master' / None  -> postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_rampup_t123
+before: ['ge_test_rampup']
+ensure_database() 0.50s -> ['ge_test_rampup', 'ge_test_rampup_t123']
+migrate_test_database() (alembic upgrade head) 7.7s
+alembic_version: [('b7e1a6c93f20',)]
+public tables: 166
+second ensure_database() is a no-op (create-only, never drops): None
+migrated_template(db='ge') refused: a migrated template requires a ge_test database
+migrated_template(db='prod_db') refused: a migrated template requires a ge_test database
+_rebuild(db='ge') refused: only a ge_test database is ever rebuilt
+recreate_worker_database(non-worker db) refused: refusing to recreate a non-worker test database
+temporary_migrated_database -> ge_test_rampup_t123_destructive_dd7e4b76651a  (12.6s)  all ge_test dbs now: ['ge_test_rampup', 'ge_test_rampup_t123', 'ge_test_rampup_t123_destructive_dd7e4b76651a', 'ge_test_rampup_t123_tpl_78246d57be58']
+after temp db destroyed: ['ge_test_rampup', 'ge_test_rampup_t123', 'ge_test_rampup_t123_tpl_78246d57be58']

@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    participant W as worker service.py<br/>terminalize :5072
+    participant FT as _finish_terminal :3479
+    participant R as JobRunner.collect<br/>+ phase_tree
+    participant IJ as ingest_job_result<br/>results.py :1073
+    participant FS as trial dir on disk<br/>(or shipped manifests)
+    participant IT as ingest_trial_result<br/>results.py :1512
+    participant AO as attempt_outcome.py<br/>(ge-core)
+    participant DB as Postgres
+
+    W->>FT: job reached a terminal RunStatus
+    FT->>R: collect(handle) :3534
+    R-->>FT: Harbor JobResult dict (+ output_dir / ManifestPath for remote lanes)
+    FT->>IJ: ingest_job_result(session, job_id, result, output_dir=...) :3563
+    IJ->>FS: _read_trial_results :1127 : */result.json, lock.json, verifier/*, agent/trajectory.json
+    FS-->>IJ: _TrialCandidate[] = result + _TrialEvidence (authority, reward_details, reward_errors, stdout, ATIF calls)
+    IJ->>DB: SELECT job_submissions FOR UPDATE :1145
+    IJ->>DB: upsert jobs (payload minus trial_results) :1247
+    loop each trial, inside begin_nested :1395
+        IJ->>IT: ingest_trial_result(...)
+        IT->>AO: classify_agent_record / step_failures / agent_phase / verifier_phase / grader_attestation :1670
+        AO-->>IT: AttemptFailure or None
+        IT->>AO: classify_score_reason(reward_details) :1795
+        IT->>DB: upsert trials (harbor_payload + _ge_* marks) :2369
+        IT->>DB: replace trial_rewards :2454 (errored/agent_failed if failed)
+        IT->>DB: replace trial_criterion_results :2467 (skipped if failed)
+        IT->>DB: upsert cost_attributions :2501
+    end
+    IJ->>DB: project_retained_job_metrics :1449
+    IJ-->>FT: IngestSummary(n_trials, n_rewards, quarantined)
+    FT->>FT: _promote_graded_timeouts :3652
+    FT->>FT: _reconcile_model_usage :3654
+    FT->>FT: _demote_failed_attempts :3671
+    FT->>FT: _record_terminal_failure :3686
+    FT->>DB: commit :3696
+    FT->>FT: _cleanup_and_ack_terminal :3698

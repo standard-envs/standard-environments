@@ -1,0 +1,68 @@
+[401] unknown dev principal
+      body   = {"task_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "agents": ["nop"]}
+      reply  = {"detail": "no valid identity on request"}
+
+[422] empty body
+      body   = {}
+      reply  = {"detail": [{"type": "value_error", "loc": ["body"], "msg": "Value error, provide task_id or draft_id with expected_revision_id, but not both"}]}
+
+[422] both task_id and draft_id
+      body   = {"task_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "draft_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "expected_revision_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "agents": ["nop"]}
+      reply  = {"detail": [{"type": "value_error", "loc": ["body"], "msg": "Value error, provide task_id or draft_id with expected_revision_id, but not both"}]}
+
+[422] task but no agents/targets
+      body   = {"task_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+      reply  = {"detail": [{"type": "value_error", "loc": ["body"], "msg": "Value error, a job needs agents or an exact target matrix"}]}
+
+[422] unknown field (extra=forbid)
+      body   = {"task_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "agents": ["nop"], "bogus": 1}
+      reply  = {"detail": [{"type": "extra_forbidden", "loc": ["body", "bogus"], "msg": "Extra inputs are not permitted"}]}
+
+[422] n_attempts=0
+      body   = {"task_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "agents": ["nop"], "n_attempts": 0}
+      reply  = {"detail": [{"type": "greater_than_equal", "loc": ["body", "n_attempts"], "msg": "Input should be greater than or equal to 1"}]}
+
+[422] targets + agents
+      body   = {"task_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "agents": ["nop"], "targets": [{"harness": "goose", "provider_model_id": "x/y"}]}
+      reply  = {"detail": [{"type": "value_error", "loc": ["body"], "msg": "Value error, targets cannot be combined with agents or models"}]}
+
+[404] task that does not exist
+      body   = {"task_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "agents": ["nop"]}
+      reply  = {"detail": "no task cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+
+--- seeded Task 16c4a38e-2070-4175-9e59-130d766a2677 (private, owner dev-contributor, no archive_digest) ---
+
+[409] gateway=litellm, not configured
+      body   = {"task_id": "16c4a38e-2070-4175-9e59-130d766a2677", "agents": ["nop"], "gateway": "litellm"}
+      reply  = {"detail": "LiteLLM gateway is not configured"}
+
+[404] unknown skill_overlay_id
+      body   = {"task_id": "16c4a38e-2070-4175-9e59-130d766a2677", "agents": ["nop"], "skill_overlay_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+      reply  = {"detail": "no skill overlay cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+
+[409] unknown credential_id (archive_digest check fires first)
+      body   = {"task_id": "16c4a38e-2070-4175-9e59-130d766a2677", "agents": ["nop"], "credential_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+      reply  = {"detail": "task 16c4a38e-2070-4175-9e59-130d766a2677 has no archive_digest; there is no bundle to run"}
+
+[404] someone else's PRIVATE task (dev-lab)
+      body   = {"task_id": "16c4a38e-2070-4175-9e59-130d766a2677", "agents": ["nop"]}
+      reply  = {"detail": "no task 16c4a38e-2070-4175-9e59-130d766a2677"}
+
+[409] plain submit of the seeded task
+      body   = {"task_id": "16c4a38e-2070-4175-9e59-130d766a2677", "agents": ["nop"]}
+      reply  = {"detail": "task 16c4a38e-2070-4175-9e59-130d766a2677 has no archive_digest; there is no bundle to run"}
+
+--- second Task d4b3d74c-80e5-4927-a0e2-1a487891c14b: archive_digest set, but no bundle in storage ---
+
+[202] archive_digest set, bundle missing
+      body   = {"task_id": "d4b3d74c-80e5-4927-a0e2-1a487891c14b", "agents": ["nop"]}
+      reply  = {"job_id": "66e666cc-6811-4277-874f-4b7acabc84b5", "task_id": "d4b3d74c-80e5-4927-a0e2-1a487891c14b", "draft_revision_id": null, "kind": "harbor_run", "status": "pending", "stage": null, "environment": "docker", "cancel_requested_at": null, "terminal_status": null, "terminalization_attempts": 0, "estimated_usd": 0.0, "trial_ids": [], "live_trial_ids": [], "submitted_by": "dev-contributor", "model_quantization": null,
+
+[404] same, but unknown credential_id
+      body   = {"task_id": "d4b3d74c-80e5-4927-a0e2-1a487891c14b", "agents": ["nop"], "credential_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+      reply  = {"detail": "no credential cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+
+[404] draft that does not exist
+      body   = {"draft_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "expected_revision_id": "cda1e111-ba0e-4530-abab-d11ac7e5f460", "agents": ["nop"]}
+      reply  = {"detail": "no draft cda1e111-ba0e-4530-abab-d11ac7e5f460"}
+

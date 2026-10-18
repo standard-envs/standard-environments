@@ -1,0 +1,42 @@
+flowchart TB
+  subgraph Browser["Browser"]
+    web["web/ (Next.js 16)<br/>app/(app)/* pages, data/*-client.ts, modules/*"]
+  end
+  bridge["web/src/app/api/ge/[...path]/route.ts<br/>/api/ge bridge: attaches identity"]
+  api["services/api (FastAPI)<br/>main.py create_app, routers/jobs.py create_job"]
+  svc["services/api services/jobs.py<br/>submit_task_job: writes job_submissions row"]
+  db[("Postgres via Alembic<br/>job_submissions, trials, tasks ...<br/>local: ge_test_rampup")]
+  disp["services/worker Dispatcher<br/>activities.py: start_workflows + admit"]
+  temporal{{"Temporal<br/>JobWorkflow (job_workflow.py)"}}
+  wsvc["services/worker service.py<br/>launch, poll_once, terminalize"]
+  core["packages/ge-core<br/>ports/runner.py JobRunner, adapters/factory.py"]
+  docker["Docker lane<br/>adapters/local_runner.py"]
+  batch["gcpbatch lane (agent VM + grader VM)<br/>adapters/gcp_batch_runner.py"]
+  harbor["Harbor (private fork, black box)<br/>harbor run + rewardkit grading"]
+  crit["packages/ge-criteria<br/>@criterion graders"]
+  results["services/api services/results.py<br/>ingest_job_result + core harbor/attempt_outcome.py"]
+  cas[("Content-addressed storage<br/>local sha256 or GCS")]
+  orch["services/orchestrator<br/>dataset + image workflows"]
+  gw["Model gateway<br/>services/gateway-runtime, LiteLLM"]
+  cli["cli/ ge_cli (ge)<br/>local harbor wrapper, no API"]
+  web -->|"fetch /api/ge/jobs"| bridge
+  bridge -->|"HTTP + X-Dev-User or WorkOS token"| api
+  api --> svc
+  svc -->|"INSERT status=pending"| db
+  disp -->|"scan unowned rows"| db
+  disp -->|"start_workflow"| temporal
+  temporal -->|"activities"| wsvc
+  wsvc -->|"JobRunner.submit/status/collect"| core
+  core --> docker
+  core --> batch
+  docker --> harbor
+  batch --> harbor
+  harbor --> crit
+  harbor -->|"model calls"| gw
+  wsvc -->|"terminalize: collect result"| results
+  results -->|"trials + outcome"| db
+  results -.->|"reads task trees"| cas
+  api -->|"reads"| db
+  web -.->|"poll jobs, runs, trials"| bridge
+  orch -.-> cas
+  cli -.->|"same harbor, local"| harbor

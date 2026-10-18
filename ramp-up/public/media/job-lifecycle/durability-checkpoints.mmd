@@ -1,0 +1,12 @@
+flowchart LR
+    A["claim<br/>status=running<br/>attempts+1"] -->|"crash here"| A1["LAUNCH, no ref<br/>recover_launch:<br/>adopt handle.json, or requeue"]
+    A --> B["runner.submit<br/>(Popen / manifests)"]
+    B -->|"crash here"| B1["same recover_launch:<br/>local: handle.json is adopted<br/>gcpbatch: runtime_state reads the handle row,<br/>ACTIVE means wait, never requeue"]
+    B --> C["record_handle<br/>external_ref committed"]
+    C -->|"crash here"| C1["POLL: rebuild handle<br/>from row columns, keep polling"]
+    C --> D["poll sees terminal<br/>terminal_status committed"]
+    D -->|"crash here"| D1["TERMINALIZE: never relaunches,<br/>only collects + ingests again"]
+    D --> E["ingest + trials + cost rows<br/>one commit"]
+    E -->|"crash here"| E1["Job row exists, so skip re-ingest,<br/>go straight to cleanup + ack"]
+    E --> F["cleanup, then store.ack<br/>status=succeeded"]
+    F --> G(["DONE"])

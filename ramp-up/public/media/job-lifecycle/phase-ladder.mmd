@@ -1,0 +1,16 @@
+flowchart TD
+    R["phase_of(row, now)<br/>ge_worker/phases.py:17"] --> Q1{"row is None<br/>or status in<br/>succeeded / failed / cancelled?"}
+    Q1 -- yes --> DONE(["DONE"])
+    Q1 -- no --> Q2{"cancel_requested_at<br/>is set?"}
+    Q2 -- yes --> CANCEL(["CANCEL"])
+    Q2 -- no --> Q3{"terminal_status<br/>is set?"}
+    Q3 -- yes --> TERM(["TERMINALIZE"])
+    Q3 -- no --> Q4{"status == running?"}
+    Q4 -- yes --> Q5{"external_ref<br/>is set?"}
+    Q5 -- yes --> POLL(["POLL"])
+    Q5 -- no --> LAUNCH(["LAUNCH"])
+    Q4 -- "no (pending)" --> Q6{"available_at > now?"}
+    Q6 -- yes --> WAIT(["WAIT until available_at"])
+    Q6 -- no --> Q7{"wait_reason in<br/>image_publish /<br/>sandbox_preflight /<br/>runner_image?"}
+    Q7 -- yes --> PREP(["PREPARE"])
+    Q7 -- no --> ADMIT(["ADMIT"])

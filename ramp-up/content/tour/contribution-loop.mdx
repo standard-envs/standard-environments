@@ -1,0 +1,194 @@
+# 3. Contribution loop: tests, DB rules, gate, OKF
+
+import { Callout, Steps } from 'nextra/components'
+
+Nothing in this repo is verified by CI: GitHub Actions runs no tests (CLAUDE.md Git rule 9), so the **pre-push hook is the test record**. It looks at which paths your branch changed and runs only the matching contract checks, linters and suites. A second gate, **OKF**, refuses a PR that changes a governed source file unless the architecture note covering it is edited or *attested*. Tests run against a real Postgres whose name you choose. Your first PR passes through all three.
+
+<Callout type="info">
+**Evidence.** The path classifier (`scripts/run_touched_tests.py`) ran for real with Windows stubs for `fcntl`/`pwd`, printing the commands the hook would run instead of running them. `ge-okf impact/validate/freshness/attest` and the `ge_api.testing` database functions ran for real against a scratch clone and a local Postgres. The full gate (pytest and vitest inside the hook) did **not** run here.
+</Callout>
+
+## Step 1: what the hook does with your branch
+
+```mermaid
+flowchart TD
+  push["git push<br/>(core.hooksPath = .githooks, set by make install-hooks)"] --> hook[".githooks/pre-push"]
+  hook --> envchk{"GE_PRE_PUSH_FULL<br/>0 or 1?"}
+  envchk --> recv{"new remote branch?<br/>(remote_sha = 000...)"}
+  recv -- yes --> rr["scripts/review_receipt.py .review SHA MERGE_BASE<br/>needs a .review/*.json receipt<br/>(Markdown-only branch is exempt)"]
+  rr -- "no receipt: exit 1" --> stop1(["push refused"])
+  recv -- no --> col
+  rr -- ok --> col["run_touched_tests.py --collect<br/>git diff --name-status MERGE_BASE..SHA<br/>writes manifest JSON of changed paths"]
+  col --> has{"--has-paths:<br/>any path changed?"}
+  has -- "none (or only .gitignore)" --> skip(["no application test surface changed:<br/>gate skipped, push goes through"])
+  has -- yes --> lock["flock -n  (or shlock)<br/>one DB-owning gate per clone"]
+  lock --> gate["run_touched_tests.py --run-gate<br/>execute_gate(paths)"]
+  gate --> unm{"changed CODE file that<br/>maps to no surface?"}
+  unm -- yes --> full["full gate:<br/>make contracts check"]
+  unm -- no --> prod["production_gate(paths):<br/>make contracts-okf contracts-temp<br/>+ contracts-openapi contracts-schema (services/api or packages source)<br/>+ lint-py type-py (any .py)  + lint-web (any web/ file)"]
+  prod --> surf["touched_surfaces(paths):<br/>services/api/src/... -> pytest services/api/tests (whole suite)<br/>any web/ file -> vitest run (whole web suite)"]
+  surf --> pass(["exit 0: push proceeds"])
+  full --> pass
+  classDef ours fill:#fff3bf,stroke:#b08900,color:#000
+  class prod,surf ours
+```
+
+*The pre-push hook (`.githooks/pre-push`, installed by `make install-hooks`, which sets `core.hooksPath`). Receipt check → collect paths → skip if nothing → serialize → run gate.*
+
+<Steps>
+
+### Receipt (first push of a new branch only)
+
+`scripts/review_receipt.py .review <sha> <merge-base>` must find a `.review/*.json` receipt produced by the headless review command (CLAUDE.md Git rule 6). A Markdown-only branch is exempt. Without one: `pre-push: no readable review receipt in .review`, exit 1.
+
+### Collect
+
+`run_touched_tests.py --collect` diffs against the merge base with `refs/remotes/origin/HEAD` (not `origin/main`) and writes a JSON manifest of changed paths.
+
+### Skip or serialize
+
+An empty manifest means "no application test surface changed" and the push passes. Otherwise the hook takes a `flock`/`shlock` lock on `<git-common-dir>/ge-prepush.lock`.
+
+### Run
+
+`production_gate` picks `make` targets; `touched_surfaces` picks pytest roots and/or vitest. A changed code file that maps to no surface forces the full `make contracts check`.
+
+</Steps>
+
+## Step 2: which checks does *my* PR trigger? (RAN dry-run)
+
+![Terminal dry-run of the real classifier for six scenarios, including jobs.py plus runs-client.ts](/media/contribution-loop/gate-dryrun-terminal.png)
+
+*The classifier's own decisions. For `routers/jobs.py` plus `web/src/data/runs-client.ts`, the gate runs: contracts `contracts-okf contracts-temp contracts-openapi contracts-schema`; static `lint-py type-py lint-web`; **all** of `services/api/tests` (328 entries) with `pytest -n auto --dist loadfile`; **all** of Vitest (213 files). Commands after `RUN:` were printed, not executed.*
+
+| Your change | What runs |
+| --- | --- |
+| `jobs.py` + a web file | everything above |
+| `jobs.py` only | no `lint-web`, no vitest |
+| one `web/.../runs/page.tsx` only | `contracts-okf contracts-temp lint-web`, then vitest; **no pytest, no openapi/schema check** |
+| an `okf/**.md` note only | `contracts-okf contracts-temp` |
+| a migration, `Dockerfile.*` or `infra/*` | adds `contracts-policy`, plus `packages/ge-core/tests` and `cli/tests` |
+
+Not run by the hook: `build-web` and the worker, orchestrator, cli and core suites for an API-only change. The full gate is opt-in: `GE_PRE_PUSH_FULL=1 git push`.
+
+Key facts: the gate is **path-driven, not diff-driven** (one touched API file runs the whole API suite); it runs **once**, on a branch's first push, and later small fixes run only the tests they touch plus ruff, mypy, tsc and eslint and push with `--no-verify` (Git rules 10 and 11). The Python marker set comes from `pyproject.toml:145` (`-m 'not docker and not harbor and not apex and not gcs and not live'`).
+
+## Step 3: the OKF gate (RAN)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Dev as You touching jobs.py and runs-client.ts
+  participant Make as make contracts-okf
+  participant Imp as ge-okf impact impact.py check_impact
+  participant Idx as coverage index (okf/**/*.md frontmatter)
+  participant Att as okf/attestations/*.yaml
+  Dev->>Make: pre-push gate (or run it by hand)
+  Make->>Imp: --policy okf/coverage-policy.json --base origin/main
+  Imp->>Imp: git merge-base, git diff + untracked files
+  Imp->>Idx: which notes cover each changed path? via resource, sources, covers globs
+  Idx-->>Imp: jobs.py  to  run-submission.md, and runs-client.ts  to  run-outcome-classification.md OR workos-auth-foundation.md
+  Imp-->>Make: a covering note neither edited nor attested = missing update  to  FAILED exit 1
+  Dev->>Att: ge-okf attest NOTE --by ... --method ... reread or --dependency-only
+  Att-->>Att: appends records to okf/attestations/DATE-BRANCH-HASH.yaml
+  Make->>Imp: re-run
+  Imp->>Att: records NEW since the merge base count as "note updated"
+  Imp-->>Make: PASSED (exit 0)
+  Note over Imp: coverage-policy.json "required" globs: an unmapped path that matches one FAILS even with no covering note
+```
+
+*`ge-okf impact` maps changed source files to the notes that cover them (frontmatter `resource`, `sources`, `covers`), and fails until each note is edited or attested.*
+
+![Terminal capture: impact FAILED naming run-submission.md and run-outcome-classification.md, two attest commands, the YAML written, impact PASSED](/media/contribution-loop/okf-session-terminal.png)
+
+*Real session in a scratch clone (the two `attest` commands ran behind an external `os.O_NOFOLLOW = 0` shim, because stock `attest` crashes on Windows): `FAILED` naming `run-submission.md` (for `jobs.py`) and `run-outcome-classification.md, workos-auth-foundation.md` (for `runs-client.ts`; any one satisfies it). After one `reread` and one `dependency-only` attestation: `PASSED`.*
+
+<video controls preload="metadata" style={{ width: '100%' }}>
+  <source src="/media/contribution-loop/okf-impact-attest-replay.mp4" type="video/mp4" />
+</video>
+
+*15 s. A typed **replay** of exactly the captured output above (not a live recording): the fail → attest → pass loop in time.*
+
+Rules to remember:
+
+- Edit the note if the facts changed. If you only read it, record a stamp with `uv run ge-okf attest <note.md> --by <who> --method "<what you read and did not read>"`. Use `--dependency-only` (and say what was searched and what was not read) when the note is named only because something it depends on changed.
+- Stamps go to your PR's own file `okf/attestations/<date>-<branch-slug>-<6-hex>.yaml`, **never** into a note's `verified:` (CLAUDE.md OKF rule 2). Copying an old attestation file buys nothing: only records new relative to the merge base count.
+- `okf/coverage-policy.json` adds a second rule: a path matching a `required` glob that no note covers fails even when nothing is stale (e.g. `routers/jobs.py`, `services/jobs.py`, `db/tables/jobs.py`, `web/src/data/runs-*.ts`). Tests are excluded.
+- `ge-okf validate okf/ --profile ge-graph --strict`: 103 files, 0 errors. `freshness` lists 18 existing warnings and never blocks.
+- Untracked files count as changed paths for `impact`, so you can check before you commit.
+
+## Step 4: how the per-ticket test database comes to exist (RAN)
+
+```mermaid
+flowchart TD
+  env["GE_API_TEST_DATABASE_URL<br/>postgresql+asyncpg://ge:ge@HOST:PORT/ge_test_TICKET<br/>(unset: DEFAULT_TEST_DSN = localhost:5432/ge_test)"] --> rootc
+  rootc["root conftest.py pytest_configure :70<br/>only under xdist (-n auto): worker = gwN<br/>recreate_worker_database -> DROP + CREATE ge_test_TICKET_gwN"] --> du
+  du["fixture database_url (session) testing.py:406<br/>worker_database_url(): add _gwN suffix<br/>ensure_database(): CREATE DATABASE if absent, never drops"] --> cfg["configure_test_database_url():<br/>sets GE_API_DATABASE_URL, clears settings cache"]
+  cfg --> md["fixture migrated_database (session) :426<br/>migrate_test_database(): alembic upgrade head<br/>(rebuild once if another checkout's schema is found)"]
+  md --> eng["engine -> session fixture :465<br/>each test: outer transaction, savepoint on commit,<br/>rolled back at the end"]
+  md -. "tests that commit or alter schema" .-> iso["isolated_engine :438<br/>temporary_migrated_database():<br/>CREATE DATABASE ... TEMPLATE ge_test_TICKET_tpl_HASH,<br/>dropped afterwards"]
+  guard["Guard: names must match ge_test[a-z0-9_]*<br/>templates / rebuilds / worker recreate refuse anything else"] -.-> du
+```
+
+*From `GE_API_TEST_DATABASE_URL` to per-worker and per-test isolation (`services/api/src/ge_api/testing.py`).*
+
+![Terminal capture of worker_database_url, ensure_database, migrate_test_database (7.7 s, 166 tables), guards refusing non-ge_test names, and a template database created and dropped](/media/contribution-loop/test-db-terminal.png)
+
+*Real output against the local Postgres only: `worker_database_url(base, "gw3")` gives `ge_test_rampup_t123_gw3`; `ensure_database` created the DB in 0.50 s (a second call is a no-op); `migrate_test_database` took 7.7 s and stamped `alembic_version = b7e1a6c93f20` with 166 tables; guards refused every non-`ge_test…` name; a template database was built and cloned with `CREATE DATABASE … TEMPLATE … STRATEGY FILE_COPY` (12.6 s); the clone was dropped afterwards, the template stays.*
+
+- You export `GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` (CLAUDE.md Tests rule 5).
+- Fixture `database_url` (`testing.py:406`) derives a per-xdist-worker name; `ensure_database` (`:109`) is `CREATE DATABASE` if absent and **never drops**; `migrated_database` (`:426`) runs `alembic upgrade head`.
+- The root `conftest.py:70` drops and recreates only a validated `ge_test_<ticket>_gwN` before each worker starts: the only place a DB is dropped.
+- The per-test `session` fixture (`:465`) wraps each test in an outer transaction that is rolled back, so a handler's `commit()` does not leak.
+- Names must match `ge_test[a-z0-9_]*`; uppercase or hyphens are refused.
+- The shared Cloud SQL named in `.env` is never touched by tests (Database rules 1 and 2).
+
+## What cannot run on Windows (measured)
+
+| Blocker | Evidence |
+| --- | --- |
+| Hook cannot serialize | `flock` and `shlock` absent; the hook prints `install flock (Linux) or shlock (BSD/macOS)` and exits 1 |
+| `make`, `uv`, `mise` absent | every `make contracts-*`, `uv run`, `mise run dev:db` unusable as written |
+| `suite_lock.py` imports `fcntl`, `pwd`, `os.geteuid` | the classifier is unimportable without stubs |
+| Root `conftest.py:106` uses `signal.SIGHUP` | any pytest under the repo root: 117 errors, `AttributeError: module 'signal' has no attribute 'SIGHUP'` |
+| Private `harbor` / `rewardkit` | `services/api/tests` and `services/worker/tests` cannot collect; `contracts-openapi` cannot run |
+| `ge-okf attest` crashes | `ge_okf/graph.py:45` uses `os.O_NOFOLLOW`, which Windows lacks (`AttributeError`); `impact`, `validate`, `freshness` only read and work. The `attest` captures on this page were made only by setting `os.O_NOFOLLOW = 0` from an outside wrapper script, never in the repo |
+| MAX_PATH 260 | `Filename too long` on checkout of deep `packages/plugins/code-review/evals/...` files; `ge-okf freshness` raised `WinError 206`; clone near the drive root or set `core.longpaths` |
+
+## Gotchas
+
+- The workspace branch seen here was 3 commits ahead of a merge base behind `main`; `git diff origin/main` would include other people's work. CLAUDE.md Git rule 2: fast-forward root `main` before creating a worktree.
+- If `origin/HEAD` points somewhere other than `main`, the hook sees a different diff (`git remote set-head origin main` fixed a ~250-path surprise in a scratch clone).
+- `xdist` uses one database per worker; `--dist loadfile` is deliberate because some test files depend on order (`Makefile:94-107`).
+- CLAUDE.md: long commands run as a background process with a watcher; delegated Claude agents run Sonnet 5.5 and never spawn further agents.
+
+## Where to start reading
+
+1. `CLAUDE.md` (Tests, Database, OKF, Git and pull requests).
+2. `.githooks/pre-push`: the whole gate in about 130 lines of shell.
+3. `scripts/run_touched_tests.py:220-412` (`contract_targets`, `production_gate`, `touched_surfaces`), then `:542 execute_gate`.
+4. `Makefile:30-58` (`contracts-*`) and `:94-126` (`test-*`).
+5. `okf/coverage-policy.json` and the frontmatter of `okf/architectures/run-submission.md`.
+6. `packages/ge-okf/src/ge_okf/impact.py:414 check_impact` and `attestations.py`.
+7. One recent file in `okf/attestations/`, e.g. `2026-10-16-task-qa-review-coverage-700236.yaml`.
+8. `services/api/src/ge_api/testing.py:83-262` and `:391-470`, then `services/api/tests/conftest.py`.
+9. `scripts/review_receipt.py:27-70, :338`.
+
+## Try it
+
+On a POSIX machine or WSL with `uv`, `make` and Postgres, on a branch off a fresh `origin/main`, add a comment to `services/api/src/ge_api/routers/jobs.py` and `web/src/data/runs-client.ts`, then:
+
+```sh
+uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main
+```
+
+You should see `FAILED`, with `jobs.py requires: okf/architectures/run-submission.md` and `runs-client.ts requires: okf/architectures/run-outcome-classification.md, okf/runbooks/workos-auth-foundation.md`. Then:
+
+```sh
+uv run ge-okf attest okf/architectures/run-submission.md --by you/try-it --method "Read the create_job passage; comment-only edit. Rest not re-read."
+uv run ge-okf attest okf/architectures/run-outcome-classification.md --by you/try-it --dependency-only --method "searched the body for runs-client; no passage names it."
+```
+
+(On Windows only the first command, `impact`, works; `attest` crashes as the table above says.) Re-run `impact`: `PASSED`, with a new `okf/attestations/<today>-<branch>-<hash>.yaml` holding two records. To see the gate's choices without running them, put the changed paths in a manifest and run `python3 scripts/run_touched_tests.py --gate-targets <manifest.json>`; for these two files it prints `contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web`.
+
+Test DB: `GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_mything uv run pytest services/api/tests/test_jobs_api.py -q`. Expect `ge_test_mything` in `\l` (and `ge_test_mything_gw0…` with `-n auto`).

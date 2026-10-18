@@ -1,0 +1,82 @@
+[202] POST /jobs  (full 202 body = JobSubmissionRead)
+{
+  "job_id": "0d1ad6d6-f3ba-4e43-80ae-ae0c67a60c1d",
+  "task_id": "d4b3d74c-80e5-4927-a0e2-1a487891c14b",
+  "draft_revision_id": null,
+  "kind": "harbor_run",
+  "status": "pending",
+  "stage": null,
+  "environment": "docker",
+  "cancel_requested_at": null,
+  "terminal_status": null,
+  "terminalization_attempts": 0,
+  "estimated_usd": 0.0,
+  "trial_ids": [],
+  "live_trial_ids": [],
+  "submitted_by": "dev-contributor",
+  "model_quantization": null,
+  "judge_model_quantization": null,
+  "model_sampling": null,
+  "judge_model_sampling": null,
+  "model_load_settings": {},
+  "model_parallel_slots": null,
+  "env": {},
+  "refused_env_names": [],
+  "refused_env_count": 0,
+  "external_ref": null,
+  "attempts": 0,
+  "last_error": null,
+  "failure_stage": null,
+  "failure_reason": null,
+  "failure_retryable": null,
+  "retry_of_job_id": null,
+  "retry_of_trial_id": null,
+  "replaced_by_job_id": null,
+  "replaced_by_job_status": null,
+  "submitted_at": "2026-10-18T04:19:55.330165Z",
+  "started_at": null,
+  "finished_at": null
+}
+
+--- job_submissions row actually written (psycopg SELECT) ---
+  kind             = harbor_run
+  status           = pending
+  environment      = docker
+  submitted_by     = dev-contributor
+  has_task         = True
+  estimated_usd    = 0.0
+  max_attempts     = 3
+  orchestration    = temporal
+  deployment       = local
+  wait_reason      = None
+  workflow_run_id  = None
+  harbor_job_config = {"tasks": [{"path": "cas:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}], "agents": [{"name": "nop"}], "n_attempts": 1}
+
+[202] replay: identical POST /jobs
+      {"job_id": "0d1ad6d6-f3ba-4e43-80ae-ae0c67a60c1d", "status": "pending"}
+
+[202] replay with no X-Dev-User header (dev default principal)
+      {"job_id": "0d1ad6d6-f3ba-4e43-80ae-ae0c67a60c1d", "submitted_by": "dev-contributor"}
+
+[409] same task, n_attempts=2 while first job is active
+      {"detail": "active job has incompatible intent: agents/models/task fanout"}
+
+[200] GET /jobs/{id} as owner
+      {"job_id": "0d1ad6d6-f3ba-4e43-80ae-ae0c67a60c1d", "status": "pending", "external_ref": null, "trial_ids": []}
+
+[404] GET /jobs/{id} as dev-lab (not owner)
+      {"detail": "no job 0d1ad6d6-f3ba-4e43-80ae-ae0c67a60c1d"}
+
+[404] POST /jobs/{id}/cancel as dev-lab
+      {"detail": "no job 0d1ad6d6-f3ba-4e43-80ae-ae0c67a60c1d"}
+
+job_submissions rows for this task after 3 POSTs: 1
+
+[402] per-job ceiling $0.01, agent=oracle (priced)
+      {"detail": "estimated $1.50 exceeds the per-job ceiling of $0.01"}
+
+rows after the 402: 0  (get_session rolled the transaction back)
+
+[409] deployment allows only gcpbatch; request defaults to docker
+      {"detail": "this deployment launches trials only on gcpbatch, not docker"}
+

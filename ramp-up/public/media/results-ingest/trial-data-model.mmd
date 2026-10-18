@@ -1,0 +1,42 @@
+erDiagram
+    job_submissions ||--o| jobs : "job_id (CASCADE)"
+    jobs ||--o{ trials : "job_id (SET NULL)"
+    trials ||--o{ trial_rewards : "trial_id (CASCADE)"
+    trials ||--o{ trial_criterion_results : "trial_id (CASCADE)"
+    trials ||--o| cost_attributions : "trial_id is its PK, no DB FK"
+    agents ||--o{ trials : "agent_id"
+    models ||--o{ trials : "model_id"
+    tasks ||--o{ trials : "task_id"
+    jobs {
+        uuid job_id PK
+        jsonb harbor_payload "JobResult minus trial_results"
+        int n_total_trials
+        float cost_usd
+    }
+    trials {
+        uuid trial_id PK "Harbor TrialResult.id reused"
+        uuid job_id FK
+        text exception_type "effective, null for graded timeout"
+        jsonb harbor_payload "result + _ge_attempt_outcome / _ge_attempt_failure / _ge_score_reason / _ge_timeout_zero"
+        text task_digest
+        text artifacts_digest
+        float cost_usd
+    }
+    trial_rewards {
+        uuid trial_id PK
+        text dimension PK
+        float value
+        text status "scored or errored"
+        text error
+        text kind "agent_failed, aggregate ..."
+    }
+    trial_criterion_results {
+        uuid trial_id PK
+        text dimension PK
+        text criterion_id PK
+        float score
+        float weight
+        bool passed
+        text reasoning
+        text status "scored or errored"
+    }

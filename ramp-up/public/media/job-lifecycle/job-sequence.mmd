@@ -1,0 +1,34 @@
+sequenceDiagram
+    autonumber
+    participant API as API (routers/jobs.py)
+    participant DB as job_submissions row
+    participant D as JobDispatcherWorkflow
+    participant J as JobWorkflow (job-ID)
+    participant S as JobService (activities)
+    participant R as JobRunner (docker or gcpbatch)
+    API->>DB: INSERT status=pending, workflow_run_id NULL
+    API-->>D: signal wake (after_commit listener)
+    D->>S: dispatch_start_workflows
+    S->>J: start_workflow id=job-ID, USE_EXISTING
+    J->>S: job_bind
+    S->>DB: workflow_run_id = first_execution_run_id
+    Note over J,DB: every loop iteration starts here, until Phase.DONE
+    J->>S: job_state
+    S->>DB: read row, phase_of(row)
+    J->>S: job_mark_waiting
+    S->>DB: wait_reason = capacity
+    D->>S: dispatch_admit
+    S->>DB: claim: status=running, attempts+1
+    D-->>J: signal wake
+    J->>S: job_launch (1 attempt, never retried)
+    S->>R: runner.submit(JobSpec)
+    R-->>S: RunHandle(external_ref)
+    S->>DB: record_handle (external_ref, output_dir)
+    J->>S: job_poll (loops poll_once)
+    S->>R: runner.status(handle)
+    R-->>S: terminal
+    S->>DB: terminal_status checkpoint (commit)
+    J->>S: job_terminalize
+    S->>R: runner.collect(handle)
+    S->>DB: ingest_job_result, then store.ack: status=succeeded
+    J->>S: job_finish

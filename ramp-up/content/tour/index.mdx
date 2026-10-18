@@ -1,0 +1,13 @@
+# The tour
+
+Five areas, ordered for the likeliest first task: a small vertical slice that adds or changes one field in `services/api` (with an Alembic migration if it needs a column), shows it in `web/`, and ships it through tests, the pre-push gate and an OKF note update. That ordering is an inference; no ticket was given.
+
+1. [API request path and schema](/tour/api-request-path): what you edit first (route → schema → service → table → migration → `openapi.json`).
+2. [Web data layer and pages](/tour/web-data-layer): where the field shows up (bridge, zod client, hooks, pages, the module rule, Vitest).
+3. [Contribution loop](/tour/contribution-loop): tests, DB rules, the pre-push gate, OKF impact and attestation. Without it the slice cannot ship.
+4. [Job lifecycle](/tour/job-lifecycle): the worker, Temporal and lanes; the mental model for any run-related change.
+5. [Results ingest and grading](/tour/results-ingest): how a trial and its score come to exist, and what the UI renders for a run.
+
+Each page gives, in this order: the picture, the traced flow in short steps, the gotchas, where to start reading, and a try-it. Each states what was run and what was only read.
+
+**Left out on purpose:** credentials vault and gateway routing, dataset and benchmark import and `services/orchestrator`, the authoring workbench, forks, analyses, orgs, the `ge` CLI, `ge-criteria` internals, `infra/`, `images/`, and the release chain.

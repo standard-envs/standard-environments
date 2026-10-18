@@ -1,0 +1,9 @@
+
+ RUN  v5.0.2 C:/Users/Froredion/Documents/GitHub/general-environments/web
+
+
+ Test Files  5 passed (5)
+      Tests  169 passed (169)
+   Start at  12:11:13
+   Duration  9.96s (setup 52%, tests 17%, import 13%, environment 10%, transform 7%)
+

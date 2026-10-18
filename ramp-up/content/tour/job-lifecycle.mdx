@@ -1,0 +1,243 @@
+# 4. Job lifecycle: worker, Temporal, lanes
+
+import { Callout, Steps } from 'nextra/components'
+
+A job is one `job_submissions` row. The worker turns a `pending` row into a running Harbor process on a lane (local Docker, or a GCP Batch VM pair), watches it, ingests the result, and leaves a terminal row. Temporal only supplies the loop, timers and retries. **The row is the only state machine**, so a crashed process, a lost workflow or a stale second workflow is recovered by re-reading the row.
+
+<Callout type="info">
+**Evidence.** `ge_worker.service`, `activities` and the runners cannot be imported here (they need the private `harbor` fork). What could be imported ran for real: `phases`, `store`, `workflows.*` against a local Postgres and Temporal's local time-skipping test server. The `JobService` methods were replaced by stand-ins (copied column writes, labelled in the scripts). Anything about `service.py`, `local_runner.py` and `gcp_batch_runner.py` not shown in a RAN section is **read from code**.
+</Callout>
+
+## Step 1: who does what, in order
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant API as API (routers/jobs.py)
+    participant DB as job_submissions row
+    participant D as JobDispatcherWorkflow
+    participant J as JobWorkflow (job-ID)
+    participant S as JobService (activities)
+    participant R as JobRunner (docker or gcpbatch)
+    API->>DB: INSERT status=pending, workflow_run_id NULL
+    API-->>D: signal wake (after_commit listener)
+    D->>S: dispatch_start_workflows
+    S->>J: start_workflow id=job-ID, USE_EXISTING
+    J->>S: job_bind
+    S->>DB: workflow_run_id = first_execution_run_id
+    Note over J,DB: every loop iteration starts here, until Phase.DONE
+    J->>S: job_state
+    S->>DB: read row, phase_of(row)
+    J->>S: job_mark_waiting
+    S->>DB: wait_reason = capacity
+    D->>S: dispatch_admit
+    S->>DB: claim: status=running, attempts+1
+    D-->>J: signal wake
+    J->>S: job_launch (1 attempt, never retried)
+    S->>R: runner.submit(JobSpec)
+    R-->>S: RunHandle(external_ref)
+    S->>DB: record_handle (external_ref, output_dir)
+    J->>S: job_poll (loops poll_once)
+    S->>R: runner.status(handle)
+    R-->>S: terminal
+    S->>DB: terminal_status checkpoint (commit)
+    J->>S: job_terminalize
+    S->>R: runner.collect(handle)
+    S->>DB: ingest_job_result, then store.ack: status=succeeded
+    J->>S: job_finish
+```
+
+*One job: API, row, dispatcher, `JobWorkflow`, `JobService`, runner. Admission is done by the **dispatcher**, not by the job workflow.*
+
+<Steps>
+
+### Submit inserts the row
+
+`status=pending`, `orchestration='temporal'`, `workflow_run_id NULL`. An after-commit listener signals `wake`, but that is only a speed-up: the dispatcher also runs every 30 s.
+
+### The dispatcher starts one workflow per row
+
+`JobDispatcherWorkflow` (`workflows/dispatcher.py:31`) runs three activities per pass: `dispatch_start_workflows`, `dispatch_deliver_cancellations`, `dispatch_admit`. `start_workflows` (`activities.py:170`) starts `JobWorkflow` with id `job-<job_id>` and `USE_EXISTING` conflict policy, so a repeat start is a no-op.
+
+### Bind: the workflow takes ownership
+
+`job_bind` (`service.py:4848`) sets `workflow_run_id` to the workflow's `first_execution_run_id` under `SELECT ... FOR UPDATE`. If another chain owns the row it returns `False` and the workflow returns `"stale"`.
+
+### Admit: the dispatcher reserves capacity
+
+`JobService.admit` (`service.py:5270`) counts running rows against `max_running_jobs` and `max_concurrent_vms` under an advisory lock, then `store.claim` (`store.py:205`) picks the oldest ready row with `FOR UPDATE SKIP LOCKED`, sets `status=running`, `attempts += 1` and **commits the reservation before any launch**.
+
+### Launch, poll, terminalize, finish
+
+`launch` → `claim_and_launch` (`:1536`) → `runner.submit(spec)` → `record_handle` writes `external_ref`. `poll_once` (`:5034`) asks the runner for status; a terminal answer commits `terminal_status` **first**. `terminalize` (`:5072`) collects, ingests, cleans up and `store.ack`s the terminal `status`. `finish` (`:5116`) releases the gateway route and schedules automatic retries.
+
+</Steps>
+
+## Step 2: what in the row decides the phase
+
+```mermaid
+flowchart TD
+    R["phase_of(row, now)<br/>ge_worker/phases.py:17"] --> Q1{"row is None<br/>or status in<br/>succeeded / failed / cancelled?"}
+    Q1 -- yes --> DONE(["DONE"])
+    Q1 -- no --> Q2{"cancel_requested_at<br/>is set?"}
+    Q2 -- yes --> CANCEL(["CANCEL"])
+    Q2 -- no --> Q3{"terminal_status<br/>is set?"}
+    Q3 -- yes --> TERM(["TERMINALIZE"])
+    Q3 -- no --> Q4{"status == running?"}
+    Q4 -- yes --> Q5{"external_ref<br/>is set?"}
+    Q5 -- yes --> POLL(["POLL"])
+    Q5 -- no --> LAUNCH(["LAUNCH"])
+    Q4 -- "no (pending)" --> Q6{"available_at > now?"}
+    Q6 -- yes --> WAIT(["WAIT until available_at"])
+    Q6 -- no --> Q7{"wait_reason in<br/>image_publish /<br/>sandbox_preflight /<br/>runner_image?"}
+    Q7 -- yes --> PREP(["PREPARE"])
+    Q7 -- no --> ADMIT(["ADMIT"])
+```
+
+*`phase_of(row, now)` (`services/worker/src/ge_worker/phases.py:17`) is a pure function with a precedence ladder. Cancel outranks terminal outranks running.*
+
+| Phase | Row condition | Activity |
+| --- | --- | --- |
+| DONE | row missing, or `status` in succeeded/failed/cancelled | `job_finish`, then the workflow returns |
+| CANCEL | `cancel_requested_at` set | `job_cancel` |
+| TERMINALIZE | `terminal_status` set | `job_terminalize` |
+| POLL | `status=running` and `external_ref` set | `job_poll` |
+| LAUNCH | `status=running` and `external_ref` NULL | `job_launch` if the previous phase was ADMIT, else `job_recover_launch` |
+| WAIT | `pending` and `available_at > now` (retry backoff) | a timer, woken early by `wake` |
+| PREPARE | `pending` and `wait_reason` in `image_publish`, `sandbox_preflight`, `runner_image` | `job_prepare_once` |
+| ADMIT | any other pending row | `job_mark_waiting` sets `wait_reason='capacity'`, which is what makes it claimable |
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    [*] --> ADMIT: insert + job_bind
+    PREPARE --> ADMIT: job_prepare_once
+    WAIT --> ADMIT: timer
+    ADMIT --> ADMIT: job_mark_waiting
+    ADMIT --> LAUNCH: dispatcher admit (claim)
+    LAUNCH --> POLL: job_launch
+    LAUNCH --> ADMIT: job_recover_launch (requeue)
+    LAUNCH --> WAIT: launch nack (backoff)
+    POLL --> TERMINALIZE: terminal_status committed
+    TERMINALIZE --> DONE: ingest + ack
+    LAUNCH --> DONE: recover: attempts spent
+    ADMIT --> CANCEL: cancel_requested_at
+    LAUNCH --> CANCEL: cancel_requested_at
+    POLL --> CANCEL: cancel_requested_at
+    CANCEL --> DONE: job_cancel
+    DONE --> [*]: job_finish
+```
+
+*The same lifecycle as a state machine, including recover, nack and cancel.*
+
+## Step 3: one real row through every phase (RAN)
+
+![Terminal screenshot of trace_rows.py: one row through enqueue, bind, mark_waiting, claim, record_handle, terminal checkpoint, ack, with the phase column and a StaleRun fence](/media/job-lifecycle/rows.png)
+
+*Real `store.*` calls and real `phase_of` against the local DB. The `Phase` column goes ADMIT, ADMIT, ADMIT, LAUNCH, POLL, TERMINALIZE, DONE. Note `store.claim before mark_waiting -> None` (a pending row without `wait_reason='capacity'` is not claimable) and the `StaleRun` line when run B tries to write a row owned by run A. Stand-ins: the writes of `bind`, `mark_waiting` and the terminal checkpoint were done by hand.*
+
+## Step 4: crash and resume (RAN, real workflows, fake activity bodies)
+
+```mermaid
+flowchart LR
+    A["claim<br/>status=running<br/>attempts+1"] -->|"crash here"| A1["LAUNCH, no ref<br/>recover_launch:<br/>adopt handle.json, or requeue"]
+    A --> B["runner.submit<br/>(Popen / manifests)"]
+    B -->|"crash here"| B1["same recover_launch:<br/>local: handle.json is adopted<br/>gcpbatch: runtime_state reads the handle row,<br/>ACTIVE means wait, never requeue"]
+    B --> C["record_handle<br/>external_ref committed"]
+    C -->|"crash here"| C1["POLL: rebuild handle<br/>from row columns, keep polling"]
+    C --> D["poll sees terminal<br/>terminal_status committed"]
+    D -->|"crash here"| D1["TERMINALIZE: never relaunches,<br/>only collects + ingests again"]
+    D --> E["ingest + trials + cost rows<br/>one commit"]
+    E -->|"crash here"| E1["Job row exists, so skip re-ingest,<br/>go straight to cleanup + ack"]
+    E --> F["cleanup, then store.ack<br/>status=succeeded"]
+    F --> G(["DONE"])
+```
+
+*The durable writes in order, and what recovers a crash after each.*
+
+![Terminal screenshot of two Temporal scenarios: a crash inside runner.submit leading to job_recover_launch, and a second workflow chain finding the row owned by another run](/media/job-lifecycle/wf_2_5.png)
+
+*Scenario 2: `job_launch` raises after the claim and before the handle. The next loop sees LAUNCH with `last=LAUNCH`, runs `job_recover_launch` (row back to `pending`, `attempts` stays 1), then admits again (`att=2`). History: `job_launch` ×2, `job_recover_launch` ×1. Scenario 5: an intruder chain's `job_bind -> False`, result `'stale'`, row untouched; after the owner is released a new chain starts at POLL, finishes, and `attempts=1` (Harbor never relaunched).*
+
+<video controls preload="metadata" style={{ width: '100%' }}>
+  <source src="/media/job-lifecycle/job-crash-and-resume-replay.mp4" type="video/mp4" />
+</video>
+
+*25 s. A line-by-line **replay of the captured text** of scenarios 2 and 5 (not a live session), with the failure lines held on screen.*
+
+Scenarios 1, 3 and 4 (not shown as pictures): no fault goes `pending → running(att=1) → ref set → terminal_status → succeeded`; `job_poll` raising once is retried by Temporal and carries on from the `external_ref` already in the row; a cancel written while polling gives phase CANCEL, `job_cancel` acks `cancelled`, `terminal_status` is never set.
+
+## Step 5: lanes
+
+```mermaid
+flowchart TD
+    ROW["job_submissions.environment<br/>docker / gke / gcpbatch"] --> LANES["ge_core/lanes.py:36 LANES<br/>one LaneSpec row per lane"]
+    LANES --> SCOPE{"queue_scope"}
+    SCOPE -- "HOST (docker, gke)" --> HQ["task queue ge-runs-local-ID<br/>host_task_queue(), id kept in work_dir/.host-queue-id"]
+    SCOPE -- "SHARED (gcpbatch)" --> SQ["task queue temporal.run_task_queue<br/>ge-runs.DEPLOYMENT"]
+    HQ --> W1["worker on THAT host<br/>(Harbor child process, handle file, output tree on its disk)"]
+    SQ --> W2["any worker of the deployment"]
+    LANES --> FLAGS["uses_vm, ships_phase_output, runner_module"]
+    FLAGS --> SETS["derived sets:<br/>WORKER_LOCAL_ENVIRONMENTS, VM_LANES,<br/>REMOTE_PHASE_LANES, RUNNER_IMAGE_LANES"]
+    ROW --> RF["Services.runner_for(environment, kind)<br/>adapters/factory.py:342"]
+    RF -- "environment in runners (gcpbatch)" --> GB["GcpBatchRunner.submit<br/>gcp_batch_runner.py:2362"]
+    RF -- "== settings.runner.environment" --> LR["LocalHarborRunner.submit<br/>local_runner.py:1442"]
+    RF -- "neither" --> REF["None, so UnservedEnvironment, job nacked"]
+    LR --> P["subprocess.Popen python -m ge_core.harbor_process<br/>which runs harbor run"]
+    GB --> M["writes phase manifests + secret + handle row<br/>no Batch call yet; status() places the VM"]
+```
+
+*`environment` → `LANES` row → task queue; `runner_for` → local or GCP Batch runner. Lane facts are one row each in `ge_core/lanes.py:36 LANES`.*
+
+- `Services.runner_for` (`adapters/factory.py:342`) returns the `gcpbatch` runner if registered, else the default runner when `environment` matches `settings.runner.environment`, else `None` and the job is nacked.
+- `LocalHarborRunner.submit` (`adapters/local_runner.py:1442`) stages files, writes `job.yaml`, then starts `python -m ge_core.harbor_process` in its own session. It writes `handle.json` **before** returning; `external_ref` is the supervisor PID. POSIX-only (`os.geteuid`, `os.killpg`).
+- `GcpBatchRunner.submit` (`adapters/gcp_batch_runner.py:2362`) writes phase manifests and a handle row (`runner_handles`) and **makes no Batch call**; `status()` places the VM on the first poll and, when the agent phase succeeds, advances to the grader VM. One handle row, one `external_ref`. Topology: `okf/architectures/two-vm-gcp-batch.md`.
+
+## Why it is safe to crash and resume
+
+1. **The row is the only state machine.** A new chain re-derives its phase from the row. (RAN, scenario 5.)
+2. **Ownership fencing.** `workflow_run_id` is the chain's `first_execution_run_id`; only `bind` sets it. `_owned_session` (`service.py:4017`) adds a `before_commit` hook that raises `StaleRun` if the owner changed; `StaleRun` is non-retryable. (RAN.)
+3. **Admission is a committed reservation.** A `running` row with no `external_ref` means "reserved, not yet launched", and capacity counts it.
+4. **Launch is never retried blind.** One attempt, only when this run saw ADMIT (`last is Phase.ADMIT`, `job_workflow.py:127`); anything else goes to `recover_launch` (`service.py:4992`), which adopts a durable handle, waits while the runtime may be live, fails if attempts are spent, or requeues. (RAN, scenario 2.)
+5. **The handle is written first** (`handle.json` / handle row), then `record_handle` into the row; poll rebuilds the handle from row columns. (Read.)
+6. **Terminal verdict is checkpointed before ingest** (`service.py:4097-4101`); ingest is atomic with a `Job` row, so a retry skips it (`:3493`); bounded by `terminalization_attempts`. (Read.)
+7. **Idempotent, set-based passes.** `reconcile_orphans` (`activities.py:253`) clears `workflow_run_id` when the workflow is gone so the dispatcher restarts it.
+8. **Timers and signals are an optimisation.** A lost `wake` costs at most 30 s (dispatcher) or 60 s (waiting job); a dead worker is detected by `heartbeat_timeout` (120 s).
+9. **Replay safety.** New workflow behaviour goes behind `workflow.patched(...)` (`job_workflow.py:112`, `dispatcher.py:46,52`); change workflow code without it and running histories break.
+
+## Gotchas
+
+- **ADMIT is two states** with the same `Phase`; only `wait_reason='capacity'` differs, and claim requires it.
+- A pending row with `workflow_run_id NULL` is never admitted. A lane the worker does not serve just sits there.
+- `attempts` counts claims, not launches; `max_attempts` defaults to 3; some paths refund the attempt.
+- `job_state` has side effects on image lanes (may reset `runner_image_*` columns); do not assume it is read-only.
+- Not every job is a Harbor run: `image_build`, `validity_gate`, `trial_analyze` and plugin kinds share the workflow; `claim_and_launch` branches on `job.kind`.
+- Deployments share a database; every dispatcher query filters on `deployment`.
+- Activity errors are scrubbed in Temporal history; the raw text is in `last_error`.
+- Docs drift: OKF says the dispatcher id is `job-dispatcher.<deployment>`; `wait_reason='not_before'` is allowed by the CHECK constraint but no Python sets it.
+- The worker tests (`test_job_workflow.py`, `test_durability.py`, `test_launch_next.py`, `test_gcp_batch_lane.py`) cannot be collected without Harbor.
+
+## Where to start reading
+
+1. `workflows/payloads.py` (60 lines), then `ge_worker/phases.py` (35 lines: read it twice).
+2. `workflows/job_workflow.py` (158 lines).
+3. `workflows/dispatcher.py` and `activities.py:60-250`.
+4. `ge_worker/store.py:64-340`: every row transition, short and SQL-shaped.
+5. `service.py`, in order: `bind :4848`, `launch :4974`, `claim_and_launch :1536`, `recover_launch :4992`, `poll_once :5034`, `poll :4575`, `_finish_terminal :3479`, `_owned_session :4017`, `admit :5270`. Skip Studio and runner-image branches at first.
+6. `ge_core/ports/runner.py`, `ge_core/lanes.py`, `adapters/factory.py`.
+7. `okf/architectures/temporal-orchestration.md` ("Ownership and fencing", "Admission and launch", "Waking and timers", "Task queues") and `two-vm-gcp-batch.md`.
+
+## Try it
+
+Needs the workspace `.venv` and a local Postgres with a migrated `ge_test_rampup` (the build machine used an embedded Postgres on port 62754). The scripts talk only to that database and a local Temporal test server (the first run may download its binary).
+
+```sh
+.venv/Scripts/python.exe trace_rows.py        # row-level walk, ~2 s
+.venv/Scripts/python.exe trace_workflow.py    # real workflows, ~60 s, 5 scenarios
+```
+
+Scripts: [trace_rows.py](/media/job-lifecycle/trace_rows.py), [trace_workflow.py](/media/job-lifecycle/trace_workflow.py); raw output: [trace_rows.out.txt](/media/job-lifecycle/trace_rows.out.txt), [trace_workflow.out.txt](/media/job-lifecycle/trace_workflow.out.txt). Their paths and database URL are specific to the build machine; adjust them.
+
+You should see the `Phase.` column go `ADMIT, ADMIT, ADMIT, LAUNCH, POLL, TERMINALIZE, DONE` with `store.claim before mark_waiting -> None` and a `StaleRun` line; in the workflow run, section 2 shows `job_launch DIES in submit`, then `job_recover_launch`, then `att=2`, and `job_launch count = 2 | job_recover_launch = 1`; section 5 ends with `owner before` ≠ `owner after` and `attempts = 1`.
+
+Experiment: set `die_in_submit=True` on scenario 1 and watch the history gain `job_recover_launch`; or, in a **copy** of `job_workflow.py`, delete the `last is Phase.ADMIT` branch and watch scenario 2 relaunch blind. If `trace_workflow.py` is interrupted, `delete from job_submissions` in `ge_test_rampup` cleans up.

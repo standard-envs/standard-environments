@@ -1,0 +1,18 @@
+stateDiagram-v2
+    direction TB
+    [*] --> ADMIT: insert + job_bind
+    PREPARE --> ADMIT: job_prepare_once
+    WAIT --> ADMIT: timer
+    ADMIT --> ADMIT: job_mark_waiting
+    ADMIT --> LAUNCH: dispatcher admit (claim)
+    LAUNCH --> POLL: job_launch
+    LAUNCH --> ADMIT: job_recover_launch (requeue)
+    LAUNCH --> WAIT: launch nack (backoff)
+    POLL --> TERMINALIZE: terminal_status committed
+    TERMINALIZE --> DONE: ingest + ack
+    LAUNCH --> DONE: recover: attempts spent
+    ADMIT --> CANCEL: cancel_requested_at
+    LAUNCH --> CANCEL: cancel_requested_at
+    POLL --> CANCEL: cancel_requested_at
+    CANCEL --> DONE: job_cancel
+    DONE --> [*]: job_finish

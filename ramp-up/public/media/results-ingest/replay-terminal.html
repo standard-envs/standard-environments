@@ -1,0 +1,21 @@
+<html><body style='margin:0;background:#0d1117'><pre style='color:#c9d1d9;font:15px Consolas,monospace;padding:16px;margin:0'><span style='color:#7ee787'>$ python replay_ingest.py &lt;workspace&gt; postgresql://ge:ge@127.0.0.1:62754/ge_test_rampup out.json
+</span># trial dirs materialised under &lt;tmp&gt;/ge-rampup-trials-xxxx
+
+rows written in this (rolled back) transaction: trials=6 trial_rewards=4 trial_criterion_results=7
+
+after ROLLBACK trials in ge_test_rampup = 0
+
+case                               attempt failure                        score_reason exception          rewards -&gt; run-group outcome
+--------------------------------------------------------------------------------------------------------------------------------------
+1-scored                           -                                      -            -                  reward=1.0 -&gt; scored  [7 criterion rows]
+2-scored-no-answer                 -                                      no_answer    -                  reward=0.0 -&gt; scored (no_answer)  [0 criterion rows]
+3-failed-agent-no-model-calls      agent/agent_no_model_calls             -            -                  reward=errored:agent_failed -&gt; failed  [0 criterion rows]
+4-failed-verifier-not-scored       verifier/judge_credential_unusable     -            -                  (none) -&gt; failed  [0 criterion rows]
+5-void-harbor-exception            -                                      -            RuntimeError       (none) -&gt; void  [0 criterion rows]
+6-agent-timeout-no-reward          -                                      -            -                  reward=0.0 -&gt; scored  [0 criterion rows]
+
+files per trial dir (case 1):
+  agent/trajectory.json
+  result.json
+  verifier/reward-details.json
+</pre></body></html>

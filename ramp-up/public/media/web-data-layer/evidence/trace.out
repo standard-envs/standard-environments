@@ -1,0 +1,31 @@
+
+ RUN  v5.0.2 C:/Users/Froredion/Documents/GitHub/loop-engineering/erick-docs/runs/20261018-113751/artifacts/.scratch-web
+
+stdout | src/trace.test.ts > how a NEW API field travels (trace) > 1. unknown wire field is silently stripped by z.object
+URL fetched   : /api/ge/runs?status=succeeded&limit=50&offset=0
+camelCase row : {"jobId":"3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10","taskId":null,"taskName":null,"taskVersion":null,"org":null,"dataset":null,"agent":"codex","model":"gpt-5.4","reasoningEfforts":[],"status":"succeeded","stage":null,"cancelRequestedAt":null,"reward":1,"retainedMetrics":null,"inputTokens":null,"cachedTokens":null,"outputTokens":null,"costUsd":null,"lastError":null,"failureStage":null,"failureReason":null,"failureRetryable":null,"retryOfJobId":null,"retryOfTrialId":null,"replacedByJobId":null,"replacedByJobStatus":null,"submittedAt":"2026-08-27T02:15:00Z","startedAt":null,"finishedAt":null,"submittedBy":null,"trialIds":[],"trialRewards":{},"trialSummaries":{},"trialSummariesDeferred":false,"evaluationConfigurations":[],"evaluationConfigurationUnresolvedCount":0}
+has shinyNewField? false | has shiny_new_field? false
+
+stdout | src/trace.test.ts > how a NEW API field travels (trace) > 2. snake->camel is hand-written: best_reward becomes reward, agents[] joins into agent
+best_reward=0.5 -> reward: 0.5 | agents[codex,claude-code] -> agent: "codex + claude-code"
+
+stdout | src/trace.test.ts > how a NEW API field travels (trace) > 3. a field with .default() tolerates an older API that omits it
+best_reward omitted -> reward: null
+
+stdout | src/trace.test.ts > how a NEW API field travels (trace) > 4. a malformed required field throws ZodError (never a silent drop)
+threw ZodError -> [ { "code": "invalid_value", "values": [ "pending", "running", "succeeded", "failed", "cancelled" ], "path": [ "items", 0, "status" ], "message": "Invalid option: expected one of \"pending\"|\"running\"|\"succeeded\"|\"failed\"|\"cancelled\"" } ]
+
+stdout | src/trace.test.ts > how a NEW API field travels (trace) > 5. 404 on the route is 'not deployed' (undefined), not an empty list
+404 -> undefined
+
+ ✓ src/trace.test.ts > how a NEW API field travels (trace) > 1. unknown wire field is silently stripped by z.object 25ms
+ ✓ src/trace.test.ts > how a NEW API field travels (trace) > 2. snake->camel is hand-written: best_reward becomes reward, agents[] joins into agent 1ms
+ ✓ src/trace.test.ts > how a NEW API field travels (trace) > 3. a field with .default() tolerates an older API that omits it 1ms
+ ✓ src/trace.test.ts > how a NEW API field travels (trace) > 4. a malformed required field throws ZodError (never a silent drop) 1ms
+ ✓ src/trace.test.ts > how a NEW API field travels (trace) > 5. 404 on the route is 'not deployed' (undefined), not an empty list 1ms
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  12:13:35
+   Duration  2.23s (import 61%, transform 37%, tests 1%)
+

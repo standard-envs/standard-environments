@@ -1,0 +1,24 @@
+hook stdin line (local_ref local_sha remote_ref remote_sha):
+   refs/heads/rampup-demo 279f83ecae3097454b8e3d8e714b2a9d1e7353ff refs/heads/rampup-demo 0000000000000000000000000000000000000000
+collect_paths rc = 0 (0 = base found)
+manifest: {
+  "version": 1,
+  "groups": [
+    {
+      "sha": "279f83ecae3097454b8e3d8e714b2a9d1e7353ff",
+      "paths": [
+        "okf/attestations/2026-10-18-rampup-demo-2de924.yaml",
+        "services/api/src/ge_api/routers/jobs.py",
+        "web/src/data/runs-client.ts"
+      ]
+    }
+  ]
+}
+--- production_gate: ('contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web', 'affected static checks')
+--- touched_surfaces: ['services/api/tests'] True []
+--- --has-paths would exit 0 (1 => 'no application test surface changed; skipping')
+$ python scripts/review_receipt.py .review <sha> <merge-base>   # first push of a non-Markdown branch
+pre-push: no readable review receipt in .review
+exit=1
+$ same, on a Markdown-only branch
+exit=0

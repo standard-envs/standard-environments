@@ -1,0 +1,19 @@
+sequenceDiagram
+  autonumber
+  participant Dev as You touching jobs.py and runs-client.ts
+  participant Make as make contracts-okf
+  participant Imp as ge-okf impact impact.py check_impact
+  participant Idx as coverage index (okf/**/*.md frontmatter)
+  participant Att as okf/attestations/*.yaml
+  Dev->>Make: pre-push gate (or run it by hand)
+  Make->>Imp: --policy okf/coverage-policy.json --base origin/main
+  Imp->>Imp: git merge-base, git diff + untracked files
+  Imp->>Idx: which notes cover each changed path? via resource, sources, covers globs
+  Idx-->>Imp: jobs.py  to  run-submission.md, and runs-client.ts  to  run-outcome-classification.md OR workos-auth-foundation.md
+  Imp-->>Make: a covering note neither edited nor attested = missing update  to  FAILED exit 1
+  Dev->>Att: ge-okf attest NOTE --by ... --method ... reread or --dependency-only
+  Att-->>Att: appends records to okf/attestations/DATE-BRANCH-HASH.yaml
+  Make->>Imp: re-run
+  Imp->>Att: records NEW since the merge base count as "note updated"
+  Imp-->>Make: PASSED (exit 0)
+  Note over Imp: coverage-policy.json "required" globs: an unmapped path that matches one FAILS even with no covering note

@@ -1,0 +1,72 @@
+# Glossary
+
+One line per term, in alphabetical order. Terms are the ones this guide uses.
+
+- **Activity (Temporal)**: one step of a workflow that does real work (touch the DB, call a runner); `JobActivities` has one per `JobService` step.
+- **Adapter**: a concrete implementation of a port (for example `local_runner.py`, `gcp_batch_runner.py`); only `adapters/factory.py` imports them.
+- **Admit / claim**: reserving capacity for a pending job; `store.claim` flips the row to `running` and charges one attempt, done by the dispatcher.
+- **Alembic**: the Python migration tool; `services/api/migrations/versions/` holds 204 revision files.
+- **ALEMBIC_HEAD**: the constant in `db/schema_revision.py` naming the revision the code expects; the worker refuses to start on any other database revision.
+- **Attempt**: one claim of a job (`attempts` counts claims, not launches; `max_attempts` defaults to 3). Not the same as an *attempt outcome*.
+- **Attempt outcome / attempt failure**: the per-trial verdict `failed` plus `{phase, code, message, retryable}`, stored in the trial payload as `_ge_attempt_outcome` and `_ge_attempt_failure`.
+- **Attestation**: a stamp in `okf/attestations/*.yaml`, written by `ge-okf attest`, saying you read (or only searched) an OKF note.
+- **Authority (evidence)**: how trustworthy a trial's files are (`host_attested`, `batch_attested`, `legacy_unverified`, `absent`, `invalid`); it decides whether criterion rows are stored.
+- **Benchmark / dataset**: a corpus of tasks imported through a content-addressed pipeline; `benchmark` is also the default visibility of a task on the dev backend.
+- **Bind**: the first workflow step; writes the workflow's run id into `workflow_run_id`, taking ownership of the row.
+- **Bridge**: the Next route `web/src/app/api/ge/[...path]/route.ts` that forwards `/api/ge/*` to the API and attaches identity.
+- **CAS (content-addressed storage)**: files named by their hash (`sha256`), kept in local storage or GCS; large files never go in the database.
+- **Cloud SQL**: the shared application database named in `.env`; never touched while learning.
+- **Contract checks**: the `make contracts-*` targets (`okf`, `temp`, `openapi`, `schema`, plus `policy`, `locks`, `terraform` for infra) the gate runs.
+- **Credential / vault**: a user-owned API key or subscription stored for model calls; resolved at launch.
+- **Criterion**: one `@criterion` grader function in `ge-criteria`; its result is a `trial_criterion_results` row.
+- **Dependency-only attestation**: an attestation for a note named only because something it depends on changed; must state what was searched and what was not read.
+- **Dev header identity**: the local identity backend that trusts `X-Dev-User` (default `dev-contributor`); used when WorkOS is off.
+- **Dispatcher**: the singleton `JobDispatcherWorkflow` that starts workflows for unowned rows, delivers cancellations and admits capacity.
+- **Draft / revision**: a contributor's editable task; a run can pin `draft_id` plus `expected_revision_id`.
+- **Environment**: the `job_submissions.environment` column naming the lane (`docker`, `gcpbatch`).
+- **Fence / `StaleRun`**: the ownership check that refuses a write from a workflow run that no longer owns the row.
+- **Gate (pre-push)**: `.githooks/pre-push`, which runs the contract checks, linters and suites for the paths you changed; the only test record.
+- **Gate (validity gate)**: a pre-publication check that a task is solvable; itself a job `kind`. Not the pre-push gate.
+- **Gateway / LiteLLM**: the budgeted route for model calls (one virtual key per job); alternative is a direct call.
+- **GCP Batch / `gcpbatch`**: the remote lane that runs an agent VM and then a grader VM.
+- **Handle (`external_ref`)**: what identifies a launched run (supervisor PID locally, a handle row for Batch); written to the row right after launch.
+- **Harbor**: the external execution and grading framework (a private fork pinned in `uv.lock`); a black box here.
+- **Harness / agent**: the agent program that attempts a task (Claude Code, Codex, ...).
+- **Head (Alembic)**: the newest revision; the repo enforces exactly one.
+- **Heartbeat timeout**: how a dead worker is noticed during a long activity (120 s default).
+- **Hook (React)**: a function in `web/src/data/*-hooks.ts` wrapping a client fetcher in TanStack Query.
+- **Ingest**: turning Harbor's result directory into `jobs`, `trials`, reward and criterion rows (`ingest_job_result`).
+- **Job (`job_submissions` row)**: one accepted submission, from queue to completion; `kind` distinguishes Harbor runs from gates, image builds and analyses.
+- **JobWorkflow**: the Temporal workflow, one per job, id `job-<job_id>`, that loops on the row's phase.
+- **Lane**: where a job executes; facts per lane are one row in `LANES` (`ge_core/lanes.py:36`).
+- **MOCK / RAN / READ / REPLAY**: this guide's evidence labels: invented API behind real web code / executed / read from code only / real functions inside hand-ported glue.
+- **Module (web)**: a data-blind UI capability under `web/src/modules/` that receives typed props from a host.
+- **`ModuleHost`**: the component that renders modules from a `resources` envelope and `actions` the page built.
+- **Nack**: requeue a job with backoff after a failed launch (or fail it when attempts are spent); `ack` writes the terminal status.
+- **No answer**: a scored trial flagged `_ge_score_reason="no_answer"` because every detail is score 0 and the judge was not invoked.
+- **OKF**: the in-repo knowledge base (`okf/`, 35 architecture notes) every PR must keep truthful.
+- **Openapi.json**: `services/api/openapi.json`, the committed API contract; `export_openapi.py --check` fails on drift.
+- **Outcome**: the classification of a trial (scored, no answer, failed attempt, void); a different axis from job status.
+- **Phase**: the value `phase_of(row, now)` computes from the row (`DONE, CANCEL, TERMINALIZE, POLL, LAUNCH, WAIT, PREPARE, ADMIT`).
+- **Port**: an interface in `ge_core/ports/*` (runner, identity, meter, ...) that app code depends on.
+- **Principal (identity)**: the authenticated caller (`ge_core/ports/identity.py`) injected as `CurrentUser`.
+- **Principal (CLAUDE.md)**: the repo owner or human reviewer the rules refer to; unrelated to the identity type.
+- **Receipt (review)**: the `.review/*.json` file proving a headless review ran; required on the first push of a non-Markdown branch.
+- **Run / run group / round**: a run is a user-visible job; a run group is a frozen selection (tasks × harnesses × models × repetitions) that fans out into child jobs.
+- **`runnable_to(principal)`**: the SQL condition deciding which tasks a caller may run; a task you cannot run is a 404.
+- **Sandbox stage**: the finer progress of a live job (`acquiring_capacity`, `booting`, `running`, `grading`), distinct from the five job statuses.
+- **Scored**: a trial with at least one scored reward row and no attempt failure.
+- **Sidecar**: a file Harbor's verifier writes beside the trial (`reward-details.json`, `reward-errors.json`, `test-stdout.txt`).
+- **Status (job)**: `pending / running / succeeded / failed / cancelled` (`ge_core/ports/runner.py:40`).
+- **TanStack Query**: the React data-fetching library under the hooks; query keys carry the viewer id.
+- **Task**: a Harbor task bundle (instruction, environment, `task.toml`, verifier), content-addressed by `archive_digest`.
+- **Temporal**: the durable workflow engine supplying loops, timers and retries; not the source of truth.
+- **`terminal_status`**: the verdict committed before ingest; `status` takes the terminal value only after cleanup and `ack`.
+- **Test database (`ge_test_<ticket>`)**: your own local Postgres database named in `GE_API_TEST_DATABASE_URL`; xdist adds `_gwN` per worker.
+- **Trial**: one attempt by one harness on one task; carries the outcome and criterion scores.
+- **Verifier**: the network-isolated step in which `ge-rewardkit` runs the task's `@criterion` graders and writes reward files.
+- **Void**: a trial where Harbor raised or a reward dimension errored and nothing failed the attempt; computed by a SQL CASE, not by `attempt_outcome.py`.
+- **Wake**: a signal that rouses a waiting workflow early; only a speed-up (a lost one costs at most 30 or 60 s).
+- **Wire / zod**: the snake_case JSON from the API and the schema library that validates it in `web/src/data/*-client.ts`.
+- **WorkOS**: the production OIDC identity provider; the bridge forwards its bearer token when enabled.
+- **xdist**: pytest's parallel runner; the gate uses `-n auto --dist loadfile`.

@@ -1,0 +1,15 @@
+flowchart TD
+    ROW["job_submissions.environment<br/>docker / gke / gcpbatch"] --> LANES["ge_core/lanes.py:36 LANES<br/>one LaneSpec row per lane"]
+    LANES --> SCOPE{"queue_scope"}
+    SCOPE -- "HOST (docker, gke)" --> HQ["task queue ge-runs-local-ID<br/>host_task_queue(), id kept in work_dir/.host-queue-id"]
+    SCOPE -- "SHARED (gcpbatch)" --> SQ["task queue temporal.run_task_queue<br/>ge-runs.DEPLOYMENT"]
+    HQ --> W1["worker on THAT host<br/>(Harbor child process, handle file, output tree on its disk)"]
+    SQ --> W2["any worker of the deployment"]
+    LANES --> FLAGS["uses_vm, ships_phase_output, runner_module"]
+    FLAGS --> SETS["derived sets:<br/>WORKER_LOCAL_ENVIRONMENTS, VM_LANES,<br/>REMOTE_PHASE_LANES, RUNNER_IMAGE_LANES"]
+    ROW --> RF["Services.runner_for(environment, kind)<br/>adapters/factory.py:342"]
+    RF -- "environment in runners (gcpbatch)" --> GB["GcpBatchRunner.submit<br/>gcp_batch_runner.py:2362"]
+    RF -- "== settings.runner.environment" --> LR["LocalHarborRunner.submit<br/>local_runner.py:1442"]
+    RF -- "neither" --> REF["None, so UnservedEnvironment, job nacked"]
+    LR --> P["subprocess.Popen python -m ge_core.harbor_process<br/>which runs harbor run"]
+    GB --> M["writes phase manifests + secret + handle row<br/>no Batch call yet; status() places the VM"]
