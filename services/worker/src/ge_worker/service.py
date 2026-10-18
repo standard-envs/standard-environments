@@ -3415,10 +3415,18 @@ class JobService:
                 raise ValueError(
                     "terminal Harbor trial does not match the immutable model route"
                 )
+            attribution = await session.get(CostAttribution, trial.trial_id)
             written = retained_cache_writes(trial.retained_metrics)
             # The harness writes its own trajectory: a count past the input is dropped.
             if written is not None and (trial.n_cache_tokens or 0) + written > (
                 trial.n_input_tokens or 0
+            ):
+                written = None
+            # A trial reconciled before write counts existed replays as it was priced.
+            if (
+                trial.trial_id in prior_reconciled_trial_ids
+                and attribution is not None
+                and attribution.n_cache_write_tokens is None
             ):
                 written = None
             usage = ObservedModelUsage(
@@ -3436,7 +3444,6 @@ class JobService:
                 n_cache_write_tokens=written,
             )
             result = await self._services.model_gateway.finish_run(route, usage)
-            attribution = await session.get(CostAttribution, trial.trial_id)
             if trial.trial_id in prior_reconciled_trial_ids:
                 identical = (
                     attribution is not None
