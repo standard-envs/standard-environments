@@ -73,6 +73,8 @@
   status: pass
   method: "Reread Recording launches against metering.close_cloud_run (now fail-open) and its callers in plugin_runs.finish and task_qa.finish."
   details: "A failed Cloud Run close is logged and leaves the attempt open until the backfill reruns."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat/compute-usage-metering"
   at: "2026-10-18T19:24:43Z"
   kind: reread
   status: pass
