@@ -479,3 +479,57 @@ async def test_a_metering_failure_still_deletes_the_generation_secret(
     with pytest.raises(RuntimeError, match="usage books"):
         await activities.finish(str(session_id), 1, "", "")
     assert f"ge-task-qa-{session_id}-1" in secrets.deleted
+
+
+async def test_a_cancelled_generation_closes_only_once_its_execution_stopped(
+    sessions, store, tmp_path
+):
+    """PR 1048 review: like plugin-run finish, a cancel still stopping is retried, so
+    the close carries Cloud Run's own completion time, not the moment of the cancel."""
+    from datetime import UTC, datetime
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+
+    class SlowStop(FakeJobs):
+        """An execution that keeps running for a while after its cancel is accepted."""
+
+        async def cancel(self, name: str) -> None:
+            """Accept the cancel; the execution stops later."""
+            self.cancelled.append(name)
+
+    session_id = await seed_conversation(sessions, store)
+    jobs, secrets = SlowStop(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    execution = await activities.launch(str(session_id), 1)
+    key = f"task_qa:{session_id}:1"
+
+    async def close():
+        """The generation's close, if written."""
+        async with sessions() as db:
+            return await db.scalar(
+                sa.select(ComputeUsageClose)
+                .join(ComputeUsageAttempt)
+                .where(ComputeUsageAttempt.attempt_key == key)
+            )
+
+    with pytest.raises(RuntimeError, match="still stopping"):
+        await activities.finish(str(session_id), 1, execution, "workflow cancelled")
+    assert await close() is None
+    assert f"ge-task-qa-{session_id}-1" not in secrets.deleted
+
+    stopped = datetime(2026, 10, 18, 12, 0, 40, tzinfo=UTC)
+    jobs.state, jobs.completion_time = ExecutionState.CANCELLED, stopped
+    jobs.start_time = datetime(2026, 10, 18, 12, tzinfo=UTC)
+    await activities.finish(str(session_id), 1, execution, "workflow cancelled")
+    assert (await close()).ended_at == stopped
+    assert f"ge-task-qa-{session_id}-1" in secrets.deleted

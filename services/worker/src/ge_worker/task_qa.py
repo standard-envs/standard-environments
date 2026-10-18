@@ -288,6 +288,10 @@ class TaskQaActivities:
                     execution = execution or row.execution or ""
         if execution and error:
             await self.deps.jobs.cancel(execution)
+            # As plugin-run finish: the secret and usage close wait until it stopped.
+            stopped = await self.deps.jobs.get(execution)
+            if stopped is not None and stopped.state is ExecutionState.RUNNING:
+                raise RuntimeError("Task QA execution is still stopping; retry finish")
         try:
             try:
                 await self.publish_rotation(session_id, generation)
