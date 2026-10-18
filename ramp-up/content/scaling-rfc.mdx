@@ -15,17 +15,17 @@ I propose we measure first, move Temporal to a managed service, fix the code tha
 
 ## What's new
 
-Checked against the standard system-design fundamentals, today's design leaves eight of them unaddressed. The first two would break as soon as a second API process runs.
+Checked against the standard system-design fundamentals, today's design leaves eight of them unaddressed. The first would break as soon as a second API process runs; the second needs checking on any host that cuts connections.
 
 | Fundamental | What we had not considered | Where it lands in this RFC |
 |---|---|---|
-| Rate limiting | No request limit per user or API key. The three limits that exist (uploads, credential listings, bundle readers) live in one process's memory, so N copies give each user N times the limit (`services/api/src/ge_api/deps.py:480`) | Code changes, first row |
-| Long-lived connections | Each live trial viewer holds a server-sent-event stream that reads the bucket every 1.5 s on its own, so load grows with viewers, not trials. A host that cuts connections, such as Cloud Run at 60 minutes, breaks the stream | Code changes, second row |
+| Rate limiting | No request limit per user or API key. Every limit that exists lives in one process's memory, so N copies give each user N times the limit: uploads and target reads in flight (`services/api/src/ge_api/deps.py:483,547`), upload-session opens an hour (`services/upload_sessions.py:104`), harness source, upload and file slots (`routers/harnesses.py:45-66`), credential validation and listing slots (`routers/settings.py:144-156`), leaderboard reads (`leaderboard_admission.py:10-11`) and graded-run batches (`routers/runs.py:63-66`) | Code changes, first row |
+| Long-lived connections | Each live trial viewer holds a server-sent-event stream that reads the bucket every 1.5 s on its own, so load grows with viewers, not trials. The viewer already reconnects with backoff and resumes from `Last-Event-ID` (`web/src/data/trial-stream.ts`, `web/src/data/hooks.ts`), but nothing has tested that against a host that cuts connections, such as Cloud Run at 60 minutes | Code changes, second row |
 | Capacity estimation | No numbers for runs a day, trials per run, writes per second or storage growth, so every threshold is a guess | Measurements |
 | Disaster recovery | Backups exist, but there is no target for data loss or recovery time, no restore drill, and no stance on a us-east1 outage | Decision 3; a phase 1 drill |
 | Caching | Only per-process caches. Nothing says what Cloudflare caches at the edge | Phase 1 check |
 | Consistency | Read replicas lag behind the primary, and nothing says which pages may show stale data | Phase 3 replicas; open questions |
-| Query performance | Nothing watches slow queries | Phase 1, Query Insights |
+| Query performance | Query Insights is on with application tags (`infra/control-plane/modules/cloud-sql/main.tf:92-97`), but nobody reviews what it captures and nothing alerts on slow queries | Phase 1, slow-query review and alert |
 | Failure testing | A load test is planned, but nothing tests past the limit, and no drill stops the VM, Temporal or an outside service (WorkOS, model providers, GCS) | Phase 1, on staging |
 
 ## Where we are
@@ -56,7 +56,7 @@ flowchart TB
 
 ## Measurements
 
-Read-only from Cloud Monitoring, filled in before this goes out.
+Read-only, filled in before this goes out. Machine and database figures come from Cloud Monitoring. Run, trial and status-write figures come from read-only SQL on `run_groups`, `job_submissions` and `trials`, and failed requests during a release from the API and Cloudflare logs; no custom metric carries them today.
 
 | Metric | Value | Window |
 |---|---|---|
@@ -80,10 +80,10 @@ Read-only from Cloud Monitoring, filled in before this goes out.
 | Layer | Today | Proposed |
 |---|---|---|
 | Edge | Cloudflare tunnel to one VM | Cloudflare in front of Cloud Run |
-| Web and API | Containers on `ge-dev-main` | Cloud Run services; API keeps at least 2 instances warm with CPU always on |
+| Web and API | Containers on `ge-dev-main` | Cloud Run services; API keeps at least 2 instances warm with CPU always on, and a maximum instance count that keeps database connections under the alert |
 | Workers | One process on `ge-dev-main` | Small instance group: N workers on `shared` and `imports`, one on `control` with a standby |
 | Identity sync | Shell loop in a container | Cloud Run job on Cloud Scheduler, like `catalog_sync` |
-| Orchestration | Self-hosted Temporal on an e2-small | Temporal Cloud |
+| Orchestration | Self-hosted Temporal on an e2-small, which also hosts `ge-runner-image-builder.service` (`okf/runbooks/temporal-server.md`) | Temporal Cloud; the runner-image builder moves to the worker group, since losing it stalls new runner images (`okf/runbooks/temporal-host-outage-2026-10-07.md`) |
 | Database | `ZONAL`, shared with Temporal | `REGIONAL`, app only, pooler in front |
 | Trials | GCP Batch per run | No change; request quota ahead of large runs |
 
@@ -106,11 +106,14 @@ flowchart TB
 
 | Blocker | Today | Change |
 |---|---|---|
-| Per-user limits | Uploads in flight, credential listings and an 8-thread bundle reader pool live in process memory; `services/api/src/ge_api/deps.py:480` already notes this | Move the counters to Postgres; otherwise N copies give each user N times every limit |
-| Live trial stream | Server-sent events: one open connection per viewer, polling the bucket every 1.5 s | Reconnect cleanly; size Cloud Run concurrency for open streams, which end at its 60-minute request limit |
+| Per-user limits | Every admission gate listed under Rate limiting lives in process memory; `services/api/src/ge_api/deps.py:480` already notes this | Move the per-user counters to Postgres; otherwise N copies give each user N times every limit |
+| Process-wide pools | The 8-thread bundle reader pool (`services/bundle_stream.py:40`) and the per-process semaphores beside the per-user ones bound one process, not one user | Keep per process, and size them for the instance count |
+| Live trial stream | Server-sent events: one open connection per viewer, polling the bucket every 1.5 s; the viewer reconnects and resumes from its cursor | Verify the existing reconnect when Cloud Run ends a stream at its 60-minute request limit; size Cloud Run concurrency for open streams |
 | Release step | Restarts containers in place | Replaced by Cloud Run revisions |
 | Identity sync | One loop per VM | The scheduled job above |
-| Database connections | One worker's pool can reach 210; the alert is at 300 | A pooler, or smaller pools per process |
+| Database connections | One worker's pool can reach 210 (`services/worker/src/ge_worker/main.py:237-241`) and each API process 15 (`services/api/src/ge_api/settings.py:91-92`); the alert is at 300, so seven API instances pass it | A Cloud Run instance cap and smaller API pools in phase 2, and the pooler in phase 3 |
+| Service-to-service auth | The web bridge sends the user's WorkOS token in `Authorization` (`web/src/lib/api-transport.ts:137`), and the API is not public (ADR-0011) | The bridge fetches a Cloud Run identity token and sends it in `X-Serverless-Authorization`, as `packages/ge-core/src/ge_core/adapters/litellm_proxy.py:648` does, with `run.invoker` granted to the web service |
+| Request size | Bundles may be 256 MiB and skill overlays 64 MiB (`packages/ge-core/src/ge_core/bundle.py:59,394`), and uvicorn serves HTTP/1 | Cloud Run caps HTTP/1 requests at 32 MiB, so serve the API over end-to-end HTTP/2 (h2c) or send these uploads straight to GCS |
 
 Already safe for several copies: sessions are sealed cookies (WorkOS AuthKit), the share-permission cache already invalidates across processes through `pg_notify`, the worker's control queue is held by one process through an advisory lock, and the containers keep no state on the host.
 
@@ -118,11 +121,11 @@ Already safe for several copies: sessions are sealed cookies (WorkOS AuthKit), t
 
 | Phase | Work | Starts |
 |---|---|---|
-| 1 | Uptime, CPU, memory and Temporal alerts; Query Insights; the measurements above | Now |
+| 1 | Uptime, CPU, memory, Temporal and slow-query alerts; a review of what Query Insights has captured; the measurements above | Now |
 | 1 | Shared per-user limits; Temporal Cloud or a larger VM (decision 1) | Now |
 | 1 | Staging environment from the same Terraform, with failure drills: stop the VM, Temporal and an outside service | Now |
 | 1 | One restore drill from backup; confirm Cloudflare caches static assets | Now |
-| 2 | API and web on Cloud Run; identity sync as a scheduled job | After phase 1, or sooner if CPU p95 passes 70% |
+| 2 | API and web on Cloud Run with an instance cap and API pools sized to stay under 300 connections, service-to-service auth and the request-size fix; identity sync as a scheduled job | After phase 1, or sooner if CPU p95 passes 70% |
 | 3 | Workers on their own group; `REGIONAL` database and pooler | Run volume, or an uptime commitment |
 | 3 | Read replicas for leaderboards and analytics, once we decide which pages may show stale data | Cloud SQL CPU p95 above 70% |
 
