@@ -97,3 +97,9 @@
   status: pass
   method: "Reread the compute usage paragraph against service._ack_terminal, close_terminal_attempts and allocate_compute_usage."
   details: "The paragraph names the sweeps and the terminal sweep usage-allocate runs first."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:29:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only: main_vm.tf gained the runtime account's project roles/bigquery.jobUser binding for the billing sync; searched the ADR for roles/, IAM and runtime account: its decisions name no BigQuery access and none changed (the grant is in compute-usage-metering.md Access and main-vm.md). The rest was not reread."
