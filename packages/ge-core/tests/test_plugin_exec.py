@@ -1754,3 +1754,24 @@ async def test_each_session_is_converted_once(
     assert sorted(calls) == sorted(set(calls)) and len(calls) == 3
     kept = _kept(tmp_path / "bucket")
     assert sum(name.endswith(".trajectory.json") for name in kept) == 3
+
+
+async def test_usage_never_falls_below_what_the_cli_itself_reported(
+    tmp_path: Path,
+) -> None:
+    """Security review (2026-10-18): sessions live in the agent's HOME, so a trimmed one
+    cannot record less than the lead's own stdout counts, which it cannot reach."""
+    lead = {"input_tokens": 9_000_000, "cached_input_tokens": 100, "output_tokens": 50}
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=COPY_CODEX_SESSIONS,
+        events=[{"type": "turn.completed", "usage": lead}],
+    )
+
+    assert result.usage == {
+        "input_tokens": 9_000_000,
+        "cached_input_tokens": CODEX_SESSIONS_USAGE["cached_input_tokens"],
+        "output_tokens": CODEX_SESSIONS_USAGE["output_tokens"],
+    }

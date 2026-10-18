@@ -1008,7 +1008,12 @@ async def run_plugin(
         conversion = _conversion(row.run, order.model, logs.parent)
         if conversion is not None:
             conversions = convert_traces(home, logs, row.run.traces, conversion)
-        usage = session_usage(conversions) if conversions else parse_usage(stdout_path)
+        lead = parse_usage(stdout_path)
+        usage = session_usage(conversions) if conversions else lead
+        if usage is not None and conversions and lead:
+            # Sessions are files the agent can rewrite; the CLI's stdout, outside its
+            # reach, is each count's floor.
+            usage = {key: max(value, lead.get(key, 0)) for key, value in usage.items()}
 
         async def ended() -> PluginResult:
             """The run's result once the CLI has exited, its report stored."""

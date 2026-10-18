@@ -2743,7 +2743,8 @@ once and `session_usage` sums the `n_input_tokens`, `n_cache_tokens` and `n_outp
 fills (codex `exec --json` and Claude's `result` report only the lead). A killed or timed-out
 CLI still records them. If any session fails to convert or lacks a count, usage is unknown
 (null), never a partial sum; with no session file, or no `harbor_agent`, usage is the stdout
-events' (`parse_usage`). Claude stdout usage includes cache reads and writes in `input_tokens`,
+events' (`parse_usage`). Since sessions sit in the agent's HOME, each summed count is floored
+at the stdout's, which the agent cannot reach. Claude stdout usage includes cache reads and writes in `input_tokens`,
 using the same projection as Task QA.
 However the CLI ended (finished, failed, timed out or refused at the check or the report), the
 entrypoint writes `result.json` and only then keeps the run's traces under
