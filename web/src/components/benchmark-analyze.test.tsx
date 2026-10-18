@@ -647,6 +647,7 @@ it("bounds aggregate Metrics selections", async () => {
   expect(screen.getByRole("checkbox", { name: /selected-9/ }).parentElement).toHaveAttribute("title", CAP_TITLE);
   expect(screen.getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
   expect(within(screen.getByRole("region", { name: "Runs" })).getByRole("checkbox", { name: /selected-9/ })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Runs" }).querySelector("thead")).toHaveClass("sticky", "top-0");
 });
 
 /** A custom benchmark's model rows show the same cap and scroll inside a four-row viewport. */
@@ -664,6 +665,7 @@ it("explains the Metrics cap on custom model rows and lifts it in GE Analyze", a
   expect(ninth.parentElement).toHaveAttribute("title", CAP_TITLE);
   const region = screen.getByRole("region", { name: "Model rows" });
   expect(within(region).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
+  expect(region.querySelector("thead")).toHaveClass("sticky", "top-0");
   expect(screen.queryByText(/Compare up to 8/)).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
   expect(ninth).toBeEnabled();

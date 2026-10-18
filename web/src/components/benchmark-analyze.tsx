@@ -276,7 +276,7 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
   }
   const matching = [...batches.values()].filter((batch) => filter.toLowerCase().trim().split(/\s+/).every((term) => batch.some((c) => `${c.label} ${c.tasks.join(" ")} ${c.date}`.toLowerCase().includes(term))));
   return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><p className="mt-2 text-xs text-muted">Only completed, graded rounds are shown. Matching model, harness, configuration and task versions share one row. Expand rounds to choose a baseline or individual rounds.</p><div className="mt-3"><FourRowScroll label="Runs"><table className="w-full text-left text-sm">
-    <thead><tr><SelectHeader selectedCount={selectedCount} limit={limit} /><th className="pr-3">Baseline</th><th className="pr-3">Tasks / versions</th><th>Configuration</th><th>Completed</th><th>Date</th><th>Analysis</th></tr></thead>
+    <thead className="sticky top-0 z-10 bg-bg"><tr><SelectHeader selectedCount={selectedCount} limit={limit} /><th className="pr-3">Baseline</th><th className="pr-3">Tasks / versions</th><th>Configuration</th><th>Completed</th><th>Date</th><th>Analysis</th></tr></thead>
     <tbody>{matching.map((batch) => {
       if (batch.length === 1) return roundRow(batch[0]);
       const first = batch[0], ids = batch.map((c) => c.id);
@@ -322,7 +322,7 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
   return <div className="overflow-x-auto rounded-lg border border-border-soft p-3">
     <p className="text-xs text-muted">Rows follow the selected leaderboard group: one per model and reasoning setting, pooling every graded attempt it admits. Expand a row to compare or analyze one of its runs.</p>
     <div className="mt-2"><FourRowScroll label="Model rows"><table aria-label="Model rows" className="w-full text-left text-sm">
-      <thead><tr><SelectHeader selectedCount={selectedCount} limit={limit} /><th className="pr-3">Baseline</th><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Runs</th></tr></thead>
+      <thead className="sticky top-0 z-10 bg-bg"><tr><SelectHeader selectedCount={selectedCount} limit={limit} /><th className="pr-3">Baseline</th><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Runs</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} className="border-t border-border-soft align-top">
         {controls(row, row.label)}
         <td className="py-2 pr-3">{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
