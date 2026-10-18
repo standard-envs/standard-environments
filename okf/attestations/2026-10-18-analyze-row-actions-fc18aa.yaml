@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T19:16:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-benchmark Analyze paragraph and the model-row observability paragraph against web/src/components/benchmark-analyze.tsx (rowCandidates, ModelRowSelector, chosen/launch logic) and analyze-control.tsx; other sections not re-read."
+  details: "GE Analyze on a custom benchmark: per-row status, report picker (newest default), View analysis, GE analyze; one-run rows target run_group, pooled rows jobs; bulk launch and compare removed there."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T19:16:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-benchmark Analyze paragraph and the model-row observability paragraph against web/src/components/benchmark-analyze.tsx (rowCandidates, ModelRowSelector, chosen/launch logic) and analyze-control.tsx; other sections not re-read."
+  details: "GE Analyze on a custom benchmark: per-row status, report picker (newest default), View analysis, GE analyze; one-run rows target run_group, pooled rows jobs; bulk launch and compare removed there."
