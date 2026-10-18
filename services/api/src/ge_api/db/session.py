@@ -42,6 +42,7 @@ _WAKE_COLUMNS = frozenset(
     {"cancel_requested_at", "workflow_run_id", "status", "available_at"}
 )
 _WAKE_KEY = "ge_wake_job_dispatcher"
+_FAILED_KEY = "ge_failed_job_lines"
 
 
 def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
@@ -65,9 +66,35 @@ def _note_job_changes(session: Session, _context: Any) -> None:
             return
 
 
+@event.listens_for(Session, "after_flush")
+def _note_job_failures(session: Session, _context: Any) -> None:
+    """Hold one line per job this transaction moved to `failed`, logged on commit."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    for row in (*session.new, *session.dirty):
+        if not isinstance(row, JobSubmission) or row.status != RunStatus.FAILED:
+            continue
+        if row not in session.new and not inspect(row).attrs.status.history.added:
+            continue
+        session.info.setdefault(_FAILED_KEY, {})[row.job_id] = (
+            f"job failed job_id={row.job_id} kind={row.kind} lane={row.environment} "
+            f"reason={row.failure_reason or 'none'} retryable={row.failure_retryable} "
+            f"stage={row.failure_stage or 'none'}"
+        )
+
+
 @event.listens_for(Session, "after_rollback")
 def _forget_job_changes(session: Session) -> None:
     session.info.pop(_WAKE_KEY, None)
+    session.info.pop(_FAILED_KEY, None)
+
+
+@event.listens_for(Session, "after_commit")
+def _log_job_failures(session: Session) -> None:
+    """The production job-failure alert counts these lines (infra/control-plane/dev)."""
+    for line in session.info.pop(_FAILED_KEY, {}).values():
+        logger.warning("%s", line)
 
 
 @event.listens_for(Session, "after_commit")

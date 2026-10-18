@@ -123,8 +123,12 @@ from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import get_settings
+from ge_core.process_logging import configure_process_logging
 
 logger = logging.getLogger(__name__)
+# WARNING keeps today's volume (Python's last-resort handler level) and adds the level
+# token the production alerts match; uvicorn's own loggers keep their handlers.
+configure_process_logging(logging.WARNING)
 
 
 def _build_restless_client(settings: ApiSettings | None = None) -> restless.Restless:

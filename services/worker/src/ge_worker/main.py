@@ -42,6 +42,7 @@ from ge_api.temporal_client import connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
+from ge_core.process_logging import configure_process_logging
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_worker.activities import (
     JOB_ACTIVITY_PREFIX,
@@ -84,10 +85,7 @@ logger = logging.getLogger("ge_worker")
 async def run() -> None:
     """Start the worker: take the queue locks, check the schema and serve its queues."""
     settings = get_worker_settings()
-    logging.basicConfig(
-        level=settings.log_level,
-        format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
-    )
+    configure_process_logging(settings.log_level)
 
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
@@ -359,6 +357,9 @@ def main() -> None:
     except WorkerFailFast as exc:
         logger.critical("worker refused to poll: %s", exc)
         raise SystemExit(1) from None
+    except Exception as exc:
+        logger.critical("worker crashed: %s", exc, exc_info=True)
+        raise
 
 
 def _restart_after_fault(exc: WorkerFailFast) -> None:
