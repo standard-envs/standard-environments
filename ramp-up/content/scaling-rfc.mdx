@@ -137,6 +137,14 @@ The thresholds are starting values; phase 1's measurements will set them.
 2. **API and web hosting:** Cloud Run, which amends ADR-0011's "rejected for now", or an instance group that keeps the bucket release?
 3. **Targets:** an uptime goal (none while invite-only, 99.5% or 99.9%), how much data we can afford to lose and how fast we must recover, and a monthly budget ceiling.
 
+### Answers so far (2026-10-18)
+
+From the owner, with 30 days of the GCP billing export ($581 net, about $25 a day in the last week):
+
+1. **Temporal:** leaning Temporal Cloud if it is cheap enough. The self-hosted VM cost $10.91 in those 30 days; Temporal Cloud is $50 per million actions plus active storage ([pricing](https://temporal.io/pricing)), and our action volume is not measured yet. The runner-image builder's memory fix (`.notes/plans/2026-10-18-runner-builder-memory-plan.md`) targets the likely cause of the Oct 7 outage, so measure actions before switching.
+2. **API and web hosting:** open. Cloud Run is not a cost driver: $28.79 in 30 days, $24 of it the two LiteLLM services' one always-warm instance each.
+3. **Targets:** no data loss, and backups must actually restore. The budget is about $700 a month and rising; GCP Batch VMs (about $141) and Cloud SQL ($127) lead it, then Artifact Registry storage ($75), Cloud NAT ($45) and GCS egress ($46). The uptime goal is still open.
+
 ## Not proposed
 
 Kubernetes, splitting into microservices, multi-region, sharding Postgres, or a message bus beside Temporal. None of them fixes a problem we have measured.
