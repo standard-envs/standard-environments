@@ -40,6 +40,10 @@ _SECONDS_PER = {"second": 1, "hour": 3600, "month": 730 * 3600}
 #: Learned prices keep 4 significant figures: the export's per-line rounding moves the
 #: sixth decimal ($0.031611 vs $0.031609 for one SKU) without any price change.
 PRICE_DIGITS = 4
+#: A learned price within this share of the last row is the same price. Measured on
+#: the full import of 2026-10-18: N2 cores alternated $0.03160 and $0.03161 (0.03%)
+#: on one day, so 4 significant figures alone still wrote a row per window.
+PRICE_TOLERANCE = Decimal("0.001")
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +99,30 @@ def learned_price(cost: Decimal, amount: Decimal) -> Decimal | None:
         return Decimal(0)
     exponent = price.adjusted() - PRICE_DIGITS + 1
     return price.quantize(Decimal(1).scaleb(exponent), rounding=ROUND_HALF_UP)
+
+
+def prices_sku(sku: str) -> bool:
+    """Whether an estimate prices *sku*, so its unit price is worth learning."""
+    names = [
+        *(
+            f"{family}{custom} Instance {part} running in"
+            for family in FAMILY_SKU.values()
+            for custom in ("", " Custom")
+            for part in ("Core", "Ram")
+        ),
+        *(f"{gpu} running in" for gpu in GPU_SKU.values()),
+        DISK_SKU,
+        "Jobs CPU in ",
+        "Jobs Memory in ",
+    ]
+    return any(sku.removeprefix(SPOT_PREFIX).startswith(name) for name in names)
+
+
+def same_price(learned: Decimal, held: Decimal) -> bool:
+    """Whether *learned* is *held* within the export's rounding jitter."""
+    if held == 0:
+        return learned == 0
+    return abs(learned - held) / held < PRICE_TOLERANCE
 
 
 def _parts(shape: AttemptShape) -> list[_Part] | None:

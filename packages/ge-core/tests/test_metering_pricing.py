@@ -106,3 +106,21 @@ def test_learned_prices_absorb_the_exports_rounding() -> None:
     first = learned_price(Decimal("113.68"), Decimal("3596.2"))
     second = learned_price(Decimal("0.05"), Decimal("1.5818"))
     assert first == second == Decimal("0.03161")
+
+
+def test_only_skus_an_estimate_prices_are_learned() -> None:
+    """Network egress is not a part of any attempt's shape; cores and Spot RAM are."""
+    from ge_core.metering.pricing import prices_sku
+
+    assert prices_sku("N2 Instance Core running in Americas")
+    assert prices_sku("Spot Preemptible N2 Custom Instance Ram running in Virginia")
+    assert prices_sku("Jobs CPU in us-east1")
+    assert not prices_sku("Network Internet Data Transfer Out from Americas to Americas")
+
+
+def test_a_rounding_flip_is_the_same_price() -> None:
+    """The measured $0.03160 / $0.03161 alternation is one price; a 1% move is not."""
+    from ge_core.metering.pricing import same_price
+
+    assert same_price(Decimal("0.03160"), Decimal("0.03161"))
+    assert not same_price(Decimal("0.03193"), Decimal("0.03161"))
