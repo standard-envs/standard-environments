@@ -825,3 +825,60 @@ def test_comparison_encoding_budget_includes_escaping_and_metadata():
     assert encode_comparison_snapshot("baseline", sources, max_bytes=len(body)) == body
     with pytest.raises(ValueError, match="comparison inputs exceed"):
         encode_comparison_snapshot("baseline", sources, max_bytes=len(body) - 1)
+
+
+async def test_a_row_scoped_jobs_target_reads_only_its_own_trials(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """A multi-model run puts every model's trial in each task's job; a target narrowed
+    to one model's trials records and stages only those, the job left unredacted."""
+    from uuid import uuid4
+
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.db.tables import Trial
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    other = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name="widget__def5678",
+        trial_uri=f"file://{tmp_path}/never-written/widget__def5678",
+        task_id=trial.task_id,
+        task_name=trial.task_name,
+        task_digest=trial.task_digest,
+        agent_name="codex",
+        model_name="gpt-6-luna",
+        model_provider="openai",
+        submitted_by=RUNNER,
+        credential_source=trial.credential_source,
+        harbor_payload={},
+    )
+    session.add(other)
+    await session.commit()
+    api_app.state.lane_output_storage = lane_outputs
+    storage = api_app.state.services.storage
+    try:
+        entries = await record_inputs(
+            session,
+            _reads(api_app, lane_outputs),
+            Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+            AnalysisTargetSpec(
+                kind=AnalysisTarget.JOBS,
+                job_ids=(job.job_id,),
+                trial_ids=(trial.trial_id,),
+            ),
+            RUN_ANALYSIS,
+        )
+        recorded = await _responses(storage, entries)
+    finally:
+        del api_app.state.lane_output_storage
+
+    recorded_job = recorded[f"/jobs/{job.job_id}"]
+    assert recorded_job["trial_ids"] == [str(trial.trial_id)]
+    assert recorded_job["environment"] == "gcpbatch"
+    assert f"/trials/{other.trial_id}" not in recorded
+    assert not any(str(other.trial_id) in e.path for e in entries)
+    assert any(e.path.startswith(f"files/{trial.trial_id}/") for e in entries)

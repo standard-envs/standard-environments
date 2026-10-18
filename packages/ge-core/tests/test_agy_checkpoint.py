@@ -108,6 +108,26 @@ def test_checkpoint_snapshots_wal_and_removes_obsolete_secret_pages(
         ).fetchone() == (_mask(SECRET),)
 
 
+def test_checkpoint_preserves_null_generation_metadata(
+    native_database: Path, tmp_path: Path
+):
+    """A missing optional protobuf blob keeps its native default size."""
+    with sqlite3.connect(native_database) as connection:
+        connection.execute(
+            "INSERT INTO gen_metadata (idx, data, size) VALUES (1, NULL, 0)"
+        )
+
+    output = io.StringIO()
+    masked_database(native_database, output, _mask)
+    restored = tmp_path / "restored.db"
+    restored.write_text(output.getvalue())
+    restore_database(restored)
+    with sqlite3.connect(restored) as connection:
+        assert connection.execute(
+            "SELECT data, size FROM gen_metadata WHERE idx=1"
+        ).fetchone() == (None, 0)
+
+
 @pytest.mark.parametrize(
     "change",
     ["CREATE TABLE extra (data blob)", "ALTER TABLE steps ADD COLUMN extra blob"],

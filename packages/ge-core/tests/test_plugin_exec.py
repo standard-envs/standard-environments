@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import shutil
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -1609,3 +1610,305 @@ async def test_a_failed_sign_in_hand_back_still_files_the_report(
 
     assert (result.exit_code, result.error) == (0, None)
     assert result.report is not None
+
+
+#: Sessions trimmed from stored production runs (long strings cut, every event kept):
+#: codex a84884a4 (a lead and two subagents) and claude-code 570c6d9a (the same).
+PLUGIN_SESSIONS = Path(__file__).parent / "data" / "plugin_sessions"
+#: What Harbor's own agents count in those sessions, summed (context_counts.py).
+CODEX_SESSIONS_USAGE = {
+    "input_tokens": 3_002_403,
+    "cached_input_tokens": 2_869_760,
+    "output_tokens": 21_024,
+}
+CLAUDE_SESSIONS_USAGE = {
+    "input_tokens": 5_203_374,
+    "cached_input_tokens": 4_979_458,
+    "output_tokens": 62_185,
+}
+COPY_CODEX_SESSIONS = (
+    "import shutil\n"
+    f"shutil.copytree({str(PLUGIN_SESSIONS / 'codex' / 'home' / '.codex')!r},"
+    " home / '.codex', dirs_exist_ok=True)\n"
+)
+
+
+def _lead_events(cli: str) -> list[dict]:
+    """The stdout events the trimmed run printed: the lead session's usage only."""
+    path = PLUGIN_SESSIONS / cli / "stdout.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+async def test_usage_counts_every_codex_agent_session(tmp_path: Path) -> None:
+    """`codex exec --json` reports only the lead's turns; the usage recorded is every
+    session's, as Harbor's codex agent counts each subagent rollout."""
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=COPY_CODEX_SESSIONS,
+        events=_lead_events("codex"),
+    )
+
+    assert parse_usage(PLUGIN_SESSIONS / "codex" / "stdout.jsonl")["input_tokens"] == (
+        831_715
+    )
+    assert result.usage == CODEX_SESSIONS_USAGE
+
+
+def test_usage_counts_every_claude_agent_session(tmp_path: Path) -> None:
+    """Claude's `result` usage covers the lead's turns; the sessions under the
+    claude-code row's globs, subagents included, sum to the run's real spend."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import _conversion, convert_traces, session_usage
+
+    row = pinned_cli("claude-code")
+    assert row is not None and row.run is not None
+    conversion = _conversion(row.run, "claude-sonnet-5-5", tmp_path)
+    assert conversion is not None
+    logs = tmp_path / "logs"
+    logs.mkdir()
+
+    conversions = convert_traces(
+        PLUGIN_SESSIONS / "claude" / "home", logs, row.run.traces, conversion
+    )
+
+    assert len(conversions) == 3
+    assert parse_usage(PLUGIN_SESSIONS / "claude" / "stdout.jsonl")["input_tokens"] == (
+        211_452
+    )
+    assert session_usage(conversions) == CLAUDE_SESSIONS_USAGE
+    for converted in conversions.values():
+        if converted.trajectory is not None:
+            shutil.rmtree(converted.trajectory.parent)
+
+
+async def test_a_killed_cli_still_records_its_sessions_usage(tmp_path: Path) -> None:
+    """A CLI killed mid-run (exit 137, bf114093) prints no usage event; what its
+    sessions spent is still recorded."""
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        exit_code=137,
+        report=False,
+        then=COPY_CODEX_SESSIONS,
+        events=[{"type": "thread.started", "thread_id": "t1"}],
+    )
+
+    assert result.exit_code == 137
+    assert result.usage == CODEX_SESSIONS_USAGE
+
+
+async def test_a_session_that_fails_to_convert_makes_usage_unknown(
+    tmp_path: Path,
+) -> None:
+    """One session Harbor cannot read leaves the run's usage unknown, never a partial
+    sum, and that session keeps its failure receipt."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    broken = (
+        COPY_CODEX_SESSIONS
+        + f"(home / {'.codex/sessions/2026/10/15/rollout-broken.jsonl'!r})"
+        ".write_text('not json\\n')\n"
+    )
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=broken,
+        events=_lead_events("codex"),
+        traces=store,
+    )
+
+    assert result.usage is None
+    kept = _kept(tmp_path / "bucket")
+    assert "home/.codex/sessions/2026/10/15/rollout-broken.jsonl.atif-status.json" in (
+        kept
+    )
+
+
+async def test_each_session_is_converted_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The conversion that gives the usage also gives the kept trajectory: Harbor
+    reads each session once per run."""
+    from ge_core import plugin_exec
+
+    calls: list[str] = []
+    real = plugin_exec.harbor_conversion
+
+    def counted(path, identity, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Harbor's conversion, recorded."""
+        calls.append(path.name)
+        return real(path, identity, **kwargs)
+
+    monkeypatch.setattr(plugin_exec, "harbor_conversion", counted)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=COPY_CODEX_SESSIONS,
+        events=_lead_events("codex"),
+        traces=store,
+    )
+
+    assert sorted(calls) == sorted(set(calls)) and len(calls) == 3
+    kept = _kept(tmp_path / "bucket")
+    assert sum(name.endswith(".trajectory.json") for name in kept) == 3
+
+
+async def test_usage_never_falls_below_what_the_cli_itself_reported(
+    tmp_path: Path,
+) -> None:
+    """Security review (2026-10-18): sessions live in the agent's HOME, so a trimmed one
+    cannot record less than the lead's own stdout counts, which it cannot reach."""
+    lead = {"input_tokens": 9_000_000, "cached_input_tokens": 100, "output_tokens": 50}
+
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=COPY_CODEX_SESSIONS,
+        events=[{"type": "turn.completed", "usage": lead}],
+    )
+
+    assert result.usage == {
+        "input_tokens": 9_000_000,
+        "cached_input_tokens": CODEX_SESSIONS_USAGE["cached_input_tokens"],
+        "output_tokens": CODEX_SESSIONS_USAGE["output_tokens"],
+    }
+
+
+async def test_a_run_cancelled_midway_through_conversion_leaves_no_harbor_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gitar (PR 1051): sessions converted before a cancellation are still the run's to
+    clean, so no `harbor-*` copy of a session outlives it in the work folder."""
+    from ge_core import plugin_exec
+
+    real = plugin_exec.harbor_conversion
+    calls: list[str] = []
+
+    def cancelled_second(path, identity, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Convert the first session, then stop as a cancelled task does."""
+        calls.append(path.name)
+        if len(calls) == 2:
+            raise asyncio.CancelledError
+        return real(path, identity, **kwargs)
+
+    monkeypatch.setattr(plugin_exec, "harbor_conversion", cancelled_second)
+
+    with pytest.raises(asyncio.CancelledError):
+        await _run(
+            tmp_path,
+            CredentialKind.SIGNIN,
+            then=COPY_CODEX_SESSIONS,
+            events=_lead_events("codex"),
+        )
+
+    assert len(calls) == 2
+    assert list((tmp_path / "work").glob("harbor-*")) == []
+
+
+@pytest.mark.parametrize("home_stream", [False, True])
+async def test_agy_conversion_selects_transcripts_and_maps_native_usage(
+    tmp_path: Path, home_stream: bool
+) -> None:
+    """AGY's stream supplies usage for its renamed transcript, while raw stream traces
+    stay retained without becoming unknown-usage sessions or failed ATIF exports."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import (
+        _conversion,
+        convert_traces,
+        session_usage,
+        store_traces,
+    )
+
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None and row.run.event_trace
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    transcript = home / ".gemini/antigravity-cli/brain/thread/transcript_full.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(
+        json.dumps(
+            {
+                "step_index": 0,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "content": "synthetic-private-credential-12345",
+            }
+        )
+        + "\n"
+    )
+    stream = home / row.run.event_trace
+    stream.write_text(
+        json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "usage": {
+                        "input_tokens": 15,
+                        "cache_read_tokens": 3,
+                        "output_tokens": 2,
+                    }
+                },
+            }
+        )
+        + "\n"
+    )
+    events = logs / "stdout.jsonl"
+    events.write_text(stream.read_text())
+    conversion = _conversion(
+        row.run,
+        "gemini-4-argon",
+        tmp_path,
+        **({"home": home} if home_stream else {"events": events}),
+    )
+    assert conversion is not None
+    conversions = convert_traces(home, logs, row.run.traces, conversion)
+    try:
+        assert len(conversions) == 1
+        assert session_usage(conversions) == {
+            "input_tokens": 18,
+            "cached_input_tokens": 3,
+            "output_tokens": 2,
+        }
+        store = LocalNamedObjectStore(tmp_path / "bucket")
+        await store_traces(
+            uuid4(),
+            home=home,
+            logs=logs,
+            globs=row.run.traces,
+            material=("synthetic-private-credential-12345",),
+            store=store,
+            conversions=conversions,
+        )
+        kept = _kept(tmp_path / "bucket")
+        name = "home/" + transcript.relative_to(home).as_posix()
+        trajectory = json.loads(kept[name + ".trajectory.json"])
+        assert trajectory["steps"][0]["message"] == "[redacted:credential]"
+        assert trajectory["final_metrics"]["total_prompt_tokens"] == 18
+        assert "home/.gemini/antigravity-cli/stream.jsonl" in kept
+        assert not any(name.endswith(".atif-status.json") for name in kept)
+    finally:
+        for converted in conversions.values():
+            if converted.trajectory is not None:
+                shutil.rmtree(converted.trajectory.parent)
+
+
+def test_agy_converter_unwraps_only_selected_native_transcripts(tmp_path: Path) -> None:
+    """Conversation exports skip AGY's stream source without dereferencing a filtered
+    conversion, and provide the home stream to Harbor's renamed transcript."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import _converter
+
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None and row.run.event_trace
+    home = tmp_path / "home"
+    stream = home / row.run.event_trace
+    stream.parent.mkdir(parents=True)
+    stream.write_text("{}\n")
+    conversion = _converter(row.run, "gemini-4-argon", tmp_path, home=home)
+    assert conversion is not None
+    info = stream.stat()
+    assert conversion(stream, (info.st_dev, info.st_ino)) is None
+    assert list(tmp_path.glob("harbor-*")) == []

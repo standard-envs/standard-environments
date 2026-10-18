@@ -12,3 +12,17 @@
   status: pass
   method: "Read changed settings and runtime/storage sections against the registry, adapter, checkpoint staging and four-row viewport; inspected local provider and browser evidence, including native missing-state fallback and the new refusal guard. Unchanged proposal flows were not revalidated end to end."
   details: "AGY supported by all three plugins with restricted Task QA tools, masked SQLite checkpoints, same-thread resume and delta usage; history scrolls after four summaries."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-18T22:06:09Z"
+  kind: reread
+  status: pass
+  method: "Read checkpoint publication, native SQLite codec, ATIF retention and merged usage conversion against the note"
+  details: "AGY freshness and resumability require declared SQLite state; nullable metadata is preserved; generated ATIF is masked before hashing. Main usage conversion retains selected sessions and excludes auxiliary streams."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-18T22:08:49Z"
+  kind: reread
+  status: pass
+  method: "Read checkpoint publication, SQLite codec, shared structured ATIF masking and merged usage conversion against the note"
+  details: "Declared resume-state paths govern freshness; NULL metadata preserves size; checkpoint and one-shot ATIF use shared structured masking, with invalid checkpoint ATIF falling back to native state. Upstream per-session usage excludes non-source AGY streams."

@@ -236,7 +236,8 @@ call the IAM-only management service.
 
 `platform_gateway_providers.py` owns the provider namespace, upstream OpenAI-
 compatible origin, key environment name, and catalog path. OpenRouter retains
-its wildcard route. CheaperInference is represented by exact LiteLLM database
+its wildcard route, with an `openrouter/anthropic/*` entry ahead of it that adds
+cache markers (see Prompt caching). CheaperInference is represented by exact LiteLLM database
 rows named `cheaperinference/<model>` whose upstream is `openai/<model>` at
 `https://api.cheaperinference.com/v1`. The rows store
 `os.environ/CI_API_KEY`, never the credential value. Every per-token price is
@@ -279,7 +280,7 @@ The gateway holds one lasting entry per login and model, named by that alias. It
 the provider model, the row's `api_base`, the user's key and the admitted prices.
 `ensure_login_model` (`services/api/src/ge_api/services/gateway_login_models.py`) writes
 it from the worker's `_gateway_runtime` only when `gateway_login_models` has no row for
-the alias, or the row's key reference, prices, base or gateway differ. The check runs
+the alias, or the row's key reference, prices, base, gateway or `cache_markers` differ. The check runs
 under an advisory lock on the alias, so two runs starting together write once, and reads
 the row `FOR UPDATE`, so a sweep deleting the entry finishes first. When a cache price the
 entry held is no longer admitted, the entry is deleted and written again, because a
@@ -640,3 +641,45 @@ all step totals must be present before they form a trial total. A gateway usage
 snapshot with tokens but zero spend does not establish the missing provider
 charge. The table leaves that cost `Not recorded` unless another retained source
 supplies it; current catalog prices are not substituted for historical charges.
+
+## Prompt caching (2026-10-18)
+
+Each `PlatformGatewayProvider` row lists `cache_marker_models`: the model-id globs whose
+upstream reads its prompt cache only when the request marks it. Today these are
+OpenRouter `anthropic/*` and CheaperInference `claude-*`; DeepSeek lists none.
+`cache_control_points` turns a match into LiteLLM's `cache_control_injection_points`
+(the system message and the last message). Four registrations carry those points:
+- the static `openrouter/anthropic/*` entry in `infra/litellm/config.yaml`;
+- the CheaperInference and provider catalog syncs;
+- own-key login entries (`ByokModelRegistration.cache_markers`).
+
+LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
+marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is
+passed through unchanged. `gateway_login_models.cache_markers` records whether an
+entry holds markers, so an entry written before this change is rewritten on its
+login's next run. After a merge, the two catalog syncs put markers on existing database
+rows.
+
+A local LiteLLM 1.100.4 probe on 2026-10-18 sent the same prompt twice per route:
+- OpenRouter and CheaperInference Claude read the cache only when marked. Unmarked
+  CheaperInference Claude wrote it on every call.
+- GPT and DeepSeek cached on both providers with no markers, as did Gemini on
+  OpenRouter. Gemini on CheaperInference cached in neither form.
+- Markers on OpenRouter Gemini counted the prompt twice, which is why the rows list
+  only Claude.
+
+OpenRouter keeps a session on the provider holding its cache when the body carries
+`session_id` or `prompt_cache_key`, which Harbor's client sends. LiteLLM drops an
+`X-Session-ID` header, and the runtime facade passes the body through unchanged.
+
+Writes are metered apart from reads:
+- Harbor records each call's `cache_write_input_tokens` (harbor-patches PR 36), and the
+  universal projector no longer counts a harness's write keys as reads.
+- `retained_cache_writes` gives `finish_run` a trial's write total, or `None` unless
+  every trajectory reports one. The direct OpenRouter route prices that total at the
+  catalog's write rate.
+- `cost_attribution.n_cache_write_tokens` keeps the count for the replay identity.
+
+## Compute usage metering (2026-10-18)
+
+`CostAttribution.compute_seconds` is gone: nothing wrote it, and compute is now recorded per attempt in the compute usage books (`compute-usage-metering.md`).

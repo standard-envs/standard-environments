@@ -1027,7 +1027,8 @@ deployment launched (`analyses.deployment`, `ge_worker.plugin_runs`): a laptop s
 VM share Cloud SQL, and each starts only its own. A row an older API wrote has no stamp, and
 the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, writes the run's secret, runs one execution
 of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
-30 s, and files the result before deleting the secret. After requesting cancellation,
+30 s, cancels a running execution once its analysis is no longer queued (cancelled, or
+already filed by another execution), and files the result before deleting the secret. After requesting cancellation,
 finish reads the execution state before cleaning files of a deleted analysis. It retries
 while the execution is still running or the state read fails. A retryable cancellation,
 status, secret-read, rotation, result-read or filing/cleanup failure keeps the secret
@@ -1072,3 +1073,7 @@ upload or a result arriving between the read and prefix removal can still leave
 unknown CAS objects, which the sweep deliberately leaves alone.
 
 Comparison analyses wait in staging while a source is queued, checking again every 30 seconds without starting a container. A failed or cancelled source fails the comparison with a request to retry that source and create a new comparison. After 24 hours still waiting, it fails with a retry instruction. Once sources are ready, the comparison uses its own plugin execution. Round staging preserves a private previous report's visibility restriction.
+
+## Compute usage metering (2026-10-18)
+
+Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).

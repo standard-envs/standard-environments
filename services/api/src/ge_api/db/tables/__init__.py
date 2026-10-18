@@ -17,6 +17,7 @@ from ge_api.db.tables.analyses import (
     Analysis,
     AnalysisJob,
     AnalysisSource,
+    AnalysisTrial,
     AnalysisUsageFinalization,
     DeletedAnalysisRun,
     DeletedAnalysisTree,
@@ -55,6 +56,16 @@ from ge_api.db.tables.cli_job_imports import (
     CliJobImport,
 )
 from ge_api.db.tables.completed_rounds import CompletedRound
+from ge_api.db.tables.compute_usage import (
+    COMPUTE_USAGE_APPEND_ONLY_TABLES,
+    ComputeBillLine,
+    ComputeMarkup,
+    ComputeMonthClose,
+    ComputePrice,
+    ComputeUsageAmount,
+    ComputeUsageAttempt,
+    ComputeUsageClose,
+)
 from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.db.tables.dataset_pipelines import (
@@ -199,6 +210,7 @@ __all__ = [
     "TaskQaProposal",
     "Analysis",
     "AnalysisJob",
+    "AnalysisTrial",
     "AnalysisSource",
     "DeletedAnalysisTree",
     "DeletedAnalysisRun",
@@ -230,6 +242,14 @@ __all__ = [
     "CatalogAppTool",
     "Contributor",
     "ContributorDomain",
+    "COMPUTE_USAGE_APPEND_ONLY_TABLES",
+    "ComputeBillLine",
+    "ComputeMarkup",
+    "ComputeMonthClose",
+    "ComputePrice",
+    "ComputeUsageAmount",
+    "ComputeUsageAttempt",
+    "ComputeUsageClose",
     "CostAttribution",
     "Dataset",
     "DatasetPrivateApp",

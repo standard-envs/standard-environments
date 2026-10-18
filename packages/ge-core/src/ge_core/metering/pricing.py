@@ -1,0 +1,217 @@
+"""Estimates from the prices our own bill shows (KTD6): shape x seconds x price rows.
+
+Each billable part of an attempt (cores, RAM, disk, GPUs, Cloud Run CPU and memory)
+names the SKU it is billed under; the next machine family or GPU is a row below.
+Evidence: `.notes/plans/probes/2026-10-17-usage-billing/` (SKU units by region).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from uuid import UUID
+
+#: Machine family -> the name its core and RAM SKUs start with (catalog names in
+#: probe `2026-10-18-gpu-family-skus.txt` for the GPU hosts n1 and g2).
+FAMILY_SKU: dict[str, str] = {
+    "e2": "E2",
+    "n1": "N1 Predefined",
+    "g2": "G2",
+    "n2": "N2",
+    "n2d": "N2D AMD",
+    "c2d": "C2D AMD",
+    "c3": "C3",
+    "c2": "Compute optimized",
+}
+#: Accelerator -> the name its GPU SKU starts with.
+GPU_SKU: dict[str, str] = {
+    "T4": "Nvidia Tesla T4 GPU",
+    "L4": "Nvidia L4 GPU",
+    "A100": "Nvidia Tesla A100 GPU",
+    "A100-80GB": "Nvidia Tesla A100 80GB GPU",
+    "H100": "Nvidia H100 80GB GPU",
+}
+#: Batch boot disks are balanced persistent disks.
+DISK_SKU = "Balanced PD Capacity"
+SPOT_PREFIX = "Spot Preemptible "
+#: How each part's SKU name starts; `_parts` and `prices_sku` both read these.
+INSTANCE_SKU = "{family} Instance {part} running in"
+ACCELERATOR_SKU = "{gpu} running in"
+#: A GPU on a Spot VM is its own SKU, named this way rather than with `SPOT_PREFIX`.
+SPOT_ACCELERATOR_SKU = "{gpu} attached to Spot Preemptible VMs running in"
+CLOUD_RUN_SKU = "Jobs {part} in "
+#: The lane Cloud Run job executions are recorded under.
+CLOUD_RUN_LANE = "cloudrun"
+#: Compute Engine bills a GiB-month as 730 hours.
+_SECONDS_PER = {"second": 1, "hour": 3600, "month": 730 * 3600}
+#: Learned prices keep 4 significant figures: the export's per-line rounding moves the
+#: sixth decimal ($0.031611 vs $0.031609 for one SKU) without any price change.
+PRICE_DIGITS = 4
+#: A learned price within this share of the last row is the same price. Measured on
+#: the full import of 2026-10-18: N2 cores alternated $0.03160 and $0.03161 (0.03%)
+#: on one day, so 4 significant figures alone still wrote a row per window.
+PRICE_TOLERANCE = Decimal("0.001")
+
+
+@dataclass(frozen=True, slots=True)
+class PriceRow:
+    """One dated unit price as `compute_prices` holds it."""
+
+    price_id: UUID
+    sku: str
+    region: str | None
+    unit: str
+    unit_price: Decimal
+    effective_from: date
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptShape:
+    """What an attempt ran on, as its usage record stores it."""
+
+    lane: str
+    machine_type: str | None
+    region: str | None
+    provisioning_model: str
+    vcpus: Decimal | None
+    memory_mib: int | None
+    boot_disk_gib: int | None = None
+    gpu_type: str | None = None
+    gpu_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _Part:
+    """One billable part: the SKU name it starts with and how much of it per second."""
+
+    sku: str
+    amount: Decimal
+    exact: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Estimate:
+    """An attempt's estimated cost in whole cents and the price rows it used."""
+
+    cents: int
+    price_ids: tuple[UUID, ...]
+
+
+def learned_price(cost: Decimal, amount: Decimal) -> Decimal | None:
+    """The unit price an export window shows, to `PRICE_DIGITS` significant figures."""
+    if amount <= 0:
+        return None
+    price = cost / amount
+    if price == 0:
+        return Decimal(0)
+    exponent = price.adjusted() - PRICE_DIGITS + 1
+    return price.quantize(Decimal(1).scaleb(exponent), rounding=ROUND_HALF_UP)
+
+
+def prices_sku(sku: str) -> bool:
+    """Whether an estimate prices *sku*, so its unit price is worth learning."""
+    names = [
+        *(
+            INSTANCE_SKU.format(family=f"{family}{custom}", part=part)
+            for family in FAMILY_SKU.values()
+            for custom in ("", " Custom")
+            for part in ("Core", "Ram")
+        ),
+        *(
+            template.format(gpu=gpu)
+            for gpu in GPU_SKU.values()
+            for template in (ACCELERATOR_SKU, SPOT_ACCELERATOR_SKU)
+        ),
+        DISK_SKU,
+        *(CLOUD_RUN_SKU.format(part=part) for part in ("CPU", "Memory")),
+    ]
+    return any(sku.removeprefix(SPOT_PREFIX).startswith(name) for name in names)
+
+
+def same_price(learned: Decimal, held: Decimal) -> bool:
+    """Whether *learned* is *held* within the export's rounding jitter."""
+    if held == 0:
+        return learned == 0
+    return abs(learned - held) / held < PRICE_TOLERANCE
+
+
+def _parts(shape: AttemptShape) -> list[_Part] | None:
+    """The SKU parts *shape* is billed under; None when one of them has no row."""
+    if shape.vcpus is None or shape.memory_mib is None:
+        return None
+    gib = Decimal(shape.memory_mib) / 1024
+    if shape.lane == CLOUD_RUN_LANE:
+        return [
+            _Part(
+                f"{CLOUD_RUN_SKU.format(part='CPU')}{shape.region}", shape.vcpus, True
+            ),
+            _Part(f"{CLOUD_RUN_SKU.format(part='Memory')}{shape.region}", gib, True),
+        ]
+    base = (shape.machine_type or "").partition("+")[0]
+    family = FAMILY_SKU.get(base.partition("-")[0])
+    if family is None:
+        return None
+    if "-custom-" in base:
+        family = f"{family} Custom"
+    spot = SPOT_PREFIX if shape.provisioning_model.upper() == "SPOT" else ""
+    parts = [
+        _Part(spot + INSTANCE_SKU.format(family=family, part="Core"), shape.vcpus),
+        _Part(spot + INSTANCE_SKU.format(family=family, part="Ram"), gib),
+    ]
+    if shape.boot_disk_gib:
+        parts.append(_Part(DISK_SKU, Decimal(shape.boot_disk_gib)))
+    if shape.gpu_count:
+        gpu = GPU_SKU.get(shape.gpu_type or "")
+        if gpu is None:
+            return None
+        template = SPOT_ACCELERATOR_SKU if spot else ACCELERATOR_SKU
+        parts.append(_Part(template.format(gpu=gpu), Decimal(shape.gpu_count)))
+    return parts
+
+
+def _price_for(
+    part: _Part, region: str | None, prices: Sequence[PriceRow], on: date
+) -> PriceRow | None:
+    """The newest row for *part* in *region* in effect on *on*; *prices* come oldest
+    recorded first, so a second row learned for the same day wins the tie."""
+    found = [
+        row
+        for row in prices
+        if row.region == region
+        and row.effective_from <= on
+        and (row.sku == part.sku if part.exact else row.sku.startswith(part.sku))
+        and (part.sku.startswith(SPOT_PREFIX) or not row.sku.startswith(SPOT_PREFIX))
+    ]
+    return max(
+        enumerate(found),
+        key=lambda item: (item[1].effective_from, item[0]),
+        default=(0, None),
+    )[1]
+
+
+def _seconds_per(unit: str) -> int | None:
+    """Seconds in one pricing unit (`hour`, `gibibyte month`, `second`)."""
+    return _SECONDS_PER.get(unit.rsplit(" ", 1)[-1])
+
+
+def estimate(
+    shape: AttemptShape, seconds: Decimal, prices: Iterable[PriceRow], on: date
+) -> Estimate | None:
+    """*shape* run for *seconds* at the prices in effect *on* its start; None when
+    any part is unpriced, so a partial number is never shown as the whole."""
+    parts = _parts(shape)
+    if parts is None:
+        return None
+    rows = list(prices)
+    total, used = Decimal(0), []
+    for part in parts:
+        row = _price_for(part, shape.region, rows, on)
+        per = _seconds_per(row.unit) if row is not None else None
+        if row is None or per is None:
+            return None
+        total += part.amount * seconds / per * row.unit_price
+        used.append(row.price_id)
+    cents = int((total * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return Estimate(cents, tuple(used))

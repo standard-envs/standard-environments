@@ -1,0 +1,280 @@
+"""Category B -- the compute usage books (okf/architectures/compute-usage-metering.md).
+
+Seven append-only tables record every attempt that starts platform-paid compute,
+the bill lines Google exports, and the numbers that tie one to the other. A
+trigger refuses every UPDATE and DELETE, so a correction is always a new row.
+
+References to runs, analyses, Task QA sessions and users are soft (text ids, no
+foreign keys), as `ledger_entries.ref_id` is: the books must outlive the rows
+they describe, and a deleted benchmark must never cascade into a closed month.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_core.metering.cost_classes import CostClass
+from ge_core.metering.payer import AttemptOutcome, Payer
+from ge_core.metering.usage import AmountKind, UsageSource
+
+#: Every table here gets `trg_<table>_append_only` from its migration.
+COMPUTE_USAGE_APPEND_ONLY_TABLES = (
+    "compute_usage_attempts",
+    "compute_usage_closes",
+    "compute_usage_amounts",
+    "compute_bill_lines",
+    "compute_prices",
+    "compute_markups",
+    "compute_month_closes",
+)
+
+
+def _uuid_pk() -> Mapped[UUID]:
+    """A server-generated UUID primary key."""
+    return mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+
+
+class ComputeUsageAttempt(Base):
+    """One platform-paid compute attempt, written before its machine starts."""
+
+    __tablename__ = "compute_usage_attempts"
+    __table_args__ = (
+        sa.CheckConstraint("vcpus IS NULL OR vcpus > 0", name="vcpus_positive"),
+        sa.CheckConstraint(
+            "memory_mib IS NULL OR memory_mib > 0", name="memory_positive"
+        ),
+        sa.CheckConstraint("gpu_count >= 0", name="gpu_count_non_negative"),
+        sa.Index("ix_compute_usage_attempts_user_started", "user_id", "started_at"),
+        sa.Index("ix_compute_usage_attempts_subject", "subject_kind", "subject_id"),
+    )
+
+    attempt_id: Mapped[UUID] = _uuid_pk()
+    #: The provider's own name for this attempt (a Batch job id, or the Cloud Run
+    #: launch key), which is what makes a retried write idempotent.
+    attempt_key: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    source: Mapped[UsageSource] = mapped_column(
+        pg_enum(UsageSource, "compute_usage_source"), nullable=False
+    )
+    #: Who started it; NULL for a launch no user asked for, which the platform pays.
+    user_id: Mapped[str | None] = mapped_column(sa.Text)
+    feature: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: "job", "analysis" or "task_qa_session"; with `subject_id`, a soft reference.
+    subject_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    subject_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    phase: Mapped[str | None] = mapped_column(sa.Text)
+    attempt_number: Mapped[int | None] = mapped_column(sa.Integer)
+    machine_type: Mapped[str | None] = mapped_column(sa.Text)
+    vcpus: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
+    gpu_type: Mapped[str | None] = mapped_column(sa.Text)
+    gpu_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="0"
+    )
+    boot_disk_gib: Mapped[int | None] = mapped_column(sa.Integer)
+    region: Mapped[str | None] = mapped_column(sa.Text)
+    provisioning_model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    #: Facts a backfill had to approximate ("job_level_machine_type", ...).
+    approximations: Mapped[list[str]] = mapped_column(
+        sa.ARRAY(sa.Text), nullable=False, server_default=sa.text("'{}'")
+    )
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeUsageClose(Base):
+    """How and when one attempt stopped, and who pays for it."""
+
+    __tablename__ = "compute_usage_closes"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "running_at IS NULL OR running_at <= ended_at", name="running_before_end"
+        ),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("compute_usage_attempts.attempt_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    #: When the machine actually ran; NULL for an attempt that never started.
+    running_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    ended_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    outcome: Mapped[AttemptOutcome] = mapped_column(
+        pg_enum(AttemptOutcome, "compute_attempt_outcome"), nullable=False
+    )
+    reason: Mapped[str | None] = mapped_column(sa.Text)
+    payer: Mapped[Payer] = mapped_column(
+        pg_enum(Payer, "compute_payer"), nullable=False
+    )
+    payer_rule_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The machine the phase actually got, when it differs from the request.
+    machine_type: Mapped[str | None] = mapped_column(sa.Text)
+    execution_name: Mapped[str | None] = mapped_column(sa.Text)
+    approximations: Mapped[list[str]] = mapped_column(
+        sa.ARRAY(sa.Text), nullable=False, server_default=sa.text("'{}'")
+    )
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeBillLine(Base):
+    """One billing-export line in micro-dollars, imported or a restatement delta."""
+
+    __tablename__ = "compute_bill_lines"
+    __table_args__ = (
+        sa.Index("ix_compute_bill_lines_line_key", "line_key"),
+        sa.Index("ix_compute_bill_lines_month", "invoice_month", "cost_class"),
+        sa.Index("ix_compute_bill_lines_batch_job", "batch_job_id"),
+        sa.Index("ix_compute_bill_lines_day", "usage_date", "service"),
+    )
+
+    line_id: Mapped[UUID] = _uuid_pk()
+    #: Hash of the import key; a restatement appends a delta line with the same key.
+    line_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    usage_date: Mapped[date] = mapped_column(sa.Date, nullable=False)
+    invoice_month: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The open month this line is booked into (its own, or the next open one).
+    booked_month: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    service: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    sku: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    sku_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    region: Mapped[str | None] = mapped_column(sa.Text)
+    resource_name: Mapped[str | None] = mapped_column(sa.Text)
+    batch_job_id: Mapped[str | None] = mapped_column(sa.Text)
+    ge_job_id: Mapped[str | None] = mapped_column(sa.Text)
+    ge_phase: Mapped[str | None] = mapped_column(sa.Text)
+    usage_amount: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
+    usage_unit: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    cost_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    credits_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    cost_class: Mapped[CostClass] = mapped_column(
+        pg_enum(CostClass, "compute_cost_class"), nullable=False
+    )
+    cost_class_row: Mapped[str | None] = mapped_column(sa.Text)
+    cost_class_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    is_restatement: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    #: The newest export time among the rows summed here; the next sync reads after it.
+    exported_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    import_run_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputePrice(Base):
+    """One SKU's effective unit price, learned from the bill, from a date on."""
+
+    __tablename__ = "compute_prices"
+    __table_args__ = (
+        sa.CheckConstraint("unit_price >= 0", name="unit_price_non_negative"),
+        sa.Index("ix_compute_prices_sku", "sku", "region", "effective_from"),
+    )
+
+    price_id: Mapped[UUID] = _uuid_pk()
+    sku: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    sku_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The export line's region; one SKU name can cover several (`Americas`).
+    region: Mapped[str | None] = mapped_column(sa.Text)
+    unit: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
+    effective_from: Mapped[date] = mapped_column(sa.Date, nullable=False)
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeMarkup(Base):
+    """The multiplier shown on cost from a date on (2.0 at launch)."""
+
+    __tablename__ = "compute_markups"
+    __table_args__ = (sa.CheckConstraint("multiplier > 0", name="multiplier_positive"),)
+
+    markup_id: Mapped[UUID] = _uuid_pk()
+    multiplier: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
+    effective_from: Mapped[date] = mapped_column(sa.Date, nullable=False, unique=True)
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeUsageAmount(Base):
+    """One number on one attempt: estimate, billed, allocated or adjustment."""
+
+    __tablename__ = "compute_usage_amounts"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "kind = 'adjustment' OR cents >= 0", name="cents_non_negative"
+        ),
+        sa.Index("ix_compute_usage_amounts_attempt", "attempt_id", "kind"),
+        sa.Index("ix_compute_usage_amounts_month", "booked_month", "account"),
+        sa.Index(
+            "uq_compute_usage_amounts_estimate",
+            "attempt_id",
+            unique=True,
+            postgresql_where=sa.text("kind = 'estimate'"),
+        ),
+        sa.Index(
+            "uq_compute_usage_amounts_billed",
+            "attempt_id",
+            "bill_line_id",
+            unique=True,
+            postgresql_where=sa.text("kind IN ('billed', 'adjustment')"),
+        ),
+    )
+
+    amount_id: Mapped[UUID] = _uuid_pk()
+    attempt_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("compute_usage_attempts.attempt_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    kind: Mapped[AmountKind] = mapped_column(
+        pg_enum(AmountKind, "compute_amount_kind"), nullable=False
+    )
+    #: `user:<user_id>` or `platform:compute`, the account names `ledger_entries` uses.
+    account: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    booked_month: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    bill_line_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("compute_bill_lines.line_id", ondelete="RESTRICT")
+    )
+    #: The attempt's share of its bill line or day's pool.
+    split_ratio: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    allocation_run_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    allocation_service: Mapped[str | None] = mapped_column(sa.Text)
+    allocation_date: Mapped[date | None] = mapped_column(sa.Date)
+    price_ids: Mapped[list[UUID] | None] = mapped_column(sa.ARRAY(sa.Uuid))
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeMonthClose(Base):
+    """One closed month: each line, the invoice and the difference, in micros."""
+
+    __tablename__ = "compute_month_closes"
+
+    close_id: Mapped[UUID] = _uuid_pk()
+    invoice_month: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    closed_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    user_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    platform_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    always_on_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    unattributed_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    credits_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    #: Restatements of earlier closed months booked here; this invoice lacks them.
+    carried_in_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    carried_in_months: Mapped[list[str]] = mapped_column(
+        sa.ARRAY(sa.Text), nullable=False, server_default=sa.text("'{}'")
+    )
+    rounding_residual_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    invoice_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    invoice_credits_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    difference_micros: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    difference_credits_micros: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False
+    )
+    latest_usage_date: Mapped[date | None] = mapped_column(sa.Date)
+    closed_at: Mapped[datetime] = created_at()

@@ -4,12 +4,16 @@ shapes as recorded live on 2026-10-11 (`tests/fixtures/cloud_run_jobs`)."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol
 
+logger = logging.getLogger(__name__)
 API = "https://run.googleapis.com/v2"
 SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
 #: Connect and read seconds per request: a stalled call frees its thread and is retried.
@@ -34,6 +38,23 @@ class ExecutionView:
     name: str
     state: ExecutionState
     message: str | None = None
+    #: When its task started and when it finished, as the API reports them.
+    start_time: datetime | None = None
+    completion_time: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JobShape:
+    """What one execution of the job is given, read from the job's own template."""
+
+    job: str
+    region: str
+    vcpus: Decimal | None
+    memory_mib: int | None
+
+
+#: Writes the usage record for an execution about to start; it checks nothing.
+LaunchRecorder = Callable[[JobShape], Awaitable[None]]
 
 
 class CloudRunJobError(RuntimeError):
@@ -56,6 +77,7 @@ class CloudRunJobs:
     ) -> None:
         """One job, called through *session* (a fresh authorized one when None)."""
         self._job = f"projects/{project}/locations/{region}/jobs/{job}"
+        self._job_id, self._region = job, region
         self._session = session
 
     def _authorized(self) -> _Session:
@@ -77,8 +99,38 @@ class CloudRunJobs:
         )
         return response.status_code, response.json() if response.content else {}
 
-    async def run(self, env: Mapping[str, str], *, timeout_seconds: int) -> str:
-        """Start one execution with *env* added to the container; its name."""
+    async def shape(self) -> JobShape:
+        """The CPU and memory the job's template gives each execution."""
+        status, body = await self._call("GET", f"{API}/{self._job}")
+        if status != 200:
+            raise _error(status, body)
+        containers = (body.get("template") or {}).get("template", {}).get("containers")
+        limits = ((containers or [{}])[0].get("resources") or {}).get("limits") or {}
+        return JobShape(
+            self._job_id,
+            self._region,
+            _cpus(limits.get("cpu")),
+            _memory_mib(limits.get("memory")),
+        )
+
+    async def run(
+        self,
+        env: Mapping[str, str],
+        *,
+        timeout_seconds: int,
+        record: LaunchRecorder,
+    ) -> str:
+        """Record the launch, then start one execution with *env* added; its name.
+        A failed record is logged, never a refused launch (`LaunchMeter`)."""
+        try:
+            shape = await self.shape()
+        except Exception:  # noqa: BLE001 -- an unknown shape is recorded unpriced
+            logger.warning("template unreadable for %s", self._job, exc_info=True)
+            shape = JobShape(self._job_id, self._region, None, None)
+        try:
+            await record(shape)
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            logger.warning("usage record failed for %s", self._job, exc_info=True)
         overrides = {
             "containerOverrides": [
                 {"env": [{"name": key, "value": value} for key, value in env.items()]}
@@ -108,17 +160,27 @@ class CloudRunJobs:
             return None
         if status != 200:
             raise _error(status, body)
+        start = _timestamp(body.get("startTime"))
+        end = _timestamp(body.get("completionTime"))
         if not body.get("completionTime"):
-            return ExecutionView(name, ExecutionState.RUNNING)
+            return ExecutionView(
+                name, ExecutionState.RUNNING, start_time=start, completion_time=end
+            )
         if body.get("succeededCount"):
-            return ExecutionView(name, ExecutionState.SUCCEEDED)
+            return ExecutionView(
+                name, ExecutionState.SUCCEEDED, start_time=start, completion_time=end
+            )
         if body.get("cancelledCount"):
-            return ExecutionView(name, ExecutionState.CANCELLED)
+            return ExecutionView(
+                name, ExecutionState.CANCELLED, start_time=start, completion_time=end
+            )
         completed: dict[str, Any] = next(
             (c for c in body.get("conditions") or [] if c.get("type") == "Completed"),
             {},
         )
-        return ExecutionView(name, ExecutionState.FAILED, completed.get("message"))
+        return ExecutionView(
+            name, ExecutionState.FAILED, completed.get("message"), start, end
+        )
 
     async def cancel(self, name: str) -> None:
         """Stop execution *name*; one that already ended counts as stopped."""
@@ -128,6 +190,37 @@ class CloudRunJobs:
         if status == 200 or error.get("status") in ("FAILED_PRECONDITION", "NOT_FOUND"):
             return
         raise _error(status, body)
+
+
+def _timestamp(raw: object) -> datetime | None:
+    """An API timestamp (`2026-10-17T18:34:45.495914Z`), or None."""
+    return datetime.fromisoformat(raw) if isinstance(raw, str) and raw else None
+
+
+def _cpus(raw: object) -> Decimal | None:
+    """A CPU limit (`2`, `1000m`) in vCPUs."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    return Decimal(raw[:-1]) / 1000 if raw.endswith("m") else Decimal(raw)
+
+
+_MEMORY_UNITS = {
+    "Ki": 1 / 1024,
+    "Mi": 1,
+    "Gi": 1024,
+    "M": 1e6 / 2**20,
+    "G": 1e9 / 2**20,
+}
+
+
+def _memory_mib(raw: object) -> int | None:
+    """A memory limit (`8Gi`, `512Mi`, `4G`) in MiB."""
+    if not isinstance(raw, str):
+        return None
+    match = re.fullmatch(r"([0-9.]+)(Ki|Mi|Gi|M|G)", raw)
+    if match is None:
+        return None
+    return round(float(match[1]) * _MEMORY_UNITS[match[2]])
 
 
 def _error(status: int, body: Any) -> CloudRunJobError:

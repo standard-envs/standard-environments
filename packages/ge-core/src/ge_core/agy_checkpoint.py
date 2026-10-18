@@ -134,7 +134,9 @@ def masked_database(source: Path, target: IO[str], mask: Callable[[str], str]) -
                 ]
                 # Protobuf sizes describe the masked bytes.
                 if table == "gen_metadata":
-                    values[columns.index("size")] = len(values[columns.index("data")])
+                    data = values[columns.index("data")]
+                    if data is not None:
+                        values[columns.index("size")] = len(data)
                 assignments = ",".join(f'"{column}"=?' for column in columns)
                 snapshot.execute(
                     f'UPDATE "{table}" SET {assignments} WHERE rowid=?',

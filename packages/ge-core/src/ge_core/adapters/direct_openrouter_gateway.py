@@ -652,15 +652,22 @@ class DirectOpenRouterGateway(ModelGateway):
             if target.ordinal != usage.target_ordinal:
                 raise ValueError("usage target ordinal is not admitted")
             price = target.price
-            uncached = usage.n_input_tokens - usage.n_cache_tokens
+            written = usage.n_cache_write_tokens or 0
+            uncached = usage.n_input_tokens - usage.n_cache_tokens - written
             cache_rate = (
                 price.input_cache_read_usd_per_token
                 if price.input_cache_read_usd_per_token is not None
                 else price.input_usd_per_token
             )
+            write_rate = (
+                price.input_cache_write_usd_per_token
+                if price.input_cache_write_usd_per_token is not None
+                else price.input_usd_per_token
+            )
             rated = (
                 Decimal(uncached) * price.input_usd_per_token
                 + Decimal(usage.n_cache_tokens) * cache_rate
+                + Decimal(written) * write_rate
                 + Decimal(usage.n_output_tokens) * price.output_usd_per_token
                 + (price.request_usd or Decimal(0))
             )

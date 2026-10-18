@@ -74,7 +74,9 @@ class LedgerEntry(Base):
 
 
 class CostAttribution(Base):
-    """Settled model spend and compute, attributed to one trial (SPEC 5.5).
+    """Settled model spend, attributed to one trial (SPEC 5.5).
+
+    Compute is metered per attempt in `compute_usage_attempts`, not here.
 
     Primary-keyed on `trial_id` because `CostMeter.record` is required to be
     idempotent per trial, and a primary key is the cheapest way to make that
@@ -95,10 +97,6 @@ class CostAttribution(Base):
             "(cost_usd IS NULL) = (cost_measurement_source IS NULL)",
             name="cost_measurement_source_shape",
         ),
-        sa.CheckConstraint(
-            "compute_seconds IS NULL OR compute_seconds >= 0",
-            name="compute_seconds_non_negative",
-        ),
         sa.Index("ix_cost_attribution_user_recorded", "user_id", "recorded_at"),
     )
 
@@ -117,11 +115,12 @@ class CostAttribution(Base):
     n_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: Input tokens written to the provider's cache, priced at the write rate.
+    n_cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[float | None] = mapped_column(sa.Float)
     cost_measurement_source: Mapped[CostMeasurementSource | None] = mapped_column(
         pg_enum(CostMeasurementSource, "cost_measurement_source")
     )
-    compute_seconds: Mapped[float | None] = mapped_column(sa.Float)
     #: The virtual key this was attributed through, which is what makes
     #: attribution accurate rather than estimated (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)

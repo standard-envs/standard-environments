@@ -28,6 +28,7 @@ const DETAIL: analysesApi.AnalysisDetail = {
   stale: true,
   groupId: null,
   jobIds: [],
+  trialIds: [],
   status: "ready",
   agent: null,
   error: null,

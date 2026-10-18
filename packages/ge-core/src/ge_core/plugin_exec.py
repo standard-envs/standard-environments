@@ -15,7 +15,8 @@ import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import IO, Protocol
@@ -40,7 +41,7 @@ from ge_core.pinned_clis import (
 )
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
-from ge_core.scrubber import scrub
+from ge_core.scrubber import scrub, scrub_structure
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
@@ -457,45 +458,45 @@ _CUTS = ' \t",;'
 _KEY_BEGIN, _KEY_END = "-----BEGIN", "-----END"
 
 
+def mask_trajectory(source: Path, target: IO[str], material: Sequence[str]) -> None:
+    """Mask ATIF keys and values while retaining valid JSON structure."""
+    with source.open(encoding="utf-8") as incoming:
+        value = json.load(incoming)
+    json.dump(scrub_structure(value, lambda text: _masked(text, material)), target)
+
+
 def _keep_trajectory(
     analysis_id: UUID,
     name: str,
-    path: Path,
-    identity: tuple[int, int],
+    converted: Converted | None,
     material: Sequence[str],
     store: TraceStore,
-    convert: Callable[[Path, tuple[int, int]], Path | None],
 ) -> int:
-    """Keep masked ATIF or a failure receipt beside the native trace."""
-    made: Path | None = None
+    """Keep the session's masked ATIF, made before the result, or a failure receipt."""
     try:
-        made = convert(path, identity)
-        if made is None:
-            raise ValueError("Harbor produced no trajectory")
-        with (
-            made.open(encoding="utf-8", errors="replace") as source,
-            store.open_write(
-                trace_name(analysis_id, f"{name}.trajectory.json")
-            ) as target,
-        ):
-            _mask_stream(source, target, material)
+        if converted is None or converted.trajectory is None:
+            raise ValueError(converted.error if converted else "not converted")
+        with store.open_write(
+            trace_name(analysis_id, f"{name}.trajectory.json")
+        ) as target:
+            mask_trajectory(converted.trajectory, target, material)
         return 1
     except Exception as exc:
         logger.warning("trajectory of %s not kept: %s", name, type(exc).__name__)
+        error = converted.error if converted and converted.error else None
         try:
             with store.open_write(
                 trace_name(analysis_id, f"{name}.atif-status.json")
             ) as target:
                 target.write(
-                    json.dumps({"status": "failed", "error": type(exc).__name__})
+                    json.dumps(
+                        {"status": "failed", "error": error or type(exc).__name__}
+                    )
                 )
             return 1
         except Exception:
             logger.warning("ATIF status receipt could not be retained")
             return 0
-    finally:
-        if made is not None:
-            shutil.rmtree(made.parent, ignore_errors=True)
 
 
 def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
@@ -543,7 +544,19 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
         target.write(_masked(carry, material))
 
 
-def harbor_trajectory(
+@dataclass(frozen=True)
+class Converted:
+    """One session as Harbor's agent read it: its ATIF file (None when it wrote none),
+    the token counts it found, and the failure's type name when conversion raised."""
+
+    trajectory: Path | None
+    input: int | None = None
+    cached: int | None = None
+    output: int | None = None
+    error: str | None = None
+
+
+def harbor_conversion(
     path: Path,
     identity: tuple[int, int],
     *,
@@ -555,10 +568,9 @@ def harbor_trajectory(
     filename: str | None = None,
     events: Path | None = None,
     stream_name: str | None = None,
-) -> Path | None:
-    """The ATIF trajectory Harbor's own *agent* writes from one trace file, linked into
-    a fresh logs folder at *place*; None when it writes none. The caller removes a
-    returned one; any other path removes the folder here."""
+) -> Converted | None:
+    """What Harbor's agent reads from a selected trace; None for another source name.
+    The caller removes a returned trajectory's folder; any other is gone here."""
     from harbor.agents.factory import AgentFactory
     from harbor.models.agent.context import AgentContext
     from harbor.models.agent.name import AgentName
@@ -578,15 +590,87 @@ def harbor_trajectory(
         made = AgentFactory.get_agent_class(AgentName(agent))(
             logs_dir=logs, model_name=model
         )
-        made.populate_context_post_run(AgentContext())
+        context = AgentContext()
+        made.populate_context_post_run(context)
+        counts = (
+            context.n_input_tokens,
+            context.n_cache_tokens,
+            context.n_output_tokens,
+        )
         out = logs / "trajectory.json"
         if out.is_file():
-            return out
+            return Converted(out, *counts)
     except BaseException:
         shutil.rmtree(logs, ignore_errors=True)
         raise
     shutil.rmtree(logs, ignore_errors=True)
-    return None
+    return Converted(None, *counts)
+
+
+def harbor_trajectory(
+    path: Path,
+    identity: tuple[int, int],
+    *,
+    agent: str,
+    place: str,
+    model: str,
+    scratch: Path,
+) -> Path | None:
+    """The ATIF trajectory `harbor_conversion` makes of one trace file; None when Harbor
+    writes none. The caller removes a returned one's folder."""
+    converted = harbor_conversion(
+        path, identity, agent=agent, place=place, model=model, scratch=scratch
+    )
+    return converted.trajectory if converted is not None else None
+
+
+def convert_traces(
+    home: Path,
+    logs: Path,
+    globs: Sequence[str],
+    convert: Callable[[Path, tuple[int, int]], Converted | None],
+    conversions: dict[tuple[int, int], Converted] | None = None,
+) -> dict[tuple[int, int], Converted]:
+    """Each HOME session file converted once into *conversions* by identity, so a caller
+    cancelled midway still holds what to remove; a raise is kept as its type name."""
+    conversions = {} if conversions is None else conversions
+    try:
+        files = _trace_files(home, logs, globs)
+    except Exception as exc:
+        # Traces never fail a run: with no sessions read, usage falls back to stdout.
+        logger.warning("sessions not listed: %s", type(exc).__name__)
+        return conversions
+    for name, path, identity in files:
+        if not name.startswith("home/") or identity in conversions:
+            continue  # the CLI's own output, or a hard link to a converted file
+        try:
+            converted = convert(path, identity)
+            if converted is not None:
+                conversions[identity] = converted
+        except Exception as exc:
+            logger.warning("session %s not converted: %s", name, type(exc).__name__)
+            conversions[identity] = Converted(None, error=type(exc).__name__)
+    return conversions
+
+
+def session_usage(
+    conversions: Mapping[tuple[int, int], Converted],
+) -> dict[str, int] | None:
+    """The run's usage summed over every session Harbor read; None when there are none,
+    one failed or lacks a count, or a total overflows the column."""
+    found = list(conversions.values())
+    if not found or any(
+        c.error is not None or None in (c.input, c.cached, c.output) for c in found
+    ):
+        return None
+    totals = {
+        "input_tokens": sum(c.input or 0 for c in found),
+        "cached_input_tokens": sum(c.cached or 0 for c in found),
+        "output_tokens": sum(c.output or 0 for c in found),
+    }
+    if any(total > MAX_TOKEN_COUNT for total in totals.values()):
+        return None  # usage the columns cannot hold is lost, never the report
+    return totals
 
 
 async def store_traces(
@@ -597,11 +681,10 @@ async def store_traces(
     globs: Sequence[str],
     material: Sequence[str],
     store: TraceStore,
-    convert: Callable[[Path, tuple[int, int]], Path | None] | None = None,
-    conversion_source: str | None = None,
+    conversions: Mapping[tuple[int, int], Converted] | None = None,
 ) -> int:
     """Keep every trace file of a run, masked in bounded pieces, whole and uncapped, and
-    each HOME trace's *convert*ed trajectory beside it; how many objects were kept."""
+    beside each HOME trace its trajectory from *conversions*; how many were kept."""
     kept = 0
     used: set[str] = set()
     seen: set[tuple[int, int]] = set()
@@ -643,12 +726,12 @@ async def store_traces(
             logger.warning("trace %s not kept: %s", name, type(exc).__name__)
             continue
         if (
-            convert is not None
+            conversions is not None
+            and identity in conversions
             and name.startswith("home/")
-            and (conversion_source is None or path.name == conversion_source)
         ):
             kept += _keep_trajectory(
-                analysis_id, name, path, identity, material, store, convert
+                analysis_id, name, conversions.get(identity), material, store
             )
     return kept
 
@@ -822,11 +905,32 @@ def _converter(
     home: Path | None = None,
     events: Path | None = None,
 ) -> Callable[[Path, tuple[int, int]], Path | None] | None:
-    """Harbor's converter for *run*'s traces, from its row; None when it names none."""
+    """Harbor's trajectory converter for *run*'s traces; None if its row names none."""
+    conversion = _conversion(run, model, scratch, home=home, events=events)
+    if conversion is None:
+        return None
+
+    def trajectory(path: Path, identity: tuple[int, int]) -> Path | None:
+        """Unwrap a selected session's trajectory from its usage conversion."""
+        converted = conversion(path, identity)
+        return converted.trajectory if converted is not None else None
+
+    return trajectory
+
+
+def _conversion(
+    run: PluginRun,
+    model: str,
+    scratch: Path,
+    *,
+    home: Path | None = None,
+    events: Path | None = None,
+) -> Callable[[Path, tuple[int, int]], Converted | None] | None:
+    """Harbor's agent for *run*'s traces, with counts; None when its row names none."""
     if run.harbor_agent is None:
         return None
     return functools.partial(
-        harbor_trajectory,
+        harbor_conversion,
         agent=run.harbor_agent,
         place=run.harbor_logs,
         model=model,
@@ -900,6 +1004,7 @@ async def run_plugin(
     signin = secret if order.credential is CredentialKind.SIGNIN else None
     home = plugin_home(work, row, order.credential, secret)
     logs = Path(tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=work.resolve()))
+    conversions: dict[tuple[int, int], Converted] = {}
     try:
         skills = home / row.run.skills_dir
         await storage.materialise_dir(skill[0], skills)
@@ -968,7 +1073,17 @@ async def run_plugin(
                 logger.warning(
                     "refreshed sign-in not handed back: %s", type(exc).__name__
                 )
-        usage = parse_usage(stdout_path)
+        # Every session is read by Harbor once, before the result: a subagent's spend is
+        # only in its own file, and the result is written before any trace is uploaded.
+        conversion = _conversion(row.run, order.model, logs.parent, events=stdout_path)
+        if conversion is not None:
+            convert_traces(home, logs, row.run.traces, conversion, conversions)
+        lead = parse_usage(stdout_path)
+        usage = session_usage(conversions) if conversions else lead
+        if usage is not None and conversions and lead:
+            # Sessions are files the agent can rewrite; the CLI's stdout, outside its
+            # reach, is each count's floor.
+            usage = {key: max(value, lead.get(key, 0)) for key, value in usage.items()}
 
         async def ended() -> PluginResult:
             """The run's result once the CLI has exited, its report stored."""
@@ -1057,15 +1172,15 @@ async def run_plugin(
                         globs=row.run.traces,
                         material=material,
                         store=traces,
-                        convert=_converter(
-                            row.run, order.model, logs.parent, events=stdout_path
-                        ),
-                        conversion_source=row.run.harbor_source,
+                        conversions=conversions if conversion is not None else None,
                     )
                 except Exception as exc:
                     # Lost traces cost the trace; never the run's result.
                     logger.warning("traces not kept: %s", type(exc).__name__)
     finally:
+        for converted in conversions.values():
+            if converted.trajectory is not None:
+                shutil.rmtree(converted.trajectory.parent, ignore_errors=True)
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(logs, ignore_errors=True)
 

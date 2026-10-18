@@ -186,6 +186,7 @@ from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
 )
+from ge_core.harbor.trajectory_metrics import retained_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
@@ -228,6 +229,7 @@ from ge_core.ports.runner import (
     PhaseTreeSource,
     PlacementObserver,
     RunHandle,
+    RunnerLaunchMetering,
     RunnerPhaseAdmission,
     RunStatus,
     RuntimeState,
@@ -267,6 +269,7 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.metering import JobUsageMeter, close_job_attempts
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.run_group_concurrency import (
@@ -1058,18 +1061,34 @@ class JobService:
 
     async def _record_provider_metadata(self, job: JobSubmission) -> None:
         """Persist what a remote lane knows about the run that the tree does not."""
+        metadata = await self._provider_metadata(job)
+        if metadata is not None:
+            apply_provider_metadata(job, metadata)
+
+    async def _provider_metadata(self, job: JobSubmission) -> dict[str, Any] | None:
+        """A remote lane's per-phase report for *job*, or None when it has none."""
         describe = self._runner_attr(job, "provider_metadata")
         if describe is None:
-            return
+            return None
         try:
             metadata = describe(job.job_id)
             if inspect.isawaitable(metadata):
                 metadata = await metadata
         except Exception:  # noqa: BLE001 -- metadata must not fail a finished job
             logger.warning("provider metadata unavailable for %s", job.job_id)
-            return
-        if isinstance(metadata, dict):
-            apply_provider_metadata(job, metadata)
+            return None
+        return metadata if isinstance(metadata, dict) else None
+
+    async def _phase_report(self, job: JobSubmission) -> dict[str, Any] | None:
+        """*job*'s phase report for the usage books: None when its lane keeps none,
+        `{}` when it keeps one naming no phase; a failed read raises."""
+        describe = self._runner_attr(job, "provider_metadata")
+        if describe is None:
+            return None
+        metadata = describe(job.job_id)
+        if inspect.isawaitable(metadata):
+            metadata = await metadata
+        return metadata if isinstance(metadata, dict) else {}
 
     def _runner_attr(self, job: JobSubmission, name: str) -> Any:
         """An optional runner method for this job, or None when unserved."""
@@ -1374,6 +1393,9 @@ class JobService:
         runner = self._services.runner_for(job.environment, job.kind)
         if runner is None:
             raise UnservedEnvironment(job.environment)
+        if isinstance(runner, RunnerLaunchMetering):
+            # Bound in place before any job-local copy: probe caches key on the object.
+            runner.use_launch_meter(JobUsageMeter(self._sessionmaker))
         if isinstance(runner, RunnerImageProfiles):
             runner = runner.for_preparation(
                 getattr(job, "external_ref", None),
@@ -3042,6 +3064,14 @@ class JobService:
         status: RunStatus,
     ) -> None:
         """Retain direct analysis cancellations before acknowledging terminal work."""
+        # Paths that fail a job without this ack: `close_terminal_attempts` closes them.
+        await close_job_attempts(
+            session,
+            job,
+            status,
+            lambda: self._phase_report(job),
+            datetime.now(UTC),
+        )
         if job.kind == TRIAL_ANALYZE_KIND and status is RunStatus.CANCELLED:
             await record_trial_analysis(
                 session,
@@ -3414,6 +3444,20 @@ class JobService:
                 raise ValueError(
                     "terminal Harbor trial does not match the immutable model route"
                 )
+            attribution = await session.get(CostAttribution, trial.trial_id)
+            written = retained_cache_writes(trial.retained_metrics)
+            # The harness writes its own trajectory: a count past the input is dropped.
+            if written is not None and (trial.n_cache_tokens or 0) + written > (
+                trial.n_input_tokens or 0
+            ):
+                written = None
+            # A trial reconciled before write counts existed replays as it was priced.
+            if (
+                trial.trial_id in prior_reconciled_trial_ids
+                and attribution is not None
+                and attribution.n_cache_write_tokens is None
+            ):
+                written = None
             usage = ObservedModelUsage(
                 route_id=route.route_id,
                 usage_id=f"trial:{trial.trial_id}",
@@ -3426,9 +3470,9 @@ class JobService:
                 harbor_reported_cost_usd=(
                     Decimal(str(trial.cost_usd)) if trial.cost_usd is not None else None
                 ),
+                n_cache_write_tokens=written,
             )
             result = await self._services.model_gateway.finish_run(route, usage)
-            attribution = await session.get(CostAttribution, trial.trial_id)
             if trial.trial_id in prior_reconciled_trial_ids:
                 identical = (
                     attribution is not None
@@ -3438,6 +3482,7 @@ class JobService:
                     and attribution.n_input_tokens == trial.n_input_tokens
                     and attribution.n_cache_tokens == trial.n_cache_tokens
                     and attribution.n_output_tokens == trial.n_output_tokens
+                    and attribution.n_cache_write_tokens == usage.n_cache_write_tokens
                     and attribution.credential_id == route.credential_id
                     and attribution.credential_source == route.credential_source
                     and attribution.cost_usd is not None
@@ -3470,6 +3515,7 @@ class JobService:
                     credential_source=route.credential_source,
                 )
                 session.add(attribution)
+            attribution.n_cache_write_tokens = usage.n_cache_write_tokens
             attribution.cost_usd = float(result.snapshot_rated_cost_usd)
             attribution.cost_measurement_source = (
                 CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT

@@ -552,13 +552,24 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
 
     assert config["model_list"] == [
         {
+            "model_name": "openrouter/anthropic/*",
+            "litellm_params": {
+                "model": "openrouter/anthropic/*",
+                "api_key": "os.environ/OPENROUTER_API_KEY",
+                "allowed_openai_params": ["reasoning_effort"],
+                "cache_control_injection_points": PLATFORM_GATEWAY_PROVIDERS[
+                    "openrouter"
+                ].cache_control_points("anthropic/*"),
+            },
+        },
+        {
             "model_name": "openrouter/*",
             "litellm_params": {
                 "model": "openrouter/*",
                 "api_key": "os.environ/OPENROUTER_API_KEY",
                 "allowed_openai_params": ["reasoning_effort"],
             },
-        }
+        },
     ]
     assert config["general_settings"] == {
         "master_key": "os.environ/LITELLM_MASTER_KEY",

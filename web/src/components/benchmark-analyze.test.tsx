@@ -21,7 +21,7 @@ const SECOND = "22222222-2222-4222-8222-222222222222";
 const CAP_TITLE = "Metrics compares up to 8 at a time. Clear one to pick this.";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
-vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable }: { launchable?: boolean }) => <span data-launchable={String(launchable)}>Analyze control</span> }));
+vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
 const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
@@ -44,7 +44,8 @@ vi.mock("@/data/analysis-export", async (importOriginal) => {
   return { ...actual, buildExport: vi.fn(actual.buildExport) };
 });
 vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
-vi.mock("@/data/analyses-client", () => ({
+vi.mock("@/data/analyses-client", async (importOriginal) => ({
+  analyzedTarget: (await importOriginal<typeof import("@/data/analyses-client")>()).analyzedTarget,
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
   fetchAnalysis: vi.fn(async () => ({ files: [{ path: "metrics.json" }] })),
   fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
@@ -311,7 +312,7 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
 function savedAnalysis(fields: Partial<Analysis>): Analysis {
   return {
     analysisId: FIRST, targetKind: "run_group", roundId: null, roundRevision: null, currentRevision: null, stale: false,
-    groupId: null, jobIds: [], status: "ready", agent: "codex", error: null, canCancel: false, canDelete: false,
+    groupId: null, jobIds: [], trialIds: [], status: "ready", agent: "codex", error: null, canCancel: false, canDelete: false,
     tokens: null, fileCount: 3, producer: "run-analysis@0.4.1", model: null, author: "Ada", createdAt: "2026-10-13T12:00:00Z",
     ...fields,
   };
@@ -569,12 +570,184 @@ it("names the provider when two rows differ only by it", async () => {
   expect(screen.getByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low · azure" })).toBeInTheDocument();
 });
 
-it("points a pooled row to its runs for GE Analyze", async () => {
+it("puts GE analyze and a row's report on every row, with nothing to select or baseline", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();
   mount("custom");
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
-  expect(await screen.findByText("GE Analyze reads one run at a time. Expand this row and select one of its runs.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getAllByText("Analyze control")).toHaveLength(groupPage.items.length + groupPage.incomplete.length));
+  expect(screen.queryByRole("checkbox", { name: /^Select / })).toBeNull();
+  expect(screen.queryByRole("radio", { name: /^Baseline / })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Run GE Analyze/ })).toBeNull();
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  // A one-run row is that run, so the reports made on it before rows existed still show.
+  const targets = screen.getAllByText("Analyze control").map((control) => JSON.parse(control.getAttribute("data-target")!));
+  expect(targets).toContainEqual({ kind: "run_group", groupId: xhigh.evidence[0].group_id });
+  await waitFor(() => expect(document.querySelectorAll("[data-launchable='true']")).toHaveLength(targets.length));
+});
+
+it("analyzes a row pooled from several runs by its jobs, launchable only when the viewer submitted every run", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const other = { group_id: "c2b1d0e4-8d7a-4b5f-9e2c-1a3b4c5d6e7f", job_id: "d3c2b1a0-9e8d-4c7b-8a6f-5e4d3c2b1a09" };
+  const page = { ...groupPage, items: groupPage.items.map((row) => row !== xhigh ? row : { ...row, evidence: row.evidence.map((item, index) => index === 2 ? { ...item, ...other } : item) }) };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  vi.mocked(fetchRunGroup).mockImplementation(async (groupId: string) => ({ groupId, submittedBy: groupId === other.group_id ? "someone-else" : "dev-contributor" }) as never);
+  onTestFinished(() => { vi.mocked(fetchRunGroup).mockImplementation(async (groupId: string) => ({ groupId, submittedBy: "dev-contributor" }) as never); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const target = JSON.stringify({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id, other.job_id], trialIds: xhigh.evidence.map((item) => item.trial_id).sort() });
+  const pooled = await waitFor(() => screen.getAllByText("Analyze control").find((control) => control.getAttribute("data-target") === target)!);
+  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalledWith(other.group_id, expect.anything()));
+  expect(pooled).toHaveAttribute("data-launchable", "false");
+});
+
+it("analyzes a run that feeds several rows by each row's own trials, not the whole run or its jobs", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const shared = xhigh.evidence[0].group_id;
+  // One run group that launched both targets pools into both model rows.
+  const page = { ...groupPage, items: groupPage.items.map((row) => row === xhigh ? row : { ...row, evidence: row.evidence.map((item) => ({ ...item, group_id: shared })) }) };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const targets = (await screen.findAllByText("Analyze control")).map((control) => JSON.parse(control.getAttribute("data-target")!));
+  expect(targets).not.toContainEqual({ kind: "run_group", groupId: shared });
+  // The shared run's jobs hold every model's trials, so the row names its own.
+  expect(targets).toContainEqual({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id], trialIds: xhigh.evidence.map((item) => item.trial_id).sort() });
+});
+
+it("keeps the selection's Task QA handoff while a row's report is viewed", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => (await original(target, ...args)).map((analysis) => ({ ...analysis, analysisId: target.kind === "run_group" && target.groupId === low.evidence[0].group_id ? OLDER : NEWER })));
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const handedOff = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null")?.analysis_ids;
+  await waitFor(() => expect(handedOff()).toEqual([NEWER]));
+  const index = screen.getAllByText("Analyze control").findIndex((control) => control.getAttribute("data-target")!.includes(low.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  expect(await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · low" })).toBeInTheDocument();
+  await waitFor(() => expect(fetchAnalyses).toHaveBeenCalledWith({ kind: "run_group", groupId: low.evidence[0].group_id }, expect.anything()));
+  expect(handedOff()).toEqual([NEWER]);
+  expect(xhigh.evidence[0].group_id).not.toBe(low.evidence[0].group_id);
+});
+
+it("shows no report below the GE Analyze table until a row's View analysis is clicked, whatever Metrics selected", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await screen.findAllByText("Analyze control");
+  expect(screen.queryByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeNull();
+  expect(screen.queryByText(/No completed GE Analyze report yet/)).toBeNull();
+});
+
+it("closes a viewed report when the workspace tab changes", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
+  const heading = await screen.findByRole("heading", { name: /gpt-6-luna · codex@0\.162\.1/ });
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await screen.findAllByText("Analyze control");
+  expect(screen.queryByRole("heading", { name: heading.textContent! })).toBeNull();
+});
+
+it("lets no row claim a whole run when the group spans more than one leaderboard page", async () => {
+  const page = { ...groupPage, total: groupPage.items.length + 50, limit: 50 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const targets = (await screen.findAllByText("Analyze control")).map((control) => JSON.parse(control.getAttribute("data-target")!));
+  expect(targets.length).toBeGreaterThan(0);
+  for (const target of targets) expect(target.kind).toBe("jobs");
+});
+
+it("shows a row's newest report when it is viewed again after a launch added one", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const view = async () => {
+    const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+    await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  };
+  await view();
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(xhigh.evidence[0].group_id, expect.anything()));
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => (await original(target, ...args)).map((analysis) => ({ ...analysis, analysisId: NEWER })));
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await view();
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.anything()));
+});
+
+it("reloads the open row's report when that row launches a new analysis", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(xhigh.evidence[0].group_id, expect.anything()));
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => (await original(target, ...args)).map((analysis) => ({ ...analysis, analysisId: NEWER })));
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  await user.click(screen.getAllByRole("button", { name: "Launched" })[index]);
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.anything()));
+});
+
+it("closes a viewed report when the comparison it was opened in changes", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
+  const heading = await screen.findByRole("heading", { name: /gpt-6-luna · codex@0\.162\.1/ });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: heading.textContent! })).toBeNull());
+});
+
+it("shows the analysis picked on a row below the table and keeps the pick in the URL", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "Pick older" })[index]);
+  expect(await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeInTheDocument();
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("analysis")).toEqual([`${XHIGH_ROW}:55555555-5555-4555-8555-555555555555`]));
+});
+
+it("shows a row's report below the table when its View analysis is clicked", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  expect(screen.queryByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeNull();
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const index = screen.getAllByText("Analyze control").findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  expect(await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeInTheDocument();
+  await waitFor(() => expect(fetchAnalyses).toHaveBeenCalledWith({ kind: "run_group", groupId: xhigh.evidence[0].group_id }, expect.anything()));
 });
 
 it("lets only a run's submitter launch GE Analyze on a run inside a row", async () => {
@@ -667,7 +840,7 @@ it("bounds aggregate Metrics selections", async () => {
 });
 
 /** A custom benchmark's model rows show the same cap and scroll inside a four-row viewport. */
-it("explains the Metrics cap on custom model rows and lifts it in GE Analyze", async () => {
+it("explains the Metrics cap on custom model rows, and GE Analyze has no selection to cap", async () => {
   const [base] = groupPage.items;
   const items = Array.from({ length: 9 }, (_, index) => ({ ...base, configuration_id: `sha256:cap-${index}`,
     configuration: { ...base.configuration, reasoning_effort: `effort-${index}` } }));
@@ -685,10 +858,11 @@ it("explains the Metrics cap on custom model rows and lifts it in GE Analyze", a
   expect(region.querySelector("thead")).toHaveClass("sticky", "top-0");
   expect(screen.queryByText(/Compare up to 8/)).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
-  expect(ninth).toBeEnabled();
-  expect(ninth.parentElement).not.toHaveAttribute("title");
-  expect(ninth).not.toHaveAccessibleDescription();
-  expect(within(region).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent(/^Select$/);
+  // Each GE Analyze row launches and views its own analysis, so there is nothing to tick or cap.
+  const rows = await screen.findByRole("region", { name: "Model rows" });
+  expect(within(rows).queryByRole("columnheader", { name: /^Select/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /^Select / })).toBeNull();
+  expect(rows.querySelector("thead")).toHaveClass("sticky", "top-0");
 });
 
 /** Analysis status does not load unused live snapshots, even for an oversized shared selection. */
@@ -705,7 +879,7 @@ it.each([true, false])("reads Analysis status without live snapshots; saved repo
   await screen.findByRole("alert");
   await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
   if (savedExists) await waitFor(() => expect(screen.getAllByRole("button", { name: "Use recommendations" })).toHaveLength(9));
-  else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report for this run yet/)).toHaveLength(9));
+  else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report yet/)).toHaveLength(9));
   expect(fetchAnalysisFile).not.toHaveBeenCalled();
   expect(fetchRunObservability).not.toHaveBeenCalled();
   expect(loadRunTraces).not.toHaveBeenCalled();

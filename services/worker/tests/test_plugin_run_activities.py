@@ -5,6 +5,8 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 from __future__ import annotations
 
 import json
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
@@ -26,7 +28,12 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import register_credential
-from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+from ge_core.adapters.cloud_run_jobs import (
+    ExecutionState,
+    ExecutionView,
+    JobShape,
+    LaunchRecorder,
+)
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
@@ -65,15 +72,27 @@ class FakeJobs:
         self.state = state
         self.runs: list[tuple[dict[str, str], int]] = []
         self.cancelled: list[str] = []
+        #: The recorded 2026-10-18 template's shape and execution times.
+        self.shape = JobShape("ge-plugin-run", "us-east1", Decimal(2), 8192)
+        self.start_time: datetime | None = None
+        self.completion_time: datetime | None = None
 
-    async def run(self, env: dict[str, str], *, timeout_seconds: int) -> str:
-        """Start one execution."""
+    async def run(
+        self, env: dict[str, str], *, timeout_seconds: int, record: LaunchRecorder
+    ) -> str:
+        """Record the launch, then start one execution."""
+        await record(self.shape)
         self.runs.append((env, timeout_seconds))
         return EXECUTION
 
     async def get(self, name: str) -> ExecutionView | None:
         """The execution as it stands."""
-        return ExecutionView(name, self.state)
+        return ExecutionView(
+            name,
+            self.state,
+            start_time=self.start_time,
+            completion_time=self.completion_time,
+        )
 
     async def cancel(self, name: str) -> None:
         """Stop the execution."""
@@ -327,6 +346,35 @@ async def test_a_poll_stops_an_execution_its_launcher_cancelled(
 ) -> None:
     """Cancel marks the row; the next look cancels the running execution."""
     analysis_id = await _seed(sessions, store, status=AnalysisStatus.CANCELLED)
+    jobs = FakeJobs(ExecutionState.RUNNING)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    seen = await activities.poll(str(analysis_id), EXECUTION)
+
+    assert seen.state is ExecutionState.RUNNING
+    assert jobs.cancelled == [EXECUTION]
+
+
+@pytest.mark.parametrize("status", [AnalysisStatus.FAILED, AnalysisStatus.READY])
+async def test_a_poll_stops_an_execution_whose_analysis_was_filed(
+    sessions, store, tmp_path, status
+) -> None:
+    """A second execution still running once its analysis was filed (2f4c470b) is
+    stopped by the next look, so it spends nothing after the report."""
+    analysis_id = await _seed(sessions, store)
+    filed = {"status": status, "ended_at": sa.func.now()}
+    if status is AnalysisStatus.READY:
+        # A ready analysis has its report tree, as filing stores it.
+        filed |= {"manifest_digest": "sha256:" + "0" * 64, "file_count": 1}
+        filed |= {"unpacked_bytes": 1}
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis_id)
+            .values(**filed)
+        )
     jobs = FakeJobs(ExecutionState.RUNNING)
     activities = PluginRunActivities(
         _deps(sessions, store, tmp_path, jobs, FakeSecrets())
@@ -998,9 +1046,9 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
     jobs, secrets = FakeJobs(), FakeSecrets()
     started = jobs.run
 
-    async def run_then_lose_the_row(env, *, timeout_seconds):  # noqa: ANN001, ANN202
+    async def run_then_lose_the_row(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
         """Start the execution, then drop the row so the launch cannot record it."""
-        name = await started(env, timeout_seconds=timeout_seconds)
+        name = await started(env, timeout_seconds=timeout_seconds, record=record)
         async with sessions() as other, other.begin():
             await other.execute(
                 sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
@@ -1133,7 +1181,7 @@ async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
     started = jobs.run
     idle: list[int] = []
 
-    async def counting(env, *, timeout_seconds):  # noqa: ANN001, ANN202
+    async def counting(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
         """Start the execution, counting open transactions meanwhile."""
         async with sessions() as looking:
             idle.append(
@@ -1144,7 +1192,7 @@ async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
                     )
                 )
             )
-        return await started(env, timeout_seconds=timeout_seconds)
+        return await started(env, timeout_seconds=timeout_seconds, record=record)
 
     jobs.run = counting  # type: ignore[method-assign]
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
@@ -1166,9 +1214,9 @@ async def test_a_run_cancelled_while_it_starts_is_recorded_and_stopped_by_the_po
     jobs, secrets = FakeJobs(), FakeSecrets()
     started = jobs.run
 
-    async def run_then_cancel(env, *, timeout_seconds):  # noqa: ANN001, ANN202
+    async def run_then_cancel(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
         """Start the execution, then cancel the analysis as a revoke would."""
-        name = await started(env, timeout_seconds=timeout_seconds)
+        name = await started(env, timeout_seconds=timeout_seconds, record=record)
         async with sessions() as other, other.begin():
             await other.execute(
                 sa.update(Analysis)
@@ -1566,3 +1614,107 @@ async def test_staging_heartbeats_during_database_waits(
         completed = pulses
         await asyncio.sleep(0.03)
         assert pulses == completed
+
+
+async def _usage(sessions, analysis_id):  # noqa: ANN001, ANN202
+    """The plugin run's attempt and its close, if any."""
+    from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
+
+    async with sessions() as session:
+        attempt = await session.scalar(
+            sa.select(ComputeUsageAttempt).where(
+                ComputeUsageAttempt.attempt_key == f"plugin_run:{analysis_id}"
+            )
+        )
+        close = (
+            await session.get(ComputeUsageClose, attempt.attempt_id)
+            if attempt
+            else None
+        )
+    return attempt, close
+
+
+async def test_a_launch_records_its_usage_before_the_execution_starts(
+    sessions, store, tmp_path
+) -> None:
+    """The attempt names the launcher, the plugin and the template's 2 vCPU / 8 GiB."""
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    seen_before_run: list[object] = []
+    record_run = jobs.run
+
+    async def run(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
+        """Run with a recorder that also checks the attempt exists before `:run`."""
+
+        async def watched(shape):  # noqa: ANN001, ANN202
+            """Record, then read the usage books as `:run` would find them."""
+            await record(shape)
+            seen_before_run.append((await _usage(sessions, analysis_id))[0])
+
+        return await record_run(env, timeout_seconds=timeout_seconds, record=watched)
+
+    jobs.run = run  # type: ignore[method-assign]
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await activities.launch(str(analysis_id), "cas:x/y")
+
+    (attempt,) = seen_before_run
+    assert attempt is not None and jobs.runs  # recorded, then the execution started
+    assert (attempt.user_id, attempt.feature, attempt.lane) == (
+        LAUNCHER,
+        "run-analysis",
+        "cloudrun",
+    )
+    assert (attempt.vcpus, attempt.memory_mib, attempt.region) == (
+        Decimal(2),
+        8192,
+        "us-east1",
+    )
+
+
+async def test_a_finish_closes_the_attempt_from_the_executions_own_times(
+    sessions, store, tmp_path
+) -> None:
+    """Covers AE4: the close uses Cloud Run's start and completion, not the clock."""
+    from datetime import UTC
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(ExecutionState.SUCCEEDED), FakeSecrets()
+    jobs.start_time = datetime(2026, 10, 17, 18, 34, 45, tzinfo=UTC)
+    jobs.completion_time = datetime(2026, 10, 17, 18, 40, 13, tzinfo=UTC)
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED), launched
+    )
+
+    _, close = await _usage(sessions, analysis_id)
+    assert close is not None
+    assert (close.running_at, close.ended_at) == (jobs.start_time, jobs.completion_time)
+    assert (close.payer, close.execution_name) == ("user", EXECUTION)
+
+
+async def test_a_deleted_analysis_keeps_its_usage(sessions, store, tmp_path) -> None:
+    """R20: an analysis deleted mid-run keeps its attempt; finish still closes it."""
+    from datetime import UTC
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(ExecutionState.SUCCEEDED), FakeSecrets()
+    jobs.start_time = jobs.completion_time = datetime(2026, 10, 17, 18, tzinfo=UTC)
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(AnalysisJob).where(AnalysisJob.analysis_id == analysis_id)
+        )
+        await session.execute(
+            sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+        )
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED), launched
+    )
+
+    attempt, close = await _usage(sessions, analysis_id)
+    assert attempt is not None and close is not None

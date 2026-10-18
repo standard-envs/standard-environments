@@ -27,6 +27,7 @@ function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.An
     stale: false,
     groupId: GROUP_ID,
     jobIds: [],
+    trialIds: [],
     status: "ready",
     agent: null,
     error: null,
@@ -203,4 +204,47 @@ it("gives the next analysis its own Cancel after an earlier one was cancelled", 
     "/benchmarks/analyses/179903d5-2ce0-48b3-a5c6-ba039bd1941c",
   );
   expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+});
+
+it("picks among a target's ready analyses, newest first, when it shows reports in place", async () => {
+  const user = userEvent.setup();
+  const older = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+    // An uploaded report (no agent) is ready but not one the in-place view renders.
+    analysis({ analysisId: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d", createdAt: "2026-10-13T20:00:00Z", producer: "upload@1" }),
+    analysis({ createdAt: "2026-10-12T20:00:00Z", model: "gpt-6-luna", agent: "codex" }),
+    analysis({ analysisId: "f0e1d2c3-b4a5-4697-8879-6a5b4c3d2e1f", status: "failed", agent: "codex", createdAt: "2026-10-11T20:00:00Z" }),
+    analysis({ analysisId: older, createdAt: "2026-10-10T20:00:00Z", agent: "codex" }),
+  ]);
+  const onPick = vi.fn();
+  const onView = vi.fn();
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={onView} onPick={onPick} />);
+  const picker = await screen.findByRole("combobox", { name: "Analysis to view" });
+  expect(picker).toHaveValue("d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
+  // A failed analysis has no report and an upload is not rendered in place, so two are offered.
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  await user.selectOptions(picker, older);
+  expect(onPick).toHaveBeenCalledWith(older);
+  await user.click(screen.getByRole("button", { name: "View analysis" }));
+  expect(onView).toHaveBeenCalledTimes(1);
+});
+
+it("links an uploaded-only report to its page instead of offering to show it in place", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis({ producer: "upload@1" })]);
+  const onView = vi.fn();
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={onView} onPick={vi.fn()} />);
+  const link = await screen.findByRole("link", { name: "View analysis" });
+  expect(link).toHaveAttribute("href", "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
+  expect(screen.queryByRole("button", { name: "View analysis" })).toBeNull();
+});
+
+it("tells its caller about each analysis it launches", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  const launched = analysis({ status: "queued" });
+  vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(launched);
+  const onLaunched = vi.fn();
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={vi.fn()} onLaunched={onLaunched} />);
+  await user.click(await screen.findByRole("button", { name: "GE analyze" }));
+  await vi.waitFor(() => expect(onLaunched).toHaveBeenCalledWith(launched));
 });

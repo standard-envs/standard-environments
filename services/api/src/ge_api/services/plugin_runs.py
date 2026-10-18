@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
     AnalysisSource,
+    AnalysisTrial,
     CompletedRound,
     PluginSettings,
     SkillOverlay,
@@ -535,6 +536,10 @@ async def launch_plugin_run(
         for job_id in spec.job_ids
     )
     session.add_all(
+        AnalysisTrial(analysis_id=analysis.analysis_id, trial_id=trial_id)
+        for trial_id in spec.trial_ids
+    )
+    session.add_all(
         AnalysisSource(analysis_id=analysis.analysis_id, source_analysis_id=source_id)
         for source_id in spec.analysis_ids
     )
@@ -561,6 +566,8 @@ async def _active_launch(
         or spec.group_id
         or ",".join(sorted(map(str, spec.analysis_ids or spec.job_ids)))
     )
+    if spec.trial_ids:
+        named += ":" + ",".join(map(str, spec.trial_ids))
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"plugin-run:{name}:{principal.user_id}:{spec.kind}:{named}"},
@@ -609,13 +616,20 @@ async def _active_launch(
     if not rows:
         return None
     jobs: dict[UUID, set[UUID]] = {row.analysis_id: set() for row in rows}
+    trials: dict[UUID, set[UUID]] = {row.analysis_id: set() for row in rows}
+    # One read for every candidate's jobs and trial set, tagged by which it is.
     links = await session.execute(
-        sa.select(AnalysisJob.analysis_id, AnalysisJob.job_id).where(
-            AnalysisJob.analysis_id.in_(jobs)
+        sa.union_all(
+            sa.select(
+                AnalysisJob.analysis_id, AnalysisJob.job_id, sa.literal(False)
+            ).where(AnalysisJob.analysis_id.in_(jobs)),
+            sa.select(
+                AnalysisTrial.analysis_id, AnalysisTrial.trial_id, sa.literal(True)
+            ).where(AnalysisTrial.analysis_id.in_(jobs)),
         )
     )
-    for analysis_id, job_id in links:
-        jobs[analysis_id].add(job_id)
+    for analysis_id, linked, is_trial in links:
+        (trials if is_trial else jobs)[analysis_id].add(linked)
     if spec.kind == AnalysisTarget.COMPARISON:
         links = await session.execute(
             sa.select(
@@ -625,7 +639,15 @@ async def _active_launch(
         for analysis_id, source_id in links:
             jobs[analysis_id].add(source_id)
     wanted = set(spec.analysis_ids or spec.job_ids)
-    match = next((row for row in rows if jobs[row.analysis_id] == wanted), None)
+    match = next(
+        (
+            row
+            for row in rows
+            if jobs[row.analysis_id] == wanted
+            and trials[row.analysis_id] == set(spec.trial_ids)
+        ),
+        None,
+    )
     if match is not None and match.deployment is None and match.execution is None:
         match.deployment = current_deployment()  # this stack's worker now starts it
     return match

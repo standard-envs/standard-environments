@@ -1,0 +1,75 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:41Z"
+  kind: reread
+  status: pass
+  method: "Wrote layer 1's note against metering/*, ports/runner.py, gcp_batch_runner.py's meter calls, cloud_run_jobs.py, the worker's metering.py and _ack_terminal/_phase_report, and the books migration and tables."
+  details: "New note: the seven books, estimates from price rows, the record-only launch port with fail-open records, the close rules and the terminal sweep, the payer registry."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because layer 1 changed sources they cover; each gained one linked paragraph (run-submission only the schema head line) checked against the changed lines; the rest of each note was not reread."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because layer 1 changed sources they cover; each gained one linked paragraph (run-submission only the schema head line) checked against the changed lines; the rest of each note was not reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because layer 1 changed sources they cover; each gained one linked paragraph (run-submission only the schema head line) checked against the changed lines; the rest of each note was not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because layer 1 changed sources they cover; each gained one linked paragraph (run-submission only the schema head line) checked against the changed lines; the rest of each note was not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because layer 1 changed sources they cover; each gained one linked paragraph (run-submission only the schema head line) checked against the changed lines; the rest of each note was not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because layer 1 changed sources they cover; each gained one linked paragraph (run-submission only the schema head line) checked against the changed lines; the rest of each note was not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because layer 1 changed sources they cover; each gained one linked paragraph (run-submission only the schema head line) checked against the changed lines; the rest of each note was not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:23:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because dataset-loading-pipeline.md, which it depends on, gained a paragraph; nothing it states changed in layer 1; not reread."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:28:56Z"
+  kind: reread
+  status: pass
+  method: "Read the runner-state section and the new paragraph against GcpBatchRunner._write_handle (_phase_endings into meter.ended) and the launch path (meter.launched before _create_job); test_gcp_batch_metering.py passes. The rest of the note was not reread."
+  details: "Runner state is a row: the runner reports each attempt and phase ending to the compute usage meter, failing open."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:28:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only: lanes.py gained LaneSpec.meters_compute and METERED_LANES, which this retired lane's note names nothing about; searched the note for meter, usage and queue_scope; the rest was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:45:25Z"
+  kind: reread
+  status: pass
+  method: "Reread Recording launches against metering.close_cloud_run (now fail-open) and its callers in plugin_runs.finish and task_qa.finish."
+  details: "A failed Cloud Run close is logged and leaves the attempt open until the backfill reruns."

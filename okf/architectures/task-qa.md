@@ -42,6 +42,7 @@ covers:
   - "packages/ge-core/src/ge_core/agy_mcp_bridge.py"
   - "packages/ge-core/src/ge_core/agy_usage.py"
   - "packages/ge-core/tests/test_agy_checkpoint.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_freshness.py"
   - "packages/ge-core/tests/test_agy_conversation.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
@@ -330,7 +331,9 @@ before acknowledgement. Each turn
 fingerprints masked native content after restore/open using temporary files inside
 the owned session HOME; retained digests must include
 new content. Path moves, auth rotation and ATIF changes cannot make stale history
-fresh. Both terminal outcomes allow a bounded two-second grace period for new native
+fresh. For a CLI declaring separate resume-state paths, only those artifacts can
+satisfy freshness and resumability; AGY transcript or stream writes cannot substitute
+for a changed SQLite snapshot. Both terminal outcomes allow a bounded two-second grace period for new native
 content before conversion/upload; unchanged traces then fail the turn. Fingerprint
 workers drain on cancellation before HOME cleanup. Fingerprinting, native resume
 and checkpoint staging share `thread_work.shielded_thread` for this lifecycle. Failed-turn recovery still
@@ -383,14 +386,17 @@ Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layer
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
 copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
 conversion failure preserves the native checkpoint and records `atif_status` on
-the native artifact. The chat labels failed conversions and exports retain that status.
+the native artifact. Generated ATIF is masked again before retention and hashing,
+including text a converter reads from an auxiliary event stream. The chat labels
+failed conversions and exports retain that status.
 Antigravity separately declares SQLite resume-state paths. The trusted parent takes
 a WAL-consistent snapshot, checks the measured table and column schema, masks protobuf
 text while rebuilding wire lengths, and vacuums obsolete pages. CAS stores that state
 as an `agy-sqlite-v1` JSON/base64 envelope at the native `.db` path, with explicit
 encoding metadata; this artifact is decoded before native resume and excluded from ATIF
 conversion. Restore validates the envelope before invoking `--conversation`.
-Unknown schemas fail checkpoint publication. Native transcript and stream JSONL remain
+Nullable metadata blobs retain NULL and their stored size. Unknown schemas fail checkpoint publication.
+Native transcript and stream JSONL remain
 separate artifacts; Harbor converts the transcript with its retained usage stream.
 Each matching main or subagent trace is converted separately through Harbor;
 GE does not copy Harbor converters or use Harbor to execute chat turns. Checkpoint masking, conversion,
@@ -403,6 +409,8 @@ include cache reads and writes; both conversation and one-shot modes use shared
 Antigravity usage results are cumulative across turns and native resume; the adapter
 restores the last stream counters and records only the increase for each new turn.
 Its cached input is included in shared input totals and also recorded separately.
+One-shot plugin runs (`task-qa`, `trace-to-skill`) record the sum of Harbor's per-session
+counts over every agent session (`plugin_exec.session_usage`); conversation usage is unchanged.
 
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries
@@ -763,3 +771,7 @@ Early indexed failures recover missing harness pins only from a uniquely matchin
 job agent. Unindexed jobs use the retained slot revision digest, falling back to the frozen run
 task digest when no draft override exists. Clear run evidence
 returns to task-only context; the picker height is capped to leave the transcript visible.
+
+## Compute usage metering (2026-10-18)
+
+Each Task QA generation is one compute usage attempt (`task_qa:<session>:<generation>`), recorded with the plugin job's template shape before `:run` and closed from the execution's own times (`compute-usage-metering.md`).

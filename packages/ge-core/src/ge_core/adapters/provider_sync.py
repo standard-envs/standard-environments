@@ -47,6 +47,11 @@ def _static_registration(
         "display_name": model_id,
         "input_cost_per_token": float(input_price),
         "output_cost_per_token": float(output_price),
+        **(
+            {"cache_read_input_token_cost": float(cache_read)}
+            if (cache_read := provider.cache_read_price_for_model(model_id)) is not None
+            else {}
+        ),
         # The proxy loader applies the 24-hour freshness rule to this (420), so
         # it is the catalog's bounded observation, not the verified day.
         "pricing_checked_at": static_price_observed_at(
@@ -54,13 +59,17 @@ def _static_registration(
         ).isoformat(),
         "pricing_version": f"static:{verified.verified_on.isoformat()}",
     }
+    litellm_params: dict[str, object] = {
+        "model": f"{prefix}/{model_id}",
+        "api_base": gateway.api_base,
+        "api_key": f"os.environ/{gateway.api_key_env}",
+    }
+    points = gateway.cache_control_points(model_id)
+    if points is not None:
+        litellm_params["cache_control_injection_points"] = points
     return {
         "model_name": alias,
-        "litellm_params": {
-            "model": f"{prefix}/{model_id}",
-            "api_base": gateway.api_base,
-            "api_key": f"os.environ/{gateway.api_key_env}",
-        },
+        "litellm_params": litellm_params,
         "model_info": model_info,
     }
 

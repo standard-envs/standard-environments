@@ -1138,7 +1138,10 @@ finished `harbor_run`, while a read takes any `harbor_run` so a retried run keep
 none or several kinds is a 422) and takes the same body and limits; `POST /rounds/{round_id}/analyses`
 is that route for a round. The `analyses` table keeps the target kind, `round_id` and
 `round_revision` together or neither, `group_id` only on a run-group analysis, and the jobs of a
-jobs analysis in `analysis_jobs`; database checks refuse any other mix. Reads follow the
+jobs analysis in `analysis_jobs`; database checks refuse any other mix. A launch may narrow a jobs
+target with `trial_ids` (stored in `analysis_trials`, returned on reads): each trial must belong to a
+named job and each job hold one of them, or it is a 404, and staging records and stages only those
+trials, so one model of a multi-model run is analyzed alone. Reads follow the
 target: a round analysis is open to every signed-in member while every run it read is its
 launcher's own (`analyses.public_inputs`, set at staging by `plugin_inputs.public_inputs`, since
 a job's row and files go only to its owner and admins). An admin's launch reads every member,

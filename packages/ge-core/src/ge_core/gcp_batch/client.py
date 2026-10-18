@@ -99,6 +99,19 @@ class BatchEvent:
     description: str
 
 
+def event_times(view: BatchJobView) -> tuple[datetime | None, datetime | None]:
+    """When *view*'s status events first say the job ran, and first say it ended."""
+    running_at = ended_at = None
+    for event in view.events:
+        if running_at is None and "to RUNNING" in event.description:
+            running_at = event.time
+        elif ended_at is None and any(
+            f"to {s}" in event.description for s in TERMINAL_STATES
+        ):
+            ended_at = event.time
+    return running_at, ended_at
+
+
 @dataclass(frozen=True, slots=True)
 class BatchJobView:
     """What the adapter needs from a Batch job, and nothing else."""

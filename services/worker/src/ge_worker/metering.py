@@ -1,0 +1,504 @@
+"""Writes the compute usage books from the launch paths (KTD2-KTD4).
+
+Every write is idempotent on the attempt's provider key, so a retried activity or an
+adopted Batch job never records an attempt twice. Nothing here refuses a launch.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from functools import partial
+from typing import Any, Protocol
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
+from ge_core.adapters.cloud_run_jobs import (
+    ExecutionState,
+    ExecutionView,
+    JobShape,
+    LaunchRecorder,
+)
+from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
+from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, payer_for
+from ge_core.metering.pricing import CLOUD_RUN_LANE
+from ge_core.metering.shapes import machine_shape
+from ge_core.metering.usage import UsageSource
+from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
+from ge_core.retry_policy import SystemErrorKind
+
+logger = logging.getLogger(__name__)
+
+#: Why the runner re-created a phase's Batch job: its placement loop moved on.
+REPLACED_REASON = SystemErrorKind.CAPACITY_UNAVAILABLE.value
+
+
+@dataclass(frozen=True, slots=True)
+class Launch:
+    """One attempt's usage record, as every launch path describes it."""
+
+    attempt_key: str
+    user_id: str | None
+    feature: str
+    lane: str
+    subject_kind: str
+    subject_id: str
+    machine_type: str | None
+    region: str | None
+    provisioning_model: str
+    started_at: datetime
+    phase: str | None = None
+    attempt_number: int | None = None
+    vcpus: Decimal | None = None
+    memory_mib: int | None = None
+    boot_disk_gib: int | None = None
+    gpu_type: str | None = None
+    gpu_count: int = 0
+    source: UsageSource = UsageSource.LIVE
+    approximations: tuple[str, ...] = ()
+
+
+async def record_launch(session: AsyncSession, launch: Launch) -> None:
+    """Insert *launch*'s attempt unless its key is already recorded."""
+    vcpus, memory_mib = launch.vcpus, launch.memory_mib
+    if vcpus is None and launch.machine_type:
+        shape = machine_shape(launch.machine_type)
+        if shape is not None:
+            vcpus, memory_mib = Decimal(shape.vcpus), shape.memory_mib
+    gpu_type, gpu_count = launch.gpu_type, launch.gpu_count
+    if not gpu_count and launch.machine_type:
+        try:  # a shape's spelling names its GPUs, as the live launch path reads them
+            gpu = gpu_of(launch.machine_type)
+        except GpuUnavailable:
+            gpu = None
+        if gpu is not None:
+            gpu_type, gpu_count = gpu.gpu_type, gpu.gpus
+    region = launch.region.rsplit("/", 1)[-1] if launch.region else None
+    await session.execute(
+        pg_insert(ComputeUsageAttempt)
+        .values(
+            attempt_key=launch.attempt_key,
+            source=launch.source,
+            user_id=launch.user_id,
+            feature=launch.feature,
+            lane=launch.lane,
+            subject_kind=launch.subject_kind,
+            subject_id=launch.subject_id,
+            phase=launch.phase,
+            attempt_number=launch.attempt_number,
+            machine_type=launch.machine_type,
+            vcpus=vcpus,
+            memory_mib=memory_mib,
+            gpu_type=gpu_type,
+            gpu_count=gpu_count,
+            boot_disk_gib=launch.boot_disk_gib,
+            region=region,
+            provisioning_model=launch.provisioning_model,
+            started_at=launch.started_at,
+            approximations=list(launch.approximations),
+        )
+        .on_conflict_do_nothing(index_elements=["attempt_key"])
+    )
+
+
+async def record_close(
+    session: AsyncSession,
+    attempt_key: str,
+    *,
+    running_at: datetime | None,
+    ended_at: datetime,
+    outcome: AttemptOutcome,
+    failure_reason: str | None = None,
+    machine_type: str | None = None,
+    execution_name: str | None = None,
+    approximations: tuple[str, ...] = (),
+) -> bool:
+    """Close the attempt named *attempt_key* once; False when it was never recorded."""
+    attempt = await session.scalar(
+        sa.select(ComputeUsageAttempt).where(
+            ComputeUsageAttempt.attempt_key == attempt_key
+        )
+    )
+    if attempt is None:
+        return False
+    payer = payer_for(outcome, failure_reason)
+    if attempt.user_id is None:
+        payer = payer_for(AttemptOutcome.NEVER_STARTED)
+    if running_at is not None and running_at > ended_at:
+        running_at = ended_at
+    await session.execute(
+        pg_insert(ComputeUsageClose)
+        .values(
+            attempt_id=attempt.attempt_id,
+            running_at=running_at,
+            ended_at=ended_at,
+            outcome=outcome,
+            reason=failure_reason,
+            payer=payer,
+            payer_rule_version=PAYER_RULE_VERSION,
+            machine_type=machine_type,
+            execution_name=execution_name,
+            approximations=list(approximations),
+        )
+        .on_conflict_do_nothing(index_elements=["attempt_id"])
+    )
+    return True
+
+
+def feature_of(job: JobSubmission) -> str:
+    """The feature a job's compute is reported under: its kind."""
+    return job.kind
+
+
+class JobUsageMeter:
+    """The `LaunchMeter` VM runners report to; it reads each job's owner by id."""
+
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        """Write through *sessionmaker*, committing each record itself."""
+        self._sessionmaker = sessionmaker
+        self._clock = clock
+
+    async def launched(self, record: LaunchRecord) -> None:
+        """Write the attempt before the runner's create call; a failure is logged."""
+        try:
+            await self._launched(record)
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            logger.warning(
+                "usage record failed for %s", record.attempt_key, exc_info=True
+            )
+
+    async def ended(self, ending: PhaseEnding) -> None:
+        """Close a phase that succeeded, or an attempt the runner replaced; a failure
+        is logged and the terminal sweep closes it."""
+        try:
+            await self._ended(ending)
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            logger.warning(
+                "usage close failed for %s", ending.attempt_key, exc_info=True
+            )
+
+    async def _launched(self, record: LaunchRecord) -> None:
+        """Write *record*'s attempt with its job's owner and feature."""
+        async with self._sessionmaker() as session:
+            job = await session.get(JobSubmission, record.job_id)
+            if job is None:
+                return
+            await record_launch(
+                session,
+                Launch(
+                    attempt_key=record.attempt_key,
+                    user_id=job.submitted_by,
+                    feature=feature_of(job),
+                    lane=job.environment,
+                    subject_kind="job",
+                    subject_id=str(record.job_id),
+                    phase=record.phase,
+                    attempt_number=record.attempt,
+                    machine_type=record.machine_type,
+                    region=record.region,
+                    provisioning_model=record.provisioning_model,
+                    boot_disk_gib=record.boot_disk_gib,
+                    gpu_type=record.gpu_type,
+                    gpu_count=record.gpu_count,
+                    started_at=self._clock(),
+                ),
+            )
+            await session.commit()
+
+    async def _ended(self, ending: PhaseEnding) -> None:
+        """Close *ending*'s attempt."""
+        async with self._sessionmaker() as session:
+            await record_close(
+                session,
+                ending.attempt_key,
+                running_at=ending.running_at,
+                ended_at=ending.ended_at,
+                outcome=AttemptOutcome.COMPLETED
+                if ending.completed
+                else AttemptOutcome.FAILED,
+                failure_reason=None if ending.completed else REPLACED_REASON,
+                machine_type=ending.machine_type,
+            )
+            await session.commit()
+
+
+#: How a terminal job's attempts end, for live closes and the backfill alike.
+JOB_OUTCOMES = {
+    RunStatus.SUCCEEDED: AttemptOutcome.COMPLETED,
+    RunStatus.CANCELLED: AttemptOutcome.CANCELLED,
+    RunStatus.FAILED: AttemptOutcome.FAILED,
+}
+
+#: A phase the lane reports SUCCEEDED completed, whatever the job did later; any other
+#: phase state takes the job's outcome and reason, so a platform failure stays ours.
+PHASE_SUCCEEDED = "SUCCEEDED"
+
+
+async def close_job_attempts(
+    session: AsyncSession,
+    job: JobSubmission,
+    status: RunStatus,
+    metadata: Callable[[], Awaitable[Mapping[str, Any] | None]],
+    now: datetime,
+    *,
+    final: bool = False,
+) -> None:
+    """`_close_job_attempts` in a savepoint; a failure is logged and rolled back to it,
+    never raised into the job's terminal ack (the books never fail a job)."""
+    try:
+        async with session.begin_nested():
+            await _close_job_attempts(session, job, status, metadata, now, final=final)
+    except Exception:  # noqa: BLE001 -- the sweep retries what this pass could not close
+        logger.warning("usage close failed for %s", job.job_id, exc_info=True)
+
+
+async def _close_job_attempts(
+    session: AsyncSession,
+    job: JobSubmission,
+    status: RunStatus,
+    metadata: Callable[[], Awaitable[Mapping[str, Any] | None]],
+    now: datetime,
+    *,
+    final: bool = False,
+) -> None:
+    """At job terminal, close every attempt of *job* still open (KTD4).
+
+    An attempt the runner's phase report names keeps its own times; one it does not
+    name never started, unless the lane has no report (None), when its launch is the
+    start. An unreadable report leaves them open for the sweep, unless *final*.
+    """
+    open_attempts = list(
+        await session.scalars(
+            sa.select(ComputeUsageAttempt)
+            .outerjoin(ComputeUsageClose)
+            .where(
+                ComputeUsageAttempt.subject_kind == "job",
+                ComputeUsageAttempt.subject_id == str(job.job_id),
+                ComputeUsageClose.attempt_id.is_(None),
+            )
+        )
+    )
+    if not open_attempts:
+        return
+    unavailable: tuple[str, ...] = ()
+    # Review note (PR 1048): no provider I/O inside the transaction; the one lane
+    # with a report (Batch) builds it from its `runner_handles` row in this database.
+    try:
+        report = await metadata()
+    except Exception:  # noqa: BLE001 -- metering must not fail a finished job
+        if not final:
+            logger.warning("phase report unavailable for %s; sweep closes", job.job_id)
+            return
+        report, unavailable = None, ("report_unavailable",)
+    phases = _phase_records(report)
+    outcome = JOB_OUTCOMES[status]
+    for attempt in open_attempts:
+        record = phases.get(attempt.attempt_key)
+        approximations: tuple[str, ...] = ()
+        if record is not None:
+            running_at = _when(record.get("running_at"))
+            ended_at = _when(record.get("ended_at")) or now
+        elif report is None:
+            running_at, ended_at = attempt.started_at, now
+            approximations = ("launch_to_terminal", *unavailable)
+        else:
+            running_at, ended_at = None, now
+        reported = (
+            AttemptOutcome.COMPLETED
+            if record and record.get("state") == PHASE_SUCCEEDED
+            else None
+        )
+        ending = (
+            AttemptOutcome.NEVER_STARTED if running_at is None else reported or outcome
+        )
+        await record_close(
+            session,
+            attempt.attempt_key,
+            running_at=running_at,
+            ended_at=ended_at,
+            outcome=ending,
+            failure_reason=job.failure_reason
+            if ending is AttemptOutcome.FAILED
+            else None,
+            machine_type=record.get("machine_type") if record else None,
+            approximations=approximations,
+        )
+
+
+async def close_terminal_attempts(
+    session: AsyncSession,
+    metadata: Callable[[JobSubmission], Awaitable[Mapping[str, Any] | None]],
+    now: datetime,
+) -> int:
+    """Close the open attempts of every terminal job, however it got there; the jobs
+    closed. Covers terminal paths that skip the ack and reports unreadable at ack."""
+    jobs = (
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.status.in_(tuple(JOB_OUTCOMES)),
+                JobSubmission.job_id.in_(
+                    sa.select(sa.cast(ComputeUsageAttempt.subject_id, sa.Uuid))
+                    .outerjoin(ComputeUsageClose)
+                    .where(
+                        ComputeUsageAttempt.subject_kind == "job",
+                        ComputeUsageClose.attempt_id.is_(None),
+                    )
+                ),
+            )
+            .order_by(JobSubmission.job_id)
+        )
+    ).all()
+    for job in jobs:
+        await close_job_attempts(
+            session,
+            job,
+            job.status,
+            partial(metadata, job),
+            job.finished_at or now,
+            final=True,
+        )
+    return len(jobs)
+
+
+def _phase_records(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """The runner's phase records keyed by attempt key (the job name's last part)."""
+    found: dict[str, dict[str, Any]] = {}
+    for record in ((metadata or {}).get("phases") or {}).values():
+        if isinstance(record, dict) and record.get("job_name"):
+            found[str(record["job_name"]).rsplit("/", 1)[-1]] = record
+    return found
+
+
+def _when(raw: object) -> datetime | None:
+    """An ISO timestamp from a phase report, or None."""
+    return datetime.fromisoformat(raw) if isinstance(raw, str) and raw else None
+
+
+class _Executions(Protocol):
+    """The part of `CloudRunJobs` a close reads."""
+
+    async def get(self, name: str) -> ExecutionView | None:
+        """One execution as it stands."""
+        ...
+
+
+def cloud_run_recorder(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    attempt_key: str,
+    user_id: str | None,
+    feature: str,
+    subject_kind: str,
+    subject_id: str,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> LaunchRecorder:
+    """The recorder `CloudRunJobs.run` calls before `:run`, committing on its own."""
+
+    async def record(shape: JobShape) -> None:
+        """Write the attempt with the job template's shape."""
+        async with sessions() as session:
+            await record_launch(
+                session,
+                Launch(
+                    attempt_key=attempt_key,
+                    user_id=user_id,
+                    feature=feature,
+                    lane=CLOUD_RUN_LANE,
+                    subject_kind=subject_kind,
+                    subject_id=subject_id,
+                    machine_type=None,
+                    region=shape.region,
+                    provisioning_model="STANDARD",
+                    vcpus=shape.vcpus,
+                    memory_mib=shape.memory_mib,
+                    started_at=clock(),
+                ),
+            )
+            await session.commit()
+
+    return record
+
+
+_EXECUTION_OUTCOMES = {
+    ExecutionState.SUCCEEDED: AttemptOutcome.COMPLETED,
+    ExecutionState.CANCELLED: AttemptOutcome.CANCELLED,
+    ExecutionState.FAILED: AttemptOutcome.FAILED,
+    ExecutionState.RUNNING: AttemptOutcome.CANCELLED,
+}
+
+
+async def close_cloud_run(
+    sessions: async_sessionmaker[AsyncSession],
+    jobs: _Executions,
+    attempt_key: str,
+    execution: str,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> None:
+    """Close a Cloud Run attempt from its execution's own start and completion; a
+    failure is logged, so a books error never holds back a finished run."""
+    try:
+        await _close_cloud_run(sessions, jobs, attempt_key, execution, now)
+    except Exception:  # noqa: BLE001 -- the usage books never fail a finished run
+        logger.warning("usage close failed for %s", attempt_key, exc_info=True)
+
+
+async def _close_cloud_run(
+    sessions: async_sessionmaker[AsyncSession],
+    jobs: _Executions,
+    attempt_key: str,
+    execution: str,
+    now: Callable[[], datetime],
+) -> None:
+    """Read the execution's times and write the attempt's close."""
+    view = await jobs.get(execution) if execution else None
+    running_at = view.start_time if view is not None else None
+    outcome = (
+        _EXECUTION_OUTCOMES[view.state]
+        if view is not None and running_at is not None
+        else AttemptOutcome.NEVER_STARTED
+    )
+    async with sessions() as session:
+        await record_close(
+            session,
+            attempt_key,
+            running_at=running_at,
+            ended_at=(view.completion_time if view is not None else None) or now(),
+            outcome=outcome,
+            execution_name=execution or None,
+        )
+        await session.commit()
+
+
+def plugin_run_attempt_key(analysis_id: str) -> str:
+    """The attempt key of one plugin run's execution."""
+    return f"plugin_run:{analysis_id}"
+
+
+def task_qa_attempt_key(session_id: str, generation: int) -> str:
+    """The attempt key of one Task QA generation's execution."""
+    return f"task_qa:{session_id}:{generation}"
+
+
+__all__ = [
+    "CLOUD_RUN_LANE",
+    "close_cloud_run",
+    "cloud_run_recorder",
+    "plugin_run_attempt_key",
+    "task_qa_attempt_key",
+    "JobUsageMeter",
+    "Launch",
+    "close_job_attempts",
+    "record_close",
+    "record_launch",
+]

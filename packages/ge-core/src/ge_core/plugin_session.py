@@ -40,6 +40,7 @@ from ge_core.plugin_exec import (
     credential_command,
     credential_material,
     mask_native,
+    mask_trajectory,
     plugin_home,
     sandboxed,
 )
@@ -138,11 +139,11 @@ def file_digest(path: Path) -> str:
 
 
 def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]:
-    """Fingerprint masked native contents independently of auth, paths and ATIF."""
+    """Fingerprint declared resume state, falling back to native transcript contents."""
     row = pinned_cli(cli)
     assert row is not None and row.run is not None
     digests = set()
-    for pattern in row.run.traces:
+    for pattern in row.run.checkpoint_traces or row.run.traces:
         for source in home.glob(pattern):
             if not plain_file(home, source):
                 continue
@@ -235,7 +236,8 @@ def _stage_checkpoint(
                 if atif:
                     try:
                         retained_atif = kept / (str(relative) + ".atif.json")
-                        shutil.copyfile(atif, retained_atif)
+                        with retained_atif.open("w") as target_file:
+                            mask_trajectory(atif, target_file, material)
                         native["atif_status"] = "converted"
                         artifacts.append(
                             {
@@ -244,6 +246,11 @@ def _stage_checkpoint(
                                 "format": "atif",
                                 "size_bytes": retained_atif.stat().st_size,
                             }
+                        )
+                    except ValueError:
+                        retained_atif.unlink(missing_ok=True)
+                        logging.getLogger(__name__).warning(
+                            "Invalid ATIF conversion; retaining native checkpoint"
                         )
                     finally:
                         shutil.rmtree(atif.parent)
@@ -439,11 +446,22 @@ async def _publish_checkpoint(
     saved, artifacts = await checkpoint(
         storage, home, scratch, order.cli, order.model, material
     )
-    resumable = thread_id and any(item["format"] == "native" for item in artifacts)
-    fresh = any(
-        item["format"] == "native" and item["digest"] not in (previous or set())
+    row = pinned_cli(order.cli)
+    assert row is not None and row.run is not None
+    native = [
+        item
         for item in artifacts
-    )
+        if item["format"] == "native"
+        and (
+            not row.run.checkpoint_traces
+            or any(
+                Path(item["path"]).match(pattern)
+                for pattern in row.run.checkpoint_traces
+            )
+        )
+    ]
+    resumable = thread_id and bool(native)
+    fresh = any(item["digest"] not in (previous or set()) for item in native)
     if required and (not resumable or not fresh):
         raise RuntimeError(
             "Acknowledged turn has no fresh native transcript checkpoint"

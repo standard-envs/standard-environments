@@ -234,7 +234,7 @@ async def test_one_shot_trace_conversion_outcome_is_downloadable(tmp_path, fails
     from uuid import uuid4
 
     from ge_core.gcp_batch.objects import LocalNamedObjectStore
-    from ge_core.plugin_exec import _converter, store_traces
+    from ge_core.plugin_exec import _conversion, convert_traces, store_traces
 
     row = pinned_cli("claude-code")
     home, logs, bucket = (tmp_path / name for name in ("home", "logs", "bucket"))
@@ -244,6 +244,9 @@ async def test_one_shot_trace_conversion_outcome_is_downloadable(tmp_path, fails
     path.write_bytes(b"broken" if fails else source.read_bytes())
     logs.mkdir()
     run_id = uuid4()
+    conversion = _conversion(row.run, "fixture", tmp_path)
+    assert conversion is not None
+    conversions = convert_traces(home, logs, row.run.traces, conversion)
     count = await store_traces(
         run_id,
         home=home,
@@ -251,7 +254,7 @@ async def test_one_shot_trace_conversion_outcome_is_downloadable(tmp_path, fails
         globs=row.run.traces,
         material=(),
         store=LocalNamedObjectStore(bucket),
-        convert=_converter(row.run, "fixture", tmp_path),
+        conversions=conversions,
     )
     assert count == 2
     kept = bucket / f"plugin-runs/{run_id}/traces/home/.claude/projects/plugin"
