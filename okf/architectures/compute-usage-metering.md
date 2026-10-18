@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Compute usage metering"
-description: "Append-only books that record every platform-paid compute attempt before its machine starts, close it once, and name who pays."
+description: "Append-only books that record every platform-paid compute attempt, price it, and tie it to Google's bill."
 resource: "packages/ge-core/src/ge_core/metering/payer.py"
 status: draft
 tags: [architecture, billing, compute-usage, gcp-batch, cloud-run]
@@ -9,6 +9,7 @@ sources:
   - ".notes/plans/2026-10-17-1820-feat-compute-usage-metering-plan.md"
   - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-cost-class-lines.txt"
   - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-sku-units-by-region.txt"
+  - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-partition-vs-export-time.txt"
   - "okf/architectures/lane-contract.md"
   - "okf/architectures/gcp-control-plane.md"
 depends_on: []
@@ -19,9 +20,13 @@ covers:
   - "packages/ge-core/src/ge_core/metering/pricing.py"
   - "packages/ge-core/src/ge_core/metering/shapes.py"
   - "packages/ge-core/src/ge_core/metering/usage.py"
+  - "packages/ge-core/src/ge_core/adapters/billing_export.py"
   - "packages/ge-core/src/ge_core/adapters/cloud_run_jobs.py"
+  - "packages/ge-core/tests/fixtures/billing_export/query-first-page.json"
+  - "packages/ge-core/tests/fixtures/billing_export/query-last-page.json"
   - "packages/ge-core/tests/fixtures/cloud_run_jobs/get-plugin-run-final.json"
   - "packages/ge-core/tests/fixtures/cloud_run_jobs/job-get.json"
+  - "packages/ge-core/tests/test_billing_export_adapter.py"
   - "packages/ge-core/tests/test_cloud_run_jobs.py"
   - "packages/ge-core/tests/test_gcp_batch_metering.py"
   - "packages/ge-core/tests/test_metering_pricing.py"
@@ -29,16 +34,24 @@ covers:
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/tests/test_compute_usage_books.py"
+  - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/metering.py"
+  - "services/worker/src/ge_worker/usage_allocate.py"
+  - "services/worker/src/ge_worker/usage_backfill.py"
+  - "services/worker/tests/test_billing_sync.py"
   - "services/worker/tests/test_compute_metering_batch.py"
+  - "services/worker/tests/test_usage_allocate.py"
+  - "services/worker/tests/test_usage_backfill.py"
+  - "infra/control-plane/dev/billing_export.tf"
+  - "infra/control-plane/dev/tests/billing_export.tftest.hcl"
 ---
 
 # Compute usage metering
 
 Users bring their own model keys, so the platform's own cost is compute. These books
-record every compute attempt the platform pays for, before its machine starts, and
-close it once with who pays. Nothing is charged yet: amounts post to `user:<id>` and
-`platform:compute`, the account names `ledger_entries` uses, so a later wallet or
+record every compute attempt the platform pays for, give it three numbers, and tie
+them to Google's bill. Nothing is charged yet: amounts post to `user:<id>`
+and `platform:compute`, the account names `ledger_entries` uses, so a later wallet or
 starting credit reads them without a change to the records.
 
 ## The books
@@ -77,16 +90,17 @@ before `:run` and close from the execution's own start and completion; the Task 
 close runs inside the finish guard, so a books error never skips the secret delete.
 A failed record (a template read error, a database error) is logged and the launch
 goes ahead, since the books never refuse a run; a failed Cloud Run close is logged the
-same way and leaves the attempt open until the backfill is rerun.
+same way and leaves the attempt open until the backfill is rerun. A missed Batch record shows up as an
+unmatched bill line.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked
 `launch_to_terminal`. If the report cannot be read at the ack, the attempt is left
 open. Some terminal paths skip the ack: a launch that runs out of attempts in
-`store.nack`, `fail_pending`, `fail_unstarted_launch`. For those,
-`close_terminal_attempts` closes every open attempt of a finished job at the job's
-`finished_at`. A report still unreadable there falls back as above, marked
-`report_unavailable` too.
+`store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, `usage-allocate`
+first runs `close_terminal_attempts`, which closes every open attempt of a finished
+job at the job's `finished_at`. A report still unreadable there falls back as above,
+marked `report_unavailable` too.
 
 ## Who pays
 
@@ -97,3 +111,33 @@ kinds and `PLATFORM_FAILURE_REASONS` (stale runner image, missing runner code, G
 shape gap, the worker's own result processing) are the platform's; anything unknown is
 the user's. An attempt with no user is the platform's. Reservation holds and Cloud
 Build are platform lines.
+
+## The bill
+
+`billing-sync` and `usage-allocate` run every 6 hours where `GE_WORKER_BILLING_SYNC_ENABLED`
+is set (the main VM only). The sync reads the detailed export through BigQuery REST,
+a day of export time per window, partition-filtered on export day (the partitions
+follow export day: the 2026-10-01 partition holds usage back to 2026-09-01). Money is
+summed as `NUMERIC`, since the `FLOAT64` cost column summed to 344.36599999999908
+for September's $344.366. Each line is classified by `COST_CLASS_ROWS`
+(`cost_classes.py`): run compute, platform, always-on or unattributed. A later line for
+a held key is a restatement, booked into the next open month when its own is closed.
+Each window also learns unit prices for the SKUs an estimate prices, adding a row
+only when the price moves by more than the measured rounding jitter.
+
+`usage-allocate` writes each closed attempt's estimate, bills run-compute lines to
+their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
+and splits each day's run-compute pool per service across the attempts that ran, by
+seconds weighted by size. Cloud Run executions are never billed per run; they carry an
+estimate and an allocated share.
+
+## Backfill
+
+`uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
+live keys, so it is safe to rerun; its records say what history could not.
+
+## Access
+
+Terraform gives the main VM's runtime account `READER` on the `billing_export`
+dataset and project `roles/bigquery.jobUser` (`infra/control-plane/dev/billing_export.tf`,
+`main_vm.tf`). Basic Viewer and Editor still cannot read it.

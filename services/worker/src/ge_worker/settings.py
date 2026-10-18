@@ -106,6 +106,10 @@ class WorkerSettings(BaseSettings):
     secret_gc_interval_seconds: int = Field(default=7 * 24 * 3600, ge=0)
     #: How often the harness CLI release catalog re-syncs from npm; 0 disables.
     harness_release_sync_interval_seconds: int = Field(default=3600, ge=0)
+    #: The main VM imports the billing export into the compute usage books (KTD11).
+    billing_sync_enabled: bool = False
+    #: The detailed export table, `project.dataset.table`; jobs bill to its project.
+    billing_export_table: str = ""
     #: CLI model listings one sweep runs at once on the main VM (KTD3).
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)
     #: Rotate a stored subscription token this long before it expires (166).

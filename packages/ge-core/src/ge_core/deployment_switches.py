@@ -147,6 +147,15 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         prod_value="true",
     ),
     DeploymentSwitch(
+        "worker",
+        "billing_sync_enabled",
+        "the main VM's billing export import into the compute usage books",
+        SwitchIntent.PROD_ONLY,
+        reason="one deployment imports the bill; a laptop reads the same "
+        "Cloud SQL rows, and two importers would race the same windows",
+        prod_value="true",
+    ),
+    DeploymentSwitch(
         "api",
         "image_liveness_via_dataset_queue",
         "image liveness probes on beast's dataset worker",

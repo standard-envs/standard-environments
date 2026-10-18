@@ -1,0 +1,419 @@
+"""Give closed attempts their estimate and billed cents, and every attempt its share
+of each day's run-compute pool (R7, R8; KTD9, KTD10, KTD11).
+
+All three are append-only amount rows. Billed rows are idempotent on (attempt, bill
+line). A day's split is one allocation run; a rerun appends a superseding run only
+when the split it computes differs from the day's latest one, and readers take the
+latest run per (service, day).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import (
+    ComputeBillLine,
+    ComputeMonthClose,
+    ComputePrice,
+    ComputeUsageAmount,
+    ComputeUsageAttempt,
+    ComputeUsageClose,
+)
+from ge_core.metering.cost_classes import CostClass
+from ge_core.metering.payer import Payer
+from ge_core.metering.pricing import (
+    CLOUD_RUN_LANE,
+    AttemptShape,
+    PriceRow,
+    estimate,
+)
+from ge_core.metering.usage import (
+    BILL_DAY,
+    AmountKind,
+    account_for,
+    month_of,
+    next_month,
+)
+
+#: The bill service each metered lane's machines are billed under.
+LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
+DEFAULT_SERVICE = "Compute Engine"
+#: Machine size for the daily split: one GiB counts as this share of a vCPU, from
+#: each service's own unit prices (probe `2026-10-18-sku-units-by-region.txt`:
+#: N2 RAM $0.004237 / core $0.03161; Cloud Run jobs memory $0.000002 / CPU $0.000018).
+GIB_PER_VCPU = {"Compute Engine": Decimal("0.134"), "Cloud Run": Decimal("0.111")}
+
+
+@dataclass(frozen=True, slots=True)
+class _Attempt:
+    """One attempt with what its close added, if it has closed."""
+
+    row: ComputeUsageAttempt
+    close: ComputeUsageClose | None
+
+    @property
+    def account(self) -> str:
+        """Its ledger account: the close's payer, or the user's while still open; an
+        attempt with no user (a platform job) is the platform's."""
+        payer = self.close.payer if self.close is not None else Payer.USER
+        if self.row.user_id is None:
+            payer = Payer.PLATFORM
+        return account_for(payer, self.row.user_id or "")
+
+    @property
+    def service(self) -> str:
+        """The bill service its machine is billed under."""
+        return LANE_SERVICE.get(self.row.lane, DEFAULT_SERVICE)
+
+    def running(self, now: datetime) -> tuple[datetime, datetime] | None:
+        """When its machine ran: running to end, or start to now while open."""
+        if self.close is None:
+            return self.row.started_at, now
+        if self.close.running_at is None:
+            return None
+        return self.close.running_at, self.close.ended_at
+
+    def tracked_seconds(self) -> Decimal:
+        """Seconds its closed machine ran; zero before close or when never started."""
+        if self.close is None or self.close.running_at is None:
+            return Decimal(0)
+        seconds = (self.close.ended_at - self.close.running_at).total_seconds()
+        return Decimal(str(max(seconds, 0.0)))
+
+
+def split_cents(total: int, weights: Sequence[Decimal]) -> list[int]:
+    """*total* cents in proportion to *weights*, summing to it exactly: floor each
+    share, then one more cent to the largest remainders, earliest first on a tie."""
+    whole = sum(weights)
+    if not weights:
+        return []
+    if whole <= 0:
+        weights, whole = [Decimal(1)] * len(weights), Decimal(len(weights))
+    exact = [Decimal(total) * w / whole for w in weights]
+    shares = [int(share // 1) for share in exact]
+    order = sorted(range(len(exact)), key=lambda i: (-(exact[i] - shares[i]), i))
+    for i in order[: total - sum(shares)]:
+        shares[i] += 1
+    return shares
+
+
+def _cents(micros: int) -> int:
+    """Micro-dollars as whole cents, half up."""
+    return int((Decimal(micros) / 10_000).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+async def _closed_months(session: AsyncSession) -> set[str]:
+    """Months the owner has closed; nothing more is booked into them."""
+    return set(await session.scalars(sa.select(ComputeMonthClose.invoice_month)))
+
+
+async def _attempts(
+    session: AsyncSession, where: Iterable[sa.ColumnElement[bool]]
+) -> list[_Attempt]:
+    """Attempts matching *where*, with their closes, in attempt-key order."""
+    rows = await session.execute(
+        sa.select(ComputeUsageAttempt, ComputeUsageClose)
+        .outerjoin(
+            ComputeUsageClose,
+            ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id,
+        )
+        .where(*where)
+        .order_by(ComputeUsageAttempt.attempt_key)
+    )
+    return [_Attempt(attempt, close) for attempt, close in rows.tuples()]
+
+
+async def write_estimates(session: AsyncSession) -> int:
+    """An estimate for each closed attempt that has none and whose shape is priced."""
+    estimated = sa.select(ComputeUsageAmount.attempt_id).where(
+        ComputeUsageAmount.kind == AmountKind.ESTIMATE
+    )
+    pending = await _attempts(
+        session,
+        [
+            ComputeUsageClose.attempt_id.is_not(None),
+            ComputeUsageAttempt.attempt_id.not_in(estimated),
+        ],
+    )
+    if not pending:
+        return 0
+    prices = [
+        PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
+        # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
+        for p in await session.scalars(
+            sa.select(ComputePrice).order_by(ComputePrice.recorded_at)
+        )
+    ]
+    closed = await _closed_months(session)
+    written = 0
+    for attempt in pending:
+        row = attempt.row
+        found = estimate(
+            AttemptShape(
+                lane=row.lane,
+                machine_type=row.machine_type,
+                region=row.region,
+                provisioning_model=row.provisioning_model,
+                vcpus=row.vcpus,
+                memory_mib=row.memory_mib,
+                boot_disk_gib=row.boot_disk_gib,
+                gpu_type=row.gpu_type,
+                gpu_count=row.gpu_count,
+            ),
+            attempt.tracked_seconds(),
+            prices,
+            row.started_at.astimezone(BILL_DAY).date(),
+        )
+        if found is None:
+            continue  # unpriced: the accuracy view lists it
+        session.add(
+            ComputeUsageAmount(
+                attempt_id=row.attempt_id,
+                kind=AmountKind.ESTIMATE,
+                account=attempt.account,
+                cents=found.cents,
+                booked_month=_open_month(
+                    month_of(row.started_at.astimezone(BILL_DAY)), closed
+                ),
+                price_ids=list(found.price_ids),
+            )
+        )
+        written += 1
+    return written
+
+
+def _open_month(month: str, closed: set[str]) -> str:
+    """*month*, or the first open month after it."""
+    while month in closed:
+        month = next_month(month)
+    return month
+
+
+async def write_billed(session: AsyncSession) -> int:
+    """Billed (or, for a restatement, adjustment) cents from each run-compute line
+    not yet matched: its `batch-job-id` attempt exactly, else its job and phase's
+    closed attempts split by tracked seconds (KTD9). A line waits while a matching
+    attempt is still open; one whose job has no attempt stays unattributed."""
+    matched = sa.select(ComputeUsageAmount.bill_line_id).where(
+        ComputeUsageAmount.bill_line_id.is_not(None)
+    )
+    lines = list(
+        await session.scalars(
+            sa.select(ComputeBillLine)
+            .where(
+                ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
+                sa.or_(
+                    ComputeBillLine.batch_job_id.is_not(None),
+                    ComputeBillLine.ge_job_id.is_not(None),
+                ),
+                ComputeBillLine.line_id.not_in(matched),
+            )
+            .order_by(ComputeBillLine.exported_at, ComputeBillLine.line_key)
+        )
+    )
+    written = 0
+    for line in lines:
+        attempts = await _line_attempts(session, line)
+        if not attempts or any(a.close is None for a in attempts):
+            continue
+        tracked = [a.tracked_seconds() for a in attempts]
+        whole = sum(tracked)
+        ratios = (
+            [t / whole for t in tracked]
+            if whole > 0
+            else [Decimal(1) / len(attempts)] * len(attempts)
+        )
+        kind = AmountKind.ADJUSTMENT if line.is_restatement else AmountKind.BILLED
+        for attempt, ratio, cents in zip(
+            attempts,
+            ratios,
+            _signed_split(_cents(line.cost_micros), tracked),
+            strict=True,
+        ):
+            added = await session.scalar(
+                insert(ComputeUsageAmount)
+                .values(
+                    attempt_id=attempt.row.attempt_id,
+                    kind=kind,
+                    account=attempt.account,
+                    cents=cents,
+                    booked_month=line.booked_month,
+                    bill_line_id=line.line_id,
+                    split_ratio=ratio if len(attempts) > 1 else None,
+                )
+                .on_conflict_do_nothing()
+                .returning(ComputeUsageAmount.amount_id)
+            )
+            written += added is not None
+    return written
+
+
+def _signed_split(total: int, weights: Sequence[Decimal]) -> list[int]:
+    """`split_cents` for a negative restatement too."""
+    shares = split_cents(abs(total), weights)
+    return shares if total >= 0 else [-share for share in shares]
+
+
+async def _line_attempts(
+    session: AsyncSession, line: ComputeBillLine
+) -> list[_Attempt]:
+    """The attempts one bill line bills: its exact Batch job, or for a label-only line
+    the job and phase; an exact line with no attempt bills nobody."""
+    if line.batch_job_id:
+        return await _attempts(
+            session, [ComputeUsageAttempt.attempt_key == line.batch_job_id]
+        )
+    if not line.ge_job_id:
+        return []
+    return await _attempts(
+        session,
+        [
+            ComputeUsageAttempt.subject_kind == "job",
+            ComputeUsageAttempt.subject_id == line.ge_job_id,
+            ComputeUsageAttempt.phase.is_not_distinct_from(line.ge_phase),
+        ],
+    )
+
+
+def _day_bounds(day: date) -> tuple[datetime, datetime]:
+    """The bill day's start and end as instants."""
+    start = datetime.combine(day, datetime.min.time(), BILL_DAY)
+    return start, start + timedelta(days=1)
+
+
+async def allocate_day(
+    session: AsyncSession, service: str, day: date, *, now: datetime
+) -> bool:
+    """Split one service's run-compute pool for *day* across the attempts that ran
+    then, by machine-seconds weighted by size; whether a new run was written."""
+    pool = await session.scalar(
+        sa.select(sa.func.coalesce(sa.func.sum(ComputeBillLine.cost_micros), 0)).where(
+            ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
+            ComputeBillLine.service == service,
+            ComputeBillLine.usage_date == day,
+        )
+    )
+    start, end = _day_bounds(day)
+    lane = ComputeUsageAttempt.lane == CLOUD_RUN_LANE
+    ran = []
+    for attempt in await _attempts(
+        session,
+        [
+            ComputeUsageAttempt.started_at < end,
+            sa.or_(
+                ComputeUsageClose.attempt_id.is_(None),
+                ComputeUsageClose.ended_at > start,
+            ),
+            lane if service == LANE_SERVICE[CLOUD_RUN_LANE] else sa.not_(lane),
+        ],
+    ):
+        window = attempt.running(now)
+        if window is None:
+            continue
+        seconds = (min(window[1], end) - max(window[0], start)).total_seconds()
+        if seconds <= 0:
+            continue
+        row = attempt.row
+        size = (row.vcpus or Decimal(0)) + Decimal(row.memory_mib or 0) / 1024 * (
+            GIB_PER_VCPU[service]
+        )
+        ran.append((attempt, Decimal(str(seconds)) * size))
+    if not ran:
+        return False
+    weights = [weight for _, weight in ran]
+    split = split_cents(_cents(int(pool or 0)), weights)
+    whole = sum(weights)
+    proposed = sorted(
+        (attempt.row.attempt_id, attempt.account, cents)
+        for (attempt, _), cents in zip(ran, split, strict=True)
+    )
+    if proposed == await _latest_split(session, service, day):
+        return False
+    run_id = uuid4()
+    closed = await _closed_months(session)
+    for (attempt, weight), cents in zip(ran, split, strict=True):
+        session.add(
+            ComputeUsageAmount(
+                attempt_id=attempt.row.attempt_id,
+                kind=AmountKind.ALLOCATED,
+                account=attempt.account,
+                cents=cents,
+                booked_month=_open_month(month_of(day), closed),
+                split_ratio=weight / whole if whole > 0 else None,
+                allocation_run_id=run_id,
+                allocation_service=service,
+                allocation_date=day,
+            )
+        )
+    return True
+
+
+async def _latest_split(
+    session: AsyncSession, service: str, day: date
+) -> list[tuple[UUID, str, int]]:
+    """The (attempt, account, cents) rows of the day's latest allocation run."""
+    latest = (
+        sa.select(ComputeUsageAmount.allocation_run_id)
+        .where(
+            ComputeUsageAmount.kind == AmountKind.ALLOCATED,
+            ComputeUsageAmount.allocation_service == service,
+            ComputeUsageAmount.allocation_date == day,
+        )
+        .order_by(ComputeUsageAmount.recorded_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        sa.select(
+            ComputeUsageAmount.attempt_id,
+            ComputeUsageAmount.account,
+            ComputeUsageAmount.cents,
+        ).where(ComputeUsageAmount.allocation_run_id == latest)
+    )
+    return sorted(rows.tuples())
+
+
+async def allocate_usage(
+    sessions: async_sessionmaker[AsyncSession], *, now: datetime
+) -> int:
+    """One `usage-allocate` pass: estimates, billed matches, then every open day's
+    split, each in its own transaction; the rows and runs written."""
+    written = 0
+    async with sessions() as session, session.begin():
+        written += await write_estimates(session)
+    async with sessions() as session, session.begin():
+        written += await write_billed(session)
+    async with sessions() as session:
+        closed = await _closed_months(session)
+        found = await session.execute(
+            sa.select(ComputeBillLine.service, ComputeBillLine.usage_date)
+            .where(ComputeBillLine.cost_class == CostClass.RUN_COMPUTE)
+            .distinct()
+            .order_by(ComputeBillLine.usage_date, ComputeBillLine.service)
+        )
+        days = [
+            (service, day)
+            for service, day in found.tuples()
+            if month_of(day) not in closed and service in GIB_PER_VCPU
+        ]
+    for service, day in days:
+        async with sessions() as session, session.begin():
+            written += int(await allocate_day(session, service, day, now=now))
+    return written
+
+
+__all__ = [
+    "allocate_day",
+    "allocate_usage",
+    "split_cents",
+    "write_billed",
+    "write_estimates",
+]

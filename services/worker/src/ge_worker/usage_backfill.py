@@ -1,0 +1,296 @@
+"""Rebuild usage records for compute that ran before metering, then split it (KTD16).
+
+Every record is written with the live key its launch path would have used, so a rerun,
+or an overlap with live records, writes nothing twice. What history cannot say is
+named on the record: a job-level machine type, the plugin job's current template
+shape, a Task QA session's start and last heartbeat.
+
+Run once after deploy: `uv run python -m ge_worker.usage_backfill`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.tables import Analysis, JobProviderPhase, JobSubmission, TaskQaSession
+from ge_core.adapters.cloud_run_jobs import JobShape
+from ge_core.lanes import METERED_LANES
+from ge_core.metering.payer import AttemptOutcome
+from ge_core.metering.pricing import CLOUD_RUN_LANE
+from ge_core.metering.shapes import machine_shape
+from ge_core.metering.usage import UsageSource
+from ge_worker.billing_sync import BILLING_START
+from ge_worker.metering import (
+    JOB_OUTCOMES,
+    Launch,
+    feature_of,
+    plugin_run_attempt_key,
+    record_close,
+    record_launch,
+    task_qa_attempt_key,
+)
+
+logger = logging.getLogger(__name__)
+
+_ANALYSIS_OUTCOMES = {
+    AnalysisStatus.READY: AttemptOutcome.COMPLETED,
+    AnalysisStatus.CANCELLED: AttemptOutcome.CANCELLED,
+    AnalysisStatus.FAILED: AttemptOutcome.FAILED,
+}
+
+
+@dataclass
+class BackfillCount:
+    """How many records each source gave, written or already there."""
+
+    phases: int = 0
+    analyses: int = 0
+    task_qa: int = 0
+
+
+def _region(external_job_name: str) -> str | None:
+    """The region in a Batch job's resource name (`.../locations/<region>/jobs/...`)."""
+    parts = external_job_name.split("/")
+    return parts[parts.index("locations") + 1] if "locations" in parts[:-1] else None
+
+
+async def _record(
+    session: AsyncSession,
+    launch: Launch,
+    *,
+    running_at: datetime | None,
+    ended_at: datetime,
+    outcome: AttemptOutcome,
+    failure_reason: str | None = None,
+    machine_type: str | None = None,
+    execution_name: str | None = None,
+    approximations: tuple[str, ...] = (),
+) -> None:
+    """Write one rebuilt attempt and its close; both skip a key already held."""
+    await record_launch(session, launch)
+    await record_close(
+        session,
+        launch.attempt_key,
+        running_at=running_at,
+        ended_at=ended_at,
+        outcome=outcome,
+        failure_reason=failure_reason,
+        machine_type=machine_type,
+        execution_name=execution_name,
+        approximations=approximations,
+    )
+
+
+async def backfill_jobs(session: AsyncSession, since: datetime, now: datetime) -> int:
+    """One attempt per provider phase row of each finished metered-lane job."""
+    rows = await session.execute(
+        sa.select(JobSubmission, JobProviderPhase)
+        .join(JobProviderPhase, JobProviderPhase.job_id == JobSubmission.job_id)
+        .where(
+            JobSubmission.environment.in_(sorted(METERED_LANES)),
+            JobSubmission.submitted_at >= since,
+            JobSubmission.finished_at.is_not(None),
+        )
+        .order_by(JobSubmission.submitted_at, JobProviderPhase.phase)
+    )
+    count = 0
+    for job, phase in rows.tuples():
+        flags = ["backfill"]
+        machine = phase.machine_type
+        if machine is None:
+            machine = job.sandbox_machine_type
+            flags.append("job_machine_type")
+        shape = machine_shape(machine) if machine else None
+        vcpus = shape.vcpus if shape else job.sandbox_vcpus
+        memory = shape.memory_mib if shape else job.sandbox_memory_mib
+        started = phase.created_at or phase.scheduled_at or job.submitted_at
+        ended = phase.ended_at or job.finished_at or now
+        job_outcome = JOB_OUTCOMES.get(job.status, AttemptOutcome.FAILED)
+        if phase.running_at is None:
+            outcome = AttemptOutcome.NEVER_STARTED
+        elif phase.state == "SUCCEEDED":
+            outcome = AttemptOutcome.COMPLETED
+        else:
+            outcome = job_outcome
+        await _record(
+            session,
+            Launch(
+                attempt_key=phase.external_job_name.rsplit("/", 1)[-1],
+                user_id=job.submitted_by,
+                feature=feature_of(job),
+                lane=job.environment,
+                subject_kind="job",
+                subject_id=str(job.job_id),
+                phase=phase.phase,
+                machine_type=machine,
+                region=_region(phase.external_job_name) or job.sandbox_region,
+                provisioning_model=job.sandbox_provisioning_model or "STANDARD",
+                vcpus=Decimal(vcpus) if vcpus else None,
+                memory_mib=memory or None,
+                boot_disk_gib=job.sandbox_disk_gib,
+                started_at=started,
+                source=UsageSource.BACKFILL,
+                approximations=tuple(flags),
+            ),
+            running_at=phase.running_at,
+            ended_at=ended,
+            outcome=outcome,
+            failure_reason=job.failure_reason
+            if outcome is AttemptOutcome.FAILED
+            else None,
+            machine_type=phase.machine_type,
+            approximations=tuple(flags),
+        )
+        count += 1
+    return count
+
+
+async def backfill_analyses(
+    session: AsyncSession, since: datetime, shape: JobShape | None
+) -> int:
+    """One attempt per plugin run that started, at the job template's shape."""
+    rows = await session.scalars(
+        sa.select(Analysis)
+        .where(
+            Analysis.started_at.is_not(None),
+            Analysis.started_at >= since,
+            Analysis.ended_at.is_not(None),
+        )
+        .order_by(Analysis.started_at)
+    )
+    count = 0
+    flags = ("backfill", "current_template_shape")
+    for analysis in rows:
+        assert analysis.started_at is not None and analysis.ended_at is not None
+        key = plugin_run_attempt_key(str(analysis.analysis_id))
+        await _record(
+            session,
+            Launch(
+                attempt_key=key,
+                user_id=analysis.submitted_by,
+                feature=analysis.producer.partition("@")[0],
+                lane=CLOUD_RUN_LANE,
+                subject_kind="analysis",
+                subject_id=str(analysis.analysis_id),
+                machine_type=None,
+                region=shape.region if shape else None,
+                provisioning_model="STANDARD",
+                vcpus=shape.vcpus if shape else None,
+                memory_mib=shape.memory_mib if shape else None,
+                started_at=analysis.started_at,
+                source=UsageSource.BACKFILL,
+                approximations=flags,
+            ),
+            running_at=analysis.started_at,
+            ended_at=analysis.ended_at,
+            outcome=_ANALYSIS_OUTCOMES.get(analysis.status, AttemptOutcome.FAILED),
+            execution_name=analysis.execution,
+            approximations=flags,
+        )
+        count += 1
+    return count
+
+
+async def backfill_task_qa(
+    session: AsyncSession, since: datetime, shape: JobShape | None
+) -> int:
+    """Covers AE6: each session's latest generation, closed at its last heartbeat."""
+    rows = await session.scalars(
+        sa.select(TaskQaSession)
+        .where(
+            TaskQaSession.generation > 0,
+            TaskQaSession.heartbeat_at.is_not(None),
+            # A live generation is closed by its own finish, never at a heartbeat.
+            TaskQaSession.status.not_in(("starting", "running")),
+            TaskQaSession.created_at >= since,
+        )
+        .order_by(TaskQaSession.created_at)
+    )
+    count = 0
+    flags = ("backfill", "session_start", "heartbeat_close", "current_template_shape")
+    for row in rows:
+        assert row.heartbeat_at is not None
+        await _record(
+            session,
+            Launch(
+                attempt_key=task_qa_attempt_key(str(row.session_id), row.generation),
+                user_id=row.owner_id,
+                feature="task_qa",
+                lane=CLOUD_RUN_LANE,
+                subject_kind="task_qa_session",
+                subject_id=str(row.session_id),
+                machine_type=None,
+                region=shape.region if shape else None,
+                provisioning_model="STANDARD",
+                vcpus=shape.vcpus if shape else None,
+                memory_mib=shape.memory_mib if shape else None,
+                started_at=row.created_at,
+                source=UsageSource.BACKFILL,
+                approximations=flags,
+            ),
+            running_at=row.created_at,
+            ended_at=row.heartbeat_at,
+            outcome=AttemptOutcome.FAILED
+            if row.status == "failed"
+            else AttemptOutcome.COMPLETED,
+            execution_name=row.execution,
+            approximations=flags,
+        )
+        count += 1
+    return count
+
+
+async def backfill(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    now: datetime,
+    shape: JobShape | None,
+    since: datetime = BILLING_START,
+) -> BackfillCount:
+    """Rebuild every source's records since *since*, one transaction per source."""
+    count = BackfillCount()
+    async with sessions() as session, session.begin():
+        count.phases = await backfill_jobs(session, since, now)
+    async with sessions() as session, session.begin():
+        count.analyses = await backfill_analyses(session, since, shape)
+    async with sessions() as session, session.begin():
+        count.task_qa = await backfill_task_qa(session, since, shape)
+    return count
+
+
+async def _main() -> None:
+    """Backfill from the worker's own settings, then run one allocation pass."""
+    from ge_api.db.session import dispose_engine, get_sessionmaker  # noqa: PLC0415
+    from ge_core.adapters.cloud_run_jobs import CloudRunJobs  # noqa: PLC0415
+    from ge_worker.settings import WorkerSettings  # noqa: PLC0415
+    from ge_worker.usage_allocate import allocate_usage  # noqa: PLC0415
+
+    settings = WorkerSettings()
+    sessions = get_sessionmaker()
+    shape = None
+    if settings.plugin_run_project:
+        # The template as it stands now; each record says so (`current_template_shape`).
+        shape = await CloudRunJobs(
+            project=settings.plugin_run_project,
+            region=settings.plugin_run_region,
+            job=settings.plugin_run_job,
+        ).shape()
+    now = datetime.now(UTC)
+    try:
+        count = await backfill(sessions, now=now, shape=shape)
+        written = await allocate_usage(sessions, now=now)
+    finally:
+        await dispose_engine()
+    print(f"backfilled {count}; allocation wrote {written} rows")  # noqa: T201
+
+
+if __name__ == "__main__":
+    asyncio.run(_main())

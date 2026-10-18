@@ -1,0 +1,209 @@
+"""Import the billing export into `compute_bill_lines`, a day of export at a time.
+
+Each window (since, until] of export time is read whole, then written in one short
+transaction with no BigQuery call inside it. The newest imported `exported_at` is the
+watermark, so a restart rereads only rows no committed window holds (KTD11, KTD12).
+Partitions follow export day (probe `2026-10-18-partition-vs-export-time.txt`), so
+late restatements of old usage arrive in new partitions and new windows.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Protocol
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
+from ge_core.adapters.billing_export import ExportLine
+from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
+from ge_core.metering.pricing import learned_price, prices_sku, same_price
+from ge_core.metering.usage import next_month
+
+logger = logging.getLogger(__name__)
+
+#: The books start with the markup's first row; the first sync imports from here.
+BILLING_START = datetime(2026, 8, 1, tzinfo=UTC)
+#: One window per transaction: a day of export, so no transaction waits on BigQuery.
+WINDOW = timedelta(days=1)
+#: Rows newer than this may not be readable yet; the next sync takes them.
+EXPORT_LAG = timedelta(hours=1)
+_LOCK = "compute_bill_import"
+
+
+class _Export(Protocol):
+    """The part of `BillingExport` the sync reads."""
+
+    def pages(
+        self, since: datetime, until: datetime
+    ) -> AsyncIterator[list[ExportLine]]:
+        """Each import key with rows exported in (*since*, *until*], page by page."""
+        ...
+
+
+def line_key(line: ExportLine) -> str:
+    """The KTD12 import key: usage day, service, SKU, resource and the job labels."""
+    parts = (
+        line.usage_date.isoformat(),
+        line.service,
+        line.sku_id,
+        line.resource_name,
+        line.batch_job_id,
+        line.ge_job_id,
+        line.ge_phase,
+    )
+    return hashlib.sha256("\x1f".join(p or "" for p in parts).encode()).hexdigest()
+
+
+async def _watermark(session: AsyncSession) -> datetime | None:
+    """The newest export time any committed window imported."""
+    return await session.scalar(sa.select(sa.func.max(ComputeBillLine.exported_at)))
+
+
+async def sync_billing(
+    sessions: async_sessionmaker[AsyncSession],
+    export: _Export,
+    *,
+    now: datetime,
+) -> int:
+    """Import every export window up to *now* less the lag; the lines written."""
+    async with sessions() as session:
+        since = await _watermark(session) or BILLING_START
+    end = now - EXPORT_LAG
+    written = 0
+    while since < end:
+        until = min(since + WINDOW, end)
+        lines = [line async for page in export.pages(since, until) for line in page]
+        async with sessions() as session, session.begin():
+            await session.execute(
+                sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(_LOCK)))
+            )
+            current = await _watermark(session)
+            if current is not None and current > since:
+                # Another sync committed past this window's start while it was read.
+                since = current
+                continue
+            written += await import_window(session, lines)
+        since = until
+    return written
+
+
+async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> int:
+    """Write one window's lines and refresh price rows from them; the lines written."""
+    if not lines:
+        return 0
+    run_id = uuid4()
+    closed = set(await session.scalars(sa.select(ComputeMonthClose.invoice_month)))
+    keyed = sorted(
+        ((line_key(line), line) for line in lines),
+        key=lambda pair: (pair[0], pair[1].invoice_month),
+    )
+    seen = set(
+        await session.scalars(
+            sa.select(ComputeBillLine.line_key)
+            .where(ComputeBillLine.line_key.in_({key for key, _ in keyed}))
+            .distinct()
+        )
+    )
+    rows = []
+    for key, line in keyed:
+        booked = line.invoice_month
+        while booked in closed:
+            booked = next_month(booked)
+        cost_class, row_name = classify(
+            BillLineFacts(
+                service=line.service,
+                sku=line.sku,
+                resource_name=line.resource_name,
+                has_job_label=bool(line.ge_job_id or line.batch_job_id),
+            )
+        )
+        rows.append(
+            ComputeBillLine(
+                line_key=key,
+                usage_date=line.usage_date,
+                invoice_month=line.invoice_month,
+                booked_month=booked,
+                service=line.service,
+                sku=line.sku,
+                sku_id=line.sku_id,
+                region=line.region,
+                resource_name=line.resource_name,
+                batch_job_id=line.batch_job_id,
+                ge_job_id=line.ge_job_id,
+                ge_phase=line.ge_phase,
+                usage_amount=line.usage_amount,
+                usage_unit=line.usage_unit,
+                cost_micros=line.cost_micros,
+                credits_micros=line.credits_micros,
+                cost_class=cost_class,
+                cost_class_row=row_name,
+                cost_class_version=COST_CLASS_VERSION,
+                # A later window's line for a key already held changes its total.
+                is_restatement=key in seen,
+                exported_at=line.exported_at,
+                import_run_id=run_id,
+            )
+        )
+        seen.add(key)
+    session.add_all(rows)
+    await _refresh_prices(session, [r for r in rows if not r.is_restatement])
+    return len(rows)
+
+
+async def _refresh_prices(
+    session: AsyncSession, rows: Sequence[ComputeBillLine]
+) -> None:
+    """Insert a dated price row for each SKU whose learned unit price moved (KTD6),
+    one learned price per usage date, oldest first."""
+    totals: dict[tuple[str, str, str | None, str, date], tuple[Decimal, Decimal]] = {}
+    for row in rows:
+        if row.cost_micros <= 0 or row.usage_amount <= 0 or not prices_sku(row.sku):
+            continue  # free, rounded away, or a SKU no estimate prices
+        key = (row.sku, row.sku_id, row.region, row.usage_unit, row.usage_date)
+        cost, amount = totals.get(key, (Decimal(0), Decimal(0)))
+        totals[key] = (
+            cost + Decimal(row.cost_micros) / 1_000_000,
+            amount + row.usage_amount,
+        )
+    for (sku, sku_id, region, unit, day), (cost, amount) in sorted(
+        totals.items(), key=lambda item: item[0][4]
+    ):
+        price = learned_price(cost, amount)
+        if price is None:
+            continue
+        await session.flush()  # a row added for an earlier date is the one to compare
+        latest = await session.scalar(
+            sa.select(ComputePrice.unit_price)
+            .where(
+                ComputePrice.sku == sku,
+                ComputePrice.region.is_not_distinct_from(region),
+                ComputePrice.unit == unit,
+                ComputePrice.effective_from <= day,  # the row in force on that date
+            )
+            .order_by(
+                ComputePrice.effective_from.desc(), ComputePrice.recorded_at.desc()
+            )
+            .limit(1)
+        )
+        if latest is not None and same_price(price, Decimal(latest)):
+            continue
+        session.add(
+            ComputePrice(
+                sku=sku,
+                sku_id=sku_id,
+                region=region,
+                unit=unit,
+                unit_price=price,
+                effective_from=day,
+            )
+        )
+
+
+__all__ = ["BILLING_START", "import_window", "line_key", "sync_billing"]

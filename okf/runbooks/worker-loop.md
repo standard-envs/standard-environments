@@ -1076,4 +1076,4 @@ Comparison analyses wait in staging while a source is queued, checking again eve
 
 ## Compute usage metering (2026-10-18)
 
-Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
+Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `billing_sync_enabled` is set, the `billing-sync` and `usage-allocate` sweeps run every 6 hours, and `usage-allocate` first closes the open attempts of jobs that finished without the ack. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).

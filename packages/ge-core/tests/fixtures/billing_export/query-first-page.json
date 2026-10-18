@@ -1,0 +1,2069 @@
+{
+ "status": 200,
+ "body": {
+  "kind": "bigquery#queryResponse",
+  "schema": {
+   "fields": [
+    {
+     "name": "usage_date",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "invoice_month",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "service",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "sku",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "sku_id",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "region",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "resource_name",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "batch_job_id",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "ge_job_id",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "ge_phase",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "usage_unit",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "usage_amount",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "cost",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "credits",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    },
+    {
+     "name": "exported_at",
+     "type": "STRING",
+     "mode": "NULLABLE"
+    }
+   ]
+  },
+  "jobReference": {
+   "projectId": "general-envs-poc-20260824",
+   "jobId": "job_oZHrUq9PZh7LHklU1-7_HYEpI59w",
+   "location": "US"
+  },
+  "totalRows": "765",
+  "pageToken": "BFVJHMKPUEAQAAASA4EAAEEAQCAAKGQIBAUBB7X7777QOIFQVYKUVMACBJ3QUJAKDFTWK3TFOJQWYLLFNZ3HGLLQN5RS2MRQGI3DAOBSGQIQNJMGRVUQAAAACIUV6NRZHBTDAYLGGQZWGMRUGQ2DGNJWGQ4DMNLBGVQTGY3GGA4GMY3DMY2TKNJZMI3GIGREMRQWMMBWGA4GKLJSMJTGKLJUMVQTALLBMM4TOLLEMQZGCNLGMZRTMNTCMEJEIYLON5XDMNRQGEZTAMDEMFSWIN3GMQ3GCODGMM2TEMRZMJRGEMDCGEYDIM3BGAYGIZRUGU4WMZBQMEYDGNLGMRTDONJTMQ3TCOBQHEYWINTBGENG6NRWGAYTGMBQMRQWKZBXMZSDMYJYMZRTKMRSHFRGEYRQMIYTANBTMEYDAZDGGQ2TSZTEGBQTAMZVMZSGMNZVGNSDOMJYGA4TCZBWMEYSGZLWL5TWYSDFIRCVQWLMLJ3DE5BQKVYHIQRSGVRWGYTSMQYWKUTVMJVUOQTCINUEC6LOJRVE4VI=",
+  "rows": [
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-c50ca9ba-6026-4-cbb7d845-6257-4f9c0-group0-0-3xkr"
+     },
+     {
+      "v": "ge-c50ca9ba-6026-41cb-9d33-11a235d6316e-agent-r1"
+     },
+     {
+      "v": "c50ca9ba-6026-41cb-9d33-11a235d6316e"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394594992"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-c5ee25c0-4ac0-4-fd1dfaf6-7972-44740-group0-0-4gkn"
+     },
+     {
+      "v": "ge-c5ee25c0-4ac0-4725-a53f-9a0ae2d77397-agent-r1"
+     },
+     {
+      "v": "c5ee25c0-4ac0-4725-a53f-9a0ae2d77397"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394417837"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:05:31.540792+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-c7e17fd0-5d49-4-1707e861-49e6-49f20-group0-0-ml1f"
+     },
+     {
+      "v": "ge-c7e17fd0-5d49-4fd0-9a74-0695690c7e58-agent-r1"
+     },
+     {
+      "v": "c7e17fd0-5d49-4fd0-9a74-0695690c7e58"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.396589535"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:05:31.540792+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-aafd3375-233d-4-98222983-368d-4b5e0-group0-0-bpxr"
+     },
+     {
+      "v": "ge-aafd3375-233d-420d-816f-a6bd5165d1a2-agent-r2"
+     },
+     {
+      "v": "aafd3375-233d-420d-816f-a6bd5165d1a2"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394185201"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T00:37:06.401928+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-d674818e-4a04-4-53261b37-daf8-4c660-group0-0-bj02"
+     },
+     {
+      "v": "ge-d674818e-4a04-4c64-ae86-a42f42f8e10c-agent"
+     },
+     {
+      "v": "d674818e-4a04-4c64-ae86-a42f42f8e10c"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394043729"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:05:31.540792+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-8b20451e-1912-4-57f40ca5-a79e-47e70-group0-0-35p4"
+     },
+     {
+      "v": "ge-8b20451e-1912-4040-9e4f-69f41dc1a8a0-agent-r1"
+     },
+     {
+      "v": "8b20451e-1912-4040-9e4f-69f41dc1a8a0"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394433787"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-36ed021d-a9ff-4-56486a30-0d3d-42410-group0-0-wq4m"
+     },
+     {
+      "v": "ge-36ed021d-a9ff-46cb-96df-7a6625b4f55d-agent-r1"
+     },
+     {
+      "v": "36ed021d-a9ff-46cb-96df-7a6625b4f55d"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.395883922"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-79418f28-32f5-4-22192e7e-1943-43e90-group0-0-21r9"
+     },
+     {
+      "v": "ge-79418f28-32f5-41ac-a198-c060b561b174-agent"
+     },
+     {
+      "v": "79418f28-32f5-41ac-a198-c060b561b174"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.39437098"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-93234ef8-c0e1-4-643ec193-f401-41030-group0-0-dph7"
+     },
+     {
+      "v": "ge-93234ef8-c0e1-4f61-b243-6230d4a5394e-agent"
+     },
+     {
+      "v": "93234ef8-c0e1-4f61-b243-6230d4a5394e"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394332021"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-036153f9-0518-4-efc605ed-9918-40d90-group0-0-f73x"
+     },
+     {
+      "v": "ge-036153f9-0518-454f-b096-e6f8b07fd865-agent-r1"
+     },
+     {
+      "v": "036153f9-0518-454f-b096-e6f8b07fd865"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.393354368"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-d731cca2-cc7d-4-8b2869ab-3c90-406c0-group0-0-d4df"
+     },
+     {
+      "v": "ge-d731cca2-cc7d-4bdb-894c-d4e903b97384-agent-r1"
+     },
+     {
+      "v": "d731cca2-cc7d-4bdb-894c-d4e903b97384"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.393803208"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-589dad3b-cb8d-4-ab89ce65-34e3-4b450-group0-0-tsbl"
+     },
+     {
+      "v": "ge-589dad3b-cb8d-49cf-85eb-c96a41972ef2-agent"
+     },
+     {
+      "v": "589dad3b-cb8d-49cf-85eb-c96a41972ef2"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394636607"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:05:31.540792+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-8f17e9fe-8398-4-bbc08a99-0c82-41730-group0-0-zxr6"
+     },
+     {
+      "v": "ge-8f17e9fe-8398-434d-9ad4-086fa2ee79bc-agent-r1"
+     },
+     {
+      "v": "8f17e9fe-8398-434d-9ad4-086fa2ee79bc"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.392642159"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-5fc537fc-221a-4-aff5d117-f7d5-4d310-group0-0-3x2k"
+     },
+     {
+      "v": "ge-5fc537fc-221a-4995-bc93-dd696b9199a9-agent-r2"
+     },
+     {
+      "v": "5fc537fc-221a-4995-bc93-dd696b9199a9"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394270412"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T00:37:06.401928+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Virginia to Virginia"
+     },
+     {
+      "v": "1206-681C-CE11"
+     },
+     {
+      "v": "us-east4"
+     },
+     {
+      "v": "ge-c7e17fd0-5d49-4-53baf109-975a-423d0-group0-0-0sqh"
+     },
+     {
+      "v": "ge-c7e17fd0-5d49-4fd0-9a74-0695690c7e58-agent"
+     },
+     {
+      "v": "c7e17fd0-5d49-4fd0-9a74-0695690c7e58"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.303525292"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-48407845-bfac-4-8e934c28-e876-44b20-group0-0-qm6f"
+     },
+     {
+      "v": "ge-48407845-bfac-4e78-af21-c1bfd86ca4d2-agent"
+     },
+     {
+      "v": "48407845-bfac-4e78-af21-c1bfd86ca4d2"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.32381349"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T00:37:06.401928+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-df6c0b24-dbff-4-d4208cfa-26b6-42ee0-group0-0-dggb"
+     },
+     {
+      "v": "ge-df6c0b24-dbff-4c69-bbc7-f02fbe076e66-agent"
+     },
+     {
+      "v": "df6c0b24-dbff-4c69-bbc7-f02fbe076e66"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.33378287"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-145ddd59-bf9d-4-68656772-ea6c-41ff0-group0-0-drz8"
+     },
+     {
+      "v": "ge-145ddd59-bf9d-4223-9665-e26ab3af0f18-agent"
+     },
+     {
+      "v": "145ddd59-bf9d-4223-9665-e26ab3af0f18"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394532778"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-688f4d60-d15e-4-37531d37-ceb2-41ab0-group0-0-j3tb"
+     },
+     {
+      "v": "ge-688f4d60-d15e-410f-be55-49516720c19d-agent"
+     },
+     {
+      "v": "688f4d60-d15e-410f-be55-49516720c19d"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.323161304"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T00:37:06.401928+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-8591fa61-433f-4-5258d52b-da40-41a50-group0-0-7cc3"
+     },
+     {
+      "v": "ge-8591fa61-433f-41d6-a873-9b8faf1b781d-agent"
+     },
+     {
+      "v": "8591fa61-433f-41d6-a873-9b8faf1b781d"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.333433873"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-036153f9-0518-4-17fc6b90-ff21-4a5f0-group0-0-wpl6"
+     },
+     {
+      "v": "ge-036153f9-0518-454f-b096-e6f8b07fd865-agent"
+     },
+     {
+      "v": "036153f9-0518-454f-b096-e6f8b07fd865"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.333472581"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-8c6cb7d2-d327-4-69f7cf8d-f9dc-482f0-group0-0-4s1k"
+     },
+     {
+      "v": "ge-8c6cb7d2-d327-425c-a8b4-4d4d3d7b8809-agent"
+     },
+     {
+      "v": "8c6cb7d2-d327-425c-a8b4-4d4d3d7b8809"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.339215131"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-b15e858b-2648-4-eb23fd21-9f84-4a040-group0-0-2z8d"
+     },
+     {
+      "v": "ge-b15e858b-2648-4f72-8a39-d18231eebf84-agent"
+     },
+     {
+      "v": "b15e858b-2648-4f72-8a39-d18231eebf84"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.33356225"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:40:59.513077+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-719c2c45-6e53-4-790c38b5-18f7-42480-group0-0-1c37"
+     },
+     {
+      "v": "ge-719c2c45-6e53-4882-8157-34915d5f64bb-agent"
+     },
+     {
+      "v": "719c2c45-6e53-4882-8157-34915d5f64bb"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.398006041"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-c5ee25c0-4ac0-4-00a0dd68-91e6-4fce0-group0-0-g9pc"
+     },
+     {
+      "v": "ge-c5ee25c0-4ac0-4725-a53f-9a0ae2d77397-agent"
+     },
+     {
+      "v": "c5ee25c0-4ac0-4725-a53f-9a0ae2d77397"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.333840867"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T00:37:06.401928+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-cbf08685-f678-4-f297e9d7-a8c0-42540-group0-0-xg38"
+     },
+     {
+      "v": "ge-cbf08685-f678-4ba5-97a2-db8fe13712c9-agent"
+     },
+     {
+      "v": "cbf08685-f678-4ba5-97a2-db8fe13712c9"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.393602515"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-5fc537fc-221a-4-62e9b024-154d-44610-group0-0-4ccx"
+     },
+     {
+      "v": "ge-5fc537fc-221a-4995-bc93-dd696b9199a9-agent"
+     },
+     {
+      "v": "5fc537fc-221a-4995-bc93-dd696b9199a9"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.318588808"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-4410d60a-5d9f-4-5ba811c4-495e-46cf0-group0-0-g9hh"
+     },
+     {
+      "v": "ge-4410d60a-5d9f-4ce2-abe3-9ebd63888da1-agent"
+     },
+     {
+      "v": "4410d60a-5d9f-4ce2-abe3-9ebd63888da1"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.324421089"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-8b20451e-1912-4-c46cd257-6c53-4c900-group0-0-q6m1"
+     },
+     {
+      "v": "ge-8b20451e-1912-4040-9e4f-69f41dc1a8a0-agent"
+     },
+     {
+      "v": "8b20451e-1912-4040-9e4f-69f41dc1a8a0"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.318805286"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-a32331bd-f4e5-4-f9132419-6de7-4b310-group0-0-0df1"
+     },
+     {
+      "v": "ge-a32331bd-f4e5-4781-a9a9-ff3386fd9a8a-agent"
+     },
+     {
+      "v": "a32331bd-f4e5-4781-a9a9-ff3386fd9a8a"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.39441482"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:40:59.513077+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-b8809f25-de22-4-f5654722-e5a8-4f6e0-group0-0-vpwd"
+     },
+     {
+      "v": "ge-b8809f25-de22-4e3e-a971-10b120224ce3-agent"
+     },
+     {
+      "v": "b8809f25-de22-4e3e-a971-10b120224ce3"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.393293832"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:40:59.513077+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-f48761e6-1f95-4-0979ee18-8caa-41d20-group0-0-3b66"
+     },
+     {
+      "v": "ge-f48761e6-1f95-4c38-bc35-3bdd9344f845-agent"
+     },
+     {
+      "v": "f48761e6-1f95-4c38-bc35-3bdd9344f845"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.338210776"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-d1fa71b0-698d-4-b2920d51-a3a4-4d8a0-group0-0-wjqj"
+     },
+     {
+      "v": "ge-d1fa71b0-698d-4f6e-af6a-6d7f3644e50a-agent"
+     },
+     {
+      "v": "d1fa71b0-698d-4f6e-af6a-6d7f3644e50a"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.394506558"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-d6b75df2-2b6e-4-23782ef0-7f45-467d0-group0-0-pz1z"
+     },
+     {
+      "v": "ge-d6b75df2-2b6e-4bb1-b387-a88befd74606-agent"
+     },
+     {
+      "v": "d6b75df2-2b6e-4bb1-b387-a88befd74606"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.336353983"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T00:37:06.401928+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-d731cca2-cc7d-4-938836a4-4743-492d0-group0-0-vd22"
+     },
+     {
+      "v": "ge-d731cca2-cc7d-4bdb-894c-d4e903b97384-agent"
+     },
+     {
+      "v": "d731cca2-cc7d-4bdb-894c-d4e903b97384"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.332740683"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:05:31.540792+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-588c4dce-4b34-4-70ae05d2-dd9e-48f60-group0-0-7ndw"
+     },
+     {
+      "v": "ge-588c4dce-4b34-42bb-b73e-19b9e7727848-agent"
+     },
+     {
+      "v": "588c4dce-4b34-42bb-b73e-19b9e7727848"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.323134047"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-7574ebba-9a8f-4-f59a7391-1b60-455c0-group0-0-m993"
+     },
+     {
+      "v": "ge-7574ebba-9a8f-48c4-bc71-05dc2352442b-agent"
+     },
+     {
+      "v": "7574ebba-9a8f-48c4-bc71-05dc2352442b"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.335199962"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-e0e9f7ff-887a-4-13f725c9-9b39-49a80-group0-0-4lq8"
+     },
+     {
+      "v": "ge-e0e9f7ff-887a-4064-89f2-cfe1a52831f0-agent"
+     },
+     {
+      "v": "e0e9f7ff-887a-4064-89f2-cfe1a52831f0"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.395019209"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-ecce20cd-9f51-4-feda34c3-f31d-40fa0-group0-0-l9ks"
+     },
+     {
+      "v": "ge-ecce20cd-9f51-48bf-8be4-20fbb17714cd-agent"
+     },
+     {
+      "v": "ecce20cd-9f51-48bf-8be4-20fbb17714cd"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.333552049"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:05:31.540792+00:00"
+     }
+    ]
+   },
+   {
+    "f": [
+     {
+      "v": "2026-10-14"
+     },
+     {
+      "v": "202610"
+     },
+     {
+      "v": "Compute Engine"
+     },
+     {
+      "v": "Network Data Transfer In from Google Services from Americas to Americas"
+     },
+     {
+      "v": "123C-0EFC-B7C8"
+     },
+     {
+      "v": "us-east1"
+     },
+     {
+      "v": "ge-1d016ad9-9cc2-4-f9a6a328-49b7-4bca0-group0-0-6wks"
+     },
+     {
+      "v": "ge-1d016ad9-9cc2-4d89-8051-d8e3011cf7e2-agent"
+     },
+     {
+      "v": "1d016ad9-9cc2-4d89-8051-d8e3011cf7e2"
+     },
+     {
+      "v": "agent"
+     },
+     {
+      "v": "gibibyte"
+     },
+     {
+      "v": "0.333517785"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "0"
+     },
+     {
+      "v": "2026-10-15T01:52:20.352219+00:00"
+     }
+    ]
+   }
+  ],
+  "totalBytesProcessed": "6237715",
+  "jobComplete": true,
+  "cacheHit": false,
+  "queryId": "job_oZHrUq9PZh7LHklU1-7_HYEpI59w",
+  "jobCreationReason": {
+   "code": "REQUESTED"
+  },
+  "totalBytesBilled": "10485760",
+  "totalSlotMs": "170",
+  "location": "US",
+  "creationTime": "1792338399732",
+  "startTime": "1792338399861",
+  "endTime": "1792338400106",
+  "pageRowCount": "40",
+  "statementType": "SELECT"
+ }
+}

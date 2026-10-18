@@ -415,3 +415,17 @@ async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
     async with sessions() as read:
         assert await newest_release(read, "codex") is None
         assert await newest_release(read, "gemini-cli") is not None
+
+
+def test_the_billing_sync_is_scheduled_only_where_it_is_switched_on() -> None:
+    """KTD11: the main VM imports the bill every 6 hours; everywhere else, no row."""
+    on = {
+        row.schedule_id: row
+        for row in housekeeping(WorkerSettings(billing_sync_enabled=True))
+    }
+    assert on["billing-sync"].every == timedelta(hours=6)
+    assert on["billing-sync"].method == "sync_compute_billing"
+    assert on["usage-allocate"].every == timedelta(hours=6)
+    assert on["usage-allocate"].method == "allocate_compute_usage"
+    off = {row.schedule_id for row in housekeeping(WorkerSettings())}
+    assert not off & {"billing-sync", "usage-allocate"}
