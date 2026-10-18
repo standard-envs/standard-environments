@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the custom-benchmark Analyze paragraph against benchmark-analyze.tsx's ModelRowSelector hint text (Metrics branch); other sections not re-read."
   details: "Metrics hint points to the GE Analyze tab."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/metrics-hint-wording"
+  at: "2026-10-18T21:25:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GE Analyze model-row lines against benchmark-analyze.tsx's ModelRowSelector (analyze and Metrics branches); other sections not re-read."
+  details: "Metrics hint points to the GE Analyze tab."
