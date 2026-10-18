@@ -1,0 +1,84 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:22:01Z"
+  kind: reread
+  status: pass
+  method: "Read the active-group and evidence-staging paragraphs against leaderboard-group-selection.ts, leaderboard-group-bar.tsx and task-qa/group-picker.tsx; unrelated sections were not reread."
+  details: "Share canonical saved-group selection per user and benchmark with URL precedence; QA stages group changes and refreshes its inventory after group saves."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:22:01Z"
+  kind: reread
+  status: pass
+  method: "Read the active-group and evidence-staging paragraphs against leaderboard-group-selection.ts, leaderboard-group-bar.tsx and task-qa/group-picker.tsx; unrelated sections were not reread."
+  details: "Share canonical saved-group selection per user and benchmark with URL precedence; QA stages group changes and refreshes its inventory after group saves."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:28:52Z"
+  kind: reread
+  status: pass
+  method: "Read the changed active-group, Back restoration and comparison-position paragraphs against leaderboard-group-selection.ts and leaderboard-group-bar.tsx after fixing the independent review findings; unrelated sections were not reread."
+  details: "Restore implicit group history and reset external group pagination/revision before reads."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:41:59Z"
+  kind: reread
+  status: pass
+  method: "Read the shared-group paragraph against GroupPicker mount and subsequent-change handling; unrelated sections were not reread."
+  details: "Preserve retained drafts and explicit All selection on open and inventory refresh; only later active-group choices stage replacement evidence."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:51:50Z"
+  kind: reread
+  status: pass
+  method: "Read shared navigation and evidence paragraphs against cleared-history markers, transition position reset, pending inventory staging and retained membership labels; unrelated sections were not reread."
+  details: "Refetch missing external groups before staging and preserve exact drafts with explicit current-membership update; reset revision/page through repeated group transitions and restore cleared Forward history."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:51:50Z"
+  kind: reread
+  status: pass
+  method: "Read shared navigation and evidence paragraphs against cleared-history markers, transition position reset, pending inventory staging and retained membership labels; unrelated sections were not reread."
+  details: "Refetch missing external groups before staging and preserve exact drafts with explicit current-membership update; reset revision/page through repeated group transitions and restore cleared Forward history."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:59:48Z"
+  kind: reread
+  status: pass
+  method: "Read the picker retained-identity guard, blank-draft action and matching Task QA note paragraph; unrelated sections were not reread."
+  details: "Offer explicit active-group staging for blank drafts and label retained group, job or trial identities even when selected_jobs is omitted."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T23:16:59Z"
+  kind: reread
+  status: pass
+  method: "Read the shared navigation and evidence paragraphs against history-event ownership, effective group transitions and canonical catalog query dependencies; unrelated sections were not reread."
+  details: "Refresh private evidence choices across tabs through canonical group definitions, preserve retained drafts and partitions, and keep unavailable group transitions pending."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T23:16:59Z"
+  kind: reread
+  status: pass
+  method: "Read the shared navigation and evidence paragraphs against history-event ownership, effective group transitions and canonical catalog query dependencies; unrelated sections were not reread."
+  details: "Refresh private evidence choices across tabs through canonical group definitions, preserve retained drafts and partitions, and keep unavailable group transitions pending."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-18T00:28:22Z"
+  kind: reread
+  status: pass
+  method: "Read the shared selection and evidence paragraphs against scoped event handling, history persistence and Analyze URL metadata, plus save refresh ordering and picker error gating; unrelated sections were not reread."
+  details: "Keep history snapshots local, preserve Next URL updates, refresh saved memberships before sharing a new active choice, and cover catalog failure and pending clear recovery."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-18T00:28:22Z"
+  kind: reread
+  status: pass
+  method: "Read the shared selection and evidence paragraphs against scoped event handling, history persistence and Analyze URL metadata, plus save refresh ordering and picker error gating; unrelated sections were not reread."
+  details: "Keep history snapshots local, preserve Next URL updates, refresh saved memberships before sharing a new active choice, and cover catalog failure and pending clear recovery."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-18T00:31:39Z"
+  kind: reread
+  status: pass
+  method: "Read the selector and URL-state paragraph against replaceAnalyzeUrl and all six manual URL replacements in benchmark-analyze.tsx; unrelated implementation sections were not reread."
+  details: "Preserve group history snapshots during Analyze selection cleanup without suppressing Next search-parameter updates."

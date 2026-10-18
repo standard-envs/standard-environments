@@ -20,16 +20,20 @@ vi.mock("@/app/(app)/tasks/selection-run", () => ({
 vi.mock("@/data/plugin-settings-client", () => ({
   fetchPluginSettings: vi.fn().mockResolvedValue([]),
 }));
-vi.mock("@/data/task-qa-client", () => ({
+vi.mock("@/data/task-qa-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/task-qa-client")>(),
   qaRequest: vi.fn(),
   qaStream: vi.fn(),
 }));
-vi.mock("@/data/dataset-client", () => ({
+vi.mock("@/data/dataset-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/dataset-client")>(),
   fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
 }));
 vi.mock("@/data/analyses-client", () => ({
   fetchAnalyses: vi.fn().mockResolvedValue([]),
 }));
+
+vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [] }) }));
 
 const context = {
   task_ids: ["task"],

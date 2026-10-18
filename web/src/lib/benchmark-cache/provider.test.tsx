@@ -5,6 +5,10 @@ import { IdentityProvider } from "@/lib/identity";
 import { BenchmarkCacheProvider, useBenchmarkQuery } from "./provider";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import type { CacheEntry } from "./protocol";
+import type { ReactNode } from "react";
+import * as leaderboard from "@/data/custom-benchmark-leaderboard";
+import * as qa from "@/data/task-qa-client";
+import { GroupPicker, type EvidenceChoices } from "@/components/task-qa/group-picker";
 
 const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, open: vi.fn(), clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
 vi.mock("./client", () => ({
@@ -37,9 +41,9 @@ function Result() {
 }
 
 /** Supply the same authenticated layout boundary used by the app. */
-function mount() {
+function mount(children?: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const rendered = render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><Result /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  const rendered = render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><Result />{children}</BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
   return { client, ...rendered };
 }
 
@@ -131,6 +135,7 @@ class TestChannel {
   close() { TestChannel.all = TestChannel.all.filter((channel) => channel !== this); }
 }
 
+// Separate QueryClients model tabs; their providers coordinate through the shared broadcast bus.
 it("does not rebroadcast remote invalidations when two tabs invalidate together", async () => {
   TestChannel.all = []; TestChannel.sent = 0;
   vi.stubGlobal("BroadcastChannel", TestChannel);
@@ -325,4 +330,30 @@ it.each(["available", "no-worker", "no-locks", "open-failure"])("clears all in-m
     });
     expect(client.getQueryData(["unrelated", "query"])).toBe("Unrelated data");
   }
+});
+
+
+it("refreshes private QA inventory after another tab edits the active group without replacing retained evidence", async () => {
+  TestChannel.all = []; TestChannel.sent = 0;
+  vi.stubGlobal("BroadcastChannel", TestChannel);
+  localStorage.clear(); window.history.replaceState(null, "", "/");
+  const groupId = "11111111-1111-4111-8111-111111111111";
+  const group: leaderboard.ComparisonGroup = { group_id: groupId, name: "Shared", legacy: false, unavailable: false, task_ids: ["task"], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
+  const summary = vi.spyOn(leaderboard, "fetchLeaderboardGroupsSummary").mockResolvedValue({ archived: false, groups: [group] });
+  const execution = { run_id: "run", job_id: "job", task_id: "task", task_name: "Task", trial_id: "trial", model: "model", harness: "codex", version: "1", status: "succeeded", created_at: "2026-10-17T00:00:00Z" };
+  const choices: EvidenceChoices = { groups: [{ id: groupId, name: "Shared", unavailable: false, choices: [0] }], executions: [execution] };
+  const inventory = vi.spyOn(qa, "qaRequest").mockResolvedValue(choices);
+  const draft: qa.QaContext = { group_ids: ["run"], task_ids: ["task"], job_ids: [], selected_jobs: { run: ["job"] }, trial_ids: ["trial"], analysis_ids: [], editable_paths: [], evidence_filter: { comparison_id: groupId, model: "", harness: "", version: "", run_id: "" } };
+  const onChange = vi.fn();
+  const first = mount();
+  mount(<GroupPicker benchmarkId="private" draft={draft} onChange={onChange} />);
+  await screen.findByLabelText("Evidence group");
+  expect(inventory).toHaveBeenCalledTimes(1);
+  summary.mockResolvedValue({ archived: false, groups: [{ ...group, run_group_ids: ["replacement"] }] });
+  inventory.mockResolvedValue({ ...choices, executions: [{ ...execution, run_id: "replacement", trial_id: "replacement-trial" }] });
+  await act(async () => { await first.client.invalidateQueries({ queryKey: ["custom-benchmarks", "owner", "private", "leaderboard"] }); });
+  await waitFor(() => expect(inventory).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("option", { name: "Shared (retained evidence)" })).toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+  expect([...fake.entries.keys()].some((entry) => entry.includes("task-qa-evidence-choices"))).toBe(false);
 });

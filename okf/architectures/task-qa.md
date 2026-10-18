@@ -97,6 +97,7 @@ covers:
   - "web/src/components/task-qa/conversation.module.css"
   - "web/src/components/task-qa/evidence-picker.tsx"
   - "web/src/components/task-qa/group-picker.tsx"
+  - "web/src/lib/leaderboard-group-selection.ts"
   - "services/api/src/ge_api/services/task_qa_choices.py"
   - "web/src/components/task-qa/experiment.tsx"
   - "web/src/components/task-qa/types.ts"
@@ -170,6 +171,22 @@ a changed or missing binding refuses the read instead of falling back to publish
 bytes. Explicit task selections without runs continue to read the published bundle.
 Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
+
+Leaderboard, Analyze Metrics, GE Analyze and Task QA share the canonical saved-group
+catalog and active group/partition preference per user and benchmark. Explicit URL
+selections take precedence over the browser preference; navigation and storage events
+refresh mounted pickers. Canonical group definitions key the private inventory, so cross-tab
+group edits refresh choices without persisting execution evidence. Group saves refresh
+catalog and inventory before publishing their active choice; staging waits for in-flight
+reads and leaves retained evidence recoverable when catalog loading fails. A changed active
+group stages evidence in Task QA after the picker opens; unavailable groups remain pending
+until usable, and implicit-to-explicit default normalization preserves the draft. Opening preserves retained
+drafts, including All and narrower choices. A changed group missing from the cached
+catalog triggers an inventory read before staging. If current group membership differs
+from the exact draft, the picker labels it retained evidence and offers Update from group;
+Apply retains those displayed sources, including older contexts without an explicit job map.
+Empty drafts offer Use active group without staging evidence automatically.
+Apply is required to change a retained chat.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that
