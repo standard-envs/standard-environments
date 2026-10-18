@@ -350,6 +350,33 @@ def test_stop_on_event_exits_for_baseline_backlog(tmp_path, monkeypatch):
     assert emit.call_args.args[0]["backlog"]
 
 
+def test_callback_failures_are_bounded_without_consuming_the_snapshot(
+    tmp_path, monkeypatch
+):
+    """Successful collection cannot reset consecutive failed notification attempts."""
+    snapshot = Mock(side_effect=[data(comment()), data(comment())])
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    sleep = Mock()
+    monkeypatch.setattr(watcher.time, "sleep", sleep)
+    notify = Mock(
+        side_effect=[
+            RuntimeError("queue unavailable"),
+            RuntimeError("queue unavailable"),
+            True,
+        ]
+    )
+    args = options(tmp_path, once=False, stop_on_event=True)
+
+    assert watcher.watch(args, notify) == 1
+
+    assert snapshot.call_count == 2
+    assert notify.call_count == 3
+    assert notify.call_args.args[0] == [{"event": "watch_failed"}]
+    assert notify.call_args_list[0].args == notify.call_args_list[1].args
+    assert not json.loads(args.state.read_text()).get("initialized")
+    sleep.assert_called_once_with(2)
+
+
 def test_errors_back_off_and_stop_without_destroying_baseline(tmp_path, monkeypatch):
     """Repeated API failures deduplicate alerts and stop at a bounded error count."""
     monkeypatch.setattr(
@@ -391,6 +418,61 @@ def test_timeout_never_turns_missing_review_into_completion(tmp_path, monkeypatc
     monkeypatch.setattr(watcher, "emit", emit)
     assert watcher.watch(options(tmp_path)) == 2
     emit.assert_called_once_with({"event": "watch_timeout"})
+
+
+def test_timeout_notifies_exact_terminal_event_with_last_observed_head(
+    tmp_path, monkeypatch
+):
+    """The deadline callback carries the known head and exact terminal event."""
+    monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=[0, 0, 1, 11]))
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    snapshot = Mock(return_value=data(head=OLD))
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    notify = Mock(return_value=False)
+    assert watcher.watch(options(tmp_path, once=False), notify) == 2
+    snapshot.assert_called_once()
+    assert notify.call_count == 2
+    assert notify.call_args.args == ([{"event": "watch_timeout"}], OLD)
+
+
+@pytest.mark.parametrize("terminal", ["watch_timeout", "watch_failed"])
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("queue unavailable"), subprocess.TimeoutExpired("codex queue", 30)],
+)
+def test_terminal_notification_retries_without_more_github_polls(
+    tmp_path, monkeypatch, terminal, error
+):
+    """Terminal delivery gets bounded retries after the polling deadline or failure."""
+    # options defaults to once=True, so watch_failed follows the first poll error.
+    # Two clock reads suffice; max_errors separately bounds terminal queue retries.
+    clock = [0, 11] if terminal == "watch_timeout" else [0, 0]
+    monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=clock))
+    sleep = Mock()
+    monkeypatch.setattr(watcher.time, "sleep", sleep)
+    snapshot = Mock(side_effect=RuntimeError("GitHub unavailable"))
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    notify = Mock(side_effect=[error, True])
+    result = watcher.watch(options(tmp_path, max_errors=2), notify)
+    assert result == (2 if terminal == "watch_timeout" else 1)
+    assert notify.call_count == 2
+    assert all(
+        call.args == ([{"event": terminal}], "") for call in notify.call_args_list
+    )
+    assert snapshot.call_count == (0 if terminal == "watch_timeout" else 1)
+    sleep.assert_called_once_with(1)
+
+
+def test_terminal_delivery_retry_limit_is_finite(tmp_path, monkeypatch):
+    """Persistent terminal queue failure exits after exactly the configured attempts."""
+    monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=[0, 11]))
+    sleep = Mock()
+    monkeypatch.setattr(watcher.time, "sleep", sleep)
+    notify = Mock(side_effect=RuntimeError("queue unavailable"))
+    with pytest.raises(RuntimeError, match="queue unavailable"):
+        watcher.watch(options(tmp_path, max_errors=2), notify)
+    assert notify.call_count == 2
+    sleep.assert_called_once_with(1)
 
 
 def test_invalid_state_does_not_rebaseline(tmp_path):

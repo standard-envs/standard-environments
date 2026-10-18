@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-lifecycle-review"
+  at: "2026-10-17T22:20:51Z"
+  kind: reread
+  status: pass
+  method: "Read baseline closure, terminal retry helper, hook JSON-object loading and inactive finalization against registered watcher lifecycle documentation; checked focused regression output including retry bounds/no additional polls; other runbook sections were not reread."
+  details: "Reject malformed receipt/snapshot/registration shapes, finalize inactive after invalid watcher state, retry terminal delivery within bounded post-deadline grace, and notify initial closed PR snapshots."

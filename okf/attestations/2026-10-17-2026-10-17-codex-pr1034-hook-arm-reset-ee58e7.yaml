@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-review-fix"
+  at: "2026-10-17T22:45:12Z"
+  kind: reread
+  status: pass
+  method: "Read the registered Codex event hook section against arm registration and its regression test; other runbook sections were not reread."
+  details: "Documented that a new explicit arm clears the previous worker exit code."

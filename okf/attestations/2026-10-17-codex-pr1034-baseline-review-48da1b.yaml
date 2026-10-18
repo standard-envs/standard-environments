@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-baseline-review"
+  at: "2026-10-17T22:00:16Z"
+  kind: reread
+  status: pass
+  method: "Read initial baseline selection in transition and actionable against the registered hook section; checked builtin TimeoutError inheritance and both runtime finalization tests; other runbook sections were not reread."
+  details: "Preserved the baseline URL list while adding author metadata for consistent actor filtering; compressed authorization evidence comment and documented existing timeout exception coverage at the handler."

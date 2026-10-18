@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-review-followup"
+  at: "2026-10-17T21:45:08Z"
+  kind: reread
+  status: pass
+  method: "Read the registered hook section against common-checkout command resolution, invoking-worktree registration identity, pending-worker lock handoff and prelaunch expiration; other runbook sections were not reread."
+  details: "Run trusted common-checkout handler/imports, preserve worktree registration, retain one waiting replacement, and deactivate expired arms before worker start."

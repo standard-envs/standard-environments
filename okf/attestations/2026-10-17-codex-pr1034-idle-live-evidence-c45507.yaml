@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-idle-live-evidence"
+  at: "2026-10-17T22:39:44Z"
+  kind: reread
+  status: pass
+  method: "Read the controlled observer and read-only thread-status helper, raw idle-wakeup-proof.jsonl and parent-confirmed exact-token delivery against the registered watcher runtime limitation; checked codex --version; other runbook sections were not reread."
+  details: "Record two idle snapshots, one accepted queue message and active/new-user-turn delivery for Codex 0.163.0 local daemon; preserve separate native Stop/common-checkout fixture scope and untested offline/other runtime limits."

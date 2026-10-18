@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-deadline-lifecycle-review"
+  at: "2026-10-17T23:32:40Z"
+  kind: reread
+  status: pass
+  method: "Read shared deadline validation and worker startup/finalization/status paths against registration control documentation; verified six failing-before regressions on 47ed and 117 passing after; confirmed once=True fixture explains terminal retry clock cases; other runbook sections were not reread."
+  details: "Report effective inactive status for expired arms, reject missing/nonnumeric active deadlines through inactive PID-clearing finalization, and retain evidence note for invalid clock-exhaustion finding."
