@@ -58,7 +58,7 @@ async def test_runner_requests_share_production_without_routing_local_jobs(
         )
 
     monkeypatch.setattr(temporal_control, "_CLIENTS", {})
-    monkeypatch.setattr("ge_core.temporal_client.connect_temporal", connect)
+    monkeypatch.setattr("ge_api.temporal_client.connect_temporal", connect)
     runner = SimpleNamespace(publication_verifier=None)
     services = SimpleNamespace(settings=settings, runner=runner, runners={})
     temporal_control.configure_runner_publications(services)
@@ -88,7 +88,7 @@ def signing_authority(monkeypatch):
     key = Ed25519PrivateKey.generate()
     for target in (
         "ge_api.services.temporal_control.public_key",
-        "ge_core.temporal_client.public_key",
+        "ge_api.temporal_client.public_key",
     ):
         monkeypatch.setattr(target, lambda: key.public_key())
     return key
@@ -253,7 +253,7 @@ async def test_missing_runtime_trust_refuses_before_temporal_wait(
 
     for target in (
         "ge_api.services.temporal_control.public_key",
-        "ge_core.temporal_client.public_key",
+        "ge_api.temporal_client.public_key",
     ):
         monkeypatch.setattr(target, missing_key)
     temporal = SimpleNamespace(

@@ -306,10 +306,11 @@ async def test_template_requires_operator_pinned_managed_toolchain(
 
 
 def test_runner_main_does_not_import_the_api():
-    """The signing worker loads neither the API package nor litellm at startup."""
+    """The signing worker loads neither the API's services nor litellm at startup."""
+    heavy = "('ge_api.services', 'ge_api.schemas', 'ge_api.db', 'litellm')"
     probe = (
         "import sys, ge_orchestrator.runner_main; "
-        "print(sorted({m.split('.')[0] for m in sys.modules} & {'ge_api', 'litellm'}))"
+        f"print(sorted(m for m in sys.modules if m.startswith({heavy})))"
     )
     loaded = subprocess.run(
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True

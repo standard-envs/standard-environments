@@ -61,7 +61,7 @@ async def test_concurrent_launches_join_one_run_and_waiter_cancel_is_local(
     key = Ed25519PrivateKey.generate()
     for target in (
         "ge_api.services.temporal_control.public_key",
-        "ge_core.temporal_client.public_key",
+        "ge_api.temporal_client.public_key",
     ):
         monkeypatch.setattr(target, lambda: key.public_key())
     async with await WorkflowEnvironment.start_time_skipping() as env:

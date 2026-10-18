@@ -3,7 +3,6 @@ targets, skill folder, inputs and report; a second plugin is just a new folder."
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import tomllib
@@ -15,6 +14,7 @@ from typing import Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ge_core.bundle import skill_reference
+from ge_core.file_digest import sha256_file
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -344,13 +344,8 @@ def _shipped(path: str) -> bool:
 
 def file_entry(path: str, source: Path) -> LayerEntry:
     """A file's layer entry, its digest streamed rather than read whole."""
-    hasher = hashlib.sha256()
-    size = 0
-    with source.open("rb") as handle:
-        while chunk := handle.read(1024 * 1024):
-            hasher.update(chunk)
-            size += len(chunk)
-    return LayerEntry(path, f"sha256:{hasher.hexdigest()}", size, mode=REGULAR_MODE)
+    hexdigest, size = sha256_file(source)
+    return LayerEntry(path, f"sha256:{hexdigest}", size, mode=REGULAR_MODE)
 
 
 def _version_file(found: Plugin) -> bytes:

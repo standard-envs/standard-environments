@@ -10,10 +10,10 @@ import socket
 
 from temporalio.worker import Worker
 
+from ge_api.temporal_client import connect_temporal
 from ge_core.config import get_settings
 from ge_core.runner_build_admission import admission_public_key
 from ge_core.runner_publications import signing_key
-from ge_core.temporal_client import connect_temporal
 
 from .runner_build_executor import cloud_build_settings
 from .runner_image_activities import RunnerImageActivities

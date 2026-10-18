@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 
+from ge_api import temporal_client
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
-from ge_core import temporal_client
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 

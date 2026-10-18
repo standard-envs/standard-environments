@@ -17,6 +17,7 @@ from google.auth.transport.requests import Request
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from ge_api.temporal_client import RunnerPublicationClient
 from ge_core.config import get_settings
 from ge_core.runner_contract import repo_root
 from ge_core.runner_images import (
@@ -32,7 +33,6 @@ from ge_core.runner_publications import (
     signing_key,
     verify_publication,
 )
-from ge_core.temporal_client import RunnerPublicationClient
 
 from .runner_build_executor import remote_build
 from .runner_cloud_build import controller_credentials

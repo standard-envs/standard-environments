@@ -8,8 +8,8 @@ import signal
 
 from temporalio.worker import Worker
 
+from ge_api.temporal_client import connect_temporal
 from ge_core.config import get_settings
-from ge_core.temporal_client import connect_temporal
 
 from .dataset_activities import DatasetActivities
 from .dataset_workflow import CatalogSyncWorkflow, DatasetPublishWorkflow

@@ -65,7 +65,7 @@ async def test_reverted_build_source_refuses_its_previously_signed_image(
         key = Ed25519PrivateKey.generate()
         for target in (
             "ge_api.services.temporal_control.public_key",
-            "ge_core.temporal_client.public_key",
+            "ge_api.temporal_client.public_key",
         ):
             monkeypatch.setattr(target, key.public_key)
         request = RunnerImageRequest(

@@ -1,6 +1,6 @@
-"""Temporal connection and runner-publication receipts, free of the API package.
+"""Temporal connection and runner-publication receipts, a leaf of the API package.
 
-The runner image builder imports only this, so it never loads `ge_api` or litellm.
+The runner image builder imports this, never `ge_api.services`, so it skips litellm.
 """
 
 from __future__ import annotations

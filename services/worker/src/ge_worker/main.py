@@ -38,11 +38,11 @@ from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings, get_api_settings
+from ge_api.temporal_client import connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
-from ge_core.temporal_client import connect_temporal
 from ge_worker.activities import (
     JOB_ACTIVITY_PREFIX,
     JobActivities,

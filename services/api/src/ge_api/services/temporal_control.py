@@ -22,6 +22,7 @@ from ge_api.services.dataset_pipelines import (
     PipelineWorkflowDispatchFailed,
     SyncedCatalog,
 )
+from ge_api.temporal_client import RunnerPublicationClient
 from ge_core.config import Settings, TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_core.runner_images import (
@@ -34,7 +35,6 @@ from ge_core.runner_publications import (
     publication_authority,
     verify_publication,
 )
-from ge_core.temporal_client import RunnerPublicationClient
 
 if TYPE_CHECKING:
     from ge_core.adapters.factory import Services
