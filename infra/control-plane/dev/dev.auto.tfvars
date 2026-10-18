@@ -12,3 +12,4 @@ github_oidc_subject_prefix   = "repo:davidbzyk@130847618/general-environments@13
 github_migration_environment = "database-migration-dev"
 github_migration_approver_id = "130847618"
 main_vm_enabled              = true
+alert_email                  = "delraycapitalmanagement@gmail.com"

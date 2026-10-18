@@ -1,0 +1,208 @@
+# Production alerting for the main VM: log-based alerts on the control-plane containers'
+# CRITICAL, ERROR and job-failure lines, and uptime checks through the Cloudflare tunnel.
+
+locals {
+  alert_channels = [for channel in google_monitoring_notification_channel.alerts : channel.id]
+  # gcplogs writes each container line to jsonPayload.message, with no severity set.
+  control_plane_logs = join(" AND ", [
+    "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
+    "jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"identity-sync\")",
+  ])
+  # ge_core.process_logging puts the level third; uvicorn's own lines start with it.
+  # Character classes, not backslashes: no escaping to get wrong between HCL and the filter.
+  level_match = {
+    for level in ["ERROR", "CRITICAL"] :
+    level => "jsonPayload.message=~\"^[^ ]+ [^ ]+ ${level} |^${level}:\""
+  }
+  service_label = "EXTRACT(jsonPayload.container.metadata.\"com.docker.compose.service\")"
+  # A failed job the user's own configuration caused does not page the operator.
+  user_caused_failure_reasons = [
+    "credential_configuration",
+    "credential_unusable",
+    "owner_inactive",
+    "environment_configuration",
+  ]
+  uptime_paths = {
+    site = { path = "/health", name = "site down" }
+    api  = { path = "/health/api", name = "API not ready" }
+  }
+  runbook = "Runbook: okf/runbooks/main-vm.md, section Alerts."
+}
+
+resource "google_logging_metric" "error_lines" {
+  for_each = local.main_vm
+  name     = "ge/error_lines"
+  filter   = "${local.control_plane_logs} AND ${local.level_match.ERROR}"
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    labels {
+      key = "service"
+    }
+    labels {
+      key = "logger"
+    }
+  }
+  label_extractors = {
+    service = local.service_label
+    logger  = "REGEXP_EXTRACT(jsonPayload.message, \"[[]([^]]+)[]]\")"
+  }
+}
+
+resource "google_logging_metric" "job_failures" {
+  for_each = local.main_vm
+  name     = "ge/job_failures"
+  # The line ge_api.db.session logs once per job a committed transaction failed.
+  filter = "${local.control_plane_logs} AND jsonPayload.message=~\" WARNING [[]ge_api[.]db[.]session[]] job failed \""
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    labels {
+      key = "kind"
+    }
+    labels {
+      key = "reason"
+    }
+  }
+  label_extractors = {
+    kind   = "REGEXP_EXTRACT(jsonPayload.message, \" kind=([^ ]+)\")"
+    reason = "REGEXP_EXTRACT(jsonPayload.message, \" reason=([^ ]+)\")"
+  }
+}
+
+resource "google_monitoring_alert_policy" "critical_lines" {
+  for_each              = local.main_vm
+  display_name          = "GE critical log line"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "CRITICAL from api, worker or identity-sync"
+    condition_matched_log {
+      filter           = "${local.control_plane_logs} AND ${local.level_match.CRITICAL}"
+      label_extractors = { service = local.service_label }
+    }
+  }
+  alert_strategy {
+    notification_rate_limit {
+      period = "300s"
+    }
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "A control-plane process logged CRITICAL: a worker that refused to poll, crashed or stalled. A stall is followed by every thread's stack in the same container's log. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_monitoring_alert_policy" "error_lines" {
+  for_each              = local.main_vm
+  display_name          = "GE error log lines"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "ERROR lines by service and logger"
+    condition_threshold {
+      filter          = "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/${google_logging_metric.error_lines[each.key].name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "One or more ERROR lines from the named service and logger in the last 5 minutes. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_monitoring_alert_policy" "job_failures" {
+  for_each              = local.main_vm
+  display_name          = "GE failed jobs"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "Failed jobs by kind and reason"
+    condition_threshold {
+      filter = join(" AND ", concat(
+        ["resource.type = \"gce_instance\"", "metric.type = \"logging.googleapis.com/user/${google_logging_metric.job_failures[each.key].name}\""],
+        [for reason in local.user_caused_failure_reasons : "metric.label.reason != \"${reason}\""],
+      ))
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "Jobs reached failed with the named kind and reason. The `job failed` log lines carry each job id, lane and retryable flag. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_monitoring_uptime_check_config" "public" {
+  for_each     = var.main_vm_enabled ? local.uptime_paths : {}
+  display_name = "GE ${each.value.name}: https://${var.public_web_host}${each.value.path}"
+  timeout      = "10s"
+  period       = "60s"
+  http_check {
+    path         = each.value.path
+    port         = 443
+    use_ssl      = true
+    validate_ssl = true
+    accepted_response_status_codes {
+      status_class = "STATUS_CLASS_2XX"
+    }
+  }
+  monitored_resource {
+    type = "uptime_url"
+    labels = {
+      project_id = var.project_id
+      host       = var.public_web_host
+    }
+  }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_monitoring_alert_policy" "uptime" {
+  for_each              = google_monitoring_uptime_check_config.public
+  display_name          = "GE ${local.uptime_paths[each.key].name}"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "${local.uptime_paths[each.key].path} failing in two or more regions"
+    condition_threshold {
+      filter          = "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"${each.value.uptime_check_id}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 1
+      duration        = "120s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_NEXT_OLDER"
+        cross_series_reducer = "REDUCE_COUNT_FALSE"
+        group_by_fields      = ["resource.label.host"]
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "https://${var.public_web_host}${local.uptime_paths[each.key].path} failed from two or more regions for two minutes. A timeout or 5xx other than 503 points at the tunnel or web; a 503 on /health/api means the API or its database or storage is down. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+}
