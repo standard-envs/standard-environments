@@ -190,6 +190,50 @@ async def test_proxy_preserves_virtual_key_and_replaces_forged_cloud_run_identit
 
 
 @pytest.mark.asyncio
+async def test_proxy_passes_a_trials_session_id_and_cache_key_through_unchanged() -> (
+    None
+):
+    """Probe 2026-10-18: OpenRouter keeps a session on the provider holding its
+    cache from the body's `session_id` or `prompt_cache_key`, which Harbor sends."""
+    seen: httpx.Request | None = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request and answer as the gateway would."""
+        nonlocal seen
+        seen = request
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    body = {
+        "model": "job-model",
+        "messages": [],
+        "session_id": "trial-a__agent",
+        "prompt_cache_key": "trial-a__agent",
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": "Bearer job-virtual-key"},
+            json=body,
+        )
+
+    assert response.status_code == 200
+    assert seen is not None
+    assert json.loads(seen.content) == body
+
+
+@pytest.mark.asyncio
 async def test_proxy_forwards_anthropic_api_key_without_other_secrets() -> None:
     seen: httpx.Request | None = None
 

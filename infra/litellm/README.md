@@ -30,6 +30,10 @@ The rows retain `os.environ/CI_API_KEY`, never the key value. Catalog prices are
 conservative LiteLLM budget inputs; provider-settled charges remain billing
 truth and must be reconciled through CheaperInference's usage API by request ID.
 
+The `openrouter/anthropic/*` entry sits ahead of the wildcard and adds prompt-cache
+markers to Claude requests that carry none. Claude on OpenRouter reads its cache only
+when marked, and other model families cache without markers.
+
 The wildcard is an upstream route, not a compatibility claim. A Harbor harness
 is connected only after its OpenAI or Anthropic protocol path passes an actual
 run; subscription-native harnesses keep their existing route.

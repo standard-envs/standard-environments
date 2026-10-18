@@ -327,17 +327,23 @@ class ObservedModelUsage:
     n_cache_tokens: int
     n_output_tokens: int
     harbor_reported_cost_usd: Decimal | None = None
+    #: Input tokens written to the provider's cache; None when not every call said.
+    n_cache_write_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if not 1 <= len(self.usage_id) <= 300:
             raise ValueError("usage identity must be nonempty and bounded")
         counts = (self.n_input_tokens, self.n_cache_tokens, self.n_output_tokens)
+        written = self.n_cache_write_tokens or 0
         if (
             any(value < 0 for value in counts)
-            or self.n_cache_tokens > self.n_input_tokens
+            or written < 0
+            or self.n_cache_tokens + written > self.n_input_tokens
         ):
             raise ValueError("usage token counts must be coherent and nonnegative")
         if self.disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE:
+            # Review (PR 1052): written tokens need no clause here; the check above
+            # holds cached + written <= input, so any write makes input nonzero.
             if (
                 any(counts)
                 or self.target_ordinal is not None

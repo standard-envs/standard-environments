@@ -77,6 +77,7 @@ from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     installed_source_sha256,
 )
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import login_deployment_alias
@@ -2080,6 +2081,94 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     assert virtual_key not in terminal_scrub(f"provider echoed {virtual_key}")
     assert preview_scrub is not None
     assert virtual_key not in preview_scrub(f"provider echoed {virtual_key}")
+
+
+async def test_a_claude_login_entry_carries_cache_markers_and_old_entries_get_them(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Probe 2026-10-18: CheaperInference Claude reads its cache only when marked,
+    so a login entry written before markers existed is written again with them."""
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-claude-markers-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        cheaperinference_byok_enabled=True,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="CheaperInference",
+        secret="ci-private-key-claude-markers-A9x_Kd3Qw8",
+        salt="ci-claude-markers-test",
+    )
+    alias = login_deployment_alias(credential.credential_id, "openai/claude-haiku-5.5")
+    recorded_prepare = lifecycle.prepare
+
+    async def prepare(request):
+        """Give each run its own token, as the gateway does."""
+        route = await recorded_prepare(request)
+        return replace(route, token_id=f"token-{request.job_id}")
+
+    lifecycle.prepare = prepare
+
+    async def launch() -> None:
+        """Start one Claude run on the login and take its gateway runtime."""
+        job_id = uuid4()
+        job = JobSubmission(
+            job_id=job_id,
+            submitted_by="dev-contributor",
+            status=RunStatus.RUNNING,
+            workflow_run_id="test-run-fixture",
+            harbor_job_config={
+                "agents": [
+                    {
+                        "name": "goose",
+                        "model_name": "openai/cheaperinference/claude-haiku-5.5",
+                    }
+                ]
+            },
+            gateway_route=JobGatewayRoute(
+                gateway_id=lifecycle.gateway_id,
+                key_alias=f"ge-job-{job_id}",
+                model="cheaperinference/claude-haiku-5.5",
+                max_budget_usd=1.0,
+                secret_ref=lifecycle.secret_ref(job_id),
+                funding_route="byo_api_key",
+                credential_id=credential.credential_id,
+                provider=CredentialProvider.CHEAPERINFERENCE,
+                upstream_model="openai/claude-haiku-5.5",
+                deployment_alias=alias,
+                input_cost_per_token=0.000000065,
+                output_cost_per_token=0.000000325,
+                catalog_endpoint="https://api.cheaperinference.com/v1/models",
+                catalog_observed_at=datetime.now(UTC),
+            ),
+        )
+        session.add(job)
+        await session.flush()
+        await service._gateway_runtime(session, job)
+
+    await launch()
+    assert [r.cache_markers for r in lifecycle.registered] == [True]
+
+    # An entry registered before markers existed holds none: the next run rewrites it.
+    row = await session.get(GatewayLoginModel, alias)
+    row.cache_markers = False
+    await session.flush()
+    await launch()
+    assert [r.cache_markers for r in lifecycle.registered] == [True, True]
+
+    await launch()
+    assert len(lifecycle.registered) == 2
 
 
 async def test_prepared_cheaperinference_route_rechecks_launch_policy(
@@ -4703,6 +4792,65 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
             prior_reconciled_trial_ids=frozenset({trial_id}),
         )
     assert attribution.cost_usd == original_cost
+
+    # A trial whose every call reported its cache writes carries the count through.
+    stored_trial.n_output_tokens = (stored_trial.n_output_tokens or 0) - 1
+    stored_trial.harbor_payload = {
+        **stored_trial.harbor_payload,
+        RETAINED_METRICS_KEY: {
+            "total_trajectories": 1,
+            "trajectories": [
+                {
+                    "name": "agent",
+                    "metrics": {
+                        "total_prompt_tokens": 100,
+                        "extra": {"total_cache_write_input_tokens": 30},
+                    },
+                }
+            ],
+        },
+    }
+    await service._reconcile_model_usage(session, job, RunStatus.SUCCEEDED)
+    assert gateway.finished[-1].n_cache_write_tokens == 30
+    assert attribution.n_cache_write_tokens == 30
+    replayed = await service._reconcile_model_usage(
+        session,
+        job,
+        RunStatus.SUCCEEDED,
+        prior_reconciled_trial_ids=frozenset({trial_id}),
+    )
+    assert replayed[0].replay is ReplayDisposition.ALREADY_RECONCILED
+    stored_trial.harbor_payload[RETAINED_METRICS_KEY]["trajectories"][0]["metrics"][
+        "extra"
+    ]["total_cache_write_input_tokens"] = 31
+    with pytest.raises(ValueError, match="conflicting model usage replay"):
+        await service._reconcile_model_usage(
+            session,
+            job,
+            RunStatus.SUCCEEDED,
+            prior_reconciled_trial_ids=frozenset({trial_id}),
+        )
+
+    # A row reconciled before write counts existed replays as it was priced then.
+    attribution.n_cache_write_tokens = None
+    stored_trial.harbor_payload[RETAINED_METRICS_KEY]["trajectories"][0]["metrics"][
+        "extra"
+    ]["total_cache_write_input_tokens"] = 30
+    replayed = await service._reconcile_model_usage(
+        session,
+        job,
+        RunStatus.SUCCEEDED,
+        prior_reconciled_trial_ids=frozenset({trial_id}),
+    )
+    assert replayed[0].replay is ReplayDisposition.ALREADY_RECONCILED
+    assert gateway.finished[-1].n_cache_write_tokens is None
+
+    # The trajectory is the harness's own: a write count past the input is ignored.
+    stored_trial.harbor_payload[RETAINED_METRICS_KEY]["trajectories"][0]["metrics"][
+        "extra"
+    ]["total_cache_write_input_tokens"] = 101
+    await service._reconcile_model_usage(session, job, RunStatus.SUCCEEDED)
+    assert gateway.finished[-1].n_cache_write_tokens is None
 
 
 async def test_reconciliation_matches_harbors_unprefixed_model_name(

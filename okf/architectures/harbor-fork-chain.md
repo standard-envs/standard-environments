@@ -134,7 +134,9 @@ To change the pin:
    2026-10-17 move to `42931676`: harbor-patches#34 rewritten as patch `agy-native-effort-check`
    (antigravity-cli passes the chosen effort to `agy --effort` without guessing support from
    the model name, so `gemini-4-argon` at `medium` runs) and #35, patch `litellm-price-resolution`
-   (every agent and the viewer price a model LiteLLM lists only under a provider prefix).)
+   (every agent and the viewer price a model LiteLLM lists only under a provider prefix), and the
+   2026-10-18 move to `739a29aa`, harbor-patches#36, patch `prompt-cache-writes` (per-call cache
+   writes in step metrics; a Claude RewardKit judge marks its rubric).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

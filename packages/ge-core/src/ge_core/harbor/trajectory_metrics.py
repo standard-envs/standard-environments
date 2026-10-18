@@ -10,6 +10,12 @@ from typing import Any
 MAX_METRIC_COUNT = (1 << 63) - 1
 RETAINED_METRICS_KEY = "_ge_retained_metrics"
 ESTIMATED_COST_SOURCES = frozenset({"litellm_estimate"})
+#: A sealed cache-write total under either name harnesses use.
+WRITE_TOTAL_KEYS = (
+    "total_cache_write_input_tokens",
+    "total_cache_creation_input_tokens",
+)
+
 METRIC_FIELDS = (
     ("total_prompt_tokens", "prompt_tokens"),
     ("total_cached_tokens", "cached_tokens"),
@@ -93,7 +99,7 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
         if isinstance(metrics.get("extra"), Mapping)
         else {}
     )
-    write_keys = ("total_cache_write_input_tokens", "total_cache_creation_input_tokens")
+    write_keys = WRITE_TOTAL_KEYS
     sealed_write = next((extra[key] for key in write_keys if key in extra), None)
     if metric_number(sealed_write, count=True) is None:
         writes = []
@@ -219,6 +225,37 @@ def complete_metrics(summary: Mapping[str, Any]) -> dict[str, Any]:
         for total, field in METRIC_FIELDS
         if expected and summary.get(f"{field}_covered_trajectories") == expected
     }
+
+
+def retained_cache_writes(summary: Mapping[str, Any] | None) -> int | None:
+    """A trial's cache-write total from its retained summary; None unless every
+    trajectory reports a complete count, so an unknown count keeps input pricing."""
+    trajectories = summary.get("trajectories") if summary else None
+    if (
+        summary is None
+        or summary.get("missing_trajectory_inventory")
+        or not isinstance(trajectories, list)
+        or not trajectories
+        or len(trajectories) != summary.get("total_trajectories")
+    ):
+        return None
+    writes: list[int | float] = []
+    for trajectory in trajectories:
+        metrics = trajectory.get("metrics") if isinstance(trajectory, Mapping) else None
+        extra = metrics.get("extra") if isinstance(metrics, Mapping) else None
+        value = (
+            metric_number(
+                next((extra[k] for k in WRITE_TOTAL_KEYS if k in extra), None),
+                count=True,
+            )
+            if isinstance(extra, Mapping)
+            else None
+        )
+        if value is None:
+            return None
+        writes.append(value)
+    total = metric_sum(writes, count=True)
+    return int(total) if total is not None else None
 
 
 def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:

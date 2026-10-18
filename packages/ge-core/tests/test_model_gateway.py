@@ -921,3 +921,75 @@ def test_openrouter_missing_effort_list_does_not_invent_choices(reasoning):
     row["supported_parameters"] = ["reasoning_effort"]
     row["reasoning"] = reasoning
     assert _catalog_model(row, datetime.now(UTC)).efforts == ()
+
+
+@pytest.mark.parametrize(
+    ("write_rate", "written", "expected"),
+    [
+        # 1k fresh, 10k read at 0.5x, 2k written at 1.25x, 500 out, a 0.01 request.
+        ("0.00000125", 2000, Decimal("0.0195")),
+        # No write rate: the written tokens are fresh input, as before.
+        (None, 2000, Decimal("0.019")),
+        # A write count the trajectory could not complete keeps today's price.
+        ("0.00000125", None, Decimal("0.019")),
+    ],
+)
+async def test_direct_finish_prices_cache_writes_at_the_write_rate(
+    write_rate: str | None, written: int | None, expected: Decimal
+) -> None:
+    """Written tokens cost the catalog's write rate, or input when it has none."""
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling
+
+    catalog = json.loads((await _Transport().get()).body)
+    catalog["data"][0]["pricing"]["input_cache_write"] = write_rate
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_BodyTransport(json.dumps(catalog).encode()),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+    route = await gateway.prepare_run(
+        module.ModelSelection(
+            targets=(module.ModelTarget("grok-build", "openai/gpt-4.1"),),
+            attempts=1,
+            token_bound=100_000,
+        ),
+        _credential_ref(),
+        SpendCeiling(user_id="contributor", max_job_usd=10),
+    )
+    usage = module.ObservedModelUsage(
+        route_id=route.route_id,
+        usage_id="trial:00000000-0000-0000-0000-000000000001",
+        disposition=module.UsageDisposition.COMPLETED,
+        target_ordinal=0,
+        trial_id=UUID("00000000-0000-0000-0000-000000000001"),
+        n_input_tokens=13_000,
+        n_cache_tokens=10_000,
+        n_cache_write_tokens=written,
+        n_output_tokens=500,
+    )
+
+    result = await gateway.finish_run(route, usage)
+
+    assert result.snapshot_rated_cost_usd == expected
+
+
+def test_usage_refuses_more_cached_and_written_tokens_than_its_input() -> None:
+    """Cached plus written tokens can never exceed the input they are part of."""
+    module = _gateway_module()
+
+    with pytest.raises(ValueError, match="coherent"):
+        module.ObservedModelUsage(
+            route_id=uuid4(),
+            usage_id="trial:x",
+            disposition=module.UsageDisposition.COMPLETED,
+            target_ordinal=0,
+            trial_id=uuid4(),
+            n_input_tokens=100,
+            n_cache_tokens=60,
+            n_cache_write_tokens=50,
+            n_output_tokens=1,
+        )

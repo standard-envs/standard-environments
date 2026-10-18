@@ -107,6 +107,7 @@ class LiteLlmRouteLifecycle:
                 cache_creation_input_token_cost=(
                     registration.cache_creation_input_token_cost
                 ),
+                cache_markers=registration.cache_markers,
             )
         )
 

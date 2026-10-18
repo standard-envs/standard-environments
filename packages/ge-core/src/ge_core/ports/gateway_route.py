@@ -226,6 +226,8 @@ class LoginModelRegistration:
     output_cost_per_token: float
     cache_read_input_token_cost: float | None = None
     cache_creation_input_token_cost: float | None = None
+    #: The provider row says this model reads its cache only when marked.
+    cache_markers: bool = False
 
     def __post_init__(self) -> None:
         """Refuse an entry with a blank name or a price that is not a real number."""

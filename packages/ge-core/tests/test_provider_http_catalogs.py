@@ -375,6 +375,11 @@ async def test_deepseek_catalog_reads_the_recorded_models_body() -> None:
     ]
     assert all(m.efforts == ("low", "high", "max") for m in result.models)
     assert all(m.default_effort == "high" for m in result.models)
+    # Peak cache-hit rates from DeepSeek's pricing page, read 2026-10-18.
+    assert [m.price.input_cache_read_usd_per_token for m in result.models] == [
+        Decimal("0.006") / 1_000_000,
+        Decimal("0.044") / 1_000_000,
+    ]
 
 
 async def test_deepseek_catalog_rejects_secret_reflection() -> None:
