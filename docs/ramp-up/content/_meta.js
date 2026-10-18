@@ -4,6 +4,5 @@ export default {
   tour: 'The tour',
   glossary: 'Glossary',
   'reading-order': 'Reading order and exercises',
-  'check-yourself': 'Check yourself',
-  'scaling-rfc': 'RFC: Scaling the control plane'
+  'check-yourself': 'Check yourself'
 }
