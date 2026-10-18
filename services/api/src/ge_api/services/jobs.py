@@ -2224,8 +2224,8 @@ async def _shipped_trial_dir(
     storage: ObjectStorage | None,
     bundle_root: Path,
 ) -> Path:
-    """Rebuild this one trial from the bucket tree `_ship_local_output` recorded
-    (`LOCAL_SHIP_PHASE`), the only copy a regrade reads (457)."""
+    """Rebuild this one trial from its run's bucket tree (`source_output_tree`): a
+    local run's shipped tree (457) or a remote run's retained `cas:` output."""
     if (bad_path := _trial_name_refusal(trial.trial_name)) is not None:
         raise JobSubmissionRefused(bad_path)
     tree = source_output_tree(source)
