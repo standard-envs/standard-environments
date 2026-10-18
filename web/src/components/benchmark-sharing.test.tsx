@@ -63,3 +63,35 @@ it("ignores a dispatched access change when a recipient has no email", async () 
   await act(async () => { fireEvent.change(access, { target: { value: "edit" } }); });
   expect(writes).toEqual([]);
 });
+
+it("suggests the accounts a share would accept and drops a new recipient from them", async () => {
+  let candidates = [
+    { user_id: "friend", email: "friend@example.com", display_name: "Friend" },
+    { user_id: "pal", email: "pal@example.com", display_name: null },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") candidates = candidates.filter((person) => person.email !== "friend@example.com");
+    if (url.endsWith("/share-candidates")) return new Response(JSON.stringify(candidates), { status: 200 });
+    return new Response(JSON.stringify([]), { status: 200 });
+  }));
+  const user = userEvent.setup();
+  mount();
+  const field = screen.getByLabelText("Account email");
+  /** The email values the field currently suggests, in order. */
+  const options = () => [...(field as HTMLInputElement).list!.options].map((option) => option.value);
+  await waitFor(() => expect(options()).toEqual(["friend@example.com", "pal@example.com"]));
+  expect(field).toHaveAttribute("autocomplete", "off");
+  await user.type(field, "friend@example.com");
+  await user.click(screen.getByRole("button", { name: "Share" }));
+  await waitFor(() => expect(options()).toEqual(["pal@example.com"]));
+});
+
+it("says when account suggestions fail to load and keeps the email field usable", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    url.endsWith("/share-candidates")
+      ? new Response(JSON.stringify({ detail: "directory down" }), { status: 500 })
+      : new Response(JSON.stringify([]), { status: 200 })));
+  mount();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load account suggestions: directory down");
+  expect(screen.getByLabelText("Account email")).toBeEnabled();
+});

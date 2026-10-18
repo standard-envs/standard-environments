@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+
+import { useRestoreFocus } from "@/lib/modal-focus";
 
 import { RowMenu } from "./row-menu";
 
@@ -227,4 +230,34 @@ it("lines up with its button beside a classic scrollbar", async () => {
   await user.click(trigger);
 
   expect(screen.getByRole("menu")).toHaveStyle({ right: "20px" });
+});
+
+/** A dialog that, like the app's modals, returns focus to its opener when it closes. */
+function Dialog({ onClose }: { onClose: () => void }) {
+  useRestoreFocus();
+  return <button type="button" onClick={onClose}>Close dialog</button>;
+}
+
+/** A row menu whose action opens that dialog. */
+function MenuOpeningDialog() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <RowMenu label="Actions for ge-d02" items={[{ label: "Share…", onSelect: () => setOpen(true) }]} />
+      {open ? <Dialog onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+it("returns focus to its button when a dialog an item opened closes", async () => {
+  render(<MenuOpeningDialog />);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Actions for ge-d02" });
+
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("button", { name: "Close dialog" }));
+
+  expect(trigger).toHaveFocus();
 });

@@ -3348,6 +3348,37 @@
         "title": "BenchmarkLeaderboardUsage",
         "type": "object"
       },
+      "BenchmarkShareCandidateRead": {
+        "description": "One account the Share dialog offers, as its email would be granted.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "display_name"
+        ],
+        "title": "BenchmarkShareCandidateRead",
+        "type": "object"
+      },
       "BenchmarkShareRead": {
         "description": "One recipient's identity and granted benchmark access.",
         "properties": {
@@ -29406,6 +29437,54 @@
           }
         },
         "summary": "A custom benchmark's rounds: one run group's attempt per target",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/share-candidates": {
+      "get": {
+        "description": "List grantable accounts only to those who manage this benchmark's recipients.",
+        "operationId": "readShareCandidates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BenchmarkShareCandidateRead"
+                  },
+                  "title": "Response Readsharecandidates",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Share Candidates",
         "tags": [
           "custom-benchmarks"
         ]

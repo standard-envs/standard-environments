@@ -16,6 +16,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     load_owned,
 )
+from ge_api.services.identity import can_sign_in
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
 from ge_core.ports.identity import Principal
 
@@ -32,6 +33,60 @@ async def require_share_manager(
     return benchmark
 
 
+async def require_approved_members(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Refuse sharing while a member is a generated task awaiting security approval."""
+    unapproved = await session.scalar(
+        sa.select(
+            sa.exists().where(
+                CustomBenchmarkTask.benchmark_id == benchmark_id,
+                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
+                Skill2EnvTaskOrigin.security_approved_at.is_(None),
+            )
+        )
+    )
+    if unapproved:
+        raise CustomBenchmarkInvalid(
+            "Generated tasks require security approval before sharing this benchmark."
+        )
+
+
+async def share_candidates(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> list[User]:
+    """Active accounts a grant by email would accept: a unique email, not the owner,
+    and not already a recipient of this benchmark."""
+    benchmark = await require_share_manager(session, principal, benchmark_id)
+    await require_approved_members(session, benchmark_id)
+    # Review note (2026-10-18): the principal chose to list every grantable account to
+    # any share manager, over owner-only or typed lookup; it reverses #1004's
+    # no-directory rule, is stated in okf/datasets/custom-benchmarks.md, and has no
+    # cap because no measured problem calls for one.
+    email = sa.func.lower(User.email)
+    duplicated = (
+        sa.select(email)
+        .where(can_sign_in(), User.email.is_not(None))
+        .group_by(email)
+        .having(sa.func.count() > 1)
+    )
+    shared = sa.select(CustomBenchmarkShare.user_id).where(
+        CustomBenchmarkShare.benchmark_id == benchmark_id
+    )
+    return list(
+        await session.scalars(
+            sa.select(User)
+            .where(
+                can_sign_in(),
+                User.email.is_not(None),
+                User.email != "",
+                User.user_id != benchmark.owner_id,
+                User.user_id.not_in(shared),
+                email.not_in(duplicated),
+            )
+            .order_by(email, User.user_id)
+        )
+    )
+
+
 async def grant_benchmark(
     session: AsyncSession,
     principal: Principal,
@@ -46,7 +101,7 @@ async def grant_benchmark(
             sa.select(User)
             .where(
                 sa.func.lower(User.email) == email.strip().lower(),
-                User.is_active.is_(True),
+                can_sign_in(),
             )
             .limit(2)
         )
@@ -58,19 +113,7 @@ async def grant_benchmark(
         )
     if users[0].user_id == benchmark.owner_id:
         raise CustomBenchmarkInvalid("The benchmark owner already has access.")
-    unapproved = await session.scalar(
-        sa.select(
-            sa.exists().where(
-                CustomBenchmarkTask.benchmark_id == benchmark_id,
-                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
-                Skill2EnvTaskOrigin.security_approved_at.is_(None),
-            )
-        )
-    )
-    if unapproved:
-        raise CustomBenchmarkInvalid(
-            "Generated tasks require security approval before sharing this benchmark."
-        )
+    await require_approved_members(session, benchmark_id)
     await invalidate_user_share_authorization(session, users[0].user_id)
     await session.execute(
         insert(CustomBenchmarkShare)

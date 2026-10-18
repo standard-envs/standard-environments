@@ -8,6 +8,7 @@ import {
   canDeleteBenchmark,
   useBenchmarkDeletion,
 } from "@/components/benchmark-delete";
+import { BenchmarkSharing } from "@/components/benchmark-sharing";
 import { Chip } from "@/components/ui/chip";
 import { RowMenu } from "@/components/ui/row-menu";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
@@ -23,8 +24,8 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
-/** Links to the caller's custom benchmarks, each with its task count, primary taxonomy and,
-    for a writer, a ⋯ menu holding Delete. */
+/** Links to custom benchmarks the caller owns or was shared, each with its task count, primary
+    taxonomy and a ⋯ menu: Share for an owner or operator, Delete when the benchmark allows it. */
 export function CustomBenchmarkCards({
   benchmarks,
 }: {
@@ -69,7 +70,8 @@ export function CustomBenchmarkCards({
   );
 }
 
-/** One benchmark's card; its menu previews a delete in place, and a deleted card leaves the list. */
+/** One benchmark's card; its menu opens sharing or previews a delete in place, and a deleted card
+    leaves the list. */
 function BenchmarkCard({
   benchmark,
   label,
@@ -81,6 +83,9 @@ function BenchmarkCard({
 }) {
   const { identity, capabilities } = useIdentity();
   const removal = useBenchmarkDeletion(identity.userId, benchmark.benchmarkId);
+  const [sharing, setSharing] = useState(false);
+  const mayShare = benchmark.canShare ?? (capabilities.isAdmin || benchmark.ownerId === identity.userId);
+  const mayDelete = capabilities.canWrite && (benchmark.ownerId === identity.userId || capabilities.isAdmin) && canDeleteBenchmark(benchmark, capabilities.isAdmin);
   return (
     <li className="relative flex flex-col gap-1">
       <Link
@@ -100,14 +105,20 @@ function BenchmarkCard({
           <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
         ) : null}
       </Link>
-      {capabilities.canWrite && (benchmark.ownerId === identity.userId || capabilities.isAdmin) && canDeleteBenchmark(benchmark, capabilities.isAdmin) ? (
+      {mayShare || mayDelete ? (
         <span className="absolute right-1.5 top-1.5">
           <RowMenu
             label={`Actions for ${benchmark.name}`}
             disabled={removal.busy || removal.preview !== null}
-            items={[{ label: "Delete…", tone: "danger", onSelect: () => void removal.start() }]}
+            items={[
+              ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
+              ...(mayDelete ? [{ label: "Delete…", tone: "danger" as const, onSelect: () => void removal.start() }] : []),
+            ]}
           />
         </span>
+      ) : null}
+      {sharing && mayShare ? (
+        <BenchmarkSharing benchmarkId={benchmark.benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} />
       ) : null}
       {removal.preview ? (
         <BenchmarkDeleteConfirm

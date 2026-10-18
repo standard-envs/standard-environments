@@ -53,6 +53,7 @@ from ge_api.services.benchmark_deletion import (
 from ge_api.services.benchmark_sharing import (
     grant_benchmark,
     require_share_manager,
+    share_candidates,
 )
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
@@ -853,6 +854,31 @@ class BenchmarkShareWrite(BaseModel):
     model_config = {"extra": "forbid"}
     email: str = Field(min_length=3, max_length=320)
     can_edit: bool = False
+
+
+class BenchmarkShareCandidateRead(BaseModel):
+    """One account the Share dialog offers, as its email would be granted."""
+
+    user_id: str
+    email: str
+    display_name: str | None
+
+
+@router.get("/{benchmark_id}/share-candidates")
+async def read_share_candidates(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> list[BenchmarkShareCandidateRead]:
+    """List grantable accounts only to those who manage this benchmark's recipients."""
+    try:
+        users = await share_candidates(session, principal, benchmark_id)
+    except (CustomBenchmarkNotFound, CustomBenchmarkInvalid) as exc:
+        raise http_error(exc) from exc
+    return [
+        BenchmarkShareCandidateRead(
+            user_id=user.user_id, email=user.email or "", display_name=user.display_name
+        )
+        for user in users
+    ]
 
 
 @router.get("/{benchmark_id}/shares")

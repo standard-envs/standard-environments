@@ -566,9 +566,19 @@ const benchmarkShareSchema = z.object({
 });
 export type BenchmarkShare = z.infer<typeof benchmarkShareSchema>;
 
-/** Read recipients without exposing an account directory. */
+/** Read the accounts this benchmark is shared with. */
 export async function fetchBenchmarkShares(id: string, signal?: AbortSignal): Promise<BenchmarkShare[]> {
   return z.array(benchmarkShareSchema).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${id}/shares`, { signal }));
+}
+
+const shareCandidateSchema = z.object({
+  user_id: z.string(), email: z.string(), display_name: z.string().nullable(),
+});
+export type ShareCandidate = z.infer<typeof shareCandidateSchema>;
+
+/** Active accounts a share would accept: unique email, not the owner, not yet a recipient. */
+export async function fetchShareCandidates(id: string, signal?: AbortSignal): Promise<ShareCandidate[]> {
+  return z.array(shareCandidateSchema).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${id}/share-candidates`, { signal }));
 }
 
 /** Grant or change one recipient's access by their exact sign-in email. */

@@ -1191,10 +1191,12 @@ describe("TasksPage", () => {
       customBenchmark({ visibility: "public" }),
     ]);
 
-    renderPage();
-    await screen.findByRole("link", { name: /Tuning set/ });
+    const user = userEvent.setup();
 
-    expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…"]);
   });
 
   // Review (PR 890): an admin may delete a public benchmark, so its card offers Delete.
@@ -1253,8 +1255,9 @@ describe("TasksPage", () => {
     await user.click(await screen.findByRole("button", { name: "Delete" }));
 
     expect(await screen.findByText(/changed meanwhile and was kept/)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: /^Actions for Tuning set/ })).toBeNull(),
+      expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…"]),
     );
     expect(screen.getByRole("link", { name: /Tuning set/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open it to delete again" })).toBeNull();
@@ -1331,6 +1334,48 @@ describe("TasksPage", () => {
 
     expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   });
+
+  it("offers Share above Delete on an owned benchmark card and opens the share dialog", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([customBenchmark({ canShare: true })]);
+    vi.spyOn(customBenchmarksApi, "fetchBenchmarkShares").mockResolvedValue([]);
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+    const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+    expect(items).toEqual(["Share…", "Delete…"]);
+    await user.click(screen.getByRole("menuitem", { name: "Share…" }));
+
+    expect(await screen.findByRole("dialog", { name: "Share benchmark" })).toBeInTheDocument();
+  });
+
+  it("keeps Share but not Delete for an owner without write access", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([
+      customBenchmark({ ownerId: identityStore.PRESETS.lab.userId, canShare: true }),
+    ]);
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Actions for Tuning set/ }));
+
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…"]);
+  });
+});
+
+it("offers a recipient no Share on a benchmark shared with them", async () => {
+  mockPageDefaults();
+  mockTaskLists(() => EMPTY_PAGE);
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
+  vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([
+    customBenchmark({ name: "Team benchmark", ownerId: "another-account", canShare: false }),
+  ]);
+  renderPage();
+  const section = await screen.findByRole("region", { name: "Shared with me" });
+  await within(section).findByRole("link", { name: /Team benchmark/ });
+  expect(within(section).queryByRole("button", { name: /Actions/ })).not.toBeInTheDocument();
 });
 
 it("lists a recipient's benchmark in Shared with me without a delete action", async () => {

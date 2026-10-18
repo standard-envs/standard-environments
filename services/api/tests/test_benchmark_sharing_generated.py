@@ -69,3 +69,9 @@ async def test_unapproved_generated_member_refuses_new_share(
         )
         == 0
     )
+    candidates = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/share-candidates",
+        headers=as_user(OWNER),
+    )
+    assert candidates.status_code == 422, candidates.text
+    assert candidates.json()["detail"] == response.json()["detail"]

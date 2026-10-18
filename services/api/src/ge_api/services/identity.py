@@ -22,6 +22,20 @@ from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
 
 
+def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
+    """Whether a provider deletion has tombstoned any identity of that user."""
+    return sa.exists().where(
+        Identity.user_id == user_id,
+        Identity.provider == IdentityDeletion.provider,
+        Identity.subject == IdentityDeletion.subject,
+    )
+
+
+def can_sign_in() -> sa.ColumnElement[bool]:
+    """The accounts `_principal` resolves: active, with no tombstoned identity."""
+    return sa.and_(User.is_active.is_(True), ~tombstoned(User.user_id))
+
+
 class DatabasePrincipalRepository:
     def __init__(
         self,
@@ -178,15 +192,7 @@ class DatabasePrincipalRepository:
         user = await session.get(User, user_id)
         if user is None or not user.is_active:
             return None
-        deleted = await session.scalar(
-            sa.select(
-                sa.exists().where(
-                    Identity.user_id == user_id,
-                    Identity.provider == IdentityDeletion.provider,
-                    Identity.subject == IdentityDeletion.subject,
-                )
-            )
-        )
+        deleted = await session.scalar(sa.select(tombstoned(sa.literal(user_id))))
         if deleted:
             return None
         capabilities = await session.scalars(

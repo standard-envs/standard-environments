@@ -1,0 +1,63 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:02:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sharing section (paragraphs on Share action, My tasks lists and owner-without-write Share) against custom-benchmark-cards.tsx, custom-benchmark-detail.tsx and benchmark_read in routers/custom_benchmarks.py; the rest of the note was not re-read."
+  details: "Card share (2026-10-18): the Sharing section says the Share action is in the header's and each My benchmarks card's \u22ef menu, above Delete."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:30:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sharing section against benchmark_sharing.share_candidates, the share-candidates route in routers/custom_benchmarks.py and web/src/components/benchmark-sharing.tsx; the rest of the note was not re-read."
+  details: "Share picker (2026-10-18): the Sharing section says the email field suggests every account a grant would accept, from GET /custom-benchmarks/{id}/share-candidates, visible to owners and operators, 404 for editors and recipients."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:32:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. The only change is the new GET /custom-benchmarks/{benchmark_id}/share-candidates path and the BenchmarkShareCandidateRead schema. Searched each note for share-candidates, /shares and custom-benchmarks/{ paths: none describes the share routes (matches are rounds, tasks/append and an older attestation). The notes were not otherwise re-read."
+  details: "Share picker (2026-10-18): openapi.json adds the share-candidates route; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:32:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. The only change is the new GET /custom-benchmarks/{benchmark_id}/share-candidates path and the BenchmarkShareCandidateRead schema. Searched each note for share-candidates, /shares and custom-benchmarks/{ paths: none describes the share routes (matches are rounds, tasks/append and an older attestation). The notes were not otherwise re-read."
+  details: "Share picker (2026-10-18): openapi.json adds the share-candidates route; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:32:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. The only change is the new GET /custom-benchmarks/{benchmark_id}/share-candidates path and the BenchmarkShareCandidateRead schema. Searched each note for share-candidates, /shares and custom-benchmarks/{ paths: none describes the share routes (matches are rounds, tasks/append and an older attestation). The notes were not otherwise re-read."
+  details: "Share picker (2026-10-18): openapi.json adds the share-candidates route; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:32:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. The only change is the new GET /custom-benchmarks/{benchmark_id}/share-candidates path and the BenchmarkShareCandidateRead schema. Searched each note for share-candidates, /shares and custom-benchmarks/{ paths: none describes the share routes (matches are rounds, tasks/append and an older attestation). The notes were not otherwise re-read."
+  details: "Share picker (2026-10-18): openapi.json adds the share-candidates route; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:32:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. The only change is the new GET /custom-benchmarks/{benchmark_id}/share-candidates path and the BenchmarkShareCandidateRead schema. Searched each note for share-candidates, /shares and custom-benchmarks/{ paths: none describes the share routes (matches are rounds, tasks/append and an older attestation). The notes were not otherwise re-read."
+  details: "Share picker (2026-10-18): openapi.json adds the share-candidates route; nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:32:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. The only change is the new GET /custom-benchmarks/{benchmark_id}/share-candidates path and the BenchmarkShareCandidateRead schema. Searched each note for share-candidates, /shares and custom-benchmarks/{ paths: none describes the share routes (matches are rounds, tasks/append and an older attestation). The notes were not otherwise re-read."
+  details: "Share picker (2026-10-18): openapi.json adds the share-candidates route; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:51:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sharing section against services/identity.py can_sign_in/tombstoned, benchmark_sharing.share_candidates, require_approved_members and grant_benchmark; the rest of the note was not re-read."
+  details: "Review round (2026-10-18): grants and suggestions use can_sign_in, so WorkOS-deleted accounts are refused and not suggested; suggestions return the grant's 422 while a generated member awaits approval."
