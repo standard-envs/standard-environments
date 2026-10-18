@@ -37,6 +37,8 @@ const totalsWireShape = {
   unpriced: z.number().int(),
   pending_export: z.number().int(),
   unmatched: z.number().int(),
+  gpu_billed_cents: z.number().int(),
+  gpu_allocated_cents: z.number().int(),
 };
 const totalsWireSchema = z.object(totalsWireShape);
 
@@ -137,6 +139,13 @@ const attemptWireSchema = z.object({
   estimate: numberWireSchema,
   billed: numberWireSchema,
   allocated: numberWireSchema,
+  parts: z.array(
+    z.object({
+      part: z.string(),
+      billed_cents: z.number().int().nullable(),
+      allocated_cents: z.number().int().nullable(),
+    }),
+  ),
 });
 
 const attemptsWireSchema = z.object({
@@ -168,6 +177,9 @@ export interface UsageTotals {
   readonly unpriced: number;
   readonly pendingExport: number;
   readonly unmatched: number;
+  /** The GPU share of the billed and allocated sums. */
+  readonly gpuBilledCents: number;
+  readonly gpuAllocatedCents: number;
 }
 
 export interface UsageMonthSummary {
@@ -266,6 +278,20 @@ export interface UsageAttempt {
   readonly estimate: UsageNumber;
   readonly billed: UsageNumber;
   readonly allocated: UsageNumber;
+  readonly parts: readonly UsagePart[];
+}
+
+/** One part an attempt ran on (`gpu:<model>`, `cpu`, `memory`, `disk`, `other`). */
+export interface UsagePart {
+  readonly part: string;
+  readonly billedCents: number | null;
+  readonly allocatedCents: number | null;
+}
+
+/** A part as the page names it: "GPU · Nvidia L4", "CPU", "Memory", "Disk", "Other". */
+export function partLabel(part: string): string {
+  if (part.startsWith("gpu:")) return `GPU · ${part.slice(4).replace(/ GPU$/, "")}`;
+  return { cpu: "CPU", memory: "Memory", disk: "Disk" }[part] ?? "Other";
 }
 
 export const ATTEMPT_SORTS = ["started", "estimate", "billed", "outcome"] as const;
@@ -328,6 +354,8 @@ function totals(wire: z.infer<typeof totalsWireSchema>): UsageTotals {
     unpriced: wire.unpriced,
     pendingExport: wire.pending_export,
     unmatched: wire.unmatched,
+    gpuBilledCents: wire.gpu_billed_cents,
+    gpuAllocatedCents: wire.gpu_allocated_cents,
   };
 }
 
@@ -473,6 +501,11 @@ export async function fetchUsageAttempts(
       estimate: usageNumber(row.estimate),
       billed: usageNumber(row.billed),
       allocated: usageNumber(row.allocated),
+      parts: row.parts.map((part) => ({
+        part: part.part,
+        billedCents: part.billed_cents,
+        allocatedCents: part.allocated_cents,
+      })),
     })),
   };
 }

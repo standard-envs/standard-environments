@@ -247,6 +247,8 @@ class ComputeUsageAmount(Base):
     allocation_run_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     allocation_service: Mapped[str | None] = mapped_column(sa.Text)
     allocation_date: Mapped[date | None] = mapped_column(sa.Date)
+    #: An allocated share's part (`pricing.part_of`); a billed row's is its line's SKU's.
+    part: Mapped[str | None] = mapped_column(sa.Text)
     price_ids: Mapped[list[UUID] | None] = mapped_column(sa.ARRAY(sa.Uuid))
     recorded_at: Mapped[datetime] = created_at()
 

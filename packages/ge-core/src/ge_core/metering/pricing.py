@@ -47,6 +47,9 @@ CLOUD_RUN_LANE = "cloudrun"
 #: The bill service each metered lane's machines are billed under.
 LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
 DEFAULT_SERVICE = "Compute Engine"
+#: The parts a bill line charges for; a GPU part names its model (`gpu:<SKU name>`).
+CPU_PART, MEMORY_PART, DISK_PART, OTHER_PART = "cpu", "memory", "disk", "other"
+GPU_PART = "gpu:{model}"
 #: Compute Engine bills a GiB-month as 730 hours.
 _SECONDS_PER = {"second": 1, "hour": 3600, "month": 730 * 3600}
 #: Learned prices keep 4 significant figures: the export's per-line rounding moves the
@@ -138,6 +141,51 @@ def same_price(learned: Decimal, held: Decimal) -> bool:
     if held == 0:
         return learned == 0
     return abs(learned - held) / held < PRICE_TOLERANCE
+
+
+def part_of(sku: str) -> str:
+    """The part a bill line's *sku* charges for, from the SKU names `_parts` prices:
+    `gpu:<model>`, `cpu`, `memory`, `disk`, or `other` for anything else."""
+    for gpu in GPU_SKU.values():
+        if sku.startswith(
+            (ACCELERATOR_SKU.format(gpu=gpu), SPOT_ACCELERATOR_SKU.format(gpu=gpu))
+        ):
+            return GPU_PART.format(model=gpu)
+    name = sku.removeprefix(SPOT_PREFIX)
+    if name.startswith(DISK_SKU):
+        return DISK_PART
+    for part, cloud_run, instance in (
+        (CPU_PART, "CPU", "Core"),
+        (MEMORY_PART, "Memory", "Ram"),
+    ):
+        if name.startswith(CLOUD_RUN_SKU.format(part=cloud_run)) or any(
+            name.startswith(INSTANCE_SKU.format(family=family, part=instance))
+            for family in (
+                *FAMILY_SKU.values(),
+                *(f"{f} Custom" for f in FAMILY_SKU.values()),
+            )
+        ):
+            return part
+    return OTHER_PART
+
+
+def is_gpu_part(part: str | None) -> bool:
+    """Whether *part* (as `part_of` names it) is a GPU of any model."""
+    return part is not None and part.startswith(GPU_PART.format(model=""))
+
+
+def part_uses(shape: AttemptShape) -> dict[str, Decimal]:
+    """What *shape* runs of each part at once: vCPUs, GiB of RAM, boot disk GiB and
+    GPUs by model, keyed as `part_of` names a bill line's part."""
+    uses = {
+        CPU_PART: shape.vcpus or Decimal(0),
+        MEMORY_PART: Decimal(shape.memory_mib or 0) / 1024,
+        DISK_PART: Decimal(shape.boot_disk_gib or 0),
+    }
+    if shape.gpu_count and shape.gpu_type:
+        model = GPU_SKU.get(shape.gpu_type, shape.gpu_type)
+        uses[GPU_PART.format(model=model)] = Decimal(shape.gpu_count)
+    return {part: amount for part, amount in uses.items() if amount}
 
 
 def _parts(shape: AttemptShape) -> list[_Part] | None:

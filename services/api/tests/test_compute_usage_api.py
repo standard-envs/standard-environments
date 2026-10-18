@@ -425,6 +425,7 @@ def test_a_group_counts_its_unmatched_attempts_beside_its_sums() -> None:
         estimate=Number(40, NumberState.VALUE),
         billed=Number(None, NumberState.UNMATCHED),
         allocated=Number(45, NumberState.VALUE),
+        parts={},
     )
     totals = Totals()
     totals.add(view)  # type: ignore[arg-type]
@@ -478,3 +479,58 @@ async def test_a_month_past_the_drivers_parameter_limit_still_reads(
     await session.flush()
 
     assert len(await attempt_views(session, SEPT)) == count
+
+
+async def test_an_attempts_gpu_dollars_are_shown_as_gpu(client, session, users) -> None:
+    """Q12 (principal, 2026-10-18): billed and allocated amounts are listed by part, and
+    a person's month says how much was GPU, so a GPU charge reads as one."""
+    attempt_id = await _attempt(session, estimate=100)
+    for sku, cents in (
+        ("Nvidia L4 GPU running in Americas", 60),
+        ("G2 Instance Core running in Americas", 30),
+    ):
+        line = _line(cents * 10_000, CostClass.RUN_COMPUTE)
+        line.sku = sku
+        session.add(line)
+        await session.flush()
+        session.add(
+            ComputeUsageAmount(
+                attempt_id=attempt_id,
+                kind=AmountKind.BILLED,
+                account="user:dev-contributor",
+                cents=cents,
+                booked_month=SEPT,
+                bill_line_id=line.line_id,
+            )
+        )
+    for part, cents in (("gpu:Nvidia L4 GPU", 55), ("cpu", 25)):
+        session.add(
+            ComputeUsageAmount(
+                attempt_id=attempt_id,
+                kind=AmountKind.ALLOCATED,
+                account="user:dev-contributor",
+                cents=cents,
+                booked_month=SEPT,
+                part=part,
+                **_run("gcpbatch", date(2026, 9, 14)),
+            )
+        )
+    await session.flush()
+
+    page = (
+        await client.get(
+            f"{BASE}/months/{SEPT}/users/dev-contributor/attempts",
+            headers=as_user(OWNER),
+        )
+    ).json()
+    users_ = (
+        await client.get(f"{BASE}/months/{SEPT}/users", headers=as_user(OWNER))
+    ).json()
+
+    (attempt,) = page["attempts"]
+    assert attempt["parts"] == [
+        {"part": "cpu", "billed_cents": 30, "allocated_cents": 25},
+        {"part": "gpu:Nvidia L4 GPU", "billed_cents": 60, "allocated_cents": 55},
+    ]
+    (person,) = [row for row in users_ if row["user_id"] == "dev-contributor"]
+    assert (person["gpu_billed_cents"], person["gpu_allocated_cents"]) == (60, 55)

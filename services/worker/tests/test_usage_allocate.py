@@ -45,6 +45,9 @@ async def _attempt(
     vcpus: int = 4,
     memory_mib: int = 16384,
     payer: Payer = Payer.USER,
+    machine_type: str = "n2-standard-4",
+    gpu_type: str | None = None,
+    gpu_count: int = 0,
 ) -> UUID:
     """A launched attempt that ran *minutes* from T0 and closed (None: still open)."""
     attempt_id = uuid4()
@@ -60,11 +63,13 @@ async def _attempt(
                 subject_kind="job" if lane != "cloudrun" else "analysis",
                 subject_id=JOB if lane != "cloudrun" else key,
                 phase=phase,
-                machine_type="n2-standard-4" if lane != "cloudrun" else None,
+                machine_type=machine_type if lane != "cloudrun" else None,
                 vcpus=Decimal(vcpus),
                 memory_mib=memory_mib,
                 region="us-east1",
                 provisioning_model="STANDARD",
+                gpu_type=gpu_type,
+                gpu_count=gpu_count,
                 started_at=T0,
             )
         )
@@ -338,3 +343,33 @@ async def test_allocation_waits_for_a_month_close_holding_the_import_lock(
         await holder.execute(
             sa.select(sa.func.pg_advisory_unlock(sa.func.hashtext(IMPORT_LOCK)))
         )
+
+
+async def test_a_days_gpu_dollars_go_to_the_attempts_that_used_that_gpu(
+    sessions,
+) -> None:
+    """Q12 (principal, 2026-10-18): GPU dollars are shown as GPU. Two equal G2 hours,
+    one with an L4: the $0.60 L4 line is all the GPU attempt's, the $0.40 of cores
+    split evenly, and each share names its part."""
+    plain = await _attempt(sessions, "ge-p-agent", 60, machine_type="g2-standard-4")
+    gpu = await _attempt(
+        sessions,
+        "ge-g-agent",
+        60,
+        machine_type="g2-standard-4",
+        gpu_type="L4",
+        gpu_count=1,
+    )
+    await _bill(
+        sessions, 40, sku="G2 Instance Core running in Americas", labelled=False
+    )
+    await _bill(sessions, 60, sku="Nvidia L4 GPU running in Americas", labelled=False)
+
+    await allocate_usage(sessions, now=NOW)
+
+    allocated = await _amounts(sessions, AmountKind.ALLOCATED)
+    assert {(row.part, row.cents) for row in allocated[gpu]} == {
+        ("gpu:Nvidia L4 GPU", 60),
+        ("cpu", 20),
+    }
+    assert {(row.part, row.cents) for row in allocated[plain]} == {("cpu", 20)}

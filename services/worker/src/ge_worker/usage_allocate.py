@@ -36,6 +36,8 @@ from ge_core.metering.pricing import (
     AttemptShape,
     PriceRow,
     estimate,
+    part_of,
+    part_uses,
 )
 from ge_core.metering.usage import (
     BILL_DAY,
@@ -131,6 +133,21 @@ async def _attempts(
     return [_Attempt(attempt, close) for attempt, close in rows.tuples()]
 
 
+def _shape(row: ComputeUsageAttempt) -> AttemptShape:
+    """What *row* ran on, as the pricing rules read it."""
+    return AttemptShape(
+        lane=row.lane,
+        machine_type=row.machine_type,
+        region=row.region,
+        provisioning_model=row.provisioning_model,
+        vcpus=row.vcpus,
+        memory_mib=row.memory_mib,
+        boot_disk_gib=row.boot_disk_gib,
+        gpu_type=row.gpu_type,
+        gpu_count=row.gpu_count,
+    )
+
+
 async def write_estimates(session: AsyncSession) -> int:
     """An estimate for each closed attempt that has none and whose shape is priced."""
     estimated = sa.select(ComputeUsageAmount.attempt_id).where(
@@ -157,17 +174,7 @@ async def write_estimates(session: AsyncSession) -> int:
     for attempt in pending:
         row = attempt.row
         found = estimate(
-            AttemptShape(
-                lane=row.lane,
-                machine_type=row.machine_type,
-                region=row.region,
-                provisioning_model=row.provisioning_model,
-                vcpus=row.vcpus,
-                memory_mib=row.memory_mib,
-                boot_disk_gib=row.boot_disk_gib,
-                gpu_type=row.gpu_type,
-                gpu_count=row.gpu_count,
-            ),
+            _shape(row),
             attempt.tracked_seconds(),
             prices,
             row.started_at.astimezone(BILL_DAY).date(),
@@ -292,15 +299,21 @@ def _day_bounds(day: date) -> tuple[datetime, datetime]:
 async def allocate_day(
     session: AsyncSession, service: str, day: date, *, now: datetime
 ) -> bool:
-    """Split one service's run-compute pool for *day* across the attempts that ran
-    then, by machine-seconds weighted by size; whether a new run was written."""
-    pool = await session.scalar(
-        sa.select(sa.func.coalesce(sa.func.sum(ComputeBillLine.cost_micros), 0)).where(
+    """Split one service's run-compute pool for *day*, part by part (`part_of`): each
+    part's dollars by the seconds of it the attempts ran; whether a run was written."""
+    lines = await session.execute(
+        sa.select(ComputeBillLine.sku, sa.func.sum(ComputeBillLine.cost_micros))
+        .where(
             ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
             ComputeBillLine.service == service,
             ComputeBillLine.usage_date == day,
         )
+        .group_by(ComputeBillLine.sku)
     )
+    pools: dict[str, int] = {}
+    for sku, micros in lines.tuples():
+        part = part_of(sku)
+        pools[part] = pools.get(part, 0) + int(micros or 0)
     start, end = _day_bounds(day)
     lane = ComputeUsageAttempt.lane == CLOUD_RUN_LANE
     ran = []
@@ -325,21 +338,29 @@ async def allocate_day(
         size = (row.vcpus or Decimal(0)) + Decimal(row.memory_mib or 0) / 1024 * (
             GIB_PER_VCPU[service]
         )
-        ran.append((attempt, Decimal(str(seconds)) * size))
+        ran.append((attempt, Decimal(str(seconds)), part_uses(_shape(row)), size))
     if not ran:
         return False
-    weights = [weight for _, weight in ran]
-    split = split_cents(_cents(int(pool or 0)), weights)
-    whole = sum(weights)
+    shares: list[tuple[_Attempt, str, int, Decimal]] = []
+    for part, micros in sorted(pools.items()):
+        weights = [seconds * uses.get(part, Decimal(0)) for _, seconds, uses, _ in ran]
+        if not sum(weights):  # a part nobody ran (or `other`) goes by machine size
+            weights = [seconds * size for _, seconds, _, size in ran]
+        whole = sum(weights)
+        for (attempt, *_), weight, cents in zip(
+            ran, weights, _signed_split(_cents(micros), weights), strict=True
+        ):
+            if weight:
+                shares.append((attempt, part, cents, weight / whole))
     proposed = sorted(
-        (attempt.row.attempt_id, attempt.account, cents)
-        for (attempt, _), cents in zip(ran, split, strict=True)
+        (attempt.row.attempt_id, attempt.account, part, cents)
+        for attempt, part, cents, _ in shares
     )
     if proposed == await _latest_split(session, service, day):
         return False
     run_id = uuid4()
     closed = await _closed_months(session)
-    for (attempt, weight), cents in zip(ran, split, strict=True):
+    for attempt, part, cents, ratio in shares:
         session.add(
             ComputeUsageAmount(
                 attempt_id=attempt.row.attempt_id,
@@ -347,10 +368,11 @@ async def allocate_day(
                 account=attempt.account,
                 cents=cents,
                 booked_month=_open_month(month_of(day), closed),
-                split_ratio=weight / whole if whole > 0 else None,
+                split_ratio=ratio,
                 allocation_run_id=run_id,
                 allocation_service=service,
                 allocation_date=day,
+                part=part,
             )
         )
     return True
@@ -358,8 +380,8 @@ async def allocate_day(
 
 async def _latest_split(
     session: AsyncSession, service: str, day: date
-) -> list[tuple[UUID, str, int]]:
-    """The (attempt, account, cents) rows of the day's latest allocation run."""
+) -> list[tuple[UUID, str, str | None, int]]:
+    """The (attempt, account, part, cents) rows of the day's latest allocation run."""
     latest = (
         sa.select(ComputeUsageAmount.allocation_run_id)
         .where(
@@ -375,6 +397,7 @@ async def _latest_split(
         sa.select(
             ComputeUsageAmount.attempt_id,
             ComputeUsageAmount.account,
+            ComputeUsageAmount.part,
             ComputeUsageAmount.cents,
         ).where(ComputeUsageAmount.allocation_run_id == latest)
     )
