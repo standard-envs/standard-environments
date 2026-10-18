@@ -957,4 +957,4 @@ The runner port now includes optional `RunnerPhaseAdmission` for registered task
 
 ## Compute usage metering (2026-10-18)
 
-`ports/runner.py` gains the record-only `RunnerLaunchMetering` port (`LaunchRecord`, `PhaseEnding`) (`compute-usage-metering.md`).
+`ports/runner.py` gains the record-only `RunnerLaunchMetering` port (`LaunchRecord`, `PhaseEnding`); the API settings gain `billing_export_table` for the month close (`compute-usage-metering.md`).
