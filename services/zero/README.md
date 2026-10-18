@@ -35,7 +35,7 @@ npm run type-check
 npm test
 ```
 
-For isolated local development, export `ZERO_UPSTREAM_DB` naming a loopback `ge_test*` database with `wal_level=logical`, `GE_ZERO_AUTHORIZE_URL=http://127.0.0.1:8001/sync/authorize`, and `ZERO_REPLICA_FILE` inside a repository-owned local data directory. `npm start` launches query port 4849 on loopback and Zero port 4848. Production requires `GE_API_CLOUD_SQL_INSTANCE`, `GE_ZERO_DATABASE_USER`, `GE_ZERO_DATABASE_NAME`, `GE_ZERO_AUTHORIZE_URL`, and `ZERO_ADMIN_PASSWORD`; see `infra/zero/env.example`.
+For isolated local development, export `ZERO_UPSTREAM_DB` naming a loopback `ge_test*` database with `wal_level=logical`, `GE_ZERO_AUTHORIZE_URL=http://127.0.0.1:8001/sync/authorize`, and `ZERO_REPLICA_FILE` inside a repository-owned local data directory. `npm start` launches query port 4870 on loopback and Zero port 4848. Production requires `GE_API_CLOUD_SQL_INSTANCE`, `GE_ZERO_DATABASE_USER`, `GE_ZERO_DATABASE_NAME`, `GE_ZERO_AUTHORIZE_URL`, and `ZERO_ADMIN_PASSWORD`; see `infra/zero/env.example`.
 
 Local web development also needs `npm ci --prefix services/zero` to resolve shared-source imports. The hosted web image stages only `schema.ts` and `queries.ts`, using its own pinned Zero/Zod packages to compile them.
 

@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {Readable} from 'node:stream';
 import {handleRequest} from './handler.ts';
+import {queryServerPort} from './config.ts';
 
 const authorizationURL = process.env.GE_ZERO_AUTHORIZE_URL;
 if (!authorizationURL) throw new Error('GE_ZERO_AUTHORIZE_URL is required');
@@ -26,4 +27,4 @@ const server = createServer(async (incoming, outgoing) => {
     outgoing.writeHead(400, {'Content-Type': 'application/json'}).end('{"error":"Invalid query request"}');
   }
 });
-server.listen(Number(process.env.GE_ZERO_QUERY_PORT ?? 4849), '127.0.0.1');
+server.listen(queryServerPort(), '127.0.0.1');

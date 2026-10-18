@@ -2,15 +2,17 @@ import {spawn} from 'node:child_process';
 import {chmod, mkdir} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {queryServerPort} from './config.ts';
 import {AuthTypes, Connector, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
 
 /** Start Zero with its Cloud SQL connector and query server under one lifecycle. */
 async function main(): Promise<void> {
   const connector = new Connector();
+  const queryPort = queryServerPort();
   const env = {...process.env, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: 'ge_zero_display',
     ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
     ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '5', ZERO_NUM_SYNC_WORKERS: '1',
-    ZERO_QUERY_URL: 'http://127.0.0.1:4849/query', ZERO_MUTATE_URL: 'http://127.0.0.1:4849/disabled'};
+    ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`};
   if (process.env.GE_API_CLOUD_SQL_INSTANCE) {
     const socketDir = process.env.GE_ZERO_SOCKET_DIR ?? '/run/ge-zero';
     await mkdir(socketDir, {recursive: true, mode: 0o700});
