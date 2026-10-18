@@ -20,7 +20,7 @@ const LOW_ROW = "row:sha256:ad55d4efe660b640bb26265318a837946d24e3a3eeb1eb11bf36
 const SECOND = "22222222-2222-4222-8222-222222222222";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
-vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable }: { launchable?: boolean }) => <span data-launchable={String(launchable)}>Analyze control</span> }));
+vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView }: { launchable?: boolean; target: unknown; onView?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}</> }));
 const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
@@ -43,7 +43,8 @@ vi.mock("@/data/analysis-export", async (importOriginal) => {
   return { ...actual, buildExport: vi.fn(actual.buildExport) };
 });
 vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
-vi.mock("@/data/analyses-client", () => ({
+vi.mock("@/data/analyses-client", async (importOriginal) => ({
+  analyzedTarget: (await importOriginal<typeof import("@/data/analyses-client")>()).analyzedTarget,
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
   fetchAnalysis: vi.fn(async () => ({ files: [{ path: "metrics.json" }] })),
   fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
@@ -555,12 +556,51 @@ it("names the provider when two rows differ only by it", async () => {
   expect(screen.getByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low · azure" })).toBeInTheDocument();
 });
 
-it("points a pooled row to its runs for GE Analyze", async () => {
+it("puts GE analyze and a row's report on every row, with nothing to select or baseline", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();
   mount("custom");
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
-  expect(await screen.findByText("GE Analyze reads one run at a time. Expand this row and select one of its runs.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getAllByText("Analyze control")).toHaveLength(groupPage.items.length + groupPage.incomplete.length));
+  expect(screen.queryByRole("checkbox", { name: /^Select / })).toBeNull();
+  expect(screen.queryByRole("radio", { name: /^Baseline / })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Run GE Analyze/ })).toBeNull();
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  // A one-run row is that run, so the reports made on it before rows existed still show.
+  const targets = screen.getAllByText("Analyze control").map((control) => JSON.parse(control.getAttribute("data-target")!));
+  expect(targets).toContainEqual({ kind: "run_group", groupId: xhigh.evidence[0].group_id });
+  await waitFor(() => expect(document.querySelectorAll("[data-launchable='true']")).toHaveLength(targets.length));
+});
+
+it("analyzes a row pooled from several runs by its jobs, launchable only when the viewer submitted every run", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const other = { group_id: "c2b1d0e4-8d7a-4b5f-9e2c-1a3b4c5d6e7f", job_id: "d3c2b1a0-9e8d-4c7b-8a6f-5e4d3c2b1a09" };
+  const page = { ...groupPage, items: groupPage.items.map((row) => row !== xhigh ? row : { ...row, evidence: row.evidence.map((item, index) => index === 2 ? { ...item, ...other } : item) }) };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  vi.mocked(fetchRunGroup).mockImplementation(async (groupId: string) => ({ groupId, submittedBy: groupId === other.group_id ? "someone-else" : "dev-contributor" }) as never);
+  onTestFinished(() => { vi.mocked(fetchRunGroup).mockImplementation(async (groupId: string) => ({ groupId, submittedBy: "dev-contributor" }) as never); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const target = JSON.stringify({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id, other.job_id] });
+  const pooled = await waitFor(() => screen.getAllByText("Analyze control").find((control) => control.getAttribute("data-target") === target)!);
+  await waitFor(() => expect(fetchRunGroup).toHaveBeenCalledWith(other.group_id, expect.anything()));
+  expect(pooled).toHaveAttribute("data-launchable", "false");
+});
+
+it("shows a row's report below the table when its View analysis is clicked", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  expect(screen.queryByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeNull();
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const index = screen.getAllByText("Analyze control").findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  expect(await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeInTheDocument();
+  await waitFor(() => expect(fetchAnalyses).toHaveBeenCalledWith({ kind: "run_group", groupId: xhigh.evidence[0].group_id }, expect.anything()));
 });
 
 it("lets only a run's submitter launch GE Analyze on a run inside a row", async () => {
