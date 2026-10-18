@@ -44,6 +44,7 @@ async def analyze_context(
                     partition_id=selection.partition_id,
                     limit=MAX_READ_ROWS,
                     offset=0,
+                    include_usage=False,
                 )
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(404, "Private benchmark not found") from exc

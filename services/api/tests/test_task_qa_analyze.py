@@ -277,3 +277,75 @@ async def test_analyze_analysis_ids_require_matching_scope_and_authorization(
     )
     assert response.status_code == 404, response.text
     assert "analysis is unavailable" in response.text
+
+
+@pytest.mark.parametrize("comparison", [False, True])
+async def test_small_handoff_skips_unrelated_usage_at_the_shared_read_budget(
+    client, session, users, monkeypatch, comparison
+):
+    """An off-page row resolves without the receipt reads for 59 sibling models."""
+    from test_custom_benchmark_leaderboard import _launch
+    from test_custom_benchmark_rounds_api import _benchmark
+
+    from ge_api import leaderboard_budget
+    from ge_api.leaderboard_budget import ReadBudget
+
+    benchmark, tasks = await _benchmark(session, 1)
+    run = await _launch(session, benchmark, tasks, tasks)
+    for index in range(60):
+        await _trial(session, run, tasks[0], model=f"model-{index:02}", cost=0.01)
+    settings = await _settings(client, benchmark)
+    group = settings["groups"][0]
+    if comparison:
+        group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
+        response = await _save(client, benchmark, settings, group)
+        assert response.status_code == 200, response.text
+    await session.refresh(benchmark)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    usage_reads = []
+    budgets = []
+    original = ReadBudget.read
+
+    async def record_read(budget, db, statement):
+        """Observe real receipt queries and the cumulative request budget."""
+        budgets.append(budget)
+        records = await original(budget, db, statement)
+        if "leaderboard_usage_root" in str(statement):
+            usage_reads.append(len(records))
+        return records
+
+    monkeypatch.setattr(ReadBudget, "read", record_read)
+    arguments = {"revision": None, "group_id": UUID(group["group_id"])}
+    ordinary = await benchmark_leaderboard(
+        session, benchmark, principal, limit=50, offset=0, **arguments
+    )
+    assert ordinary.total == 60
+    assert usage_reads == [50]
+    monkeypatch.setattr(leaderboard_budget, "MAX_READ_ROWS", budgets[-1].rows)
+    ordinary = await benchmark_leaderboard(
+        session, benchmark, principal, limit=50, offset=0, **arguments
+    )
+    assert ordinary.items[0].usage.cost_usd == pytest.approx(0.01)
+    off_page = await benchmark_leaderboard(
+        session, benchmark, principal, limit=1, offset=59, **arguments
+    )
+    row = off_page.items[0]
+    ids = sorted({str(item.trial_id) for item in row.evidence})
+    candidate_id = f"row:{row.configuration_id}"
+    selection = QaAnalyzeSelection(
+        group_id=UUID(group["group_id"]),
+        partition_id=off_page.partition_id,
+        revision=off_page.revision,
+        candidate_ids=[candidate_id],
+        baseline_id=candidate_id,
+        evidence_digest=hashlib.sha256(
+            json.dumps(ids, separators=(",", ":")).encode()
+        ).hexdigest(),
+    )
+    usage_reads.clear()
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+    assert context["trial_ids"] == ids
+    assert [row["id"] for row in context["analyze_snapshot"]["rows"]] == [candidate_id]
+    assert usage_reads == []

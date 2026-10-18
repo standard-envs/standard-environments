@@ -604,6 +604,8 @@ async def comparison_leaderboard(
     partition_id: str | None,
     limit: int,
     offset: int,
+    *,
+    include_usage: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """Filter eligible attempts and score partitions with original provenance."""
     budget = ReadBudget()
@@ -700,7 +702,8 @@ async def comparison_leaderboard(
         )
         aggregated.append(row)
     ranked = rank_rows(aggregated)
-    await populate_usage(session, ranked[offset : offset + limit], grouped, budget)
+    if include_usage:
+        await populate_usage(session, ranked[offset : offset + limit], grouped, budget)
     eligible_run_ids = {row["round_pool"] for row in rows}
     exclusions["Runs without eligible graded attempts"] = sum(
         str(run[0].group_id) not in eligible_run_ids

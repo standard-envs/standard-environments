@@ -195,7 +195,10 @@ Private benchmark Analyze Metrics and GE Analyze pass their selected model/reaso
 rows, individual runs and baseline into new Task QA chats. The server reuses canonical
 leaderboard eligibility and checks the exact graded-attempt checksum before freezing
 row identity, harness configuration and membership; unbalanced graded attempts remain
-included. Revision or attempt drift refuses the handoff instead of substituting scope.
+included. Handoffs read canonical membership without usage-receipt enrichment;
+legacy and saved-group leaderboards keep their normal page usage summaries.
+Both paths retain their shared row and byte budgets. Revision or attempt drift
+refuses the handoff instead of substituting scope.
 Existing chats keep their frozen sources until Update from Analyze is chosen, and
 permission-only changes preserve server provenance and the original source revision,
 even if that group changes or disappears. Context updates resolve new canonical

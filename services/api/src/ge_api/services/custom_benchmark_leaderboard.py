@@ -363,6 +363,7 @@ async def benchmark_leaderboard(
     offset: int,
     group_id: UUID | None = None,
     partition_id: str | None = None,
+    include_usage: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """Rank complete rounds within a saved group or legacy benchmark revision."""
     if group_id is not None:
@@ -373,7 +374,14 @@ async def benchmark_leaderboard(
             raise BenchmarkRevisionNotFound("unknown leaderboard group")
         if not group.legacy:
             return await comparison_leaderboard(
-                session, benchmark, principal, group, partition_id, limit, offset
+                session,
+                benchmark,
+                principal,
+                group,
+                partition_id,
+                limit,
+                offset,
+                include_usage=include_usage,
             )
     budget = ReadBudget()
     (
@@ -406,7 +414,8 @@ async def benchmark_leaderboard(
         raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
     ranked = rank_rows(rows)
-    await populate_usage(session, ranked[offset : offset + limit], grouped, budget)
+    if include_usage:
+        await populate_usage(session, ranked[offset : offset + limit], grouped, budget)
     progress = sorted(
         (row for row in rows if row.mean_score is None),
         key=lambda row: (-row.covered_tasks, row.configuration_id),
