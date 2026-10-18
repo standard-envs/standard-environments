@@ -512,14 +512,31 @@ def test_delivery_admission_finishes_before_concurrent_disarm_completes(
         hook.sys, "argv", ["watch_pr_hook.py", "disarm", "--thread", THREAD]
     )
     selecting = hook.actionable
-    started = threading.Event()
+    original_flock = hook.fcntl.flock
+    probed = threading.Event()
+    contended = threading.Event()
     finished = threading.Event()
     results = []
     disarm_thread = None
 
+    def flock(stream, operation):
+        """Observe real disarm lock contention before delivery selection continues."""
+        if threading.current_thread() is disarm_thread and Path(
+            stream.name
+        ) == path.with_suffix(".registration.lock"):
+            try:
+                original_flock(stream, operation | hook.fcntl.LOCK_NB)
+            except BlockingIOError:
+                contended.set()
+                probed.set()
+                original_flock(stream, operation)
+            else:
+                probed.set()
+        else:
+            original_flock(stream, operation)
+
     def disarm():
         """Record the exact completion boundary of the operator's disarm command."""
-        started.set()
         results.append(hook.main())
         finished.set()
 
@@ -528,8 +545,8 @@ def test_delivery_admission_finishes_before_concurrent_disarm_completes(
         nonlocal disarm_thread
         disarm_thread = threading.Thread(target=disarm)
         disarm_thread.start()
-        assert started.wait(timeout=2)
-        disarm_thread.join(timeout=0.1)
+        assert probed.wait(timeout=2)
+        assert contended.is_set()
         return selecting(events, head, actor)
 
     def queue(*args, **kwargs):
@@ -538,6 +555,7 @@ def test_delivery_admission_finishes_before_concurrent_disarm_completes(
         return subprocess.CompletedProcess([], 0, "Queued", "")
 
     monkeypatch.setattr(hook, "actionable", select)
+    monkeypatch.setattr(hook.fcntl, "flock", flock)
     command = Mock(side_effect=queue)
     monkeypatch.setattr(hook.subprocess, "run", command)
     try:
