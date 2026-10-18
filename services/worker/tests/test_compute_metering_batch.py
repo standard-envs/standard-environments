@@ -210,6 +210,37 @@ async def test_terminal_closes_every_open_attempt_from_the_phase_report(session,
     assert (never.outcome, never.running_at) == (AttemptOutcome.NEVER_STARTED, None)
 
 
+async def test_a_phase_keeps_its_own_reported_outcome_when_the_job_fails(
+    session, users
+):
+    """PR 1048 review: an agent phase Batch reports SUCCEEDED, still open because its
+    close write failed, stays completed and the user's when a platform fault fails the
+    grader."""
+    job = await _job(session)
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+
+    async def report():
+        """The runner's phase report, with Batch's own state per phase."""
+        return {
+            "phases": {
+                "agent": {
+                    "job_name": f"projects/p/locations/r/jobs/ge-{job.job_id}-agent",
+                    "state": "SUCCEEDED",
+                    "running_at": NOW.isoformat(),
+                    "ended_at": (NOW + timedelta(minutes=4)).isoformat(),
+                },
+            }
+        }
+
+    job.failure_reason = "runner_image_stale"
+    await close_job_attempts(
+        session, job, RunStatus.FAILED, report, NOW + timedelta(minutes=9)
+    )
+    agent = (await _closes(session, job))[f"ge-{job.job_id}-agent"]
+    assert (agent.outcome, agent.payer) == (AttemptOutcome.COMPLETED, Payer.USER)
+
+
 async def test_a_user_cancel_closes_as_cancelled_and_is_the_users(session, users):
     """A job the user cancels mid-agent pays for the minutes it ran."""
     job = await _job(session)
