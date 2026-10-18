@@ -17,7 +17,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from typing import Any, Protocol
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +31,7 @@ from ge_api.db.tables import (
 )
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.pricing import CLOUD_RUN_LANE, LANE_SERVICE
-from ge_core.metering.usage import PLATFORM_COMPUTE_ACCOUNT, AmountKind
+from ge_core.metering.usage import BILL_DAY, PLATFORM_COMPUTE_ACCOUNT, AmountKind
 
 MICROS_PER_CENT = 10_000
 
@@ -145,27 +144,7 @@ async def month_lines(session: AsyncSession, month: str) -> MonthLines:
 async def _allocated(session: AsyncSession, month: str) -> tuple[dict[str, int], int]:
     """Cents per side (user or platform) from each (service, day)'s latest allocation
     run booked into *month*, and the run-compute micro-dollars those days hold."""
-    latest = (
-        sa.select(
-            ComputeUsageAmount.allocation_run_id,
-            sa.func.row_number()
-            .over(
-                partition_by=(
-                    ComputeUsageAmount.allocation_service,
-                    ComputeUsageAmount.allocation_date,
-                ),
-                order_by=ComputeUsageAmount.recorded_at.desc(),
-            )
-            .label("rank"),
-            ComputeUsageAmount.allocation_service,
-            ComputeUsageAmount.allocation_date,
-        )
-        .where(
-            ComputeUsageAmount.kind == AmountKind.ALLOCATED,
-            ComputeUsageAmount.booked_month == month,
-        )
-        .subquery()
-    )
+    latest = _latest_runs(month)
     runs = sa.select(latest.c.allocation_run_id).where(latest.c.rank == 1)
     side = sa.case(
         (ComputeUsageAmount.account == PLATFORM_COMPUTE_ACCOUNT, "platform"),
@@ -243,11 +222,10 @@ async def close_month(
 
 
 # The owner's reading views (R15-R18). A user-month is the attempts that started in
-# that month on the bill's own day (America/Los_Angeles); the lines and the close
+# that month on the bill's own day (`BILL_DAY`); the lines and the close
 # above are the money booked into it. Each attempt carries three numbers, and a
 # number with no value carries one named state instead, so no blank reads as $0.00.
 
-BILL_DAY = ZoneInfo("America/Los_Angeles")
 #: Google exports a day's usage over the next day or so (probe 2026-10-18: each
 #: partition holds usage from the day before), so the newest imported day and the
 #: one before it are still filling.
@@ -393,8 +371,12 @@ async def attempt_views(
     ]
 
 
-def _latest_runs() -> sa.Subquery:
-    """Each (service, day)'s allocation runs ranked newest first."""
+def _latest_runs(month: str | None = None) -> sa.Subquery:
+    """Each (service, day)'s allocation runs ranked newest first, among those booked
+    into *month* when named; the worker's `_latest_split` keeps the same order."""
+    where = [ComputeUsageAmount.kind == AmountKind.ALLOCATED]
+    if month is not None:
+        where.append(ComputeUsageAmount.booked_month == month)
     return (
         sa.select(
             ComputeUsageAmount.allocation_run_id,
@@ -407,8 +389,10 @@ def _latest_runs() -> sa.Subquery:
                 order_by=ComputeUsageAmount.recorded_at.desc(),
             )
             .label("rank"),
+            ComputeUsageAmount.allocation_service,
+            ComputeUsageAmount.allocation_date,
         )
-        .where(ComputeUsageAmount.kind == AmountKind.ALLOCATED)
+        .where(*where)
         .subquery()
     )
 
@@ -589,7 +573,7 @@ async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
     started = await session.scalars(
         sa.select(
             sa.func.to_char(
-                sa.func.timezone("America/Los_Angeles", ComputeUsageAttempt.started_at),
+                sa.func.timezone(BILL_DAY.key, ComputeUsageAttempt.started_at),
                 "YYYY-MM",
             )
         ).distinct()
