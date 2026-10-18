@@ -8,6 +8,7 @@ import {
   formatMicros,
 } from "./compute-usage-client";
 
+/** A minimal fetch Response carrying *payload* as JSON with *status*. */
 function response(payload: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
 }

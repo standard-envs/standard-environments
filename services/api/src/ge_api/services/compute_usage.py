@@ -197,7 +197,10 @@ async def close_month(
     Google's total is read first, so the import lock is never held across BigQuery;
     under it, no sync window can book into the month between the sums and the row.
     """
+    began = not session.in_transaction()
     await _refuse_if_closed(session, month)  # a repeat needs no BigQuery read
+    if began:  # end our own read, so no connection idles in it across BigQuery
+        await session.rollback()
     invoice_micros, invoice_credits = await invoice.invoice_total(month)
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
@@ -484,6 +487,7 @@ class Accuracy:
     that have both numbers, so a missing one never reads as a miss."""
 
     lane: str
+    billed_per_run: bool = True
     billed_attempts: int = 0
     estimate_for_billed_cents: int = 0
     billed_cents: int = 0
@@ -499,6 +503,8 @@ def accuracy(views: Iterable[AttemptView]) -> list[Accuracy]:
         if view.estimate.cents is None:
             continue
         row = found.setdefault(view.attempt.lane, Accuracy(view.attempt.lane))
+        if view.billed.state is NumberState.NOT_BILLED_PER_RUN:
+            row.billed_per_run = False
         if view.billed.cents is not None:
             row.billed_attempts += 1
             row.estimate_for_billed_cents += view.estimate.cents
@@ -562,7 +568,6 @@ _SORTS: dict[str, Callable[[AttemptView], Any]] = {
     "billed": lambda view: _cents_key(view.billed.cents),
     "outcome": lambda view: view.outcome,
 }
-ATTEMPT_SORTS = tuple(_SORTS)
 
 
 def attempt_page(

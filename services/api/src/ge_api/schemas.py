@@ -4282,6 +4282,7 @@ class ComputeAccuracyRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     lane: str
+    billed_per_run: bool
     billed_attempts: int
     estimate_for_billed_cents: int
     billed_cents: int

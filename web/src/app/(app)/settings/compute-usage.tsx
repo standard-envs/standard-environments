@@ -46,6 +46,7 @@ function useDrill() {
     feature: params.get("feature"),
     sort: (ATTEMPT_SORTS as readonly string[]).includes(sort ?? "") ? (sort as AttemptSort) : "started",
     page: Math.max(1, Number(params.get("page")) || 1),
+    /** Set or clear (null) the given query parameters, keeping the rest of the drill-down. */
     go(changes: Record<string, string | null>) {
       const next = new URLSearchParams(params.toString());
       for (const [key, value] of Object.entries(changes)) {
@@ -455,7 +456,7 @@ function Accuracy({ month }: { month: string }) {
               <td className="px-3 py-2 text-right tabular-nums">
                 {row.billedAttempts
                   ? `${formatCents(row.estimateForBilledCents)} vs ${formatCents(row.billedCents)} (${row.billedAttempts})`
-                  : <Chip>not billed per run</Chip>}
+                  : <Chip>{row.billedPerRun ? "pending export" : "not billed per run"}</Chip>}
               </td>
               <td className="px-3 py-2 text-right tabular-nums">
                 {row.allocatedAttempts

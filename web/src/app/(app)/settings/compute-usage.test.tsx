@@ -143,8 +143,8 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
   "GET /months/2026-08/users": () => response([]),
   "GET /months/2026-09/accuracy": () =>
     response([
-      { lane: "cloudrun", billed_attempts: 0, estimate_for_billed_cents: 0, billed_cents: 0, allocated_attempts: 3, estimate_for_allocated_cents: 9, allocated_cents: 11 },
-      { lane: "gcpbatch", billed_attempts: 2, estimate_for_billed_cents: 40, billed_cents: 42, allocated_attempts: 2, estimate_for_allocated_cents: 40, allocated_cents: 45 },
+      { lane: "cloudrun", billed_per_run: false, billed_attempts: 0, estimate_for_billed_cents: 0, billed_cents: 0, allocated_attempts: 3, estimate_for_allocated_cents: 9, allocated_cents: 11 },
+      { lane: "gcpbatch", billed_per_run: true, billed_attempts: 2, estimate_for_billed_cents: 40, billed_cents: 42, allocated_attempts: 2, estimate_for_allocated_cents: 40, allocated_cents: 45 },
     ]),
   "GET /months/2026-08/accuracy": () => response([]),
   "GET /months/2026-09/cloud-run-days": () =>
@@ -228,6 +228,22 @@ describe("ComputeUsage", () => {
     expect(within(cloudRun).getByText("$0.09 vs $0.11 (3)")).toBeInTheDocument();
     const batch = within(accuracy).getByText("gcpbatch").closest("tr")!;
     expect(within(batch).getByText("$0.40 vs $0.42 (2)")).toBeInTheDocument();
+  });
+
+  it("shows a Batch lane still waiting on its bill as pending, never as not billed per run", async () => {
+    serve({
+      ...base(),
+      "GET /months/2026-09/accuracy": () =>
+        response([
+          { lane: "gcpbatch", billed_per_run: true, billed_attempts: 0, estimate_for_billed_cents: 0, billed_cents: 0, allocated_attempts: 0, estimate_for_allocated_cents: 0, allocated_cents: 0 },
+        ]),
+    });
+    mount();
+
+    const accuracy = await screen.findByRole("table", { name: "Accuracy" });
+    const batch = (await within(accuracy).findByText("gcpbatch")).closest("tr")!;
+    expect(within(batch).queryByText("not billed per run")).toBeNull();
+    expect(within(batch).getAllByText("pending export")).toHaveLength(2);
   });
 
   it("sets each day's Cloud Run jobs pool beside its metered estimates", async () => {

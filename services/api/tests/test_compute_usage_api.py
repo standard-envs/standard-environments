@@ -239,6 +239,26 @@ async def test_the_gap_counts_only_what_users_pay(client, session, users) -> Non
     assert body["totals"]["estimate_cents"] == 800
 
 
+async def test_a_batch_lane_waiting_on_its_bill_is_still_billed_per_run(
+    client, session, users
+) -> None:
+    """PR 1053 review: a Batch lane with no bill matched yet is waiting on the export,
+    so only a lane whose attempts are never billed per run says so."""
+    await _attempt(session, estimate=40, allocated=45)
+    await _attempt(
+        session, lane="cloudrun", feature="run-analysis", estimate=3, allocated=4
+    )
+
+    rows = (
+        await client.get(f"{BASE}/months/{SEPT}/accuracy", headers=as_user(OWNER))
+    ).json()
+
+    assert {row["lane"]: row["billed_per_run"] for row in rows} == {
+        "cloudrun": False,
+        "gcpbatch": True,
+    }
+
+
 async def test_accuracy_sets_estimate_against_billed_and_allocated_per_lane(
     client, session, users
 ) -> None:

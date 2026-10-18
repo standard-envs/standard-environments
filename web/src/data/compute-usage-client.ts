@@ -95,6 +95,7 @@ const featureWireSchema = z.object({ ...totalsWireShape, feature: z.string() });
 
 const accuracyWireSchema = z.object({
   lane: z.string(),
+  billed_per_run: z.boolean(),
   billed_attempts: z.number().int(),
   estimate_for_billed_cents: z.number().int(),
   billed_cents: z.number().int(),
@@ -219,6 +220,8 @@ export interface UsageFeature extends UsageTotals {
 
 export interface UsageAccuracy {
   readonly lane: string;
+  /** False for a lane Google bills as a pool, never per run (Cloud Run). */
+  readonly billedPerRun: boolean;
   readonly billedAttempts: number;
   readonly estimateForBilledCents: number;
   readonly billedCents: number;
@@ -389,6 +392,7 @@ export async function fetchUsageAccuracy(month: string, signal?: AbortSignal): P
   const wire = z.array(accuracyWireSchema).parse(await usageJson(`/months/${month}/accuracy`, { signal }));
   return wire.map((row) => ({
     lane: row.lane,
+    billedPerRun: row.billed_per_run,
     billedAttempts: row.billed_attempts,
     estimateForBilledCents: row.estimate_for_billed_cents,
     billedCents: row.billed_cents,

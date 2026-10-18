@@ -265,3 +265,29 @@ async def test_a_closed_month_refuses_again_without_reading_the_invoice(
     response = await _close(client, SEPT)
 
     assert response.status_code == 409
+
+
+async def test_the_invoice_is_read_with_no_transaction_open(
+    isolated_engine, users
+) -> None:
+    """PR 1053 review: the closed-month check ends its read before BigQuery is called,
+    so no pooled connection sits idle in a transaction across that network wait."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.compute_usage import close_month
+
+    seen: list[bool] = []
+
+    class _Watching:
+        """An export that notes whether its caller's session was mid-transaction."""
+
+        async def invoice_total(self, month: str) -> tuple[int, int]:
+            """Note the session's state; Google's total is zero."""
+            seen.append(session.in_transaction())
+            return 0, 0
+
+    async with async_sessionmaker(isolated_engine)() as session:
+        await close_month(session, SEPT, closed_by="dev-admin", invoice=_Watching())
+        await session.commit()
+
+    assert seen == [False]

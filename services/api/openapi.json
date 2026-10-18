@@ -4685,6 +4685,10 @@
             "title": "Billed Cents",
             "type": "integer"
           },
+          "billed_per_run": {
+            "title": "Billed Per Run",
+            "type": "boolean"
+          },
           "estimate_for_allocated_cents": {
             "title": "Estimate For Allocated Cents",
             "type": "integer"
@@ -4700,6 +4704,7 @@
         },
         "required": [
           "lane",
+          "billed_per_run",
           "billed_attempts",
           "estimate_for_billed_cents",
           "billed_cents",
