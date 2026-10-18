@@ -236,3 +236,14 @@ it("links an uploaded-only report to its page instead of offering to show it in 
   expect(link).toHaveAttribute("href", "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
   expect(screen.queryByRole("button", { name: "View analysis" })).toBeNull();
 });
+
+it("tells its caller about each analysis it launches", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  const launched = analysis({ status: "queued" });
+  vi.spyOn(analysesApi, "launchAnalysis").mockResolvedValue(launched);
+  const onLaunched = vi.fn();
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={vi.fn()} onLaunched={onLaunched} />);
+  await user.click(await screen.findByRole("button", { name: "GE analyze" }));
+  await vi.waitFor(() => expect(onLaunched).toHaveBeenCalledWith(launched));
+});

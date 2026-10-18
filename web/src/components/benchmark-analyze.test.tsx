@@ -21,7 +21,7 @@ const SECOND = "22222222-2222-4222-8222-222222222222";
 const CAP_TITLE = "Metrics compares up to 8 at a time. Clear one to pick this.";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
-vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}</> }));
+vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
 const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
@@ -695,6 +695,33 @@ it("shows a row's newest report when it is viewed again after a launch added one
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   await view();
   await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.anything()));
+});
+
+it("reloads the open row's report when that row launches a new analysis", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(xhigh.evidence[0].group_id, expect.anything()));
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => (await original(target, ...args)).map((analysis) => ({ ...analysis, analysisId: NEWER })));
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  await user.click(screen.getAllByRole("button", { name: "Launched" })[index]);
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.anything()));
+});
+
+it("closes a viewed report when the comparison it was opened in changes", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
+  const heading = await screen.findByRole("heading", { name: /gpt-6-luna · codex@0\.162\.1/ });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: heading.textContent! })).toBeNull());
 });
 
 it("shows the analysis picked on a row below the table and keeps the pick in the URL", async () => {

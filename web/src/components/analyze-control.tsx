@@ -118,13 +118,15 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
 
 /** An Analyze button for one target that also links its newest analysis, polling
  *  while that one is running, with Cancel beside it. */
-export function AnalyzeControl({ target, label = "GE analyze", launchable = true, onView, picked, onPick }: {
+export function AnalyzeControl({ target, label = "GE analyze", launchable = true, onView, onLaunched, picked, onPick }: {
   target: AnalysisTarget;
   label?: string;
   /** False hides only the launch button; earlier reports and a queued analysis's Cancel stay. */
   launchable?: boolean;
   /** Shows the report in place instead of opening its page. */
   onView?: () => void;
+  /** Hears of each analysis this control launches, after its own list is updated. */
+  onLaunched?: (analysis: Analysis) => void;
   /** The ready analysis chosen to view, when not the newest. */
   picked?: string;
   /** Chooses one of the target's ready analyses to view, newest by default. */
@@ -191,6 +193,7 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
               launched,
               ...(previous ?? []).filter((entry) => entry.analysisId !== launched.analysisId),
             ]);
+            onLaunched?.(launched);
           }}
         />
       )}
