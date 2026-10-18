@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-stop-handoff-review"
+  at: "2026-10-17T22:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read launch/run lock boundaries and native Stop timeout against handoff and expiry runbook statements; verified held-lock regression and child expiry finalization; read existing PR4304818703 live evidence before replacing runbook history with its link; other runbook sections were not reread."
+  details: "Detach Stop worker without registration locking, retain worker-owned disarm/deadline checks, and retain durable idle-wakeup result/procedure with dated observations in the PR evidence."

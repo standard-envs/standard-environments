@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/pr1034-registration-review"
+  at: "2026-10-17T22:38:33Z"
+  kind: reread
+  status: pass
+  method: "Read missing-registration disarm, incomplete arm identity/lifecycle checks and inactive launch/run guards against the registered watcher control section; retained the existing unverified idle-thread limitation without claiming live proof; other runbook sections were not reread."
+  details: "Do not create partial registration files on absent/empty disarm; safely recover inactive same-target config and reject unknown/different targets; keep inactive legacy stubs stopped."

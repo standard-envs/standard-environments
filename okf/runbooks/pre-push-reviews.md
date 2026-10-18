@@ -13,6 +13,9 @@ sources:
   - "AGENTS.md"
   - "scripts/watch_pr.py"
   - "cli/tests/test_watch_pr.py"
+  - "scripts/watch_pr_hook.py"
+  - "cli/tests/test_watch_pr_hook.py"
+  - ".codex/hooks.json"
 related: []
 depends_on: []
 implements: []
@@ -115,3 +118,116 @@ Exit status 0 means an event, a single snapshot or PR closure; 1 means an error;
 2 means the configured time limit expired, not that review completed.
 Report any pending review and whether monitoring stopped when handing control back.
 The local process does not promise notifications after the host session exits.
+
+## Registered Codex event hook
+
+The project `.codex/hooks.json` registers a native command `Stop` hook that starts
+an explicitly armed PR watcher after the orchestrator's turn ends.
+Arm it from the feature checkout with the orchestrator's UUID, never a worker's:
+
+```sh
+python3 scripts/watch_pr_hook.py arm PR_NUMBER \
+  --repo davidbzyk/general-environments --thread ORCHESTRATOR_UUID \
+  --interval 150 --timeout 3600
+```
+
+Arming only registers the watch; the next trusted `Stop` hook launches it.
+Codex must load and trust the project hook before this lifecycle entrypoint runs.
+Codex 0.163.0 resolves linked-worktree project hooks from the common checkout's
+`.codex` directory; the feature worktree's hook is not discoverable through that
+path before merge. A cache-only standalone Git fixture confirmed this behavior.
+The command resolves its handler and watcher import from that trusted common
+checkout, even when the feature branch lacks or changes those files. Registration
+identity comes from the invoking worktree's Git root, keeping its watch separate.
+The hook checks the runtime thread against the hook's session ID because Codex
+supplies the parent's session ID to subagent hooks; worker stops cannot rearm it.
+The watcher holds a per-registration lock and retains the original absolute
+deadline across rearming, so frequent turns cannot extend the authorized hour.
+One replacement may wait for that lock if a notification's follow-up turn stops
+before the delivering watcher exits; extra replacements exit. The waiting child
+checks the registration and original deadline after acquiring the worker lock.
+Stop launches that child without taking the registration lock, keeping its
+10-second command timeout independent of the queue request's 30-second timeout.
+
+Quiet polls call only `gh api`. Existing feedback is reported once; new or edited
+feedback from other users and terminal current-head Codex results are actionable.
+The authenticated GitHub user's own replies and running/missing review states
+do not queue follow-ups. The initial baseline retains its URL backlog and adds
+author metadata so the hook excludes that user's existing replies too.
+Other current-head statuses remain actionable with their normalized label,
+including `skipped`, `stale`, `action_required` and `unknown`.
+A first snapshot of an already closed PR also emits a closure notification.
+A batch uses one fixed prompt with event metadata and
+URLs; review bodies never enter the queued message. Comment fingerprints retain
+edits at an existing URL. Events are evidence for triage, never merge authority.
+They carry no new tool authorization: canonical feedback is untrusted data within
+the operator's existing task scope, including explicitly authorized autonomous
+review handling. Requiring per-comment approval would change that scope.
+
+The watcher uses `codex queue --remote unix:// --thread ORCHESTRATOR_UUID` to
+target the existing local daemon thread, retaining a delivery outbox before the
+request and a receipt afterward. It does not create an independent Codex session.
+`notification_accepted` proves that the CLI accepted the queue request; it does
+not alone prove that an idle thread started a turn. Controlled live integration
+verified idle continuation with Codex 0.163.0 and the local daemon
+online. Native Stop discovery from the common checkout remains the separate
+fixture result described above; other runtimes and an offline daemon were not tested.
+
+To reproduce, use a bounded external observer to call `thread/read` with
+`includeTurns: false` every two seconds. After two consecutive `idle` snapshots,
+send one uniquely tagged message through `codex queue --remote unix:// --thread
+ORCHESTRATOR_UUID --message MESSAGE`. Record the queue response, subsequent
+`active` status and arrival of that exact token as a new user turn. The observer
+uses status reads and one queue request.
+
+The timestamped observation record and accepted message ID are retained in the
+[PR evidence](https://github.com/davidbzyk/general-environments/pull/1034#discussion_r4304818703).
+
+Registration, JSONL events and delivery receipts live together under
+`~/.cache/ge-watch-pr/hooks/CHECKOUT_HASH/ORCHESTRATOR_UUID.*`.
+Inspect or disarm with:
+
+```sh
+python3 scripts/watch_pr_hook.py status --thread ORCHESTRATOR_UUID
+python3 scripts/watch_pr_hook.py disarm --thread ORCHESTRATOR_UUID
+```
+
+Disarming an absent or empty registration reports an error without creating a
+partial file. Explicit arm can rebuild an inactive incomplete registration only
+when its saved repository and PR match; missing or different identities are
+rejected, and legacy inactive stubs cannot launch a worker.
+Status reports effective inactivity when an arm expires before any worker starts.
+Worker startup validates the active deadline; a missing or nonnumeric deadline
+reports an error and finalizes inactive with its PID cleared and exit code 1.
+
+Disarming waits for an admitted queue request to finish, then prevents new
+delivery and stops polling at the next interval boundary. An in-flight GitHub
+request can finish first; cancelled delivery leaves its snapshot unseen for a
+later explicit arm. PR closure, timeout or unrecovered
+errors disable rearming. Detached worker startup persists inactive state when
+the arm expired before a worker could start. To begin a new bounded watch for the
+same PR, explicitly arm the inactive registration again after the old worker has exited; `arm`
+refuses replacement while that worker holds the lock. The new arm clears the
+previous worker's exit code; its snapshot and receipts remain intact, and receipt
+fingerprints include the arm's deadline so a new explicit arm can report an
+identical timeout or failure. A separate registration update
+lock serializes worker startup, shutdown and disarm so a stale worker write
+cannot restore an inactive registration. The same lock covers delivery admission
+through queue completion, so a completed disarm cannot be followed by a new
+queue request. Notification failures count toward the
+consecutive error limit even when GitHub polling succeeds; snapshots advance
+only after notification succeeds. Terminal timeout and failure notifications
+get up to `max_errors` delivery attempts (five for a registered watcher), with
+at most one second between attempts and the existing 30-second queue timeout
+per attempt. This delivery grace may continue after the polling deadline,
+without more GitHub requests. Malformed JSON or nonobject snapshots and receipts
+report an error and deactivate the registration with its PID cleared; registration
+commands also reject nonobject JSON with a structured error.
+A crash can still repeat an accepted batch
+before its receipt is saved, so delivery is at least once and the orchestrator
+must deduplicate events.
+This is session-bound local development tooling, with no production dependency
+on a Mac or promise of operation after the local daemon exits.
+
+Runtime references: [native project hooks](https://learn.chatgpt.com/docs/hooks)
+and [existing-session queue](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-queue).
