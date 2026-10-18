@@ -104,6 +104,14 @@ const accuracyWireSchema = z.object({
   allocated_cents: z.number().int(),
 });
 
+const cloudRunDayWireSchema = z.object({
+  day: z.string(),
+  pool_micros: z.number().int(),
+  executions: z.number().int(),
+  unpriced: z.number().int(),
+  estimate_cents: z.number().int(),
+});
+
 const attemptWireSchema = z.object({
   attempt_id: z.string(),
   attempt_key: z.string(),
@@ -215,6 +223,15 @@ export interface UsageAccuracy {
   readonly allocatedAttempts: number;
   readonly estimateForAllocatedCents: number;
   readonly allocatedCents: number;
+}
+
+/** One day's Cloud Run jobs pool beside the estimates of the executions metered that day. */
+export interface CloudRunDay {
+  readonly day: string;
+  readonly poolMicros: number;
+  readonly executions: number;
+  readonly unpriced: number;
+  readonly estimateCents: number;
 }
 
 export interface UsageAttempt {
@@ -366,6 +383,17 @@ export async function fetchUsageAccuracy(month: string, signal?: AbortSignal): P
     allocatedAttempts: row.allocated_attempts,
     estimateForAllocatedCents: row.estimate_for_allocated_cents,
     allocatedCents: row.allocated_cents,
+  }));
+}
+
+export async function fetchCloudRunDays(month: string, signal?: AbortSignal): Promise<CloudRunDay[]> {
+  const wire = z.array(cloudRunDayWireSchema).parse(await usageJson(`/months/${month}/cloud-run-days`, { signal }));
+  return wire.map((row) => ({
+    day: row.day,
+    poolMicros: row.pool_micros,
+    executions: row.executions,
+    unpriced: row.unpriced,
+    estimateCents: row.estimate_cents,
   }));
 }
 

@@ -149,7 +149,12 @@ def _line(
 @pytest.mark.parametrize("user", ["dev-dev", "dev-contributor"])
 async def test_only_the_owner_reads_the_books(client, users, user: str) -> None:
     """A dev's or contributor's call to any read route is refused."""
-    for path in ("/months", f"/months/{SEPT}", f"/months/{SEPT}/users"):
+    for path in (
+        "/months",
+        f"/months/{SEPT}",
+        f"/months/{SEPT}/users",
+        f"/months/{SEPT}/cloud-run-days",
+    ):
         response = await client.get(BASE + path, headers=as_user(user))
         assert response.status_code == 403, path
 
@@ -245,6 +250,42 @@ async def test_accuracy_sets_estimate_against_billed_and_allocated_per_lane(
         by_lane["cloudrun"]["estimate_for_allocated_cents"],
         by_lane["cloudrun"]["allocated_cents"],
     ) == (3, 4)
+
+
+async def test_cloud_run_days_set_the_jobs_pool_beside_metered_estimates(
+    client, session, users
+) -> None:
+    """Q33: a day whose pool has no metered execution shows the pool beside zero."""
+    await _attempt(session, lane="cloudrun", feature="run-analysis", estimate=3)
+    await _attempt(session, lane="cloudrun", feature="task_qa", estimate=None)
+    await _attempt(session, estimate=40)  # a Batch attempt is not in the pool
+    for micros, day in ((50_000, date(2026, 9, 14)), (90_000, date(2026, 9, 15))):
+        session.add(
+            _line(micros, CostClass.RUN_COMPUTE, service="Cloud Run", usage_date=day)
+        )
+    session.add(_line(70_000, CostClass.ALWAYS_ON, service="Cloud Run"))
+    await session.flush()
+
+    rows = (
+        await client.get(f"{BASE}/months/{SEPT}/cloud-run-days", headers=as_user(OWNER))
+    ).json()
+
+    assert rows == [
+        {
+            "day": "2026-09-14",
+            "pool_micros": 50_000,
+            "executions": 2,
+            "unpriced": 1,
+            "estimate_cents": 3,
+        },
+        {
+            "day": "2026-09-15",
+            "pool_micros": 90_000,
+            "executions": 0,
+            "unpriced": 0,
+            "estimate_cents": 0,
+        },
+    ]
 
 
 async def test_a_user_month_drills_to_features_then_attempts(

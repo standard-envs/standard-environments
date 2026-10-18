@@ -14,6 +14,7 @@ from ge_api.schemas import (
     ComputeAccuracyRead,
     ComputeAttemptRead,
     ComputeAttemptsRead,
+    ComputeCloudRunDayRead,
     ComputeFeatureRead,
     ComputeGapRead,
     ComputeMarkupRead,
@@ -38,6 +39,7 @@ from ge_api.services.compute_usage import (
     attempt_page,
     attempt_views,
     close_month,
+    cloud_run_days,
     current_markup,
     month_close,
     month_lines,
@@ -196,6 +198,21 @@ async def read_accuracy(
     return [
         ComputeAccuracyRead.model_validate(row)
         for row in accuracy(await attempt_views(session, month))
+    ]
+
+
+@router.get(
+    "/months/{month}/cloud-run-days", response_model=list[ComputeCloudRunDayRead]
+)
+async def read_cloud_run_days(
+    month: Month, principal: Owner, session: DbSession
+) -> list[ComputeCloudRunDayRead]:
+    """Per day, the Cloud Run jobs pool beside the metered executions' estimates."""
+    del principal
+    views = await attempt_views(session, month)
+    return [
+        ComputeCloudRunDayRead.model_validate(row)
+        for row in await cloud_run_days(session, month, views)
     ]
 
 

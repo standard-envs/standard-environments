@@ -20,6 +20,7 @@ import {
 } from "@/data/compute-usage-client";
 import {
   useCloseUsageMonth,
+  useCloudRunDays,
   useUsageAccuracy,
   useUsageAttempts,
   useUsageFeatures,
@@ -140,6 +141,7 @@ function MonthBooks({ month, closed }: { month: string; closed: boolean }) {
       {books.error ? <ErrorLine error={books.error} /> : null}
       <Users month={month} />
       <Accuracy month={month} />
+      <CloudRunDays month={month} />
       {drill.user ? <UserMonth month={month} userId={drill.user} /> : null}
     </>
   );
@@ -360,6 +362,39 @@ function Accuracy({ month }: { month: string }) {
                 {row.allocatedAttempts
                   ? `${formatCents(row.estimateForAllocatedCents)} vs ${formatCents(row.allocatedCents)} (${row.allocatedAttempts})`
                   : <Chip>pending export</Chip>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.error ? <ErrorLine error={rows.error} /> : null}
+    </section>
+  );
+}
+
+/** Cloud Run is billed as a daily pool, so a pool well above its estimates flags an unmetered execution. */
+function CloudRunDays({ month }: { month: string }) {
+  const rows = useCloudRunDays(month);
+  if (rows.data?.length === 0) return null;
+  return (
+    <section className="surface-card overflow-x-auto">
+      <table aria-label="Cloud Run by day" className="w-full text-left text-[12px]">
+        <thead className="text-[10.5px] uppercase tracking-wide text-faint">
+          <tr>
+            <th className="px-3 py-2 font-medium">Day</th>
+            <th className="px-3 py-2 font-medium">Jobs pool</th>
+            <th className="px-3 py-2 font-medium">Metered estimates</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.data?.map((row) => (
+            <tr key={row.day} className="border-t border-border">
+              <td className="px-3 py-2 font-mono">{row.day}</td>
+              <td className="px-3 py-2 font-mono">{formatMicros(row.poolMicros)}</td>
+              <td className="px-3 py-2">
+                {row.executions
+                  ? `${formatCents(row.estimateCents)} (${row.executions}${row.unpriced ? `, ${row.unpriced} unpriced` : ""})`
+                  : <Chip>no metered execution</Chip>}
               </td>
             </tr>
           ))}

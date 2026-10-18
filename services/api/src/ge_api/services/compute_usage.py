@@ -31,7 +31,7 @@ from ge_api.db.tables import (
     ComputeUsageClose,
 )
 from ge_core.metering.cost_classes import CostClass
-from ge_core.metering.pricing import CLOUD_RUN_LANE
+from ge_core.metering.pricing import CLOUD_RUN_LANE, LANE_SERVICE
 from ge_core.metering.usage import PLATFORM_COMPUTE_ACCOUNT, AmountKind
 
 MICROS_PER_CENT = 10_000
@@ -517,6 +517,47 @@ def accuracy(views: Iterable[AttemptView]) -> list[Accuracy]:
             row.estimate_for_allocated_cents += view.estimate.cents
             row.allocated_cents += view.allocated.cents
     return sorted(found.values(), key=lambda row: row.lane)
+
+
+@dataclass
+class CloudRunDay:
+    """One bill day's Cloud Run jobs pool beside its metered executions' estimates; a
+    pool well above them points at executions that skipped the meter."""
+
+    day: date
+    pool_micros: int = 0
+    executions: int = 0
+    unpriced: int = 0
+    estimate_cents: int = 0
+
+
+async def cloud_run_days(
+    session: AsyncSession, month: str, views: Iterable[AttemptView]
+) -> list[CloudRunDay]:
+    """Each day of *month* with a Cloud Run jobs pool or an execution started on it."""
+    start, end = _month_bounds(month)
+    found: dict[date, CloudRunDay] = {}
+    pools = await session.execute(
+        sa.select(ComputeBillLine.usage_date, sa.func.sum(ComputeBillLine.cost_micros))
+        .where(
+            ComputeBillLine.service == LANE_SERVICE[CLOUD_RUN_LANE],
+            ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
+            ComputeBillLine.usage_date >= start.date(),
+            ComputeBillLine.usage_date < end.date(),
+        )
+        .group_by(ComputeBillLine.usage_date)
+    )
+    for day, micros in pools.tuples():
+        found[day] = CloudRunDay(day, pool_micros=int(micros or 0))
+    for view in views:
+        if view.attempt.lane != CLOUD_RUN_LANE:
+            continue
+        day = view.attempt.started_at.astimezone(BILL_DAY).date()
+        row = found.setdefault(day, CloudRunDay(day))
+        row.executions += 1
+        row.unpriced += view.estimate.cents is None
+        row.estimate_cents += view.estimate.cents or 0
+    return sorted(found.values(), key=lambda row: row.day)
 
 
 _SORTS: dict[str, Callable[[AttemptView], Any]] = {

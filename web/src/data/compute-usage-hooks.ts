@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   type AttemptSort,
   closeUsageMonth,
+  fetchCloudRunDays,
   fetchUsageAccuracy,
   fetchUsageAttempts,
   fetchUsageFeatures,
@@ -41,6 +42,14 @@ export function useUsageAccuracy(month: string | null) {
   return useQuery({
     queryKey: [...computeUsageKeys.month(month ?? ""), "accuracy"],
     queryFn: ({ signal }) => fetchUsageAccuracy(month!, signal),
+    enabled: month !== null,
+  });
+}
+
+export function useCloudRunDays(month: string | null) {
+  return useQuery({
+    queryKey: [...computeUsageKeys.month(month ?? ""), "cloud-run-days"],
+    queryFn: ({ signal }) => fetchCloudRunDays(month!, signal),
     enabled: month !== null,
   });
 }

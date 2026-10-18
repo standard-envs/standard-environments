@@ -132,6 +132,12 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
       { lane: "gcpbatch", billed_attempts: 2, estimate_for_billed_cents: 40, billed_cents: 42, allocated_attempts: 2, estimate_for_allocated_cents: 40, allocated_cents: 45 },
     ]),
   "GET /months/2026-08/accuracy": () => response([]),
+  "GET /months/2026-09/cloud-run-days": () =>
+    response([
+      { day: "2026-09-14", pool_micros: 50_000, executions: 2, unpriced: 1, estimate_cents: 3 },
+      { day: "2026-09-15", pool_micros: 90_000, executions: 0, unpriced: 0, estimate_cents: 0 },
+    ]),
+  "GET /months/2026-08/cloud-run-days": () => response([]),
   ...overrides,
 });
 
@@ -187,6 +193,19 @@ describe("ComputeUsage", () => {
     expect(within(cloudRun).getByText("$0.09 vs $0.11 (3)")).toBeInTheDocument();
     const batch = within(accuracy).getByText("gcpbatch").closest("tr")!;
     expect(within(batch).getByText("$0.40 vs $0.42 (2)")).toBeInTheDocument();
+  });
+
+  it("sets each day's Cloud Run jobs pool beside its metered estimates", async () => {
+    serve(base());
+    mount();
+
+    const days = await screen.findByRole("table", { name: "Cloud Run by day" });
+    const metered = (await within(days).findByText("2026-09-14")).closest("tr")!;
+    expect(within(metered).getByText("$0.05")).toBeInTheDocument();
+    expect(within(metered).getByText("$0.03 (2, 1 unpriced)")).toBeInTheDocument();
+    const unmetered = within(days).getByText("2026-09-15").closest("tr")!;
+    expect(within(unmetered).getByText("$0.09")).toBeInTheDocument();
+    expect(within(unmetered).getByText("no metered execution")).toBeInTheDocument();
   });
 
   it("drills from a user to features to attempts, keeping the month and user in the URL", async () => {

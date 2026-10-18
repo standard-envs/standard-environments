@@ -4290,6 +4290,18 @@ class ComputeAccuracyRead(BaseModel):
     allocated_cents: int
 
 
+class ComputeCloudRunDayRead(BaseModel):
+    """One day's Cloud Run jobs pool beside its metered executions' estimates."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    day: date
+    pool_micros: int
+    executions: int
+    unpriced: int
+    estimate_cents: int
+
+
 class ComputeMonthCloseRead(BaseModel):
     """A closed month: its lines, Google's invoice and the differences."""
 

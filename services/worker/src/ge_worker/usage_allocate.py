@@ -31,6 +31,8 @@ from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
+    DEFAULT_SERVICE,
+    LANE_SERVICE,
     AttemptShape,
     PriceRow,
     estimate,
@@ -43,9 +45,6 @@ from ge_core.metering.usage import (
     next_month,
 )
 
-#: The bill service each metered lane's machines are billed under.
-LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
-DEFAULT_SERVICE = "Compute Engine"
 #: Machine size for the daily split: one GiB counts as this share of a vCPU, from
 #: each service's own unit prices (probe `2026-10-18-sku-units-by-region.txt`:
 #: N2 RAM $0.004237 / core $0.03161; Cloud Run jobs memory $0.000002 / CPU $0.000018).
