@@ -442,6 +442,7 @@ async def test_share_candidates_offer_only_grantable_accounts(
     path = f"/custom-benchmarks/{benchmark_id}"
 
     async def emails() -> list[str]:
+        """The owner's suggested emails for this benchmark, in returned order."""
         response = await client.get(f"{path}/share-candidates", headers=as_user(OWNER))
         assert response.status_code == 200, response.text
         return [row["email"] for row in response.json()]

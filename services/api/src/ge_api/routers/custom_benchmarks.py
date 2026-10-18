@@ -871,7 +871,7 @@ async def read_share_candidates(
     """List grantable accounts only to those who manage this benchmark's recipients."""
     try:
         users = await share_candidates(session, principal, benchmark_id)
-    except CustomBenchmarkNotFound as exc:
+    except (CustomBenchmarkNotFound, CustomBenchmarkInvalid) as exc:
         raise http_error(exc) from exc
     return [
         BenchmarkShareCandidateRead(

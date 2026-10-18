@@ -32,12 +32,30 @@ async def require_share_manager(
     return benchmark
 
 
+async def require_approved_members(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Refuse sharing while a member is a generated task awaiting security approval."""
+    unapproved = await session.scalar(
+        sa.select(
+            sa.exists().where(
+                CustomBenchmarkTask.benchmark_id == benchmark_id,
+                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
+                Skill2EnvTaskOrigin.security_approved_at.is_(None),
+            )
+        )
+    )
+    if unapproved:
+        raise CustomBenchmarkInvalid(
+            "Generated tasks require security approval before sharing this benchmark."
+        )
+
+
 async def share_candidates(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> list[User]:
     """Active accounts a grant by email would accept: a unique email, not the owner,
     and not already a recipient of this benchmark."""
     benchmark = await require_share_manager(session, principal, benchmark_id)
+    await require_approved_members(session, benchmark_id)
     # Review note (2026-10-18): the principal chose to list every grantable account to
     # any share manager, over owner-only or typed lookup; it reverses #1004's
     # no-directory rule, is stated in okf/datasets/custom-benchmarks.md, and has no
@@ -94,19 +112,7 @@ async def grant_benchmark(
         )
     if users[0].user_id == benchmark.owner_id:
         raise CustomBenchmarkInvalid("The benchmark owner already has access.")
-    unapproved = await session.scalar(
-        sa.select(
-            sa.exists().where(
-                CustomBenchmarkTask.benchmark_id == benchmark_id,
-                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
-                Skill2EnvTaskOrigin.security_approved_at.is_(None),
-            )
-        )
-    )
-    if unapproved:
-        raise CustomBenchmarkInvalid(
-            "Generated tasks require security approval before sharing this benchmark."
-        )
+    await require_approved_members(session, benchmark_id)
     await invalidate_user_share_authorization(session, users[0].user_id)
     await session.execute(
         insert(CustomBenchmarkShare)
