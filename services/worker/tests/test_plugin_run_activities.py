@@ -1644,7 +1644,10 @@ async def test_a_launch_records_its_usage_before_the_execution_starts(
     record_run = jobs.run
 
     async def run(env, *, timeout_seconds, record):  # noqa: ANN001, ANN202
+        """Run with a recorder that also checks the attempt exists before `:run`."""
+
         async def watched(shape):  # noqa: ANN001, ANN202
+            """Record, then read the usage books as `:run` would find them."""
             await record(shape)
             seen_before_run.append((await _usage(sessions, analysis_id))[0])
 
@@ -1693,7 +1696,7 @@ async def test_a_finish_closes_the_attempt_from_the_executions_own_times(
 
 
 async def test_a_deleted_analysis_keeps_its_usage(sessions, store, tmp_path) -> None:
-    """R20: an analysis deleted mid-run keeps its attempt, and finish still closes it."""
+    """R20: an analysis deleted mid-run keeps its attempt; finish still closes it."""
     from datetime import UTC
 
     analysis_id = await _seed(sessions, store)

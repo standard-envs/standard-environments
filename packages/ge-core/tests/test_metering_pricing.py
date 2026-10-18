@@ -115,7 +115,9 @@ def test_only_skus_an_estimate_prices_are_learned() -> None:
     assert prices_sku("N2 Instance Core running in Americas")
     assert prices_sku("Spot Preemptible N2 Custom Instance Ram running in Virginia")
     assert prices_sku("Jobs CPU in us-east1")
-    assert not prices_sku("Network Internet Data Transfer Out from Americas to Americas")
+    assert not prices_sku(
+        "Network Internet Data Transfer Out from Americas to Americas"
+    )
 
 
 def test_a_rounding_flip_is_the_same_price() -> None:
@@ -124,3 +126,19 @@ def test_a_rounding_flip_is_the_same_price() -> None:
 
     assert same_price(Decimal("0.03160"), Decimal("0.03161"))
     assert not same_price(Decimal("0.03193"), Decimal("0.03161"))
+
+
+def test_every_part_an_estimate_asks_for_is_a_learned_sku() -> None:
+    """Review: `_parts` and `prices_sku` read one set of names, so they cannot drift."""
+    from ge_core.metering.pricing import FAMILY_SKU, GPU_SKU, _parts, prices_sku
+
+    shapes = [
+        _batch(machine_type=f"{family}-standard-4", provisioning_model=model, **gpu)
+        for family in FAMILY_SKU
+        for model in ("STANDARD", "SPOT")
+        for gpu in ({}, *({"gpu_type": t, "gpu_count": 1} for t in GPU_SKU))
+    ]
+    shapes.append(_batch(lane="cloudrun", machine_type=None))
+    for shape in shapes:
+        for part in _parts(shape) or []:
+            assert prices_sku(f"{part.sku} Americas"), part.sku

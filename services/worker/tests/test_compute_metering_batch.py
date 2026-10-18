@@ -19,7 +19,12 @@ from ge_core.ports.runner import (
     RunnerLaunchMetering,
     RunStatus,
 )
-from ge_worker.metering import JobUsageMeter, close_job_attempts
+from ge_worker import store
+from ge_worker.metering import (
+    JobUsageMeter,
+    close_job_attempts,
+    close_terminal_attempts,
+)
 
 NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
 
@@ -97,6 +102,26 @@ async def test_a_launch_records_the_owner_kind_lane_and_shape(session, users):
     assert attempt.started_at == NOW
 
 
+async def test_a_books_failure_never_refuses_a_batch_launch(session, users):
+    """The meter logs a failed write instead of raising into the runner."""
+    job = await _job(session)
+
+    def down():
+        """A session factory whose database is unreachable."""
+        raise ConnectionError("database down")
+
+    meter = JobUsageMeter(down, clock=lambda: NOW)  # type: ignore[arg-type]
+    await meter.launched(_launch(job, "agent"))
+    await meter.ended(
+        PhaseEnding(
+            attempt_key=f"ge-{job.job_id}-agent",
+            running_at=NOW,
+            ended_at=NOW,
+            completed=True,
+        )
+    )
+
+
 async def test_a_finished_phase_is_the_users_and_a_replaced_one_the_platforms(
     session, users
 ):
@@ -137,6 +162,7 @@ async def test_terminal_closes_every_open_attempt_from_the_phase_report(session,
     await meter.launched(_launch(job, "grader", 1))
 
     async def report():
+        """The runner's phase report for this job."""
         return {
             "phases": {
                 "agent": {
@@ -172,6 +198,7 @@ async def test_a_user_cancel_closes_as_cancelled_and_is_the_users(session, users
     await meter.launched(_launch(job, "agent"))
 
     async def report():
+        """The runner's phase report for this job."""
         return {
             "phases": {
                 "agent": {
@@ -195,6 +222,7 @@ async def test_a_lane_with_no_phase_report_closes_from_its_launch(session, users
     await meter.launched(_launch(job, "generation"))
 
     async def report():
+        """The runner's phase report for this job."""
         return None
 
     await close_job_attempts(
@@ -203,6 +231,80 @@ async def test_a_lane_with_no_phase_report_closes_from_its_launch(session, users
     close = (await _closes(session, job))[f"ge-{job.job_id}-generation"]
     assert (close.running_at, close.ended_at) == (NOW, NOW + timedelta(minutes=30))
     assert close.approximations == ["launch_to_terminal"]
+
+
+async def test_a_report_naming_no_phase_means_the_attempt_never_started(session, users):
+    """A Batch job whose launch failed has no handle: its lane reports no phase."""
+    job = await _job(session)
+    await _meter(session, job).launched(_launch(job, "agent"))
+
+    async def report():
+        """The runner found no handle row, so names no phase."""
+        return {}
+
+    job.failure_reason = "runner_transport"
+    await close_job_attempts(session, job, RunStatus.FAILED, report, NOW)
+    close = (await _closes(session, job))[f"ge-{job.job_id}-agent"]
+    assert (close.outcome, close.payer) == (
+        AttemptOutcome.NEVER_STARTED,
+        Payer.PLATFORM,
+    )
+
+
+async def test_an_unreadable_report_leaves_attempts_open_for_the_sweep(session, users):
+    """A failed metadata read never books launch-to-terminal time for good."""
+    job = await _job(session)
+    await _meter(session, job).launched(_launch(job, "agent"))
+
+    async def report():
+        """The handle read failed."""
+        raise RuntimeError("handle read failed")
+
+    await close_job_attempts(session, job, RunStatus.SUCCEEDED, report, NOW)
+    assert await _closes(session, job) == {}
+
+
+async def test_the_sweep_closes_attempts_of_jobs_failed_outside_the_terminal_ack(
+    session, users
+):
+    """A launch exhausted through `store.nack` never acks; the sweep closes it."""
+    failed, running = await _job(session), await _job(session)
+    for job in (failed, running):
+        await _meter(session, job).launched(_launch(job, "agent"))
+    failed.attempts = failed.max_attempts
+    await store.nack(session, failed, error="boom", failure_reason="runner_transport")
+    assert failed.status is RunStatus.FAILED
+
+    async def report(job):
+        """The lane names no phase of the failed launch."""
+        return {}
+
+    assert await close_terminal_attempts(session, report, NOW) == 1
+    close = (await _closes(session, failed))[f"ge-{failed.job_id}-agent"]
+    assert (close.outcome, close.ended_at) == (
+        AttemptOutcome.NEVER_STARTED,
+        failed.finished_at,
+    )
+    assert await _closes(session, running) == {}
+
+
+async def test_the_sweep_closes_from_the_launch_when_the_report_stays_unreadable(
+    session, users
+):
+    """The sweep is the second chance: still unreadable, it closes, marked."""
+    job = await _job(session)
+    await _meter(session, job).launched(_launch(job, "agent"))
+    job.status, job.finished_at = RunStatus.SUCCEEDED, NOW + timedelta(minutes=20)
+    await session.flush()
+
+    async def report(job):
+        """The handle read keeps failing."""
+        raise RuntimeError("handle read failed")
+
+    assert await close_terminal_attempts(session, report, NOW + timedelta(days=1)) == 1
+    close = (await _closes(session, job))[f"ge-{job.job_id}-agent"]
+    assert (close.running_at, close.ended_at) == (NOW, NOW + timedelta(minutes=20))
+    assert close.approximations == ["launch_to_terminal", "report_unavailable"]
 
 
 def test_every_metered_lane_runner_reports_its_launches(tmp_path):

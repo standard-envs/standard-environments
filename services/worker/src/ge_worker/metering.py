@@ -6,10 +6,12 @@ adopted Batch job never records an attempt twice. Nothing here refuses a launch.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any, Protocol
 
 import sqlalchemy as sa
@@ -28,6 +30,8 @@ from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.shapes import machine_shape
 from ge_core.metering.usage import UsageSource
 from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
+
+logger = logging.getLogger(__name__)
 
 #: Why the runner re-created a phase's Batch job: its placement loop moved on.
 REPLACED_REASON = "capacity_unavailable"
@@ -155,7 +159,26 @@ class JobUsageMeter:
         self._clock = clock
 
     async def launched(self, record: LaunchRecord) -> None:
-        """Write the attempt before the runner's create call."""
+        """Write the attempt before the runner's create call; a failure is logged."""
+        try:
+            await self._launched(record)
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            logger.warning(
+                "usage record failed for %s", record.attempt_key, exc_info=True
+            )
+
+    async def ended(self, ending: PhaseEnding) -> None:
+        """Close a phase that succeeded, or an attempt the runner replaced; a failure
+        is logged and the terminal sweep closes it."""
+        try:
+            await self._ended(ending)
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            logger.warning(
+                "usage close failed for %s", ending.attempt_key, exc_info=True
+            )
+
+    async def _launched(self, record: LaunchRecord) -> None:
+        """Write *record*'s attempt with its job's owner and feature."""
         async with self._sessionmaker() as session:
             job = await session.get(JobSubmission, record.job_id)
             if job is None:
@@ -182,8 +205,8 @@ class JobUsageMeter:
             )
             await session.commit()
 
-    async def ended(self, ending: PhaseEnding) -> None:
-        """Close a phase that succeeded, or an attempt the runner replaced."""
+    async def _ended(self, ending: PhaseEnding) -> None:
+        """Close *ending*'s attempt."""
         async with self._sessionmaker() as session:
             await record_close(
                 session,
@@ -199,7 +222,8 @@ class JobUsageMeter:
             await session.commit()
 
 
-_TERMINAL_OUTCOMES = {
+#: How a terminal job's attempts end, for live closes and the backfill alike.
+JOB_OUTCOMES = {
     RunStatus.SUCCEEDED: AttemptOutcome.COMPLETED,
     RunStatus.CANCELLED: AttemptOutcome.CANCELLED,
     RunStatus.FAILED: AttemptOutcome.FAILED,
@@ -212,11 +236,14 @@ async def close_job_attempts(
     status: RunStatus,
     metadata: Callable[[], Awaitable[Mapping[str, Any] | None]],
     now: datetime,
+    *,
+    final: bool = False,
 ) -> None:
     """At job terminal, close every attempt of *job* still open (KTD4).
 
     An attempt the runner's phase report names keeps its own times; one it does not
-    name never started, unless the lane reports no phases, when its launch is the start.
+    name never started, unless the lane has no report (None), when its launch is the
+    start. An unreadable report leaves them open for the sweep, unless *final*.
     """
     open_attempts = list(
         await session.scalars(
@@ -231,18 +258,25 @@ async def close_job_attempts(
     )
     if not open_attempts:
         return
-    report = await metadata()
+    unavailable: tuple[str, ...] = ()
+    try:
+        report = await metadata()
+    except Exception:  # noqa: BLE001 -- metering must not fail a finished job
+        if not final:
+            logger.warning("phase report unavailable for %s; sweep closes", job.job_id)
+            return
+        report, unavailable = None, ("report_unavailable",)
     phases = _phase_records(report)
-    outcome = _TERMINAL_OUTCOMES[status]
+    outcome = JOB_OUTCOMES[status]
     for attempt in open_attempts:
         record = phases.get(attempt.attempt_key)
         approximations: tuple[str, ...] = ()
         if record is not None:
             running_at = _when(record.get("running_at"))
             ended_at = _when(record.get("ended_at")) or now
-        elif not phases:
+        elif report is None:
             running_at, ended_at = attempt.started_at, now
-            approximations = ("launch_to_terminal",)
+            approximations = ("launch_to_terminal", *unavailable)
         else:
             running_at, ended_at = None, now
         ending = outcome if running_at is not None else AttemptOutcome.NEVER_STARTED
@@ -258,6 +292,42 @@ async def close_job_attempts(
             machine_type=record.get("machine_type") if record else None,
             approximations=approximations,
         )
+
+
+async def close_terminal_attempts(
+    session: AsyncSession,
+    metadata: Callable[[JobSubmission], Awaitable[Mapping[str, Any] | None]],
+    now: datetime,
+) -> int:
+    """Close the open attempts of every terminal job, however it got there; the jobs
+    closed. Covers terminal paths that skip the ack and reports unreadable at ack."""
+    jobs = (
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.status.in_(tuple(JOB_OUTCOMES)),
+                JobSubmission.job_id.in_(
+                    sa.select(sa.cast(ComputeUsageAttempt.subject_id, sa.Uuid))
+                    .outerjoin(ComputeUsageClose)
+                    .where(
+                        ComputeUsageAttempt.subject_kind == "job",
+                        ComputeUsageClose.attempt_id.is_(None),
+                    )
+                ),
+            )
+            .order_by(JobSubmission.job_id)
+        )
+    ).all()
+    for job in jobs:
+        await close_job_attempts(
+            session,
+            job,
+            job.status,
+            partial(metadata, job),
+            job.finished_at or now,
+            final=True,
+        )
+    return len(jobs)
 
 
 def _phase_records(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:

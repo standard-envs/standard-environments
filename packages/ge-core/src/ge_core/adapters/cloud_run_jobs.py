@@ -4,6 +4,7 @@ shapes as recorded live on 2026-10-11 (`tests/fixtures/cloud_run_jobs`)."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol
 
+logger = logging.getLogger(__name__)
 API = "https://run.googleapis.com/v2"
 SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
 #: Connect and read seconds per request: a stalled call frees its thread and is retried.
@@ -118,8 +120,12 @@ class CloudRunJobs:
         timeout_seconds: int,
         record: LaunchRecorder,
     ) -> str:
-        """Record the launch, then start one execution with *env* added; its name."""
-        await record(await self.shape())
+        """Record the launch, then start one execution with *env* added; its name.
+        A failed record is logged, never a refused launch (`LaunchMeter`)."""
+        try:
+            await record(await self.shape())
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            logger.warning("usage record failed for %s", self._job, exc_info=True)
         overrides = {
             "containerOverrides": [
                 {"env": [{"name": key, "value": value} for key, value in env.items()]}
@@ -149,22 +155,26 @@ class CloudRunJobs:
             return None
         if status != 200:
             raise _error(status, body)
-        times = {
-            "start_time": _timestamp(body.get("startTime")),
-            "completion_time": _timestamp(body.get("completionTime")),
-        }
+        start = _timestamp(body.get("startTime"))
+        end = _timestamp(body.get("completionTime"))
         if not body.get("completionTime"):
-            return ExecutionView(name, ExecutionState.RUNNING, **times)
+            return ExecutionView(
+                name, ExecutionState.RUNNING, start_time=start, completion_time=end
+            )
         if body.get("succeededCount"):
-            return ExecutionView(name, ExecutionState.SUCCEEDED, **times)
+            return ExecutionView(
+                name, ExecutionState.SUCCEEDED, start_time=start, completion_time=end
+            )
         if body.get("cancelledCount"):
-            return ExecutionView(name, ExecutionState.CANCELLED, **times)
+            return ExecutionView(
+                name, ExecutionState.CANCELLED, start_time=start, completion_time=end
+            )
         completed: dict[str, Any] = next(
             (c for c in body.get("conditions") or [] if c.get("type") == "Completed"),
             {},
         )
         return ExecutionView(
-            name, ExecutionState.FAILED, completed.get("message"), **times
+            name, ExecutionState.FAILED, completed.get("message"), start, end
         )
 
     async def cancel(self, name: str) -> None:

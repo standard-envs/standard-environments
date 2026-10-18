@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 from ge_core.metering.payer import Payer
 
@@ -24,6 +25,8 @@ class UsageSource(StrEnum):
     BACKFILL = "backfill"
 
 
+#: The bill's day: the export's `usage_date` is the date in this zone (U5 query).
+BILL_DAY = ZoneInfo("America/Los_Angeles")
 #: The ledger account platform-absorbed compute posts to.
 PLATFORM_COMPUTE_ACCOUNT = "platform:compute"
 

@@ -1079,6 +1079,17 @@ class JobService:
             return None
         return metadata if isinstance(metadata, dict) else None
 
+    async def _phase_report(self, job: JobSubmission) -> dict[str, Any] | None:
+        """*job*'s phase report for the usage books: None when its lane keeps none,
+        `{}` when it keeps one naming no phase; a failed read raises."""
+        describe = self._runner_attr(job, "provider_metadata")
+        if describe is None:
+            return None
+        metadata = describe(job.job_id)
+        if inspect.isawaitable(metadata):
+            metadata = await metadata
+        return metadata if isinstance(metadata, dict) else {}
+
     def _runner_attr(self, job: JobSubmission, name: str) -> Any:
         """An optional runner method for this job, or None when unserved."""
         try:
@@ -3053,12 +3064,12 @@ class JobService:
         status: RunStatus,
     ) -> None:
         """Retain direct analysis cancellations before acknowledging terminal work."""
-        # Every terminal path acks here, so every metered attempt of the job closes.
+        # Paths that fail a job without this ack: `close_terminal_attempts` closes them.
         await close_job_attempts(
             session,
             job,
             status,
-            lambda: self._provider_metadata(job),
+            lambda: self._phase_report(job),
             datetime.now(UTC),
         )
         if job.kind == TRIAL_ANALYZE_KIND and status is RunStatus.CANCELLED:

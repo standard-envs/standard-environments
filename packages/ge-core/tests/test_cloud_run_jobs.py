@@ -76,6 +76,7 @@ async def test_run_records_the_templates_shape_before_starting() -> None:
     seen: list[tuple[JobShape, int]] = []
 
     async def record(shape: JobShape) -> None:
+        """Keep the shape and how many calls preceded it."""
         seen.append((shape, len(session.calls)))
 
     await _jobs(session).run({}, timeout_seconds=60, record=record)
@@ -88,6 +89,20 @@ async def test_run_records_the_templates_shape_before_starting() -> None:
     )
     assert calls == 1  # only the template read happened before the record
     assert [call[0] for call in session.calls] == ["GET", "POST"]
+
+
+async def test_a_books_failure_never_refuses_the_launch() -> None:
+    """A 503 on the template read (recorded) or a failing recorder still runs."""
+    session = _Session("unavailable", "run-short")
+
+    async def broken(shape: JobShape) -> None:
+        """A recorder whose database is down."""
+        raise RuntimeError("books down")
+
+    name = await _jobs(session).run({}, timeout_seconds=60, record=_ignore)
+    assert name and [call[0] for call in session.calls] == ["GET", "POST"]
+    session = _Session("job-get", "run-short")
+    assert await _jobs(session).run({}, timeout_seconds=60, record=broken)
 
 
 async def test_get_reads_the_executions_own_times() -> None:
@@ -187,7 +202,8 @@ async def test_every_call_is_bounded_by_a_timeout() -> None:
 @pytest.mark.parametrize("call", ["run", "get", "cancel"])
 async def test_a_server_error_is_raised_with_its_status(call: str) -> None:
     """A 5xx from any call raises, so the poll retries it instead of reading a state."""
-    jobs = _jobs(_Session("unavailable"))
+    # `run` reads the template first; its own `:run` POST is the call that fails.
+    jobs = _jobs(_Session(*(["job-get"] if call == "run" else []), "unavailable"))
     calls = {
         "run": lambda: jobs.run({}, timeout_seconds=60, record=_ignore),
         "get": lambda: jobs.get(EXECUTION),

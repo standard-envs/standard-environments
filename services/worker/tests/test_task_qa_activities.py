@@ -472,6 +472,7 @@ async def test_a_metering_failure_still_deletes_the_generation_secret(
     await activities.launch(str(session_id), 1)
 
     async def broken(*_args, **_kwargs):
+        """A close whose usage books are down."""
         raise RuntimeError("usage books unavailable")
 
     monkeypatch.setattr(task_qa, "close_cloud_run", broken)

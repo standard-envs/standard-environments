@@ -33,6 +33,10 @@ GPU_SKU: dict[str, str] = {
 #: Batch boot disks are balanced persistent disks.
 DISK_SKU = "Balanced PD Capacity"
 SPOT_PREFIX = "Spot Preemptible "
+#: How each part's SKU name starts; `_parts` and `prices_sku` both read these.
+INSTANCE_SKU = "{family} Instance {part} running in"
+ACCELERATOR_SKU = "{gpu} running in"
+CLOUD_RUN_SKU = "Jobs {part} in "
 #: The lane Cloud Run job executions are recorded under.
 CLOUD_RUN_LANE = "cloudrun"
 #: Compute Engine bills a GiB-month as 730 hours.
@@ -105,15 +109,14 @@ def prices_sku(sku: str) -> bool:
     """Whether an estimate prices *sku*, so its unit price is worth learning."""
     names = [
         *(
-            f"{family}{custom} Instance {part} running in"
+            INSTANCE_SKU.format(family=f"{family}{custom}", part=part)
             for family in FAMILY_SKU.values()
             for custom in ("", " Custom")
             for part in ("Core", "Ram")
         ),
-        *(f"{gpu} running in" for gpu in GPU_SKU.values()),
+        *(ACCELERATOR_SKU.format(gpu=gpu) for gpu in GPU_SKU.values()),
         DISK_SKU,
-        "Jobs CPU in ",
-        "Jobs Memory in ",
+        *(CLOUD_RUN_SKU.format(part=part) for part in ("CPU", "Memory")),
     ]
     return any(sku.removeprefix(SPOT_PREFIX).startswith(name) for name in names)
 
@@ -132,8 +135,10 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
     gib = Decimal(shape.memory_mib) / 1024
     if shape.lane == CLOUD_RUN_LANE:
         return [
-            _Part(f"Jobs CPU in {shape.region}", shape.vcpus, exact=True),
-            _Part(f"Jobs Memory in {shape.region}", gib, exact=True),
+            _Part(
+                f"{CLOUD_RUN_SKU.format(part='CPU')}{shape.region}", shape.vcpus, True
+            ),
+            _Part(f"{CLOUD_RUN_SKU.format(part='Memory')}{shape.region}", gib, True),
         ]
     base = (shape.machine_type or "").partition("+")[0]
     family = FAMILY_SKU.get(base.partition("-")[0])
@@ -143,8 +148,8 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
         family = f"{family} Custom"
     spot = SPOT_PREFIX if shape.provisioning_model.upper() == "SPOT" else ""
     parts = [
-        _Part(f"{spot}{family} Instance Core running in", shape.vcpus),
-        _Part(f"{spot}{family} Instance Ram running in", gib),
+        _Part(spot + INSTANCE_SKU.format(family=family, part="Core"), shape.vcpus),
+        _Part(spot + INSTANCE_SKU.format(family=family, part="Ram"), gib),
     ]
     if shape.boot_disk_gib:
         parts.append(_Part(DISK_SKU, Decimal(shape.boot_disk_gib)))
@@ -152,7 +157,9 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
         gpu = GPU_SKU.get(shape.gpu_type or "")
         if gpu is None:
             return None
-        parts.append(_Part(f"{spot}{gpu} running in", Decimal(shape.gpu_count)))
+        parts.append(
+            _Part(spot + ACCELERATOR_SKU.format(gpu=gpu), Decimal(shape.gpu_count))
+        )
     return parts
 
 
