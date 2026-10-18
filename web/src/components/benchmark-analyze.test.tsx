@@ -590,6 +590,42 @@ it("analyzes a row pooled from several runs by its jobs, launchable only when th
   expect(pooled).toHaveAttribute("data-launchable", "false");
 });
 
+it("analyzes a run that feeds several rows by each row's own jobs, not the whole run", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const shared = xhigh.evidence[0].group_id;
+  // One run group that launched both targets pools into both model rows.
+  const page = { ...groupPage, items: groupPage.items.map((row) => row === xhigh ? row : { ...row, evidence: row.evidence.map((item) => ({ ...item, group_id: shared })) }) };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const targets = (await screen.findAllByText("Analyze control")).map((control) => JSON.parse(control.getAttribute("data-target")!));
+  expect(targets).not.toContainEqual({ kind: "run_group", groupId: shared });
+  expect(targets).toContainEqual({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id] });
+});
+
+it("keeps the selection's Task QA handoff while a row's report is viewed", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => (await original(target, ...args)).map((analysis) => ({ ...analysis, analysisId: target.kind === "run_group" && target.groupId === low.evidence[0].group_id ? OLDER : NEWER })));
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const handedOff = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null")?.analysis_ids;
+  await waitFor(() => expect(handedOff()).toEqual([NEWER]));
+  const index = screen.getAllByText("Analyze control").findIndex((control) => control.getAttribute("data-target")!.includes(low.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  expect(await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · low" })).toBeInTheDocument();
+  await waitFor(() => expect(fetchAnalyses).toHaveBeenCalledWith({ kind: "run_group", groupId: low.evidence[0].group_id }, expect.anything()));
+  expect(handedOff()).toEqual([NEWER]);
+  expect(xhigh.evidence[0].group_id).not.toBe(low.evidence[0].group_id);
+});
+
 it("shows the analysis picked on a row below the table and keeps the pick in the URL", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();

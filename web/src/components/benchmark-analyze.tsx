@@ -110,6 +110,8 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
     return { row, comparison: { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion } };
   });
   const names = rows.map(({ comparison }) => configurationName(comparison));
+  const rowsPerRun = new Map<string, number>();
+  for (const { row } of rows) for (const id of new Set(row.evidence.map((item) => item.group_id))) rowsPerRun.set(id, (rowsPerRun.get(id) ?? 0) + 1);
   // Rows are keyed by provider too, so a name two rows share gains the provider that tells them apart.
   return rows.map(({ row, comparison }, index) => {
     const label = names.indexOf(names[index]) === names.lastIndexOf(names[index]) ? names[index] : `${names[index]} · ${comparison.model_provider}`;
@@ -119,8 +121,8 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
       const evidence = runs.get(item.group_id);
       if (evidence) evidence.push(item); else runs.set(item.group_id, [item]);
     }
-    // A one-run row is that run, so its earlier reports show; a pooled row analyzes the jobs behind its attempts.
-    const only = runs.size === 1 ? [...runs.keys()][0] : undefined;
+    // A row that is a whole run targets it, so its earlier reports show; any other row analyzes the jobs behind its attempts.
+    const only = runs.size === 1 && rowsPerRun.get([...runs.keys()][0]) === 1 ? [...runs.keys()][0] : undefined;
     const target: AnalysisTarget = only ? { kind: "run_group", groupId: only } : { kind: "jobs", jobIds: [...new Set(row.evidence.map((item) => item.job_id))] };
     // A run that launched several targets pools into several rows, so its id is scoped to the row.
     const children = [...runs].map(([groupId, evidence]): Candidate => ({
@@ -656,7 +658,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     placeholderData: <T,>(previous: T | undefined, previousQuery?: { queryKey: QueryKey }) => sameRun(previousQuery?.queryKey, ["analyze-metrics", identity.userId, c.target ?? c.id, workspace]) ? previous : undefined,
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   })) });
-  const handoff = custom && !unresolvedSelection && group.query.data && group.effectiveGroupId ? JSON.stringify({
+  // A viewed row's reports are not the selection's, so Task QA keeps the selection's last handoff meanwhile.
+  const handoff = custom && !unresolvedSelection && !viewedRow.length && group.query.data && group.effectiveGroupId ? JSON.stringify({
     group_id: group.effectiveGroupId, partition_id: group.query.data.partition_id ?? null,
     revision: group.query.data.revision, candidate_ids: available.map((c) => c.id), baseline_id: baseline ?? "",
     analysis_ids: reports.flatMap((result) => result.data?.ready ? [result.data.ready.analysisId] : []),
