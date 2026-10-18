@@ -672,3 +672,7 @@ share its trusted VM cloud identity and can retrieve the admission private
 secret. Filesystem mounts do not isolate their cloud authority. The independent
 catalog host receives no admission private key. The worker uses its key to
 authorize a needed image build; no VM process receives the publication private key.
+
+## Compute usage metering (2026-10-18)
+
+The main VM alone sets `GE_WORKER_BILLING_SYNC_ENABLED=true`, so its worker imports the billing export and splits it every 6 hours; `GE_WORKER_BILLING_EXPORT_TABLE` and `GE_API_BILLING_EXPORT_TABLE` name the export table, and the runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`).

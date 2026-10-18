@@ -73,3 +73,27 @@
   status: pass
   method: "Reread Recording launches against metering.close_cloud_run (now fail-open) and its callers in plugin_runs.finish and task_qa.finish."
   details: "A failed Cloud Run close is logged and leaves the attempt open until the backfill reruns."
+  at: "2026-10-18T19:24:43Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole note against layer 2: billing_export.py, billing_sync.py, usage_allocate.py, usage_backfill.py, service.allocate_compute_usage, billing_export.tf and main_vm.tf."
+  details: "Adds the bill, the backfill and access; usage-allocate runs the terminal sweep first."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:24:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because layer 2 changed schedules.py and the main VM settings; each gained one linked paragraph checked against those lines; the rest was not reread."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:24:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because layer 2 changed schedules.py and the main VM settings; each gained one linked paragraph checked against those lines; the rest was not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:24:45Z"
+  kind: reread
+  status: pass
+  method: "Reread the compute usage paragraph against service._ack_terminal, close_terminal_attempts and allocate_compute_usage."
+  details: "The paragraph names the sweeps and the terminal sweep usage-allocate runs first."
