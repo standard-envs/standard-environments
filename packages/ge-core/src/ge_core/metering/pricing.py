@@ -175,8 +175,8 @@ def is_gpu_part(part: str | None) -> bool:
 
 
 def part_uses(shape: AttemptShape) -> dict[str, Decimal]:
-    """What *shape* runs of each part at once: vCPUs, GiB of RAM, boot disk GiB and
-    GPUs by model, keyed as `part_of` names a bill line's part."""
+    """How much of each part *shape* holds while it runs: vCPUs, GiB of RAM, boot disk
+    GiB and GPUs by model, keyed by the names `part_of` gives bill lines."""
     uses = {
         CPU_PART: shape.vcpus or Decimal(0),
         MEMORY_PART: Decimal(shape.memory_mib or 0) / 1024,

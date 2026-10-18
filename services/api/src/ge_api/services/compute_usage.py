@@ -305,7 +305,7 @@ class AttemptView:
     estimate: Number
     billed: Number
     allocated: Number
-    #: Its billed and allocated cents by part, so a GPU's share reads as GPU.
+    #: Its billed and allocated cents by part (`pricing.part_of`).
     parts: dict[str, PartCents] = field(default_factory=dict)
 
     @property

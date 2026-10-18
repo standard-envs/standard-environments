@@ -299,8 +299,8 @@ def _day_bounds(day: date) -> tuple[datetime, datetime]:
 async def allocate_day(
     session: AsyncSession, service: str, day: date, *, now: datetime
 ) -> bool:
-    """Split one service's run-compute pool for *day*, part by part (`part_of`): each
-    part's dollars by the seconds of it the attempts ran; whether a run was written."""
+    """Split one service's run-compute pool for *day* part by part (`part_of`), each by
+    how long the attempts ran that part; whether a new run was written."""
     lines = await session.execute(
         sa.select(ComputeBillLine.sku, sa.func.sum(ComputeBillLine.cost_micros))
         .where(

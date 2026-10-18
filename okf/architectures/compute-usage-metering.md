@@ -137,13 +137,13 @@ only when the price moves by more than the measured rounding jitter.
 
 `usage-allocate` writes each closed attempt's estimate, bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
-and splits each day's run-compute pool per service, part by part (`pricing.part_of`:
-`gpu:<model>`, `cpu`, `memory`, `disk`, `other`): each part's dollars go to the attempts
-that ran it, by seconds of it run (GPU-seconds of that model, vCPU-, GiB- or disk-GiB-
-seconds); a part nobody ran, and `other`, go by seconds weighted by machine size. Each
-allocated row names its part; a billed row's part is its bill line's SKU's. The page lists
-an attempt's billed and allocated parts and a person's GPU dollars, so a GPU charge reads
-as GPU (principal, Q12, 2026-10-18). Cloud Run executions are never billed per run; they carry an
+and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
+each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk` or `other`. A
+part's dollars go to the attempts that used it, weighted by GPU-seconds of that model or by
+vCPU-, GiB- or disk-GiB-seconds. A part no attempt used, and `other`, are split by seconds
+weighted by machine size. Each allocated row records its part, and a billed row takes its
+part from its bill line. The page lists each attempt's billed and allocated amounts by part
+and each person's GPU dollars, so a GPU charge is shown as GPU (principal, Q12, 2026-10-18). Cloud Run executions are never billed per run; they carry an
 estimate and an allocated share. Since the daily pool is split only across executions
 that were recorded, an execution that skipped the meter would raise everyone's share
 without showing up anywhere. To catch that, `cloud_run_days` lists each day's Cloud
