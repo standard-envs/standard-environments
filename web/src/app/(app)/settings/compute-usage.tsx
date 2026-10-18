@@ -89,6 +89,7 @@ export function ComputeUsage() {
   );
 }
 
+/** A quiet status line: loading, or nothing to show. */
 function Status({ children }: { children: React.ReactNode }) {
   return (
     <p role="status" className="text-[11.5px] text-faint">
@@ -97,6 +98,7 @@ function Status({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A failed request's message, announced to screen readers. */
 function ErrorLine({ error }: { error: Error }) {
   return (
     <p role="alert" className="font-mono text-[11px] text-err">
@@ -105,6 +107,7 @@ function ErrorLine({ error }: { error: Error }) {
   );
 }
 
+/** The month selector, each month marked open or closed, beside the markup in effect. */
 function MonthPicker({
   months,
   month,
@@ -174,6 +177,7 @@ function Figure({ label, micros }: { label: string; micros: number | null }) {
   );
 }
 
+/** One month's books: its lines, the people, accuracy, Cloud Run by day and the drill-down. */
 function MonthBooks({ month, closed }: { month: string; closed: boolean }) {
   const drill = useDrill();
   const books = useUsageMonth(month);
@@ -189,10 +193,12 @@ function MonthBooks({ month, closed }: { month: string; closed: boolean }) {
   );
 }
 
+/** Micro-dollars as money, or "no markup" when the markup is missing. */
 function Money({ micros }: { micros: number | null }) {
   return <span className="font-mono tabular-nums">{micros === null ? "no markup" : formatMicros(micros)}</span>;
 }
 
+/** The month's summary band, where the bill went, the gap, and the close control. */
 function Lines({ books, closed }: { books: UsageMonth; closed: boolean }) {
   const services = Object.entries(books.alwaysOnByService);
   return (
@@ -258,6 +264,7 @@ function Lines({ books, closed }: { books: UsageMonth; closed: boolean }) {
   );
 }
 
+/** A closed month's close row: who closed it and the differences from the invoice. */
 function ClosedMonth({ books }: { books: UsageMonth }) {
   const close = books.close!;
   const names = usePersonNames([close.closedBy]);
@@ -280,6 +287,7 @@ function ClosedMonth({ books }: { books: UsageMonth }) {
   );
 }
 
+/** The close control: one confirm step, then the permanent close. */
 function CloseMonth({ books }: { books: UsageMonth }) {
   const [confirming, setConfirming] = useState(false);
   const close = useCloseUsageMonth();
@@ -303,7 +311,7 @@ function CloseMonth({ books }: { books: UsageMonth }) {
         <Button size="sm" disabled={close.isPending} onClick={() => close.mutate(books.month)}>
           Close {books.month} permanently
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => { close.reset(); setConfirming(false); }}>
+        <Button size="sm" variant="ghost" disabled={close.isPending} onClick={() => { close.reset(); setConfirming(false); }}>
           Cancel
         </Button>
       </div>
@@ -326,6 +334,7 @@ export function NumberCell({ number }: { number: UsageNumber }) {
   );
 }
 
+/** How many of a row's attempts are unpriced, running or awaiting the export. */
 function Missing({ totals }: { totals: UsageTotals }) {
   const parts = [
     totals.unpriced ? `${totals.unpriced} unpriced` : null,
@@ -335,6 +344,7 @@ function Missing({ totals }: { totals: UsageTotals }) {
   return parts.length ? <span className="text-[10.5px] text-warn">{parts.join(" · ")}</span> : null;
 }
 
+/** The header for a totals table whose first column is *first*. */
 function TotalsHead({ first }: { first: string }) {
   return (
     <thead className="text-[10.5px] uppercase tracking-wide text-faint">
@@ -351,6 +361,7 @@ function TotalsHead({ first }: { first: string }) {
   );
 }
 
+/** A totals row's attempt count and its three numbers. */
 function TotalsCells({ totals }: { totals: UsageTotals }) {
   return (
     <>
@@ -380,10 +391,12 @@ function Who({ userId, names }: { userId: string; names: ReturnType<typeof usePe
   return <PersonName person={names.data?.get(userId)} settled={!names.isPending} />;
 }
 
+/** The ids among *userIds* that name an account, leaving out the platform row. */
 function personIds(userIds: readonly string[]): string[] {
   return userIds.filter((userId) => userId !== PLATFORM_USER);
 }
 
+/** The people table for a month, each row opening that person's drill-down. */
 function Users({ month }: { month: string }) {
   const drill = useDrill();
   const users = useUsageUsers(month);
@@ -421,6 +434,7 @@ function Users({ month }: { month: string }) {
   );
 }
 
+/** Estimate against billed and against allocated, per lane. */
 function Accuracy({ month }: { month: string }) {
   const rows = useUsageAccuracy(month);
   return (
@@ -493,6 +507,7 @@ function CloudRunDays({ month }: { month: string }) {
   );
 }
 
+/** One person's month: their features, then their paged attempts. */
 function UserMonth({ month, userId }: { month: string; userId: string }) {
   const drill = useDrill();
   const features = useUsageFeatures(month, userId);
@@ -549,6 +564,7 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
   );
 }
 
+/** A person's attempts for the month, sorted and paged from the URL. */
 function Attempts({ month, userId }: { month: string; userId: string }) {
   const drill = useDrill();
   const attempts = useUsageAttempts({ month, userId, feature: drill.feature, sort: drill.sort, page: drill.page });

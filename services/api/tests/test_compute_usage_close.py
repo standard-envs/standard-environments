@@ -221,3 +221,27 @@ async def test_no_export_table_refuses_the_close_saying_so(
 
     assert response.status_code == 503
     assert "GE_API_BILLING_EXPORT_TABLE" in response.json()["detail"]
+
+
+async def test_an_unreadable_invoice_answers_502_saying_so(
+    client, users, api_app
+) -> None:
+    """PR 1053 review: a BigQuery failure reading the invoice is a 502 with its reason,
+    not a bare 500, and nothing is closed."""
+    from ge_core.adapters.billing_export import BillingExportError
+
+    class _Down:
+        """An export whose invoice query fails."""
+
+        async def invoice_total(self, month: str) -> tuple[int, int]:
+            """Fail as the adapter does on a non-200 answer."""
+            raise BillingExportError("BigQuery jobs.query answered HTTP 403")
+
+    api_app.dependency_overrides[get_invoice_totals] = lambda: _Down()
+    try:
+        response = await _close(client, SEPT)
+    finally:
+        api_app.dependency_overrides.pop(get_invoice_totals, None)
+
+    assert response.status_code == 502
+    assert "HTTP 403" in response.json()["detail"]

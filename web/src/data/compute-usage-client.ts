@@ -268,6 +268,7 @@ export interface UsageAttempts {
 
 const errorWireSchema = z.object({ detail: z.unknown() });
 
+/** A compute usage request the API refused, with its status and detail. */
 export class ComputeUsageRequestError extends Error {
   constructor(
     message: string,
@@ -278,6 +279,7 @@ export class ComputeUsageRequestError extends Error {
   }
 }
 
+/** GET or POST one compute usage route and return its JSON, or throw its error. */
 async function usageJson(path: string, init?: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/admin/compute-usage${path}`, init);
   const payload: unknown = await result.json().catch(() => null);
@@ -292,6 +294,7 @@ async function usageJson(path: string, init?: RequestInit): Promise<unknown> {
   return payload;
 }
 
+/** One wire number as the page reads it. */
 function usageNumber(wire: z.infer<typeof numberWireSchema>): UsageNumber {
   return { cents: wire.cents, atMarkupCents: wire.at_markup_cents, state: wire.state };
 }
@@ -301,6 +304,7 @@ function summed(cents: number, atMarkup: number | null): UsageNumber {
   return { cents, atMarkupCents: atMarkup, state: "value" };
 }
 
+/** A wire totals row as the page reads it. */
 function totals(wire: z.infer<typeof totalsWireSchema>): UsageTotals {
   return {
     attempts: wire.attempts,
@@ -313,10 +317,12 @@ function totals(wire: z.infer<typeof totalsWireSchema>): UsageTotals {
   };
 }
 
+/** The wire markup as the page reads it, or null. */
 function markup(wire: z.infer<typeof markupWireSchema> | null): Markup | null {
   return wire && { multiplier: wire.multiplier, effectiveFrom: wire.effective_from };
 }
 
+/** A wire close row as the page reads it. */
 function monthClose(wire: z.infer<typeof closeWireSchema>): UsageMonthClose {
   return {
     closedBy: wire.closed_by,
@@ -332,6 +338,7 @@ function monthClose(wire: z.infer<typeof closeWireSchema>): UsageMonthClose {
   };
 }
 
+/** Every month with recorded compute, newest first, and the markup in effect. */
 export async function fetchUsageMonths(signal?: AbortSignal): Promise<UsageMonths> {
   const wire = monthsWireSchema.parse(await usageJson("/months", { signal }));
   return {
@@ -344,6 +351,7 @@ export async function fetchUsageMonths(signal?: AbortSignal): Promise<UsageMonth
   };
 }
 
+/** One month's lines, totals, gap and close. */
 export async function fetchUsageMonth(month: string, signal?: AbortSignal): Promise<UsageMonth> {
   const wire = monthWireSchema.parse(await usageJson(`/months/${month}`, { signal }));
   const lines = wire.lines;
@@ -370,11 +378,13 @@ export async function fetchUsageMonth(month: string, signal?: AbortSignal): Prom
   };
 }
 
+/** Each person's totals for *month*. */
 export async function fetchUsageUsers(month: string, signal?: AbortSignal): Promise<UsageUser[]> {
   const wire = z.array(userWireSchema).parse(await usageJson(`/months/${month}/users`, { signal }));
   return wire.map((row) => ({ ...totals(row), userId: row.user_id }));
 }
 
+/** Per-lane estimate accuracy for *month*. */
 export async function fetchUsageAccuracy(month: string, signal?: AbortSignal): Promise<UsageAccuracy[]> {
   const wire = z.array(accuracyWireSchema).parse(await usageJson(`/months/${month}/accuracy`, { signal }));
   return wire.map((row) => ({
@@ -388,6 +398,7 @@ export async function fetchUsageAccuracy(month: string, signal?: AbortSignal): P
   }));
 }
 
+/** Each day's Cloud Run jobs pool beside its metered estimates. */
 export async function fetchCloudRunDays(month: string, signal?: AbortSignal): Promise<CloudRunDay[]> {
   const wire = z.array(cloudRunDayWireSchema).parse(await usageJson(`/months/${month}/cloud-run-days`, { signal }));
   return wire.map((row) => ({
@@ -399,10 +410,12 @@ export async function fetchCloudRunDays(month: string, signal?: AbortSignal): Pr
   }));
 }
 
+/** The route prefix for one person's month. */
 function userPath(month: string, userId: string): string {
   return `/months/${month}/users/${encodeURIComponent(userId)}`;
 }
 
+/** One person's totals per feature for *month*. */
 export async function fetchUsageFeatures(
   month: string,
   userId: string,
@@ -412,6 +425,7 @@ export async function fetchUsageFeatures(
   return wire.map((row) => ({ ...totals(row), feature: row.feature }));
 }
 
+/** One page of a person's attempts for *month*. */
 export async function fetchUsageAttempts(
   query: { month: string; userId: string; feature: string | null; sort: AttemptSort; page: number },
   signal?: AbortSignal,
@@ -447,6 +461,7 @@ export async function fetchUsageAttempts(
   };
 }
 
+/** Close *month* against Google's invoice; the server refuses a second close. */
 export async function closeUsageMonth(month: string): Promise<UsageMonthClose> {
   return monthClose(closeWireSchema.parse(await usageJson(`/months/${month}/close`, { method: "POST" })));
 }

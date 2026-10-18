@@ -18,10 +18,12 @@ export const computeUsageKeys = {
   month: (month: string) => ["compute-usage", "month", month] as const,
 };
 
+/** The months with recorded compute. */
 export function useUsageMonths() {
   return useQuery({ queryKey: computeUsageKeys.months, queryFn: ({ signal }) => fetchUsageMonths(signal) });
 }
 
+/** One month's books. */
 export function useUsageMonth(month: string | null) {
   return useQuery({
     queryKey: computeUsageKeys.month(month ?? ""),
@@ -30,6 +32,7 @@ export function useUsageMonth(month: string | null) {
   });
 }
 
+/** The people for a month. */
 export function useUsageUsers(month: string | null) {
   return useQuery({
     queryKey: [...computeUsageKeys.month(month ?? ""), "users"],
@@ -38,6 +41,7 @@ export function useUsageUsers(month: string | null) {
   });
 }
 
+/** Per-lane accuracy for a month. */
 export function useUsageAccuracy(month: string | null) {
   return useQuery({
     queryKey: [...computeUsageKeys.month(month ?? ""), "accuracy"],
@@ -46,6 +50,7 @@ export function useUsageAccuracy(month: string | null) {
   });
 }
 
+/** Cloud Run by day for a month. */
 export function useCloudRunDays(month: string | null) {
   return useQuery({
     queryKey: [...computeUsageKeys.month(month ?? ""), "cloud-run-days"],
@@ -54,6 +59,7 @@ export function useCloudRunDays(month: string | null) {
   });
 }
 
+/** One person's features for a month. */
 export function useUsageFeatures(month: string, userId: string) {
   return useQuery({
     queryKey: [...computeUsageKeys.month(month), "user", userId, "features"],
@@ -61,6 +67,7 @@ export function useUsageFeatures(month: string, userId: string) {
   });
 }
 
+/** One page of a person's attempts. */
 export function useUsageAttempts(query: {
   month: string;
   userId: string;
@@ -75,6 +82,7 @@ export function useUsageAttempts(query: {
   });
 }
 
+/** Close a month, then refetch every compute usage query. */
 export function useCloseUsageMonth() {
   const queryClient = useQueryClient();
   return useMutation({

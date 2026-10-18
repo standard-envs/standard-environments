@@ -361,3 +361,19 @@ async def test_a_number_with_no_value_names_why(client, session, users) -> None:
     assert ("value", "pending_export", "pending_export") in states
     assert ("running", "running", "running") in states
     assert all(a["estimate"]["cents"] != 0 for a in page["attempts"])
+
+
+def test_a_real_zero_sorts_above_a_missing_number() -> None:
+    """PR 1053 review: an attempt priced at 0 cents ranks above one with no estimate."""
+    from types import SimpleNamespace
+
+    from ge_api.services.compute_usage import _SORTS
+
+    priced = SimpleNamespace(
+        estimate=SimpleNamespace(cents=0), billed=SimpleNamespace(cents=0)
+    )
+    missing = SimpleNamespace(
+        estimate=SimpleNamespace(cents=None), billed=SimpleNamespace(cents=None)
+    )
+    for sort in ("estimate", "billed"):
+        assert _SORTS[sort](priced) > _SORTS[sort](missing)

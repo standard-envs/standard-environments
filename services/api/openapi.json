@@ -27127,6 +27127,9 @@
             },
             "description": "Validation Error"
           },
+          "502": {
+            "description": "Google's invoice could not be read from the export"
+          },
           "503": {
             "description": "No billing export table is configured to total from"
           }

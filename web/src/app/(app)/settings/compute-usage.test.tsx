@@ -17,11 +17,13 @@ vi.mock("next/navigation", () => ({
 
 import { ComputeUsage } from "./compute-usage";
 
+/** A minimal fetch Response carrying *payload* as JSON. */
 function response(payload: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
 }
 
 const MARKUP = { markup_id: "m-1", multiplier: "2.0", effective_from: "2026-08-01" };
+/** A totals row whose prices at the markup are double each number. */
 const totals = (estimate: number, billed: number, allocated: number, extra = {}) => ({
   attempts: 2,
   estimate_cents: estimate,
@@ -61,6 +63,7 @@ const CLOSE = {
   rounding_residual_micros: 0,
   latest_usage_date: "2026-08-31",
 };
+/** One month's books response, closed when *close* is given. */
 const month = (name: string, close: unknown = null) => ({
   lines: { ...LINES, month: name },
   totals: totals(500, 480, 510),
@@ -68,11 +71,13 @@ const month = (name: string, close: unknown = null) => ({
   markup: MARKUP,
   close,
 });
+/** One usage number in its wire shape. */
 const number = (cents: number | null, state = "value") => ({
   cents,
   at_markup_cents: cents === null ? null : cents * 2,
   state,
 });
+/** One attempt row in its wire shape, with *overrides* applied. */
 const attempt = (key: string, overrides = {}) => ({
   attempt_id: key,
   attempt_key: key,
@@ -104,6 +109,7 @@ const NAMES = [
   { user_id: "dev-admin", name: "David", role: "admin" },
 ];
 
+/** Stub fetch with *routes* keyed by method and path; names come from NAMES. */
 function serve(routes: Record<string, Route>) {
   const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
     if (input.startsWith(apiUrl("/identity/names"))) return response(NAMES);
@@ -117,6 +123,7 @@ function serve(routes: Record<string, Route>) {
   return fetchMock;
 }
 
+/** The routes every test starts from, with *overrides* replacing any of them. */
 const base = (overrides: Record<string, Route> = {}): Record<string, Route> => ({
   "GET /months": () =>
     response({
@@ -149,6 +156,7 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
   ...overrides,
 });
 
+/** Render the page under a fresh query client. */
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
@@ -328,6 +336,16 @@ describe("ComputeUsage", () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
+  });
+
+  it("keeps Cancel off while a close is in flight, since the server may still close", async () => {
+    serve(base({ "POST /months/2026-09/close": () => new Promise<Response>(() => {}) as unknown as Response }));
+    mount();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
+    const confirm = screen.getByRole("group", { name: "Confirm close" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
   it("shows a closed month's differences and no Close control", async () => {

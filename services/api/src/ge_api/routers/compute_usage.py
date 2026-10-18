@@ -44,7 +44,7 @@ from ge_api.services.compute_usage import (
     months,
     totals_by,
 )
-from ge_core.adapters.billing_export import BillingExport
+from ge_core.adapters.billing_export import BillingExport, BillingExportError
 
 router = APIRouter(prefix="/admin/compute-usage", tags=["admin"])
 
@@ -297,6 +297,7 @@ def _attempt(view: AttemptView, markup: Markup | None) -> ComputeAttemptRead:
     status_code=status.HTTP_201_CREATED,
     responses={
         409: {"description": "The month is already closed"},
+        502: {"description": "Google's invoice could not be read from the export"},
         503: {"description": "No billing export table is configured to total from"},
     },
 )
@@ -315,4 +316,8 @@ async def close(
         )
     except MonthAlreadyClosed as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except BillingExportError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"Google's invoice could not be read: {exc}"
+        ) from exc
     return ComputeMonthCloseRead.model_validate(row)
