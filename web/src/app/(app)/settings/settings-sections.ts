@@ -14,6 +14,7 @@ export const SETTINGS_SECTIONS = [
   { id: "plugins", label: "Plugins", audience: "admin" },
   { id: "skill-revisions", label: "Private skill revisions", audience: "all" },
   { id: "people", label: "People", audience: "owner" },
+  { id: "compute-usage", label: "Compute usage", audience: "owner" },
 ] as const satisfies readonly { id: string; label: string; audience: SettingsAudience }[];
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
