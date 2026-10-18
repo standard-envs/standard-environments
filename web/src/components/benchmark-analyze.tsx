@@ -591,19 +591,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const page = group.query.data;
   const allPagesLoaded = page && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
-  const handoff = custom && !unresolvedSelection && group.query.data && group.effectiveGroupId ? JSON.stringify({
-    group_id: group.effectiveGroupId, partition_id: group.query.data.partition_id ?? null,
-    revision: group.query.data.revision, candidate_ids: available.map((c) => c.id), baseline_id: baseline ?? "",
-    analysis_ids: picked.flatMap((pick) => {
-      const candidate = available.find((c) => pick.startsWith(`${c.id}:`));
-      return candidate ? [pick.slice(candidate.id.length + 1)] : [];
-    }),
-  }) : null;
-  const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
-  useEffect(() => {
-    if (handoff === null) return;
-    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials));
-  }, [handoff, handoffTrials, identity.userId, source.id]);
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
   const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
   const chosen = (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
@@ -634,6 +621,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     placeholderData: <T,>(previous: T | undefined, previousQuery?: { queryKey: QueryKey }) => sameRun(previousQuery?.queryKey, ["analyze-metrics", identity.userId, c.target ?? c.id, workspace]) ? previous : undefined,
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   })) });
+  const handoff = custom && !unresolvedSelection && group.query.data && group.effectiveGroupId ? JSON.stringify({
+    group_id: group.effectiveGroupId, partition_id: group.query.data.partition_id ?? null,
+    revision: group.query.data.revision, candidate_ids: available.map((c) => c.id), baseline_id: baseline ?? "",
+    analysis_ids: reports.flatMap((result) => result.data?.ready ? [result.data.ready.analysisId] : []),
+  }) : null;
+  const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
+  useEffect(() => {
+    if (handoff === null) return;
+    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials));
+  }, [handoff, handoffTrials, identity.userId, source.id]);
   const histories = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["comparison-history", identity.userId, c.target ?? c.id],
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalyses(c.target!, signal, true),
