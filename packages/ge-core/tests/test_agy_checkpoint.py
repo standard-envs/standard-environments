@@ -4,8 +4,8 @@ import base64
 import io
 import json
 import sqlite3
-from unittest.mock import Mock
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -145,7 +145,7 @@ def test_restore_rejects_invalid_envelopes_without_overwriting(
 def test_staged_checkpoint_keeps_resume_state_out_of_atif(
     native_database: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """Retained resume artifacts declare their encoding and restore masked native state."""
+    """Resume artifacts declare their encoding and restore masked native state."""
     home = tmp_path / "home"
     source = home / ".gemini/antigravity-cli/conversations/thread.db"
     source.parent.mkdir(parents=True)
