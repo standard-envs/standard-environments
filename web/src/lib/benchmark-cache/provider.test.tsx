@@ -135,6 +135,7 @@ class TestChannel {
   close() { TestChannel.all = TestChannel.all.filter((channel) => channel !== this); }
 }
 
+// Separate QueryClients model tabs; their providers coordinate through the shared broadcast bus.
 it("does not rebroadcast remote invalidations when two tabs invalidate together", async () => {
   TestChannel.all = []; TestChannel.sent = 0;
   vi.stubGlobal("BroadcastChannel", TestChannel);
