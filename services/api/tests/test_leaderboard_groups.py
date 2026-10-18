@@ -6,7 +6,14 @@ import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _slot_revision, _trial
+from test_custom_benchmark_rounds_api import (
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _replaced_slot,
+    _slot_revision,
+    _trial,
+)
 
 from ge_api.db.tables import CustomBenchmarkTask
 from ge_api.testing import as_user
@@ -79,6 +86,26 @@ async def test_combined_allowed_values_preserve_reasoning_and_original_evidence(
             client, benchmark, group_id=group["group_id"], partition_id="unknown"
         )
     ).status_code == 404
+
+
+async def test_a_slot_replacement_counts_in_a_saved_group(client, session, users):
+    """A saved group pools a replacement's graded trial with its launch's tasks."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0], reward=1)
+    replaced = await _replaced_slot(session, group, tasks[1], reward=0)
+    settings = await _settings(client, benchmark)
+    page = await _preview(
+        client,
+        benchmark,
+        comparison_document(
+            settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+        ),
+    )
+    assert page["incomplete"] == []
+    row = page["items"][0]
+    assert row["covered_tasks"] == 2 and row["completed_rounds"] == 1
+    assert str(replaced.trial_id) in {e["trial_id"] for e in row["evidence"]}
 
 
 async def test_task_versions_stay_separate_while_harness_versions_combine(

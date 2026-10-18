@@ -21,8 +21,6 @@ from ge_api.db.tables import (
     JobSubmission,
     PluginSettings,
     RunGroup,
-    RunGroupAttemptExecution,
-    RunGroupJob,
     RunGroupTask,
     RunGroupTaskRevision,
     Task,
@@ -34,6 +32,7 @@ from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.plugin_runs import load, parties_active
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
@@ -178,16 +177,8 @@ async def task_sources(
     }
     if set(tasks) != ids:
         raise HTTPException(404, "A selected task is unavailable")
-    membership_rows = await db.execute(
-        sa.union(
-            sa.select(RunGroupJob.job_id, RunGroupJob.group_id).where(
-                RunGroupJob.job_id.in_(job_ids)
-            ),
-            sa.select(
-                RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id
-            ).where(RunGroupAttemptExecution.job_id.in_(job_ids)),
-        )
-    )
+    found = group_job_membership(job_ids=job_ids)
+    membership_rows = await db.execute(sa.select(found.c.job_id, found.c.group_id))
     memberships = {job_id: group_id for job_id, group_id in membership_rows}
     groups = set(memberships.values())
     slots = {
@@ -362,14 +353,7 @@ async def validate_execution_capacity(
     if group_ids and set(await db.scalars(readable_groups)) != group_ids:
         raise HTTPException(404, "A selected run is unavailable in this workspace")
     if implicit_groups:
-        membership = sa.union(
-            sa.select(RunGroupJob.job_id).where(
-                RunGroupJob.group_id.in_(implicit_groups)
-            ),
-            sa.select(RunGroupAttemptExecution.job_id).where(
-                RunGroupAttemptExecution.group_id.in_(implicit_groups)
-            ),
-        ).subquery()
+        membership = group_job_membership(group_ids=implicit_groups)
         hidden_job = await db.scalar(
             sa.select(membership.c.job_id)
             .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
@@ -443,12 +427,7 @@ async def authorize_context(
         requested = (selected_jobs or {}).get(str(group_id))
         frozen = context.get("jobs_by_group", {}).get(str(group_id))
         probe = requested if requested is not None else frozen
-        membership = sa.union(
-            sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == group_id),
-            sa.select(RunGroupAttemptExecution.job_id).where(
-                RunGroupAttemptExecution.group_id == group_id
-            ),
-        ).subquery()
+        membership = group_job_membership(group_ids=[group_id])
         selected = sa.select(membership.c.job_id)
         if probe is not None:
             selected = selected.where(

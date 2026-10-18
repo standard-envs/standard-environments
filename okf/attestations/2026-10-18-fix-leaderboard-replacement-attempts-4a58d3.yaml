@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:01:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the run_group_retries.py hunk (comment only). Searched these notes for replacement, run_group_jobs and attempt_executions; run-submission.md's Retry and presentation and spend-limit paragraphs were read and stay true. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts (2026-10-18): run_group_retries.py gains a two-line comment in _build_frozen_replacement saying a replacement joins its group only through run_group_attempt_executions; no behaviour changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:01:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the run_group_retries.py hunk (comment only). Searched these notes for replacement, run_group_jobs and attempt_executions; run-submission.md's Retry and presentation and spend-limit paragraphs were read and stay true. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts (2026-10-18): run_group_retries.py gains a two-line comment in _build_frozen_replacement saying a replacement joins its group only through run_group_attempt_executions; no behaviour changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:01:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the run_group_retries.py hunk (comment only). Searched these notes for replacement, run_group_jobs and attempt_executions; run-submission.md's Retry and presentation and spend-limit paragraphs were read and stay true. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts (2026-10-18): run_group_retries.py gains a two-line comment in _build_frozen_replacement saying a replacement joins its group only through run_group_attempt_executions; no behaviour changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:01:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the run_group_retries.py hunk (comment only). Searched these notes for replacement, run_group_jobs and attempt_executions; run-submission.md's Retry and presentation and spend-limit paragraphs were read and stay true. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts (2026-10-18): run_group_retries.py gains a two-line comment in _build_frozen_replacement saying a replacement joins its group only through run_group_attempt_executions; no behaviour changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:01:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the run_group_retries.py hunk (comment only). Searched these notes for replacement, run_group_jobs and attempt_executions; run-submission.md's Retry and presentation and spend-limit paragraphs were read and stay true. The rest of these notes was not re-read."
+  details: "Leaderboard replacement attempts (2026-10-18): run_group_retries.py gains a two-line comment in _build_frozen_replacement saying a replacement joins its group only through run_group_attempt_executions; no behaviour changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:01:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the three task_qa.py hunks against the new run_group_membership.group_job_membership. Searched task-qa.md for run_group_jobs, attempt execution, membership and jobs_by_group; it states nothing about how group jobs are queried. The rest of the note was not re-read."
+  details: "Leaderboard replacement attempts (2026-10-18): task_qa.py's three hand-written run_group_jobs/run_group_attempt_executions unions now call group_job_membership with the same per-arm filters; same rows."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/leaderboard-replacement-attempts"
+  at: "2026-10-18T23:03:53Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against private_group_scope.rounds, run_group_membership.group_job_membership, completed_rounds.round_members and run_group_retries._create_run_group_attempt_replacement. test_a_slot_replacement_completes_the_round, test_a_slot_replacement_counts_in_a_saved_group, test_a_slot_replacement_scores_its_task_in_the_round and test_a_completed_round_names_a_replacements_run_group fail before and pass after. A read-only run on benchmark c01beb85 moved Argon from incomplete 9/10 to ranked 10/10. The rest of the note was not re-read."
+  details: "Leaderboard replacement attempts (2026-10-18): the Run scores paragraph says private_group_scope looks a lineage root up in group_job_membership (run_group_jobs plus run_group_attempt_executions), so a slot replacement counts in the Leaderboard, saved groups, Run scores and Analyze rows, and completed-round members name its group; sources list run_group_membership.py."
