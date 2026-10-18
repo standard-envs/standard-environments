@@ -119,6 +119,8 @@ class ProviderPrice:
     #: The day the vendor's price page was read; the catalog re-attests a price
     #: only within `STATIC_PRICE_MAX_AGE` of it (Codex, PR 476).
     verified_on: date
+    #: The cache-hit input price; ``None`` prices cached input as fresh input.
+    input_cache_read_usd_per_million: Decimal | None = None
 
     @property
     def verified_at(self) -> datetime:
@@ -271,6 +273,13 @@ class ModelProvider:
     @property
     def static_prices_by_slug(self) -> Mapping[str, ProviderPrice]:
         return MappingProxyType({price.slug: price for price in self.static_prices})
+
+    def cache_read_price_for_model(self, slug: str) -> Decimal | None:
+        """This model's per-token cache-hit price, or ``None`` when the row has none."""
+        price = self.static_prices_by_slug.get(slug)
+        if price is None or price.input_cache_read_usd_per_million is None:
+            return None
+        return price.input_cache_read_usd_per_million / Decimal(1_000_000)
 
     def price_for_model(self, slug: str) -> tuple[Decimal, Decimal] | None:
         """This model's (input, output) per-token price, or ``None`` when the
@@ -489,20 +498,22 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 litellm_provider=PLATFORM_GATEWAY_PROVIDERS[
                     "deepseek"
                 ].upstream_model_prefix,
-                #: Peak USD/1M (cache miss, output) from api-docs.deepseek.com/
-                #: quick_start/pricing on 2026-09-22; off-peak is half.
+                #: Peak USD/1M (cache miss, output, cache hit) from
+                #: api-docs.deepseek.com/quick_start/pricing, 2026-10-18; off-peak half.
                 static_prices=(
                     ProviderPrice(
                         "deepseek-flash",
                         Decimal("0.30"),
                         Decimal("1.20"),
-                        date(2026, 9, 22),
+                        date(2026, 10, 18),
+                        input_cache_read_usd_per_million=Decimal("0.006"),
                     ),
                     ProviderPrice(
                         "deepseek-v4-pro",
                         Decimal("1.32"),
                         Decimal("3.96"),
-                        date(2026, 9, 22),
+                        date(2026, 10, 18),
+                        input_cache_read_usd_per_million=Decimal("0.044"),
                     ),
                 ),
             ),

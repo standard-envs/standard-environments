@@ -145,6 +145,7 @@ async def test_deepseek_sync_registers_the_recorded_models_at_the_rows_prices() 
     }
     assert flash["model_info"]["input_cost_per_token"] == pytest.approx(0.30e-6)
     assert flash["model_info"]["output_cost_per_token"] == pytest.approx(1.20e-6)
+    assert flash["model_info"]["cache_read_input_token_cost"] == pytest.approx(0.006e-6)
     pro = registrations["deepseek/deepseek-v4-pro"]["model_info"]
     assert pro["input_cost_per_token"] == pytest.approx(1.32e-6)
     assert pro["output_cost_per_token"] == pytest.approx(3.96e-6)
@@ -177,7 +178,7 @@ async def test_deepseek_sync_stamps_each_registration_with_its_price_verificatio
         # stamp, so it is the bounded observation, not the verified midnight.
         checked = datetime.fromisoformat(info["pricing_checked_at"])
         assert before <= checked <= datetime.now(UTC)
-        assert info["pricing_version"] == "static:2026-09-22"
+        assert info["pricing_version"] == "static:2026-10-18"
 
 
 async def test_deepseek_sync_refuses_an_empty_catalog_before_retiring_anything() -> (

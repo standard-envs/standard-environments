@@ -737,7 +737,14 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
         lower = key.lower()
-        if "cache" in lower:
+        if "cache" in lower and ("write" in lower or "creat" in lower):
+            # A cache write is input billed at its own rate, never a cache read.
+            extra = metrics.setdefault("extra", {})
+            extra["cache_write_input_tokens"] = (
+                extra.get("cache_write_input_tokens", 0) + value
+            )
+            metrics["prompt_tokens"] = metrics.get("prompt_tokens", 0) + value
+        elif "cache" in lower:
             # Cached input is input: counted in the prompt and named apart,
             # as the claude-code projector does.
             metrics["cached_tokens"] = metrics.get("cached_tokens", 0) + value

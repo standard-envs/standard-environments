@@ -77,6 +77,7 @@ from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     installed_source_sha256,
 )
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import login_deployment_alias
@@ -4790,6 +4791,44 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
             prior_reconciled_trial_ids=frozenset({trial_id}),
         )
     assert attribution.cost_usd == original_cost
+
+    # A trial whose every call reported its cache writes carries the count through.
+    stored_trial.n_output_tokens = (stored_trial.n_output_tokens or 0) - 1
+    stored_trial.harbor_payload = {
+        **stored_trial.harbor_payload,
+        RETAINED_METRICS_KEY: {
+            "total_trajectories": 1,
+            "trajectories": [
+                {
+                    "name": "agent",
+                    "metrics": {
+                        "total_prompt_tokens": 100,
+                        "extra": {"total_cache_write_input_tokens": 30},
+                    },
+                }
+            ],
+        },
+    }
+    await service._reconcile_model_usage(session, job, RunStatus.SUCCEEDED)
+    assert gateway.finished[-1].n_cache_write_tokens == 30
+    assert attribution.n_cache_write_tokens == 30
+    replayed = await service._reconcile_model_usage(
+        session,
+        job,
+        RunStatus.SUCCEEDED,
+        prior_reconciled_trial_ids=frozenset({trial_id}),
+    )
+    assert replayed[0].replay is ReplayDisposition.ALREADY_RECONCILED
+    stored_trial.harbor_payload[RETAINED_METRICS_KEY]["trajectories"][0]["metrics"][
+        "extra"
+    ]["total_cache_write_input_tokens"] = 31
+    with pytest.raises(ValueError, match="conflicting model usage replay"):
+        await service._reconcile_model_usage(
+            session,
+            job,
+            RunStatus.SUCCEEDED,
+            prior_reconciled_trial_ids=frozenset({trial_id}),
+        )
 
 
 async def test_reconciliation_matches_harbors_unprefixed_model_name(

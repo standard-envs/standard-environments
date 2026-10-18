@@ -340,6 +340,9 @@ class _CachedHttpCatalog:
             price=ModelPrice(
                 input_usd_per_token=price[0],
                 output_usd_per_token=price[1],
+                input_cache_read_usd_per_token=self._provider.cache_read_price_for_model(
+                    model.provider_model_id
+                ),
                 observed_at=static_price_observed_at(verified, now),
             ),
             availability_reason=(

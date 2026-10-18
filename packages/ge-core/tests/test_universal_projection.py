@@ -431,3 +431,47 @@ def test_universal_projection_carries_everything_whole() -> None:
     paragraphs = [line for i in range(10_050) for line in (f"para {i}", "")]
     many = UniversalProjector().feed(paragraphs, finalize=True).steps
     assert len(many) == 10_050
+
+
+@pytest.mark.parametrize(
+    ("usage", "prompt", "cached"),
+    [
+        # pi-stream.jsonl's message_end usage, with Claude writing 2000 to its cache.
+        (
+            {
+                "input": 3959,
+                "output": 409,
+                "cacheRead": 18176,
+                "cacheWrite": 2000,
+                "reasoning": 72,
+                "totalTokens": 24544,
+                "cost": {"input": 0, "output": 0, "total": 0},
+            },
+            24135,
+            18176,
+        ),
+        # cline-cli-stream.jsonl's run_result usage, likewise.
+        (
+            {
+                "inputTokens": 18261,
+                "outputTokens": 954,
+                "cacheReadTokens": 14499,
+                "cacheWriteTokens": 2000,
+                "totalCost": 0,
+            },
+            34760,
+            14499,
+        ),
+    ],
+)
+def test_cache_writes_count_as_input_but_not_as_cache_reads(
+    usage: dict, prompt: int, cached: int
+) -> None:
+    """A write is billed at 1.25x and a read at 0.1x, so the write stays out of
+    `cached_tokens` and travels as the per-call key trajectory totals sum."""
+    metrics = universal_projection._metrics(usage)
+
+    assert metrics is not None
+    assert metrics["prompt_tokens"] == prompt
+    assert metrics["cached_tokens"] == cached
+    assert metrics["extra"] == {"cache_write_input_tokens": 2000}

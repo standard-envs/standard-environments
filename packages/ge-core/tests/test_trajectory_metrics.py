@@ -56,3 +56,54 @@ def test_unusable_call_estimate_does_not_claim_complete_cost(calls: list) -> Non
     )
     assert "estimated_cost_usd" not in metrics
     assert "total_cost_usd" not in metrics
+
+
+def _terminus_document(*writes: int | None) -> dict:
+    """An ATIF trajectory whose agent steps carry Harbor's per-call write count."""
+    steps = [{"step_id": 1, "source": "user", "message": "task"}]
+    for index, written in enumerate(writes, start=2):
+        metrics = {"prompt_tokens": 1000, "completion_tokens": 10, "cached_tokens": 0}
+        if written is not None:
+            metrics["extra"] = {"cache_write_input_tokens": written}
+        steps.append(
+            {"step_id": index, "source": "agent", "message": "ok", "metrics": metrics}
+        )
+    return {"schema_version": "ATIF-v1.8", "steps": steps}
+
+
+def _retained_summary(*documents: dict) -> dict:
+    """The retained summary as `retained_agent_metadata` stores it on a trial."""
+    return {
+        "total_trajectories": len(documents),
+        "trajectories": [
+            {"name": f"agent-{i}", "metrics": trajectory_metrics(document)}
+            for i, document in enumerate(documents)
+        ],
+    }
+
+
+def test_retained_cache_writes_sums_every_trajectorys_writes() -> None:
+    from ge_core.harbor.trajectory_metrics import retained_cache_writes
+
+    summary = _retained_summary(_terminus_document(2000, 0), _terminus_document(300))
+
+    assert retained_cache_writes(summary) == 2300
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        None,
+        _retained_summary(_terminus_document(2000, None)),
+        _retained_summary(_terminus_document(None)),
+        {**_retained_summary(_terminus_document(5)), "total_trajectories": 2},
+        {
+            **_retained_summary(_terminus_document(5)),
+            "missing_trajectory_inventory": True,
+        },
+    ],
+)
+def test_retained_cache_writes_is_unknown_unless_every_call_reports(summary) -> None:
+    from ge_core.harbor.trajectory_metrics import retained_cache_writes
+
+    assert retained_cache_writes(summary) is None

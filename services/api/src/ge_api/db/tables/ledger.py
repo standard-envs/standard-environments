@@ -117,6 +117,8 @@ class CostAttribution(Base):
     n_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: Input tokens written to the provider's cache, priced at the write rate.
+    n_cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[float | None] = mapped_column(sa.Float)
     cost_measurement_source: Mapped[CostMeasurementSource | None] = mapped_column(
         pg_enum(CostMeasurementSource, "cost_measurement_source")

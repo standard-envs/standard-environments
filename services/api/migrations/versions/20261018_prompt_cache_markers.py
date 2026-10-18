@@ -1,4 +1,4 @@
-"""Login gateway entries remember their cache markers; trials keep cache writes."""
+"""Login gateway entries remember their cache markers; cost rows keep cache writes."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -17,8 +17,12 @@ def upgrade() -> None:
             "cache_markers", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
     )
+    op.add_column(
+        "cost_attribution", sa.Column("n_cache_write_tokens", sa.BigInteger())
+    )
 
 
 def downgrade() -> None:
-    """Drop the column; entries keep whatever the gateway already holds."""
+    """Drop both columns; gateway entries keep whatever they already hold."""
+    op.drop_column("cost_attribution", "n_cache_write_tokens")
     op.drop_column("gateway_login_models", "cache_markers")

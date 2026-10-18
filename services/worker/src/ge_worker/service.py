@@ -186,6 +186,7 @@ from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
 )
+from ge_core.harbor.trajectory_metrics import retained_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
@@ -3426,6 +3427,7 @@ class JobService:
                 harbor_reported_cost_usd=(
                     Decimal(str(trial.cost_usd)) if trial.cost_usd is not None else None
                 ),
+                n_cache_write_tokens=retained_cache_writes(trial.retained_metrics),
             )
             result = await self._services.model_gateway.finish_run(route, usage)
             attribution = await session.get(CostAttribution, trial.trial_id)
@@ -3438,6 +3440,7 @@ class JobService:
                     and attribution.n_input_tokens == trial.n_input_tokens
                     and attribution.n_cache_tokens == trial.n_cache_tokens
                     and attribution.n_output_tokens == trial.n_output_tokens
+                    and attribution.n_cache_write_tokens == usage.n_cache_write_tokens
                     and attribution.credential_id == route.credential_id
                     and attribution.credential_source == route.credential_source
                     and attribution.cost_usd is not None
@@ -3470,6 +3473,7 @@ class JobService:
                     credential_source=route.credential_source,
                 )
                 session.add(attribution)
+            attribution.n_cache_write_tokens = usage.n_cache_write_tokens
             attribution.cost_usd = float(result.snapshot_rated_cost_usd)
             attribution.cost_measurement_source = (
                 CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT

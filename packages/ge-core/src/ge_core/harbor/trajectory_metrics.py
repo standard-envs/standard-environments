@@ -221,6 +221,33 @@ def complete_metrics(summary: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def retained_cache_writes(summary: Mapping[str, Any] | None) -> int | None:
+    """A trial's cache-write total from its retained summary; None unless every
+    trajectory reports a complete count, so an unknown count keeps input pricing."""
+    trajectories = summary.get("trajectories") if summary else None
+    if (
+        summary is None
+        or summary.get("missing_trajectory_inventory")
+        or not isinstance(trajectories, list)
+        or not trajectories
+        or len(trajectories) != summary.get("total_trajectories")
+    ):
+        return None
+    writes: list[int] = []
+    for trajectory in trajectories:
+        metrics = trajectory.get("metrics") if isinstance(trajectory, Mapping) else None
+        extra = metrics.get("extra") if isinstance(metrics, Mapping) else None
+        value = (
+            metric_number(extra.get("total_cache_write_input_tokens"), count=True)
+            if isinstance(extra, Mapping)
+            else None
+        )
+        if value is None:
+            return None
+        writes.append(int(value))
+    return sum(writes)
+
+
 def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:
     """Identify a complete copied cost total containing explicitly tagged estimates."""
     trajectories = summary.get("trajectories")
