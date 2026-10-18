@@ -185,6 +185,7 @@ async def _refresh_prices(
                 ComputePrice.sku == sku,
                 ComputePrice.region.is_not_distinct_from(region),
                 ComputePrice.unit == unit,
+                ComputePrice.effective_from <= day,  # the row in force on that date
             )
             .order_by(
                 ComputePrice.effective_from.desc(), ComputePrice.recorded_at.desc()

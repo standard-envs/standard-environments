@@ -240,3 +240,26 @@ async def test_a_live_task_qa_generation_is_left_for_its_own_close(sessions) -> 
             sa.select(sa.func.count(ComputeUsageClose.attempt_id))
         )
     assert closes == 0
+
+
+async def test_a_failed_task_qa_generation_backfills_as_failed(sessions) -> None:
+    """PR 1049 review: a session that failed is closed as failed, never completed."""
+    async with sessions() as session, session.begin():
+        session.add(
+            TaskQaSession(
+                session_id=uuid4(),
+                owner_id="dev-contributor",
+                plugin_version="1.0.0",
+                model="gpt-6-luna",
+                generation=1,
+                status="failed",
+                created_at=SEPT,
+                heartbeat_at=SEPT + timedelta(minutes=5),
+            )
+        )
+
+    await backfill(sessions, now=NOW, shape=SHAPE)
+
+    async with sessions() as session:
+        close = await session.scalar(sa.select(ComputeUsageClose))
+    assert close is not None and close.outcome is AttemptOutcome.FAILED

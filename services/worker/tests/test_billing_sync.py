@@ -247,3 +247,39 @@ async def test_one_window_learns_each_usage_dates_own_price(sessions) -> None:
         (Decimal("0.03161"), date(2026, 8, 1)),
         (Decimal("0.03500"), date(2026, 8, 2)),
     ]
+
+
+async def test_a_late_price_compares_with_the_row_in_force_on_its_date(
+    sessions,
+) -> None:
+    """PR 1049 review: a late 3 Aug line at the 5 Aug price still dates that price
+    from 3 Aug, since 1 Aug's price was the one in force then."""
+    export = _Export(
+        _line(),
+        _line(
+            usage_date=date(2026, 8, 5),
+            exported_at=datetime(2026, 8, 5, 6, tzinfo=UTC),
+            resource_name="vm-5",
+            cost_micros=140_000,
+        ),
+        _line(
+            usage_date=date(2026, 8, 3),
+            exported_at=datetime(2026, 8, 6, 6, tzinfo=UTC),
+            resource_name="vm-3",
+            cost_micros=140_000,
+        ),
+    )
+
+    await sync_billing(sessions, export, now=datetime(2026, 8, 7, 12, tzinfo=UTC))
+
+    async with sessions() as session:
+        prices = list(
+            await session.scalars(
+                sa.select(ComputePrice).order_by(ComputePrice.effective_from)
+            )
+        )
+    assert [(p.unit_price, p.effective_from) for p in prices] == [
+        (Decimal("0.03161"), date(2026, 8, 1)),
+        (Decimal("0.03500"), date(2026, 8, 3)),
+        (Decimal("0.03500"), date(2026, 8, 5)),
+    ]

@@ -238,7 +238,9 @@ async def backfill_task_qa(
             ),
             running_at=row.created_at,
             ended_at=row.heartbeat_at,
-            outcome=AttemptOutcome.COMPLETED,
+            outcome=AttemptOutcome.FAILED
+            if row.status == "failed"
+            else AttemptOutcome.COMPLETED,
             execution_name=row.execution,
             approximations=flags,
         )
