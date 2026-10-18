@@ -281,13 +281,9 @@ async def admit() -> int:
     """activities.py:231 -> service.py:5270 admit, minus every cap: claim, then wake."""
     admitted: list[UUID] = []
     async with maker() as s:
-        while (job := await store.claim(s, deployment="local")) is not None:
-            if str(job.job_id) not in KNOBS:
-                job.status, job.attempts = (
-                    RunStatus.PENDING,
-                    job.attempts - 1,
-                )  # not ours: undo
-                break
+        # Only the demo's own jobs, so a reader's real queued jobs are never touched.
+        ours = [UUID(job_id) for job_id in KNOBS]
+        while job := await store.claim(s, deployment="local", job_ids=ours):
             admitted.append(job.job_id)
         await s.commit()
     for job_id in admitted:

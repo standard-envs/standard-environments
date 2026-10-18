@@ -77,7 +77,7 @@ async def main() -> None:
         await s.commit()
         show("2 bind (service.py:4862)", job)
 
-        early = await store.claim(s, deployment=job.deployment)
+        early = await store.claim(s, deployment=job.deployment, job_ids=[job.job_id])
         print(
             f"   store.claim before mark_waiting -> {early}  "
             "(wait_reason is not in ADMISSIBLE_WAIT_REASONS)"
@@ -89,7 +89,7 @@ async def main() -> None:
         show("3 mark_waiting (service.py:4953)", job)
 
         claimed = await store.claim(
-            s, deployment=job.deployment
+            s, deployment=job.deployment, job_ids=[job.job_id]
         )  # admit()'s reservation
         await s.commit()
         assert claimed is not None and claimed.job_id == job.job_id
@@ -102,9 +102,7 @@ async def main() -> None:
         store.require_run(job, RUN_A)
         print(f"   fence: require_run(job, {RUN_A!r}) -> ok")
 
-        await store.record_handle(
-            s, job, external_ref="pid:4242", output_dir="/tmp/out"
-        )
+        await store.record_handle(s, job, external_ref="pid:4242", output_dir="out")
         await s.commit()
         show("5 record_handle (after submit)", job)
 
@@ -124,7 +122,7 @@ async def main() -> None:
         j2 = await store.enqueue(s, harbor_job_config={"demo": 2}, environment="docker")
         j2.workflow_run_id, j2.wait_reason = RUN_A, "capacity"
         await s.commit()
-        await store.claim(s, deployment=j2.deployment)
+        await store.claim(s, deployment=j2.deployment, job_ids=[j2.job_id])
         await s.commit()
         show("claimed, worker dies before handle", j2)
         print(
