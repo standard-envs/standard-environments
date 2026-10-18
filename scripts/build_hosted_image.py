@@ -296,8 +296,12 @@ def drop_older_local_copies(tag: str) -> None:
         capture_output=True,
         text=True,
     )
+    # An untagged copy (pulled by digest) lists as `repo:<none>` and goes by its ID.
+    rows = [line.split() for line in listed.stdout.splitlines() if line.strip()]
     older = [
-        line.split()[0] for line in listed.stdout.splitlines() if line.split()[0] != tag
+        image_id if ref.endswith(":<none>") else ref
+        for ref, image_id in rows
+        if ref != tag
     ]
     if listed.returncode == 0 and older:
         subprocess.run(

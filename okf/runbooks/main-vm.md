@@ -222,8 +222,8 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py web
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py plugin-run
 ```
 
-A pushed build leaves only its own tag local: `drop_older_local_copies` untags that
-repository's older copies once the push lands, since the registry keeps every tag. A copy a
+A pushed build leaves only its own tag local: `drop_older_local_copies` removes that
+repository's older copies (an untagged one by its ID) once the push lands, since the registry keeps every tag. A copy a
 container still uses stays. Without it, beast's Docker disk filled with ~965 release copies
 on 2026-10-18 and Build images failed in `apt-get`. `--no-push` builds keep every copy.
 

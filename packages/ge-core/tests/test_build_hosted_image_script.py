@@ -663,7 +663,8 @@ def test_a_push_drops_the_repositorys_older_local_copies(monkeypatch) -> None:
         mod,
         f"{BEAST_WEB}:sha-new 82a1f7479d6f\n"
         f"{BEAST_WEB}:sha-old1 727516c0324b\n"
-        f"{BEAST_WEB}:sha-old2 d620635a3dac\n",
+        f"{BEAST_WEB}:sha-old2 d620635a3dac\n"
+        f"{BEAST_WEB}:<none> 5b0c1f2a9e44\n",
     )
 
     status = mod.main(
@@ -678,6 +679,7 @@ def test_a_push_drops_the_repositorys_older_local_copies(monkeypatch) -> None:
         "rm",
         f"{BEAST_WEB}:sha-old1",
         f"{BEAST_WEB}:sha-old2",
+        "5b0c1f2a9e44",
     ]
 
 
