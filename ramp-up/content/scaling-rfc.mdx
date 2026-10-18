@@ -83,8 +83,8 @@ Read-only, filled in before this goes out. Machine and database figures come fro
 | Web and API | Containers on `ge-dev-main` | Cloud Run services; API keeps at least 2 instances warm with CPU always on, and a maximum instance count that keeps database connections under the alert |
 | Workers | One process on `ge-dev-main` | Small instance group: N workers on `shared` and `imports`, one on `control` with a standby |
 | Identity sync | Shell loop in a container | Cloud Run job on Cloud Scheduler, like `catalog_sync` |
-| Orchestration | Self-hosted Temporal on an e2-small, which also hosts `ge-runner-image-builder.service` (`okf/runbooks/temporal-server.md`) | Temporal Cloud; the runner-image builder moves to the worker group, since losing it stalls new runner images (`okf/runbooks/temporal-host-outage-2026-10-07.md`) |
-| Database | `ZONAL`, shared with Temporal | `REGIONAL`, app only, pooler in front |
+| Orchestration | Self-hosted Temporal on an e2-small, which also hosts `ge-runner-image-builder.service` (`okf/runbooks/temporal-server.md`) | Temporal Cloud, or self-hosted on a larger VM (decision 1). Either way the runner-image builder keeps a dedicated host and service account, never the general worker group: it can mint the signing controller's tokens (`infra/runner-builder/README.md`, `okf/architectures/security-threat-model.md:427`). Losing it stalls new runner images (`okf/runbooks/temporal-host-outage-2026-10-07.md`) |
+| Database | `ZONAL`, shared with Temporal's `temporal` and `temporal_visibility` databases (`okf/runbooks/temporal-server.md:42-46`) | `REGIONAL`, pooler in front; app only if Temporal Cloud is chosen, otherwise a separate Cloud SQL instance for Temporal |
 | Trials | GCP Batch per run | No change; request quota ahead of large runs |
 
 Why Cloud Run rather than an instance group: we already run the model gateway on it, and it gives us two zones, health-checked rolling releases, rollback and autoscaling. With an instance group we would build the load balancer, tunnel connectors and rolling-release logic ourselves.
@@ -107,7 +107,7 @@ flowchart TB
 | Blocker | Today | Change |
 |---|---|---|
 | Per-user limits | Every admission gate listed under Rate limiting lives in process memory; `services/api/src/ge_api/deps.py:480` already notes this | Move the per-user counters to Postgres; otherwise N copies give each user N times every limit |
-| Process-wide pools | The 8-thread bundle reader pool (`services/bundle_stream.py:40`) and the per-process semaphores beside the per-user ones bound one process, not one user | Keep per process, and size them for the instance count |
+| Process-wide pools | The 8-thread bundle reader pool (`services/bundle_stream.py:40`) and the per-process semaphores beside the per-user ones bound one process, not one user. The web bridge admits six uploads per web process so two readers stay free (`web/src/lib/api-transport.ts:157-162`), which several web replicas would overrun | Keep per process and size them for the instance count; enforce the upload reserve at the API, or send uploads straight to GCS, before the web scales out |
 | Live trial stream | Server-sent events: one open connection per viewer, polling the bucket every 1.5 s for remote trials; the viewer reconnects and resumes from its cursor | Verify the existing reconnect when Cloud Run ends a stream at its 60-minute request limit; size Cloud Run concurrency for open streams |
 | Release step | Restarts containers in place | Replaced by Cloud Run revisions |
 | Identity sync | One loop per VM | The scheduled job above |
@@ -122,11 +122,11 @@ Already safe for several copies: sessions are sealed cookies (WorkOS AuthKit), t
 | Phase | Work | Starts |
 |---|---|---|
 | 1 | Uptime, CPU, memory, Temporal and slow-query alerts; a review of what Query Insights has captured; the measurements above | Now |
-| 1 | Shared per-user limits; Temporal Cloud or a larger VM (decision 1) | Now |
+| 1 | Shared per-user limits; Temporal Cloud or a larger VM (decision 1), after draining outstanding runner preparations, since a job's `runner_image_run_id` belongs to the server that started it (`infra/runner-builder/README.md:155-161`) | Now |
 | 1 | Staging environment from the same Terraform, with failure drills: stop the VM, Temporal and an outside service | Now |
 | 1 | One restore drill from backup; confirm Cloudflare caches static assets | Now |
 | 2 | API and web on Cloud Run with an instance cap and API pools sized to stay under 300 connections, service-to-service auth and the request-size fix; identity sync as a scheduled job | After phase 1, or sooner if CPU p95 passes 70% |
-| 3 | Workers on their own group; `REGIONAL` database and pooler | Run volume, or an uptime commitment |
+| 3 | Workers on their own group; `REGIONAL` database and pooler, in session mode or with the control lease (`ge_worker/control_lease.py`, a session advisory lock) and the share-invalidation `LISTEN` connection (`task_share_invalidation.py`) kept direct | Run volume, or an uptime commitment |
 | 3 | Read replicas for leaderboards and analytics, once we decide which pages may show stale data | Cloud SQL CPU p95 above 70% |
 
 The thresholds are starting values; phase 1's measurements will set them.
@@ -143,6 +143,6 @@ Kubernetes, splitting into microservices, multi-region, sharding Postgres, or a 
 
 ## Open questions
 
-- How should Cloudflare reach Cloud Run: public ingress restricted to Cloudflare, or the tunnel to an internal load balancer?
+- How should Cloudflare reach Cloud Run: public ingress restricted to Cloudflare, or the tunnel to an internal load balancer? The tunnel's `cloudflared` runs only on `ge-dev-main` today (`infra/main-vm/startup.sh:166-179`), so that option needs redundant connectors before the VM goes.
 - Do we accept a full us-east1 outage as a risk for now?
 - Once replicas exist, which pages can show slightly stale data?
