@@ -107,3 +107,13 @@ def test_a_reason_without_a_row_fails_the_check(monkeypatch):
 def test_cost_classes(facts, expected):
     """Each probed bill line shape lands on the line the plan assigns it."""
     assert classify(facts)[0] is expected
+
+
+def test_a_timestamp_falls_in_its_bill_days_month() -> None:
+    """PR 1048 review: 01:00 UTC on 1 October is still 30 September on the bill."""
+    from datetime import UTC, date, datetime
+
+    from ge_core.metering.usage import month_of
+
+    assert month_of(datetime(2026, 10, 1, 1, tzinfo=UTC)) == "2026-09"
+    assert month_of(date(2026, 10, 1)) == "2026-10"

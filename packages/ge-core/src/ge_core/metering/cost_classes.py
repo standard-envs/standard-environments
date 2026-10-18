@@ -84,6 +84,9 @@ COST_CLASS_ROWS: tuple[CostClassRow, ...] = (
         sku=r"^Storage Image",
         resource=r"^ge-batch-",
     ),
+    # Review note (PR 1048): the resource is `GE_WORKER_PLUGIN_RUN_JOB`, which infra pins
+    # to `ge-plugin-run` (startup.sh metadata) for plugin runs and Task QA alike; renaming
+    # that job is an infra change, and this row moves with it.
     CostClassRow(
         "plugin-run-job",
         "Cloud Run",

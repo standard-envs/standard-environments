@@ -28,6 +28,8 @@ from ge_core.gcp_batch.client import (
     BatchJobExists,
     BatchJobMissing,
     BatchJobRequest,
+    BatchJobView,
+    event_times,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
@@ -42,6 +44,7 @@ from ge_core.ports.runner import (
     JobSpec,
     LaunchMeter,
     LaunchRecord,
+    PhaseEnding,
     RunHandle,
     RunStatus,
     RuntimeState,
@@ -881,6 +884,7 @@ class Skill2EnvGcpRunner:
                 if state.phase == "generation":
                     if not state.auth_reconciled or state.secret_version is not None:
                         return await self._save(state)
+                    await self._end_phase(state, view)
                     state.phase, state.batch_name = (
                         "validation",
                         self._batch_name(state.job_id, "validation"),
@@ -890,6 +894,23 @@ class Skill2EnvGcpRunner:
                     return self._handle(state)
                 state.status = RunStatus.SUCCEEDED
         return await self._save(state)
+
+    async def _end_phase(
+        self, state: ConversionHandle, view: BatchJobView | None
+    ) -> None:
+        """Close a finished phase's attempt at its own VM times.
+        The last phase is closed by the job's terminal reconciliation."""
+        if self._meter is None or view is None:
+            return
+        running_at, ended_at = event_times(view)
+        await self._meter.ended(
+            PhaseEnding(
+                attempt_key=state.batch_name.rsplit("/", 1)[-1],
+                running_at=running_at,
+                ended_at=ended_at or datetime.now(UTC),
+                completed=True,
+            )
+        )
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
         """Journal cancellation before sending it, and wait for proof the VM stopped."""

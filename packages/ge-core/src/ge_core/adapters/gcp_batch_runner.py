@@ -45,6 +45,7 @@ from ge_core.gcp_batch.client import (
     ReservationClient,
     ReservationHold,
     SecretClient,
+    event_times,
 )
 from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
@@ -3714,19 +3715,17 @@ def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:
     if record.created_at is None and view.create_time is not None:
         update["created_at"] = view.create_time
     for event in view.events:
-        text = event.description
-        if "to SCHEDULED" in text and record.scheduled_at is None:
+        if "to SCHEDULED" in event.description and record.scheduled_at is None:
             update.setdefault("scheduled_at", event.time)
-        elif "to RUNNING" in text and record.running_at is None:
-            update.setdefault("running_at", event.time)
-            # A reservation hold already marked capacity acquired earlier;
-            # RUNNING is the only signal on-demand placement ever gets (183).
-            if record.capacity_acquired_at is None:
-                update.setdefault("capacity_acquired_at", event.time)
-        elif record.ended_at is None and any(
-            f"to {s}" in text for s in TERMINAL_STATES
-        ):
-            update.setdefault("ended_at", event.time)
+    running_at, ended_at = event_times(view)
+    if running_at is not None and record.running_at is None:
+        update["running_at"] = running_at
+        # A reservation hold already marked capacity acquired earlier;
+        # RUNNING is the only signal on-demand placement ever gets (183).
+        if record.capacity_acquired_at is None:
+            update["capacity_acquired_at"] = running_at
+    if ended_at is not None and record.ended_at is None:
+        update["ended_at"] = ended_at
     return record.model_copy(update=update)
 
 

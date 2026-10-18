@@ -37,7 +37,9 @@ def account_for(payer: Payer, user_id: str) -> str:
 
 
 def month_of(moment: date | datetime) -> str:
-    """The `YYYY-MM` month a date or timestamp falls in."""
+    """The `YYYY-MM` month a bill date, or a timestamp's bill day, falls in."""
+    if isinstance(moment, datetime) and moment.tzinfo is not None:
+        moment = moment.astimezone(BILL_DAY)
     return f"{moment.year:04d}-{moment.month:02d}"
 
 
