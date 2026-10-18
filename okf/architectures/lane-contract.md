@@ -103,3 +103,7 @@ A new lane costs one `LaneSpec` row, a runner module the bootstrap can start, it
 registration in `build_services` (`packages/ge-core/src/ge_core/adapters/factory.py`), an
 `ExecutionLane` row for the API's readiness and image policy
 (`services/api/src/ge_api/services/run_group_lanes.py`), and its settings.
+
+## Compute usage metering (2026-10-18)
+
+`LaneSpec.meters_compute` marks every shared VM lane as metered, and the registry refuses one whose runner lacks `RunnerLaunchMetering`, so a new lane is recorded in the compute usage books by its row (`compute-usage-metering.md`).

@@ -1109,3 +1109,7 @@ Preserve original failed tasks/results when recording later repairs or retries.
 
 A public release still requires the independent approval process. No local result,
 creation receipt, Oracle/NOP control or solver score establishes that approval.
+
+## Compute usage metering (2026-10-18)
+
+skill2env's Batch runner reports each phase VM it creates to the compute usage meter; with no phase report, its attempt closes from launch to terminal and says so (`compute-usage-metering.md`).

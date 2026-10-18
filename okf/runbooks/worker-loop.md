@@ -1073,3 +1073,7 @@ upload or a result arriving between the read and prefix removal can still leave
 unknown CAS objects, which the sweep deliberately leaves alone.
 
 Comparison analyses wait in staging while a source is queued, checking again every 30 seconds without starting a container. A failed or cancelled source fails the comparison with a request to retry that source and create a new comparison. After 24 hours still waiting, it fails with a retry instruction. Once sources are ready, the comparison uses its own plugin execution. Round staging preserves a private previous report's visibility restriction.
+
+## Compute usage metering (2026-10-18)
+
+Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).

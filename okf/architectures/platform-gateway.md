@@ -680,3 +680,6 @@ Writes are metered apart from reads:
   catalog's write rate.
 - `cost_attribution.n_cache_write_tokens` keeps the count for the replay identity.
 
+## Compute usage metering (2026-10-18)
+
+`CostAttribution.compute_seconds` is gone: nothing wrote it, and compute is now recorded per attempt in the compute usage books (`compute-usage-metering.md`).
