@@ -42,8 +42,8 @@ async def _attempt(
     *,
     lane: str = "gcpbatch",
     phase: str | None = "agent",
-    vcpus: int = 4,
-    memory_mib: int = 16384,
+    vcpus: int | None = 4,
+    memory_mib: int | None = 16384,
     payer: Payer = Payer.USER,
     machine_type: str = "n2-standard-4",
     gpu_type: str | None = None,
@@ -64,7 +64,7 @@ async def _attempt(
                 subject_id=JOB if lane != "cloudrun" else key,
                 phase=phase,
                 machine_type=machine_type if lane != "cloudrun" else None,
-                vcpus=Decimal(vcpus),
+                vcpus=None if vcpus is None else Decimal(vcpus),
                 memory_mib=memory_mib,
                 region="us-east1",
                 provisioning_model="STANDARD",
@@ -348,9 +348,8 @@ async def test_allocation_waits_for_a_month_close_holding_the_import_lock(
 async def test_a_days_gpu_dollars_go_to_the_attempts_that_used_that_gpu(
     sessions,
 ) -> None:
-    """Q12 (principal, 2026-10-18): GPU dollars are shown as GPU. Two equal G2 hours,
-    one with an L4: the $0.60 L4 line is all the GPU attempt's, the $0.40 of cores
-    split evenly, and each share names its part."""
+    """Q12 (principal, 2026-10-18): the $0.60 L4 line goes to the attempt that used the
+    L4, the $0.40 of cores splits evenly, and each share names its part."""
     plain = await _attempt(sessions, "ge-p-agent", 60, machine_type="g2-standard-4")
     gpu = await _attempt(
         sessions,
@@ -373,3 +372,18 @@ async def test_a_days_gpu_dollars_go_to_the_attempts_that_used_that_gpu(
         ("cpu", 20),
     }
     assert {(row.part, row.cents) for row in allocated[plain]} == {("cpu", 20)}
+
+
+async def test_a_day_whose_attempts_have_no_size_still_splits_its_pool(
+    sessions,
+) -> None:
+    """Backfilled attempts can lack vCPUs and RAM: the pool then splits evenly, as
+    before the per-part split, instead of going to nobody."""
+    one = await _attempt(sessions, "ge-a-agent", 60, vcpus=None, memory_mib=None)
+    two = await _attempt(sessions, "ge-b-agent", 60, vcpus=None, memory_mib=None)
+    await _bill(sessions, 40, labelled=False)
+
+    await allocate_usage(sessions, now=NOW)
+
+    allocated = await _amounts(sessions, AmountKind.ALLOCATED)
+    assert (allocated[one][0].cents, allocated[two][0].cents) == (20, 20)

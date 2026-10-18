@@ -346,7 +346,12 @@ async def allocate_day(
         weights = [seconds * uses.get(part, Decimal(0)) for _, seconds, uses, _ in ran]
         if not sum(weights):  # a part nobody ran (or `other`) goes by machine size
             weights = [seconds * size for _, seconds, _, size in ran]
+        if not sum(weights):  # no attempt recorded a size: by seconds alone
+            weights = [seconds for _, seconds, _, _ in ran]
         whole = sum(weights)
+        # Each part rounds to cents on its own, so a day's shares can differ from its
+        # pool by a cent per part (review, 2026-10-18); the month close records that
+        # difference as cent rounding, so the books still reconcile to the invoice.
         for (attempt, *_), weight, cents in zip(
             ran, weights, _signed_split(_cents(micros), weights), strict=True
         ):

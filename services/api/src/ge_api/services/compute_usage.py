@@ -413,6 +413,9 @@ async def attempt_views(
         if kind is AmountKind.ESTIMATE:
             estimates[attempt_id] = cents
             continue
+        # An allocated row from before parts has none and reads as `other`; it can only
+        # sit in an open month, which the next allocation pass rewrites with parts,
+        # since a month closes only once it has ended (review, 2026-10-18).
         name = part or (part_of(sku) if sku else OTHER_PART)
         cell = parts.setdefault(attempt_id, {}).setdefault(name, PartCents())
         if kind is AmountKind.ALLOCATED:

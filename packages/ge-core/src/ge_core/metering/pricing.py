@@ -118,22 +118,7 @@ def learned_price(cost: Decimal, amount: Decimal) -> Decimal | None:
 
 def prices_sku(sku: str) -> bool:
     """Whether an estimate prices *sku*, so its unit price is worth learning."""
-    names = [
-        *(
-            INSTANCE_SKU.format(family=f"{family}{custom}", part=part)
-            for family in FAMILY_SKU.values()
-            for custom in ("", " Custom")
-            for part in ("Core", "Ram")
-        ),
-        *(
-            template.format(gpu=gpu)
-            for gpu in GPU_SKU.values()
-            for template in (ACCELERATOR_SKU, SPOT_ACCELERATOR_SKU)
-        ),
-        DISK_SKU,
-        *(CLOUD_RUN_SKU.format(part=part) for part in ("CPU", "Memory")),
-    ]
-    return any(sku.removeprefix(SPOT_PREFIX).startswith(name) for name in names)
+    return part_of(sku) != OTHER_PART
 
 
 def same_price(learned: Decimal, held: Decimal) -> bool:
