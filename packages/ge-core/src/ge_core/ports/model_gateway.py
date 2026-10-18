@@ -342,6 +342,8 @@ class ObservedModelUsage:
         ):
             raise ValueError("usage token counts must be coherent and nonnegative")
         if self.disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE:
+            # Review (PR 1052): written tokens need no clause here; the check above
+            # holds cached + written <= input, so any write makes input nonzero.
             if (
                 any(counts)
                 or self.target_ordinal is not None

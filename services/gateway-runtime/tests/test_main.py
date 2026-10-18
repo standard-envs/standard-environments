@@ -198,11 +198,13 @@ async def test_proxy_passes_a_trials_session_id_and_cache_key_through_unchanged(
     seen: httpx.Request | None = None
 
     async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request and answer as the gateway would."""
         nonlocal seen
         seen = request
         return httpx.Response(200, stream=ByteStream(b"{}"))
 
     async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
         return "trusted-id-token"
 
     app = create_app(

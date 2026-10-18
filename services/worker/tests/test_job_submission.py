@@ -2121,6 +2121,7 @@ async def test_a_claude_login_entry_carries_cache_markers_and_old_entries_get_th
     lifecycle.prepare = prepare
 
     async def launch() -> None:
+        """Start one Claude run on the login and take its gateway runtime."""
         job_id = uuid4()
         job = JobSubmission(
             job_id=job_id,

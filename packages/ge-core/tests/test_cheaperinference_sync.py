@@ -491,6 +491,7 @@ async def test_a_claude_model_registers_with_cache_markers() -> None:
     writes: list[httpx.Request] = []
 
     def provider_response(_request: httpx.Request) -> httpx.Response:
+        """Answer with CheaperInference's catalog listing one Claude model."""
         return httpx.Response(
             200,
             json={
@@ -520,6 +521,7 @@ async def test_a_claude_model_registers_with_cache_markers() -> None:
         )
 
     def proxy_response(request: httpx.Request) -> httpx.Response:
+        """Record each gateway write and answer as a gateway with no rows."""
         if request.method == "POST":
             writes.append(request)
         if request.url.path == "/model/info":
