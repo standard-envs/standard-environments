@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/beast-drop-old-image-copies"
+  at: "2026-10-18T19:52:47Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against build_hosted_image.drop_older_local_copies and main, and the three new tests (the drop test failed before the change). The rest of the runbook was not re-read."
+  details: "Build section: a pushed build untags its repository's older local copies (drop_older_local_copies); in-use copies and --no-push builds keep theirs."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/beast-drop-old-image-copies"
+  at: "2026-10-18T19:55:20Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against drop_older_local_copies and the extended drop test (red on the <none> line before the fix)."
+  details: "Build section: an untagged repo:<none> copy is removed by its image ID."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/beast-drop-old-image-copies"
+  at: "2026-10-18T20:06:13Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against local_image_id, drop_older_local_copies(displaced) and test_a_same_tag_rebuild_drops_the_image_it_displaced (red before the change)."
+  details: "Build section: a same-tag rebuild's displaced image is removed after the push."
