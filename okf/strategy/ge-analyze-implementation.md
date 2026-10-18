@@ -685,7 +685,7 @@ The Metrics workspace caps selection at eight runs for both benchmark kinds; ove
 URL selections show a refusal before any metric requests and retain the selection.
 The picker's Select header shows the count against the cap (for example `8/8`), and a
 box the cap disables explains it on hover. GE Analyze has no cap, so neither appears there.
-Both pickers (public rounds and custom model rows) show four rows and scroll the rest.
+Both pickers (public rounds and custom model rows) show four rows and scroll the rest under a pinned header.
 The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
 `run_group` or `round`. It returns authorized indexed trials, task names, job settings,
 lineage and current compact trace projections together. Public round readers receive
