@@ -96,3 +96,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
   details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:46:45Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against jobs.source_output_tree, _shipped_trial_dir, _shipped_trial_digest and the gcpbatch grader's materialise_dir of jobs/<source_job_id>."
+  details: "Where run files live: a trial-page regrade reads its source run's tree from the shared CAS bucket on either lane (source_output_tree)."

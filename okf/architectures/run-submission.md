@@ -2073,6 +2073,13 @@ changed files under `files/`, no links), so they ship with the run tree to the s
 place as its `agent/` and `artifacts/`, CAS included, and a regrade reads them from
 there (2026-10-15).
 
+A trial-page regrade reads its source run's tree from the shared CAS bucket on either
+lane, whichever lane produced it (2026-10-18, `jobs.source_output_tree`): a
+worker-local run's shipped tree (`LOCAL_SHIP_PHASE`) or a remote run's
+`cas:<digest>:<job_id>` retained output, the trial filed under
+`jobs/<job_id>/<trial>/` in both. A docker regrade rebuilds the one trial from it;
+a gcpbatch regrade names it as its CAS source.
+
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
 Its layered checkpoint includes both and is rooted by the digest-constrained
 `task_qa_sessions.checkpoint_digest`; only native files are restored into a new

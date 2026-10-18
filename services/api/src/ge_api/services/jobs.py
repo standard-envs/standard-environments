@@ -1663,8 +1663,15 @@ async def retry_grading_job(
     source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
-    lane = environment or source.environment
-    if refusal := lane_refusal(lane) or regrade_lane_refusal(lane):
+    # The default and the switch test are the regraded trial's own job's lane, which
+    # a cross-lane regrade made differ from the root run's (review).
+    lane = environment or grading.environment
+    switched = lane != grading.environment
+    if refusal := (
+        launch_lane_refusal(environment)
+        or lane_refusal(lane)
+        or regrade_lane_refusal(lane)
+    ):
         raise JobSubmissionRefused(refusal)
     if choice.refusal is not None:
         raise JobSubmissionRefused(choice.refusal)
@@ -1686,20 +1693,16 @@ async def retry_grading_job(
         "sandbox_disk_gib": grading.sandbox_disk_gib,
         "sandbox_gpus": JobSandboxGpu.copies(grading.sandbox_gpus),
     }
-    if task.task_id != trial.task_id or lane != source.environment:
+    if task.task_id != trial.task_id or switched:
         if admit_version is None:
             raise JobSubmissionRefused(
                 "a regrade against another task version or lane needs lane admission"
             )
-        selection = (
-            source_lane_selection(source, grading)
-            if lane == source.environment
-            else {"provider": lane}
-        )
+        selection = {"provider": lane} if switched else source_lane_selection(grading)
         admitted = await admit_version(task, selection)
         columns = sandbox_columns(admitted)
         sandbox_images = columns["sandbox_images"]
-        if lane != source.environment:
+        if switched:
             sandbox = {key: columns[key] for key in sandbox}
         config.pop("environment", None)
         if (images := admitted.get("source_build_images")) is not None:
@@ -1815,9 +1818,13 @@ async def retry_grading_job(
         # 445: the platform pays this judge per token, as a fresh submit budgets it.
         grading_estimate = max(grading_estimate, judge_trial_usd)
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
-    # Another version's images were admitted and probed just above.
-    if task.task_id == trial.task_id and (
-        reason := await dead_sandbox_image_reason(session, grading, image_liveness)
+    # Another version's or lane's images were admitted and probed just above.
+    if (
+        task.task_id == trial.task_id
+        and not switched
+        and (
+            reason := await dead_sandbox_image_reason(session, grading, image_liveness)
+        )
     ):
         raise JobSubmissionRefused(reason)
     replacement_job_id = uuid4()
@@ -1875,12 +1882,10 @@ async def retry_grading_job(
 AdmitTaskVersion = Callable[[Task, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
-def source_lane_selection(
-    source: JobSubmission, grading: JobSubmission
-) -> dict[str, Any]:
-    """The `SandboxSelection` fields of the lane a regrade's source ran on."""
+def source_lane_selection(grading: JobSubmission) -> dict[str, Any]:
+    """The `SandboxSelection` fields of the lane the regraded trial's job ran on."""
     return {
-        "provider": source.environment,
+        "provider": grading.environment,
         "project_id": grading.sandbox_project_id,
         "region": grading.sandbox_region,
         "machine_type": grading.sandbox_machine_type,
@@ -2000,6 +2005,16 @@ async def _local_regrade_evidence_digest(
     if (shipped := await _shipped_trial_digest(source, trial, storage)) is not None:
         return shipped
     raise JobSubmissionRefused(GRADING_OUTPUTS_UNAVAILABLE)
+
+
+def launch_lane_refusal(lane: str | None) -> str | None:
+    """Why a lane a request names is not one a fresh run could launch on; None
+    when the request names none or a registered lane."""
+    from ge_api.services.run_group_lanes import lane_providers  # lanes import jobs
+
+    if lane is None or lane in lane_providers():
+        return None
+    return f"the {lane} lane is not a lane a run can launch on"
 
 
 def regrade_lane_refusal(lane: str) -> str | None:

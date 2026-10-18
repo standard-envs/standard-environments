@@ -3526,9 +3526,8 @@ async def test_grading_retry_targets_another_version_of_the_task(
 async def test_a_shared_own_version_stays_the_default_and_a_newer_one_is_named(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """Nemotron 9936ea3f: its own version has a shared step, a newer one does not.
-    Since 2026-10-18 the own version regrades and stays the default; the newer one
-    is offered too (a named version runs: test_grading_retry_targets_another_...)."""
+    """Nemotron 9936ea3f: its own shared-step version regrades (2026-10-18) and
+    stays the default; a newer version is offered beside it."""
     root = write_bundle(tmp_path / "shared-own")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
@@ -5945,6 +5944,138 @@ async def test_a_remote_trial_regrades_on_docker_from_its_retained_tree(
     )
     wrapper = Path(replacement.harbor_job_config["source_jobs"][0]["path"])
     assert (wrapper / trial.trial_name / "result.json").is_file()
+
+
+async def _remote_source_of_shipped_tree(
+    client, api_app, session, task, tmp_path, suffix
+):
+    """A gcpbatch source whose retained output is a real tree in the bucket, so a
+    docker regrade can rebuild its trial (the docker run's shipped tree, refiled)."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix=suffix
+    )
+    shipped = shipped_output_digest(source)
+    assert shipped is not None
+    source.environment = "gcpbatch"
+    source.output_dir = None
+    source.retained_output_ref = f"cas:{shipped}:{source.job_id}"
+    source.provider_phases = []
+    source.harbor_job_config = {
+        **source.harbor_job_config,
+        "agents": [{"name": "nop"}],
+        "n_attempts": 1,
+    }
+    await session.flush()
+    return source, trial
+
+
+async def test_a_lane_switch_does_not_recheck_the_old_lanes_images(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Review: a regrade moved to another lane runs the images that lane admitted,
+    so the old lane's deleted image is no reason to refuse it."""
+    source, trial = await _remote_source_of_shipped_tree(
+        client, api_app, session, task, tmp_path, "switch-old-image"
+    )
+    gone = "us-east1-docker.pkg.dev/p/ge/old@sha256:" + "e" * 64
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.append(
+        JobSandboxImage(reference="old:1", registry_reference=gone)
+    )
+    await session.flush()
+    _admit_on(monkeypatch, [], {})
+
+    async def liveness(_refs: set[str]) -> set[str]:
+        """Only the old lane's image is gone."""
+        return {gone}
+
+    previous = getattr(api_app.state, "image_liveness", None)
+    api_app.state.image_liveness = liveness
+    try:
+        response = await client.post(
+            f"/trials/{trial.trial_id}/retry-grading",
+            json={"environment": "docker"},
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.state.image_liveness = previous
+
+    assert response.status_code == 202, response.text
+
+
+async def test_a_cross_lane_regrade_retried_stays_on_its_own_lane(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Review: retrying the trial a gcpbatch regrade of a docker run produced keeps
+    that regrade's lane and placement, never the root run's lane."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="cross-lane-again"
+    )
+    _admit_on(monkeypatch, [], {"project_id": "p", "region": "r"})
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"environment": "gcpbatch"},
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    regrade = await session.get(JobSubmission, first.json()["job_id"])
+    assert regrade is not None
+    regrade.status = RunStatus.FAILED
+    session.add(Job(job_id=regrade.job_id, harbor_payload={}, n_total_trials=1))
+    regraded = Trial(
+        trial_id=uuid4(),
+        job_id=regrade.job_id,
+        trial_name=trial.trial_name,
+        task_id=trial.task_id,
+        task_name=trial.task_name,
+        task_digest=trial.task_digest,
+        agent_name=trial.agent_name,
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="VerifierTimeoutError",
+        harbor_payload=trial.harbor_payload,
+        submitted_by=trial.submitted_by,
+    )
+    session.add(regraded)
+    await session.flush()
+
+    again = await client.post(
+        f"/trials/{regraded.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert again.status_code == 202, again.text
+    replacement = await session.get(JobSubmission, again.json()["job_id"])
+    assert replacement is not None
+    assert replacement.environment == "gcpbatch"
+    assert replacement.sandbox_project_id == "p"
+    assert replacement.harbor_job_config["source_jobs"][0]["type"] == "cas"
+
+
+async def test_a_lane_that_is_not_a_launch_lane_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review: a named lane must be one a fresh run could launch on; gke has no lane
+    row, so it is refused with a reason rather than failing as a 500."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="unknown-lane"
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"environment": "gke"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "gke" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
 
 
 async def test_a_remote_trial_without_retained_output_is_refused_with_the_reason(
