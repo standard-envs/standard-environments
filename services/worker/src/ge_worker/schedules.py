@@ -59,6 +59,9 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     if settings.secret_gc_interval_seconds > 0:
         gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
         rows.append(Sweep("secret-gc", gc_every, "collect_orphaned_secrets"))
+    if settings.billing_sync_enabled:
+        # The bill exports a few times a day; one importer, on the main VM.
+        rows.append(Sweep("billing-sync", timedelta(hours=6), "sync_compute_billing"))
     if settings.harness_release_sync_interval_seconds > 0:
         sync_every = timedelta(
             seconds=max(settings.harness_release_sync_interval_seconds, 60)

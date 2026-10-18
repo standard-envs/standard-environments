@@ -148,6 +148,7 @@ from ge_api.services.trial_analysis import (
 )
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.settings import get_api_settings, resolved_catalog_keys
+from ge_core.adapters.billing_export import BillingExport
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import (
@@ -259,6 +260,7 @@ from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
+from ge_worker.billing_sync import sync_billing
 from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
 from ge_worker.control_lease import ControlLease
 from ge_worker.image_build import (
@@ -5265,6 +5267,16 @@ class JobService:
                 ),
                 limit=self._settings.cli_model_listing_concurrency,
             )
+
+    async def sync_compute_billing(self) -> int:
+        """One `billing-sync` pass: import new export lines; how many it wrote."""
+        table = self._settings.billing_export_table
+        if not table:
+            raise RuntimeError(
+                "billing_sync_enabled is set but billing_export_table is not"
+            )
+        export = BillingExport(project=table.split(".", 1)[0], table=table)
+        return await sync_billing(self._sessionmaker, export, now=datetime.now(UTC))
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:

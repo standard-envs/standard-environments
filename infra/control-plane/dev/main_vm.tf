@@ -154,6 +154,14 @@ resource "google_project_iam_member" "main_vm_quota" {
   member   = local.runtime_sa_member
 }
 
+# The billing sync runs its export queries as the runtime account (KTD8).
+resource "google_project_iam_member" "main_vm_bigquery_jobs" {
+  for_each = local.main_vm
+  project  = var.project_id
+  role     = "roles/bigquery.jobUser"
+  member   = local.runtime_sa_member
+}
+
 # SSH through IAP with OS Login; the VM runs as the runtime account.
 resource "google_project_iam_member" "main_vm_operator" {
   for_each = var.main_vm_enabled ? toset(["roles/compute.osAdminLogin", "roles/iap.tunnelResourceAccessor"]) : toset([])

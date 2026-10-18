@@ -8,8 +8,9 @@ resource "google_bigquery_dataset" "billing_export" {
   # Kept in state, so the guard survives this block being removed (Codex PR 690).
   deletion_policy = "PREVENT"
 
-  # Authoritative: billing records are owner-only, so the default projectReaders and
-  # projectWriters grants (the compute SA holds basic Editor) never apply here.
+  # Authoritative: billing records are owner-only plus the main VM's runtime account,
+  # which reads them into the compute usage books (KTD8), so the default projectReaders
+  # and projectWriters grants (the compute SA holds basic Editor) never apply here.
   access {
     special_group = "projectOwners"
     role          = "OWNER"
@@ -18,6 +19,13 @@ resource "google_bigquery_dataset" "billing_export" {
   access {
     user_by_email = "billing-export-bigquery@system.gserviceaccount.com"
     role          = "OWNER"
+  }
+  dynamic "access" {
+    for_each = local.main_vm
+    content {
+      user_by_email = module.ge_database.runtime_service_account
+      role          = "READER"
+    }
   }
 
   lifecycle {
