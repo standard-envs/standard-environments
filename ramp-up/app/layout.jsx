@@ -11,6 +11,7 @@ export const metadata = {
 const navbar = <Navbar logo={<b>general-environments ramp-up</b>} />
 const footer = <Footer>Built from a read-only exploration; see each page for what was run and what was read.</Footer>
 
+/** Wraps every page in the docs theme: navbar, sidebar built from content/, and footer. */
 export default async function RootLayout({ children }) {
   return (
     <html lang="en" dir="ltr" suppressHydrationWarning>
