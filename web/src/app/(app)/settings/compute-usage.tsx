@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { useState } from "react";
 
+import { PersonName } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import {
@@ -12,6 +13,7 @@ import {
   formatCents,
   formatMicros,
   type Markup,
+  PLATFORM_USER,
   STATE_LABELS,
   type UsageMonth,
   type UsageMonthSummary,
@@ -28,6 +30,7 @@ import {
   useUsageMonths,
   useUsageUsers,
 } from "@/data/compute-usage-hooks";
+import { usePersonNames } from "@/data/person-names-hooks";
 
 const KINDS = ["estimate", "billed", "allocated"] as const;
 
@@ -64,9 +67,9 @@ export function ComputeUsage() {
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Compute each person ran, from Google&apos;s own bill. Every attempt carries an estimate at
-        stop, a billed cost where the bill names its job, and its share of each day&apos;s compute.
-        Prices beside each are at the current markup; no basis is chosen for charging yet.
+        The compute each person ran, reconciled with Google&apos;s bill. Every attempt has an
+        estimate when it stops, a billed cost when the bill names its job, and its share of the
+        day&apos;s compute. Prices are shown at the current markup.
       </p>
 
       {months.data ? (
@@ -125,9 +128,48 @@ function MonthPicker({
           ))}
         </select>
       </label>
-      <span className="text-muted">
+      <Chip tone={markup ? "cost" : "warn"} className="mb-1">
         {markup ? `Markup ${markup.multiplier}× (from ${markup.effectiveFrom})` : "No markup row"}
-      </span>
+      </Chip>
+    </div>
+  );
+}
+
+/** A titled part of the books: a heading and one line saying what it answers, over its card. */
+function Section({
+  label,
+  title,
+  description,
+  aside,
+  children,
+}: {
+  label: string;
+  title: React.ReactNode;
+  description?: string;
+  aside?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label={label} className="space-y-2">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 className="text-[13.5px] font-semibold text-text">{title}</h2>
+          {description ? <p className="text-[11.5px] text-muted">{description}</p> : null}
+        </div>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** One headline figure of the month, as the analysis report's summary band shows them. */
+function Figure({ label, micros }: { label: string; micros: number | null }) {
+  const value = micros === null ? "no markup" : formatMicros(micros);
+  return (
+    <div className="min-w-0 px-4 py-3">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-1 truncate font-mono text-xl tabular-nums text-text" title={value}>{value}</dd>
     </div>
   );
 }
@@ -148,66 +190,83 @@ function MonthBooks({ month, closed }: { month: string; closed: boolean }) {
 }
 
 function Money({ micros }: { micros: number | null }) {
-  return <span className="font-mono">{micros === null ? "no markup" : formatMicros(micros)}</span>;
+  return <span className="font-mono tabular-nums">{micros === null ? "no markup" : formatMicros(micros)}</span>;
 }
 
 function Lines({ books, closed }: { books: UsageMonth; closed: boolean }) {
   const services = Object.entries(books.alwaysOnByService);
   return (
-    <section aria-label="Lines" className="surface-card space-y-3 p-4 text-[12px]">
-      <h2 className="text-[12.5px] font-medium">Lines for {books.month}</h2>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
-        <dt className="text-muted">Run compute charged to users</dt>
-        <dd><Money micros={books.userMicros} /></dd>
-        <dt className="text-muted">Platform</dt>
-        <dd><Money micros={books.platformMicros} /></dd>
-        <dt className="text-muted">Always-on</dt>
-        <dd>
-          <Money micros={books.alwaysOnMicros} />
-          {services.length ? (
-            <ul aria-label="Always-on by service" className="text-[11px] text-faint">
-              {services.map(([service, micros]) => (
-                <li key={service}>
-                  {service} <Money micros={micros} />
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </dd>
-        <dt className="text-muted">Unattributed</dt>
-        <dd><Money micros={books.unattributedMicros} /></dd>
-        <dt className="text-muted">Credits</dt>
-        <dd><Money micros={books.creditsMicros} /></dd>
-        <dt className="text-muted">Carried in</dt>
-        <dd>
-          <Money micros={books.carriedInMicros} />
-          {books.carriedInMonths.length ? <span className="text-faint"> from {books.carriedInMonths.join(", ")}</span> : null}
-        </dd>
-        <dt className="text-muted">Cent rounding</dt>
-        <dd><Money micros={books.roundingResidualMicros} /></dd>
-      </dl>
-      <div>
-        <h3 className="text-[11px] font-medium text-faint">Gap: margin at the markup less always-on</h3>
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
-          {KINDS.map((kind) => (
-            <div key={kind} className="contents">
-              <dt className="text-muted">on {kind}</dt>
-              <dd><Money micros={books.gap[kind]} /></dd>
-            </div>
-          ))}
+    <Section
+      label="Lines"
+      title={`Lines for ${books.month}`}
+      description="Where Google's bill for the month went, and what the markup leaves after always-on."
+      aside={<Chip tone={books.close || closed ? "neutral" : "ok"}>{books.close || closed ? "Closed" : "Open"}</Chip>}
+    >
+      <div className="surface-card text-[12px]">
+        <dl className="grid grid-cols-2 divide-border border-b border-border sm:grid-cols-4 sm:divide-x">
+          <Figure label="Charged to people" micros={books.userMicros} />
+          <Figure label="Platform" micros={books.platformMicros} />
+          <Figure label="Always-on" micros={books.alwaysOnMicros} />
+          <Figure label="Gap on billed" micros={books.gap.billed} />
         </dl>
+        <div className="grid gap-4 p-4 md:grid-cols-2">
+          <dl className="grid grid-cols-[1fr_max-content] gap-x-6 gap-y-1">
+            <dt className="text-muted">Unattributed</dt>
+            <dd className="text-right"><Money micros={books.unattributedMicros} /></dd>
+            <dt className="text-muted">Credits</dt>
+            <dd className="text-right"><Money micros={books.creditsMicros} /></dd>
+            <dt className="text-muted">
+              Carried in
+              {books.carriedInMonths.length ? <span className="text-faint"> from {books.carriedInMonths.join(", ")}</span> : null}
+            </dt>
+            <dd className="text-right"><Money micros={books.carriedInMicros} /></dd>
+            <dt className="text-muted">Cent rounding</dt>
+            <dd className="text-right"><Money micros={books.roundingResidualMicros} /></dd>
+          </dl>
+          <div className="space-y-3">
+            {services.length ? (
+              <div>
+                <h3 className="text-[11px] font-medium text-faint">Always-on by service</h3>
+                <ul aria-label="Always-on by service" className="grid grid-cols-[1fr_max-content] gap-x-6 gap-y-1">
+                  {services.map(([service, micros]) => (
+                    <li key={service} className="contents">
+                      <span className="text-muted">{service}</span>
+                      <span className="text-right"><Money micros={micros} /></span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <div>
+              <h3 className="text-[11px] font-medium text-faint">Gap: margin at the markup less always-on</h3>
+              <dl className="grid grid-cols-[1fr_max-content] gap-x-6 gap-y-1">
+                {KINDS.map((kind) => (
+                  <div key={kind} className="contents">
+                    <dt className="text-muted">on {kind}</dt>
+                    <dd className="text-right"><Money micros={books.gap[kind]} /></dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </div>
+        </div>
+        <div className="px-4 pb-4">
+          {books.close ? <ClosedMonth books={books} /> : closed ? null : <CloseMonth books={books} />}
+        </div>
       </div>
-      {books.close ? <ClosedMonth books={books} /> : closed ? null : <CloseMonth books={books} />}
-    </section>
+    </Section>
   );
 }
 
 function ClosedMonth({ books }: { books: UsageMonth }) {
   const close = books.close!;
+  const names = usePersonNames([close.closedBy]);
   return (
     <div aria-label="Month close" className="space-y-1 border-t border-border pt-3">
-      <p className="text-muted">
-        Closed {close.closedAt.slice(0, 10)} by {close.closedBy}, through export day {close.latestUsageDate ?? "none"}.
+      <p className="flex flex-wrap items-center gap-1 text-muted">
+        <span>Closed {close.closedAt.slice(0, 10)} by</span>
+        <PersonName person={names.data?.get(close.closedBy)} settled={!names.isPending} />
+        <span>, through export day {close.latestUsageDate ?? "none"}.</span>
       </p>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
         <dt className="text-muted">Invoice</dt>
@@ -260,7 +319,7 @@ export function NumberCell({ number }: { number: UsageNumber }) {
     return <Chip>{label}</Chip>;
   }
   return (
-    <span className="font-mono">
+    <span className="whitespace-nowrap font-mono tabular-nums">
       {formatCents(number.cents)}
       {number.atMarkupCents !== null ? <span className="text-faint"> · {formatCents(number.atMarkupCents)}</span> : null}
     </span>
@@ -281,9 +340,9 @@ function TotalsHead({ first }: { first: string }) {
     <thead className="text-[10.5px] uppercase tracking-wide text-faint">
       <tr>
         <th className="px-3 py-2 font-medium">{first}</th>
-        <th className="px-3 py-2 font-medium">Attempts</th>
+        <th className="px-3 py-2 text-right font-medium">Attempts</th>
         {KINDS.map((kind) => (
-          <th key={kind} className="px-3 py-2 font-medium">
+          <th key={kind} className="px-3 py-2 text-right font-medium">
             {kind} · at markup
           </th>
         ))}
@@ -295,11 +354,12 @@ function TotalsHead({ first }: { first: string }) {
 function TotalsCells({ totals }: { totals: UsageTotals }) {
   return (
     <>
-      <td className="px-3 py-2">
-        {totals.attempts} <Missing totals={totals} />
+      <td className="px-3 py-2 text-right tabular-nums">
+        {totals.attempts}
+        <div><Missing totals={totals} /></div>
       </td>
       {KINDS.map((kind) => (
-        <td key={kind} className="px-3 py-2">
+        <td key={kind} className="px-3 py-2 text-right">
           <NumberCell number={totals[kind]} />
         </td>
       ))}
@@ -307,58 +367,83 @@ function TotalsCells({ totals }: { totals: UsageTotals }) {
   );
 }
 
+/** Who a user-month belongs to: the person as every page names them, or the platform. */
+function Who({ userId, names }: { userId: string; names: ReturnType<typeof usePersonNames> }) {
+  if (userId === PLATFORM_USER) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <span>Platform</span>
+        <Chip>no person</Chip>
+      </span>
+    );
+  }
+  return <PersonName person={names.data?.get(userId)} settled={!names.isPending} />;
+}
+
+function personIds(userIds: readonly string[]): string[] {
+  return userIds.filter((userId) => userId !== PLATFORM_USER);
+}
+
 function Users({ month }: { month: string }) {
   const drill = useDrill();
   const users = useUsageUsers(month);
+  const names = usePersonNames(personIds(users.data?.map((user) => user.userId) ?? []));
   return (
-    <section className="surface-card overflow-x-auto">
-      <table aria-label="Users" className="w-full text-left text-[12px]">
-        <TotalsHead first="User" />
-        <tbody>
-          {users.data?.map((user) => (
-            <tr key={user.userId} className="border-t border-border" aria-selected={drill.user === user.userId}>
-              <td className="px-3 py-2">
-                <button
-                  type="button"
-                  className="text-accent"
-                  onClick={() => drill.go({ user: user.userId, feature: null, page: null })}
-                >
-                  {user.displayName ?? user.userId}
-                </button>
-              </td>
-              <TotalsCells totals={user} />
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {users.data?.length === 0 ? <p className="p-3 text-[11.5px] text-faint">No attempts started this month.</p> : null}
-      {users.error ? <ErrorLine error={users.error} /> : null}
-    </section>
+    <Section label="People" title="People" description="Each person's attempts started this month, largest estimate first. Pick one to see features and attempts.">
+      <div className="surface-card overflow-x-auto">
+        <table aria-label="Users" className="w-full text-left text-[12px]">
+          <TotalsHead first="Person" />
+          <tbody>
+            {users.data?.map((user) => (
+              <tr
+                key={user.userId}
+                className={`border-t border-border ${drill.user === user.userId ? "bg-elev" : ""}`}
+                aria-selected={drill.user === user.userId}
+              >
+                <td className="px-3 py-2">
+                  <button
+                    type="button"
+                    className="text-left hover:text-accent"
+                    onClick={() => drill.go({ user: user.userId, feature: null, page: null })}
+                  >
+                    <Who userId={user.userId} names={names} />
+                  </button>
+                </td>
+                <TotalsCells totals={user} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {users.data?.length === 0 ? <p className="p-3 text-[11.5px] text-faint">No attempts started this month.</p> : null}
+        {users.error ? <ErrorLine error={users.error} /> : null}
+      </div>
+    </Section>
   );
 }
 
 function Accuracy({ month }: { month: string }) {
   const rows = useUsageAccuracy(month);
   return (
-    <section className="surface-card overflow-x-auto">
+    <Section label="Estimate accuracy" title="Estimate accuracy" description="How close each lane's estimates came to what Google billed.">
+    <div className="surface-card overflow-x-auto">
       <table aria-label="Accuracy" className="w-full text-left text-[12px]">
         <thead className="text-[10.5px] uppercase tracking-wide text-faint">
           <tr>
             <th className="px-3 py-2 font-medium">Lane</th>
-            <th className="px-3 py-2 font-medium">Estimate vs billed</th>
-            <th className="px-3 py-2 font-medium">Estimate vs allocated</th>
+            <th className="px-3 py-2 text-right font-medium">Estimate vs billed</th>
+            <th className="px-3 py-2 text-right font-medium">Estimate vs allocated</th>
           </tr>
         </thead>
         <tbody>
           {rows.data?.map((row) => (
             <tr key={row.lane} className="border-t border-border">
               <td className="px-3 py-2 font-mono">{row.lane}</td>
-              <td className="px-3 py-2">
+              <td className="px-3 py-2 text-right tabular-nums">
                 {row.billedAttempts
                   ? `${formatCents(row.estimateForBilledCents)} vs ${formatCents(row.billedCents)} (${row.billedAttempts})`
                   : <Chip>not billed per run</Chip>}
               </td>
-              <td className="px-3 py-2">
+              <td className="px-3 py-2 text-right tabular-nums">
                 {row.allocatedAttempts
                   ? `${formatCents(row.estimateForAllocatedCents)} vs ${formatCents(row.allocatedCents)} (${row.allocatedAttempts})`
                   : <Chip>pending export</Chip>}
@@ -368,7 +453,8 @@ function Accuracy({ month }: { month: string }) {
         </tbody>
       </table>
       {rows.error ? <ErrorLine error={rows.error} /> : null}
-    </section>
+    </div>
+    </Section>
   );
 }
 
@@ -377,21 +463,22 @@ function CloudRunDays({ month }: { month: string }) {
   const rows = useCloudRunDays(month);
   if (rows.data?.length === 0) return null;
   return (
-    <section className="surface-card overflow-x-auto">
+    <Section label="Cloud Run days" title="Cloud Run by day" description="Each day's Cloud Run jobs pool beside the executions metered in it; a pool well above its estimates means an unmetered execution.">
+    <div className="surface-card overflow-x-auto">
       <table aria-label="Cloud Run by day" className="w-full text-left text-[12px]">
         <thead className="text-[10.5px] uppercase tracking-wide text-faint">
           <tr>
             <th className="px-3 py-2 font-medium">Day</th>
-            <th className="px-3 py-2 font-medium">Jobs pool</th>
-            <th className="px-3 py-2 font-medium">Metered estimates</th>
+            <th className="px-3 py-2 text-right font-medium">Jobs pool</th>
+            <th className="px-3 py-2 text-right font-medium">Metered estimates</th>
           </tr>
         </thead>
         <tbody>
           {rows.data?.map((row) => (
             <tr key={row.day} className="border-t border-border">
               <td className="px-3 py-2 font-mono">{row.day}</td>
-              <td className="px-3 py-2 font-mono">{formatMicros(row.poolMicros)}</td>
-              <td className="px-3 py-2">
+              <td className="px-3 py-2 text-right font-mono tabular-nums">{formatMicros(row.poolMicros)}</td>
+              <td className="px-3 py-2 text-right tabular-nums">
                 {row.executions
                   ? `${formatCents(row.estimateCents)} (${row.executions}${row.unpriced ? `, ${row.unpriced} unpriced` : ""})`
                   : <Chip>no metered execution</Chip>}
@@ -401,19 +488,39 @@ function CloudRunDays({ month }: { month: string }) {
         </tbody>
       </table>
       {rows.error ? <ErrorLine error={rows.error} /> : null}
-    </section>
+    </div>
+    </Section>
   );
 }
 
 function UserMonth({ month, userId }: { month: string; userId: string }) {
   const drill = useDrill();
   const features = useUsageFeatures(month, userId);
+  const names = usePersonNames(personIds([userId]));
   return (
-    <section aria-label="User month" className="space-y-3">
-      <h2 className="text-[12.5px] font-medium">
-        {userId} in {month}
-        {drill.feature ? ` · ${drill.feature}` : null}
-      </h2>
+    <Section
+      label="User month"
+      title={
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <Who userId={userId} names={names} />
+          <span className="font-normal text-muted">in {month}</span>
+          {drill.feature ? <Chip tone="accent">{drill.feature}</Chip> : null}
+        </span>
+      }
+      aside={
+        <div className="flex gap-2">
+          {drill.feature ? (
+            <Button size="sm" variant="ghost" onClick={() => drill.go({ feature: null, page: null })}>
+              All features
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={() => drill.go({ user: null, feature: null, page: null })}>
+            All people
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
       <div className="surface-card overflow-x-auto">
         <table aria-label="Features" className="w-full text-left text-[12px]">
           <TotalsHead first="Feature" />
@@ -423,7 +530,7 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
                 <td className="px-3 py-2">
                   <button
                     type="button"
-                    className="text-accent"
+                    className="text-accent hover:underline"
                     onClick={() => drill.go({ feature: feature.feature, page: null })}
                   >
                     {feature.feature}
@@ -437,7 +544,8 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
         {features.error ? <ErrorLine error={features.error} /> : null}
       </div>
       <Attempts month={month} userId={userId} />
-    </section>
+      </div>
+    </Section>
   );
 }
 
@@ -457,7 +565,7 @@ function Attempts({ month, userId }: { month: string; userId: string }) {
             ))}
           </select>
         </label>
-        <span className="text-muted">{data ? `${data.total} attempts · page ${data.page} of ${pages}` : ""}</span>
+        <span className="ml-auto text-muted tabular-nums">{data ? `${data.total} attempts · page ${data.page} of ${pages}` : ""}</span>
         <Button size="sm" variant="ghost" disabled={drill.page <= 1} onClick={() => drill.go({ page: String(drill.page - 1) })}>
           Newer
         </Button>
@@ -471,7 +579,7 @@ function Attempts({ month, userId }: { month: string; userId: string }) {
             <th className="px-3 py-2 font-medium">Attempt</th>
             <th className="px-3 py-2 font-medium">Outcome · payer rule</th>
             {KINDS.map((kind) => (
-              <th key={kind} className="px-3 py-2 font-medium">{kind}</th>
+              <th key={kind} className="px-3 py-2 text-right font-medium">{kind}</th>
             ))}
           </tr>
         </thead>
@@ -492,7 +600,7 @@ function Attempts({ month, userId }: { month: string; userId: string }) {
                 {attempt.payerRuleVersion ? <div className="font-mono text-[10.5px] text-faint">rule {attempt.payerRuleVersion}</div> : null}
               </td>
               {KINDS.map((kind) => (
-                <td key={kind} className="px-3 py-2">
+                <td key={kind} className="px-3 py-2 text-right">
                   <NumberCell number={attempt[kind]} />
                 </td>
               ))}

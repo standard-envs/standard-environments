@@ -97,8 +97,16 @@ const attempt = (key: string, overrides = {}) => ({
 
 type Route = (init?: RequestInit, path?: string) => Response;
 
+/** Names as `/identity/names` returns them; an id missing here is no account. */
+const NAMES = [
+  { user_id: "user_amy", name: "Amy", role: "contributor" },
+  { user_id: "user_ben", name: "Ben", role: "contributor" },
+  { user_id: "dev-admin", name: "David", role: "admin" },
+];
+
 function serve(routes: Record<string, Route>) {
   const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.startsWith(apiUrl("/identity/names"))) return response(NAMES);
     const path = input.slice(apiUrl("/admin/compute-usage").length);
     const key = `${init?.method ?? "GET"} ${path}`;
     const route = routes[key] ?? routes[key.split("?")[0]];
@@ -122,8 +130,8 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
   "GET /months/2026-08": () => response(month("2026-08", CLOSE)),
   "GET /months/2026-09/users": () =>
     response([
-      { ...totals(400, 380, 410, { unpriced: 1 }), user_id: "user_amy", display_name: "Amy" },
-      { ...totals(100, 100, 100), user_id: "user_ben", display_name: "Ben" },
+      { ...totals(400, 380, 410, { unpriced: 1 }), user_id: "user_amy" },
+      { ...totals(100, 100, 100), user_id: "user_ben" },
     ]),
   "GET /months/2026-08/users": () => response([]),
   "GET /months/2026-09/accuracy": () =>
@@ -161,13 +169,32 @@ describe("ComputeUsage", () => {
     serve(base());
     mount();
 
-    const amy = (await screen.findByRole("button", { name: "Amy" })).closest("tr")!;
+    const amy = (await screen.findByRole("button", { name: /^Amy/ })).closest("tr")!;
     expect(within(amy).getByText("$4.00")).toBeInTheDocument();
     expect(within(amy).getByText(/\$8\.00/)).toBeInTheDocument();
     expect(within(amy).getByText("1 unpriced")).toBeInTheDocument();
     expect(screen.getByText("Markup 2.0× (from 2026-08-01)")).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "2026-09 · Open" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "2026-08 · Closed" })).toBeInTheDocument();
+  });
+
+  it("names the admin as a person with their role, and platform jobs as the platform", async () => {
+    serve(
+      base({
+        "GET /months/2026-09/users": () =>
+          response([
+            { ...totals(900, 880, 910), user_id: "dev-admin" },
+            { ...totals(50, 50, 50), user_id: "platform" },
+          ]),
+      }),
+    );
+    mount();
+
+    const admin = (await screen.findByRole("button", { name: /^David/ })).closest("tr")!;
+    expect(within(admin).getByText("admin")).toBeInTheDocument();
+    expect(screen.queryByText("dev-admin")).toBeNull();
+    const platform = screen.getByRole("button", { name: /^Platform/ }).closest("tr")!;
+    expect(within(platform).getByText("no person")).toBeInTheDocument();
   });
 
   it("shows platform, always-on by service, unattributed and the gap", async () => {
@@ -219,7 +246,7 @@ describe("ComputeUsage", () => {
     );
     const view = mount();
 
-    await userEvent.click(await screen.findByRole("button", { name: "Amy" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Amy/ }));
     expect(url.search.get("user")).toBe("user_amy");
     view.rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -309,7 +336,8 @@ describe("ComputeUsage", () => {
     mount();
 
     const close = await screen.findByLabelText("Month close");
-    expect(within(close).getByText(/Closed 2026-09-05 by dev-admin/)).toBeInTheDocument();
+    expect(within(close).getByText("Closed 2026-09-05 by")).toBeInTheDocument();
+    expect(await within(close).findByText("David")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close month" })).toBeNull();
   });
 });

@@ -4208,10 +4208,10 @@ class ComputeTotalsRead(BaseModel):
 
 
 class ComputeUserMonthRead(ComputeTotalsRead):
-    """One user's attempts started in the month; `platform` holds platform jobs."""
+    """One user's attempts started in the month; `platform` holds platform jobs.
+    Names come from `/identity/names`, as on every other page."""
 
     user_id: str
-    display_name: str | None
 
 
 class ComputeFeatureRead(ComputeTotalsRead):

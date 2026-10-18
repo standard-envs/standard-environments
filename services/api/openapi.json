@@ -5491,7 +5491,7 @@
         "type": "object"
       },
       "ComputeUserMonthRead": {
-        "description": "One user's attempts started in the month; `platform` holds platform jobs.",
+        "description": "One user's attempts started in the month; `platform` holds platform jobs.\nNames come from `/identity/names`, as on every other page.",
         "properties": {
           "allocated_at_markup_cents": {
             "anyOf": [
@@ -5526,17 +5526,6 @@
           "billed_cents": {
             "title": "Billed Cents",
             "type": "integer"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
           },
           "estimate_at_markup_cents": {
             "anyOf": [
@@ -5581,8 +5570,7 @@
           "running",
           "unpriced",
           "pending_export",
-          "user_id",
-          "display_name"
+          "user_id"
         ],
         "title": "ComputeUserMonthRead",
         "type": "object"

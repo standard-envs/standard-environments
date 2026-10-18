@@ -5,10 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
-from ge_api.db.tables.identity import User
 from ge_api.deps import ApiConfig, DbSession, Owner
 from ge_api.schemas import (
     ComputeAccuracyRead,
@@ -174,16 +172,8 @@ async def read_users(
     del principal
     markup = await _markup(session)
     grouped = totals_by(await attempt_views(session, month), _user_of)
-    found = await session.execute(
-        sa.select(User.user_id, User.display_name).where(User.user_id.in_(grouped))
-    )
-    names = dict(found.tuples().all())
     rows = [
-        ComputeUserMonthRead(
-            user_id=user_id,
-            display_name=names.get(user_id),
-            **_totals(totals, markup).model_dump(),
-        )
+        ComputeUserMonthRead(user_id=user_id, **_totals(totals, markup).model_dump())
         for user_id, totals in grouped.items()
     ]
     return sorted(rows, key=lambda row: (-row.estimate_cents, row.user_id))

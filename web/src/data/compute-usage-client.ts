@@ -89,7 +89,6 @@ const monthWireSchema = z.object({
 const userWireSchema = z.object({
   ...totalsWireShape,
   user_id: z.string(),
-  display_name: z.string().nullable(),
 });
 
 const featureWireSchema = z.object({ ...totalsWireShape, feature: z.string() });
@@ -206,9 +205,12 @@ export interface UsageMonth {
   readonly close: UsageMonthClose | null;
 }
 
+/** The user-month that holds attempts no person launched (the API's `platform`). */
+export const PLATFORM_USER = "platform";
+
 export interface UsageUser extends UsageTotals {
+  /** An account id, named through `/identity/names`, or `PLATFORM_USER`. */
   readonly userId: string;
-  readonly displayName: string | null;
 }
 
 export interface UsageFeature extends UsageTotals {
@@ -370,7 +372,7 @@ export async function fetchUsageMonth(month: string, signal?: AbortSignal): Prom
 
 export async function fetchUsageUsers(month: string, signal?: AbortSignal): Promise<UsageUser[]> {
   const wire = z.array(userWireSchema).parse(await usageJson(`/months/${month}/users`, { signal }));
-  return wire.map((row) => ({ ...totals(row), userId: row.user_id, displayName: row.display_name }));
+  return wire.map((row) => ({ ...totals(row), userId: row.user_id }));
 }
 
 export async function fetchUsageAccuracy(month: string, signal?: AbortSignal): Promise<UsageAccuracy[]> {
