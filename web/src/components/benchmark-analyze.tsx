@@ -627,6 +627,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const flat = custom ? [...new Map([...paged.pages.values(), shown].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
+  /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
   const analyzeRows = custom && workspace === "analysis";
   const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && (analyzeRows ? c.children !== undefined : selected.includes(c.id))).flatMap(runsOf))].map((groupId) => ({
@@ -635,6 +636,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   })) });
   const owners = new Map(ownerReads.flatMap((q) => q.data ? [[q.data.groupId, q.data.submittedBy] as const] : []));
   // A run, or a row of runs, may be launched only by the submitter of every run in it or an admin, as on the run list.
+  /** *c* with `launchable` set once every one of its runs' submitters is known. */
   const withOwner = (c: Candidate) => { const runs = runsOf(c); return custom && runs.length && runs.every((id) => owners.has(id)) ? { ...c, launchable: capabilities.isAdmin || runs.every((id) => owners.get(id) === identity.userId) } : c; };
   const available = flat.filter((c) => selected.includes(c.id)).map(withOwner);
   // Excluded or unavailable runs cannot remain the comparison baseline.
@@ -673,7 +675,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const reportQuery = (c: Candidate) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace, pickedFor(picked, c.id), c.trialIds?.join(",")],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", pickedFor(picked, c.id)),
-    staleTime: c.trialIds ? Infinity : undefined,
+    // A row's trial set is fixed, so its metrics never go stale; its analyses do, since a launch adds one.
+    staleTime: workspace === "metrics" && c.trialIds ? Infinity : undefined,
     // A new pick keeps this run's current report on screen until the picked one loads.
     placeholderData: <T,>(previous: T | undefined, previousQuery?: { queryKey: QueryKey }) => sameRun(previousQuery?.queryKey, ["analyze-metrics", identity.userId, c.target ?? c.id, workspace]) ? previous : undefined,
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,

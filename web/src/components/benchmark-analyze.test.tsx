@@ -676,6 +676,27 @@ it("lets no row claim a whole run when the group spans more than one leaderboard
   for (const target of targets) expect(target.kind).toBe("jobs");
 });
 
+it("shows a row's newest report when it is viewed again after a launch added one", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const view = async () => {
+    const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+    await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  };
+  await view();
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(xhigh.evidence[0].group_id, expect.anything()));
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target, ...args) => (await original(target, ...args)).map((analysis) => ({ ...analysis, analysisId: NEWER })));
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await view();
+  await waitFor(() => expect(fetchAnalysis).toHaveBeenCalledWith(NEWER, expect.anything()));
+});
+
 it("shows the analysis picked on a row below the table and keeps the pick in the URL", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();

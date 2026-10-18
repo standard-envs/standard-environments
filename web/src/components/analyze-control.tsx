@@ -148,7 +148,8 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
   const newest = analyses.data?.[0];
   // A newer launch that failed or still runs does not hide the last report.
   const report = analyses.data?.find((entry) => entry.status === "ready");
-  const ready = analyses.data?.filter((entry) => entry.status === "ready") ?? [];
+  // The picker offers only hosted run-analysis reports, the ones the in-place view renders.
+  const ready = analyses.data?.filter((entry) => entry.status === "ready" && entry.agent != null && entry.producer.startsWith("run-analysis@")) ?? [];
 
   return (
     <span className="inline-flex items-center gap-2">
@@ -161,7 +162,7 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
             <select
               aria-label="Analysis to view"
               className="rounded border border-border-soft bg-panel px-1 py-0.5 font-mono text-[11px]"
-              value={ready.some((entry) => entry.analysisId === picked) ? picked : report.analysisId}
+              value={ready.some((entry) => entry.analysisId === picked) ? picked : ready[0].analysisId}
               onChange={(event) => onPick(event.target.value)}
             >
               {ready.map((entry, index) => (
