@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Compute usage metering"
-description: "Append-only books that record every platform-paid compute attempt, price it, and tie it to Google's bill."
+description: "Append-only books that record every platform-paid compute attempt, price it, tie it to Google's bill, and close each month against the invoice."
 resource: "packages/ge-core/src/ge_core/metering/payer.py"
 status: draft
 tags: [architecture, billing, compute-usage, gcp-batch, cloud-run]
@@ -10,6 +10,7 @@ sources:
   - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-cost-class-lines.txt"
   - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-sku-units-by-region.txt"
   - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-partition-vs-export-time.txt"
+  - ".notes/plans/probes/2026-10-17-usage-billing/2026-10-18-invoice-total-2026-09.txt"
   - "okf/architectures/lane-contract.md"
   - "okf/architectures/gcp-control-plane.md"
 depends_on: []
@@ -33,7 +34,11 @@ covers:
   - "packages/ge-core/tests/test_metering_registries.py"
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
+  - "services/api/src/ge_api/routers/compute_usage.py"
+  - "services/api/src/ge_api/services/compute_usage.py"
+  - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_books.py"
+  - "services/api/tests/test_compute_usage_close.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/metering.py"
   - "services/worker/src/ge_worker/usage_allocate.py"
@@ -44,13 +49,18 @@ covers:
   - "services/worker/tests/test_usage_backfill.py"
   - "infra/control-plane/dev/billing_export.tf"
   - "infra/control-plane/dev/tests/billing_export.tftest.hcl"
+  - "web/src/app/(app)/settings/compute-usage.tsx"
+  - "web/src/app/(app)/settings/compute-usage.test.tsx"
+  - "web/src/data/compute-usage-client.ts"
+  - "web/src/data/compute-usage-client.test.ts"
+  - "web/src/data/compute-usage-hooks.ts"
 ---
 
 # Compute usage metering
 
 Users bring their own model keys, so the platform's own cost is compute. These books
 record every compute attempt the platform pays for, give it three numbers, and tie
-them to Google's bill. Nothing is charged yet: amounts post to `user:<id>`
+the month to Google's invoice. Nothing is charged yet: amounts post to `user:<id>`
 and `platform:compute`, the account names `ledger_entries` uses, so a later wallet or
 starting credit reads them without a change to the records.
 
@@ -91,7 +101,7 @@ close runs inside the finish guard, so a books error never skips the secret dele
 A failed record (a template read error, a database error) is logged and the launch
 goes ahead, since the books never refuse a run; a failed Cloud Run close is logged the
 same way and leaves the attempt open until the backfill is rerun. A missed Batch record shows up as an
-unmatched bill line.
+unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked
@@ -129,9 +139,27 @@ only when the price moves by more than the measured rounding jitter.
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
 and splits each day's run-compute pool per service across the attempts that ran, by
 seconds weighted by size. Cloud Run executions are never billed per run; they carry an
-estimate and an allocated share.
+estimate and an allocated share. Since the daily pool is split only across executions
+that were recorded, an execution that skipped the meter would raise everyone's share
+without showing up anywhere. To catch that, `cloud_run_days` lists each day's Cloud
+Run jobs pool beside the summed estimates of the executions started that day. It moves
+no money and sets no threshold.
 
-## Backfill
+## The month close and the owner's page
+
+`POST /admin/compute-usage/months/{month}/close` (owner only) refuses a month that has
+not ended on the bill day's calendar (the page offers no close until then; principal, Q13,
+2026-10-18) and a closed month before reading anything, reads Google's invoice total live (a failed read answers 502),
+then under the import lock, which every `usage-allocate` write also takes, reads that
+total again if a sync booked into the month meanwhile and writes one close row with the user, platform,
+always-on and unattributed lines, the restatements carried in from closed months, the
+cent-rounding residual, and the differences. Settings → Compute usage reads the same
+routes: months, lines with always-on by service, per-user totals at the markup
+(each sum beside how many attempts are running, unpriced, pending or unmatched), the
+gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane
+(a lane whose attempts are billed per run reads pending until its bill matches), Cloud
+Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
+a missing number names its state instead of $0.00.
 
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.

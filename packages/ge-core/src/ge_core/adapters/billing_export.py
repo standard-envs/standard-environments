@@ -14,6 +14,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
+import requests
+from google.auth.exceptions import GoogleAuthError
+
 from ge_core.metering.usage import BILL_DAY
 
 API = "https://bigquery.googleapis.com/bigquery/v2"
@@ -51,6 +54,18 @@ WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(@since, DAY), INTERVAL 1 D
   AND export_time > @since
   AND export_time <= @until
 GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+"""
+
+#: One invoice month's whole gross cost and credits, as Google totals the invoice.
+INVOICE_QUERY = """
+SELECT
+  CAST(SUM(CAST(cost AS NUMERIC)) AS STRING) AS cost,
+  CAST(SUM(IFNULL((SELECT SUM(CAST(c.amount AS NUMERIC)) FROM UNNEST(credits) c), 0))
+    AS STRING) AS credits
+FROM `{table}`
+WHERE _PARTITIONTIME
+    >= TIMESTAMP_SUB(TIMESTAMP(PARSE_DATE('%Y%m', @month)), INTERVAL 1 DAY)
+  AND invoice.month = @month
 """
 
 
@@ -114,23 +129,59 @@ class BillingExport:
         self, method: str, url: str, body: Any = None, params: Any = None
     ) -> Any:
         """One request off the event loop; its decoded body, or an error."""
-        # Credential discovery may call the metadata server, so it is off the loop too.
-        session = await asyncio.to_thread(self._authorized)
-        response = await asyncio.to_thread(
-            session.request,
-            method,
-            url,
-            json=body,
-            params=params,
-            timeout=TIMEOUT,
-        )
-        payload = response.json() if response.content else {}
+        try:
+            # Credential discovery may call the metadata server, so it is off the loop.
+            session = await asyncio.to_thread(self._authorized)
+            response = await asyncio.to_thread(
+                session.request,
+                method,
+                url,
+                json=body,
+                params=params,
+                timeout=TIMEOUT,
+            )
+        except (requests.RequestException, GoogleAuthError) as exc:
+            raise BillingExportError(
+                f"BigQuery request failed: {type(exc).__name__}: {exc}"
+            ) from exc
+        try:
+            payload = response.json() if response.content else {}
+        except ValueError as exc:
+            raise BillingExportError(
+                f"BigQuery {response.status_code}: body is not JSON"
+            ) from exc
         if response.status_code != 200:
             message = ((payload or {}).get("error") or {}).get("message")
             raise BillingExportError(
                 f"BigQuery {response.status_code}: {message or 'no message'}"
             )
         return payload
+
+    async def invoice_total(self, month: str) -> tuple[int, int]:
+        """The invoice month's (`YYYY-MM`) gross cost and credits, in micro-dollars."""
+        body = {
+            "query": INVOICE_QUERY.format(table=self._table),
+            "useLegacySql": False,
+            "parameterMode": "NAMED",
+            "queryParameters": [
+                {
+                    "name": "month",
+                    "parameterType": {"type": "STRING"},
+                    "parameterValue": {"value": month.replace("-", "")},
+                }
+            ],
+            "timeoutMs": QUERY_WAIT_MS,
+        }
+        page = await self._call("POST", f"{API}/projects/{self._project}/queries", body)
+        job = page.get("jobReference") or {}
+        while not page.get("jobComplete"):
+            page = await self._call(
+                "GET",
+                f"{API}/projects/{self._project}/queries/{job['jobId']}",
+                params={"timeoutMs": QUERY_WAIT_MS, "location": job.get("location")},
+            )
+        cost, credits = _values(page["rows"][0])
+        return _micros(cost), _micros(credits)
 
     async def pages(
         self, since: datetime, until: datetime

@@ -283,3 +283,16 @@ async def test_a_late_price_compares_with_the_row_in_force_on_its_date(
         (Decimal("0.03500"), date(2026, 8, 3)),
         (Decimal("0.03500"), date(2026, 8, 5)),
     ]
+
+
+async def test_a_window_past_the_drivers_parameter_limit_still_imports(
+    sessions,
+) -> None:
+    """PR 1053 review: asyncpg binds at most 32,767 parameters per query, so a day with
+    more bill lines than that checks the keys it already holds in batches."""
+    from ge_worker.billing_sync import import_window
+
+    count = 32_800
+    lines = [_line(resource_name=f"ge-vm-{n}") for n in range(count)]
+    async with sessions() as session, session.begin():
+        assert await import_window(session, lines) == count

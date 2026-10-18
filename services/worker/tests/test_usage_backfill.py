@@ -263,3 +263,36 @@ async def test_a_failed_task_qa_generation_backfills_as_failed(sessions) -> None
     async with sessions() as session:
         close = await session.scalar(sa.select(ComputeUsageClose))
     assert close is not None and close.outcome is AttemptOutcome.FAILED
+
+
+async def test_the_template_is_read_as_the_batch_worker_account(monkeypatch) -> None:
+    """Production run, 2026-10-18: the VM's own account got `run.jobs.get` denied on
+    `ge-plugin-run`; the shape is read as the account live plugin runs use."""
+    from types import SimpleNamespace
+
+    from ge_worker import usage_backfill
+
+    seen: dict[str, object] = {}
+
+    async def credentials(settings: object) -> str:
+        """The impersonated Batch worker account."""
+        return "batch-worker"
+
+    class _Jobs:
+        """The plugin job, answering its template shape."""
+
+        async def shape(self) -> JobShape:
+            """The recorded shape."""
+            return SHAPE
+
+    def jobs(worker: object, creds: object) -> _Jobs:
+        """Note the credentials the job is called with."""
+        seen["credentials"] = creds
+        return _Jobs()
+
+    monkeypatch.setattr(usage_backfill, "gcp_worker_credentials", credentials)
+    monkeypatch.setattr(usage_backfill, "plugin_run_jobs", jobs)
+
+    worker = SimpleNamespace(plugin_run_project="general-envs-poc-20260824")
+    assert await usage_backfill.current_shape(worker, object()) == SHAPE
+    assert seen == {"credentials": "batch-worker"}

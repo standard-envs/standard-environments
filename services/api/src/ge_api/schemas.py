@@ -20,7 +20,7 @@ adding pagination to a shipped array response is a breaking change.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
@@ -4150,6 +4150,192 @@ class PeopleRead(BaseModel):
     people: list[PersonRead]
     #: None when no WorkOS application is configured, so there is nothing to sync.
     deletion_sync: DeletionSyncRead | None
+
+
+class ComputeMonthLinesRead(BaseModel):
+    """One month's compute cost lines and reconciling lines, in micro-dollars."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    month: str
+    user_micros: int
+    platform_micros: int
+    always_on_micros: int
+    unattributed_micros: int
+    credits_micros: int
+    #: Restatements of earlier closed months booked here; this invoice lacks them.
+    carried_in_micros: int
+    carried_in_months: list[str]
+    #: What the per-attempt amounts rounded away to whole cents.
+    rounding_residual_micros: int
+    latest_usage_date: date | None
+    #: The always-on line by bill service.
+    always_on_by_service: dict[str, int]
+
+
+class ComputeNumberRead(BaseModel):
+    """One of an attempt's three numbers: cents and its price at the markup, or the
+    state saying why there is none (`running`, `unpriced`, `pending_export`,
+    `not_billed_per_run`, `unmatched`)."""
+
+    cents: int | None
+    at_markup_cents: int | None
+    state: str
+
+
+class ComputeMarkupRead(BaseModel):
+    """The markup row prices are shown at."""
+
+    markup_id: UUID
+    multiplier: str
+    effective_from: date
+
+
+class ComputeTotalsRead(BaseModel):
+    """Summed numbers for a group of attempts, each beside its price at the markup,
+    with how many attempts lack each number."""
+
+    attempts: int
+    estimate_cents: int
+    billed_cents: int
+    allocated_cents: int
+    estimate_at_markup_cents: int | None
+    billed_at_markup_cents: int | None
+    allocated_at_markup_cents: int | None
+    running: int
+    unpriced: int
+    pending_export: int
+    unmatched: int
+
+
+class ComputeUserMonthRead(ComputeTotalsRead):
+    """One user's attempts started in the month; `platform` holds platform jobs.
+    Names come from `/identity/names`, as on every other page."""
+
+    user_id: str
+
+
+class ComputeFeatureRead(ComputeTotalsRead):
+    """One feature's attempts within a user-month."""
+
+    feature: str
+
+
+class ComputeMonthSummaryRead(BaseModel):
+    """A month the books hold."""
+
+    month: str
+    closed: bool
+    ended: bool
+    latest_usage_date: date | None
+
+
+class ComputeMonthsRead(BaseModel):
+    """Every month, newest first, and the markup prices are shown at."""
+
+    months: list[ComputeMonthSummaryRead]
+    markup: ComputeMarkupRead | None
+
+
+class ComputeGapRead(BaseModel):
+    """Margin at the markup less always-on cost, per cost basis, in micro-dollars."""
+
+    estimate_micros: int | None
+    billed_micros: int | None
+    allocated_micros: int | None
+
+
+class ComputeAttemptRead(BaseModel):
+    """One attempt in the drill-down: its three numbers, outcome and payer rule."""
+
+    attempt_id: UUID
+    attempt_key: str
+    feature: str
+    lane: str
+    phase: str | None
+    machine_type: str | None
+    source: str
+    started_at: datetime
+    running_at: datetime | None
+    ended_at: datetime | None
+    outcome: str
+    reason: str | None
+    payer: str | None
+    payer_rule_version: str | None
+    approximations: list[str]
+    estimate: ComputeNumberRead
+    billed: ComputeNumberRead
+    allocated: ComputeNumberRead
+
+
+class ComputeAttemptsRead(BaseModel):
+    """One page of a user-month's attempts."""
+
+    attempts: list[ComputeAttemptRead]
+    page: int
+    page_size: int
+    total: int
+    sort: str
+
+
+class ComputeAccuracyRead(BaseModel):
+    """One lane's estimate against billed and against allocated (R17)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    lane: str
+    billed_per_run: bool
+    billed_attempts: int
+    estimate_for_billed_cents: int
+    billed_cents: int
+    allocated_attempts: int
+    estimate_for_allocated_cents: int
+    allocated_cents: int
+
+
+class ComputeCloudRunDayRead(BaseModel):
+    """One day's Cloud Run jobs pool beside its metered executions' estimates."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    day: date
+    pool_micros: int
+    executions: int
+    unpriced: int
+    estimate_cents: int
+
+
+class ComputeMonthCloseRead(BaseModel):
+    """A closed month: its lines, Google's invoice and the differences."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    invoice_month: str
+    closed_by: str
+    closed_at: datetime
+    user_micros: int
+    platform_micros: int
+    always_on_micros: int
+    unattributed_micros: int
+    credits_micros: int
+    carried_in_micros: int
+    carried_in_months: list[str]
+    rounding_residual_micros: int
+    invoice_micros: int
+    invoice_credits_micros: int
+    difference_micros: int
+    difference_credits_micros: int
+    latest_usage_date: date | None
+
+
+class ComputeMonthRead(BaseModel):
+    """A month's lines, its users' totals at the markup, the gap, and its close."""
+
+    lines: ComputeMonthLinesRead
+    totals: ComputeTotalsRead
+    gap: ComputeGapRead
+    markup: ComputeMarkupRead | None
+    close: ComputeMonthCloseRead | None
 
 
 class PersonRoleUpdate(BaseModel):

@@ -1017,6 +1017,10 @@ Staging persists owner-only provenance when recorded inputs include a private sk
 execution. Reports retain that protection after source jobs are removed, including
 round reports discovered during staging rather than named at admission.
 
+The job is always called as the impersonated Batch worker account (`plugin_run_jobs`),
+which holds the executor role and `run.viewer` on it; the VM's own account holds neither,
+so the compute usage backfill reads the job's template through the same helper.
+
 Task QA skill refinement uses this same workflow with a `refinement` target. Its
 execution instruction names the analysis ID; the candidate takes its distinct
 refinement ID from the retained packet. No evaluation trial starts during induction.

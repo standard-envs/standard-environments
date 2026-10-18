@@ -24,7 +24,7 @@ from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
 from ge_core.metering.pricing import learned_price, prices_sku, same_price
-from ge_core.metering.usage import next_month
+from ge_core.metering.usage import IMPORT_LOCK, next_month
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +32,11 @@ logger = logging.getLogger(__name__)
 BILLING_START = datetime(2026, 8, 1, tzinfo=UTC)
 #: One window per transaction: a day of export, so no transaction waits on BigQuery.
 WINDOW = timedelta(days=1)
+#: Keys looked up per query: asyncpg refuses more than 32,767 bind parameters in one
+#: (PR 1053's 32,800-line window test hit it), so a large day is checked in batches.
+KEYS_PER_LOOKUP = 10_000
 #: Rows newer than this may not be readable yet; the next sync takes them.
 EXPORT_LAG = timedelta(hours=1)
-_LOCK = "compute_bill_import"
 
 
 class _Export(Protocol):
@@ -82,7 +84,7 @@ async def sync_billing(
         lines = [line async for page in export.pages(since, until) for line in page]
         async with sessions() as session, session.begin():
             await session.execute(
-                sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(_LOCK)))
+                sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
             )
             current = await _watermark(session)
             if current is not None and current > since:
@@ -104,13 +106,18 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
         ((line_key(line), line) for line in lines),
         key=lambda pair: (pair[0], pair[1].invoice_month),
     )
-    seen = set(
-        await session.scalars(
-            sa.select(ComputeBillLine.line_key)
-            .where(ComputeBillLine.line_key.in_({key for key, _ in keyed}))
-            .distinct()
+    keys = sorted({key for key, _ in keyed})
+    seen: set[str] = set()
+    for start in range(0, len(keys), KEYS_PER_LOOKUP):
+        seen.update(
+            await session.scalars(
+                sa.select(ComputeBillLine.line_key)
+                .where(
+                    ComputeBillLine.line_key.in_(keys[start : start + KEYS_PER_LOOKUP])
+                )
+                .distinct()
+            )
         )
-    )
     rows = []
     for key, line in keyed:
         booked = line.invoice_month

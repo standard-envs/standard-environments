@@ -43,6 +43,7 @@ from ge_api.routers import (
     authoring,
     bundles,
     catalog,
+    compute_usage,
     custom_benchmarks,
     dataset_pipelines,
     datasets,
@@ -608,6 +609,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(analyses.legacy_router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
+    app.include_router(compute_usage.router)
     app.include_router(owned_run_deletion.router)
     app.include_router(task_deletion.router)
     app.include_router(draft_deletion.router)

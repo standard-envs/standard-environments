@@ -44,6 +44,9 @@ SPOT_ACCELERATOR_SKU = "{gpu} attached to Spot Preemptible VMs running in"
 CLOUD_RUN_SKU = "Jobs {part} in "
 #: The lane Cloud Run job executions are recorded under.
 CLOUD_RUN_LANE = "cloudrun"
+#: The bill service each metered lane's machines are billed under.
+LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
+DEFAULT_SERVICE = "Compute Engine"
 #: Compute Engine bills a GiB-month as 730 hours.
 _SECONDS_PER = {"second": 1, "hour": 3600, "month": 730 * 3600}
 #: Learned prices keep 4 significant figures: the export's per-line rounding moves the

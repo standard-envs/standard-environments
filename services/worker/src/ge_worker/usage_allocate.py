@@ -31,21 +31,21 @@ from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
+    DEFAULT_SERVICE,
+    LANE_SERVICE,
     AttemptShape,
     PriceRow,
     estimate,
 )
 from ge_core.metering.usage import (
     BILL_DAY,
+    IMPORT_LOCK,
     AmountKind,
     account_for,
     month_of,
     next_month,
 )
 
-#: The bill service each metered lane's machines are billed under.
-LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
-DEFAULT_SERVICE = "Compute Engine"
 #: Machine size for the daily split: one GiB counts as this share of a vCPU, from
 #: each service's own unit prices (probe `2026-10-18-sku-units-by-region.txt`:
 #: N2 RAM $0.004237 / core $0.03161; Cloud Run jobs memory $0.000002 / CPU $0.000018).
@@ -381,6 +381,13 @@ async def _latest_split(
     return sorted(rows.tuples())
 
 
+async def _lock_books(session: AsyncSession) -> None:
+    """Take the import lock a month close holds while it sums the month."""
+    await session.execute(
+        sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
+    )
+
+
 async def allocate_usage(
     sessions: async_sessionmaker[AsyncSession], *, now: datetime
 ) -> int:
@@ -388,8 +395,10 @@ async def allocate_usage(
     split, each in its own transaction; the rows and runs written."""
     written = 0
     async with sessions() as session, session.begin():
+        await _lock_books(session)
         written += await write_estimates(session)
     async with sessions() as session, session.begin():
+        await _lock_books(session)
         written += await write_billed(session)
     async with sessions() as session:
         closed = await _closed_months(session)
@@ -406,6 +415,7 @@ async def allocate_usage(
         ]
     for service, day in days:
         async with sessions() as session, session.begin():
+            await _lock_books(session)
             written += int(await allocate_day(session, service, day, now=now))
     return written
 
