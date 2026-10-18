@@ -4666,6 +4666,177 @@
         "title": "ComponentRead",
         "type": "object"
       },
+      "ComputeMonthCloseRead": {
+        "description": "A closed month: its lines, Google's invoice and the differences.",
+        "properties": {
+          "always_on_micros": {
+            "title": "Always On Micros",
+            "type": "integer"
+          },
+          "carried_in_micros": {
+            "title": "Carried In Micros",
+            "type": "integer"
+          },
+          "carried_in_months": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Carried In Months",
+            "type": "array"
+          },
+          "closed_at": {
+            "format": "date-time",
+            "title": "Closed At",
+            "type": "string"
+          },
+          "closed_by": {
+            "title": "Closed By",
+            "type": "string"
+          },
+          "credits_micros": {
+            "title": "Credits Micros",
+            "type": "integer"
+          },
+          "difference_credits_micros": {
+            "title": "Difference Credits Micros",
+            "type": "integer"
+          },
+          "difference_micros": {
+            "title": "Difference Micros",
+            "type": "integer"
+          },
+          "invoice_credits_micros": {
+            "title": "Invoice Credits Micros",
+            "type": "integer"
+          },
+          "invoice_micros": {
+            "title": "Invoice Micros",
+            "type": "integer"
+          },
+          "invoice_month": {
+            "title": "Invoice Month",
+            "type": "string"
+          },
+          "latest_usage_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Usage Date"
+          },
+          "platform_micros": {
+            "title": "Platform Micros",
+            "type": "integer"
+          },
+          "rounding_residual_micros": {
+            "title": "Rounding Residual Micros",
+            "type": "integer"
+          },
+          "unattributed_micros": {
+            "title": "Unattributed Micros",
+            "type": "integer"
+          },
+          "user_micros": {
+            "title": "User Micros",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "invoice_month",
+          "closed_by",
+          "closed_at",
+          "user_micros",
+          "platform_micros",
+          "always_on_micros",
+          "unattributed_micros",
+          "credits_micros",
+          "carried_in_micros",
+          "carried_in_months",
+          "rounding_residual_micros",
+          "invoice_micros",
+          "invoice_credits_micros",
+          "difference_micros",
+          "difference_credits_micros",
+          "latest_usage_date"
+        ],
+        "title": "ComputeMonthCloseRead",
+        "type": "object"
+      },
+      "ComputeMonthLinesRead": {
+        "description": "One month's compute cost lines and reconciling lines, in micro-dollars.",
+        "properties": {
+          "always_on_micros": {
+            "title": "Always On Micros",
+            "type": "integer"
+          },
+          "carried_in_micros": {
+            "title": "Carried In Micros",
+            "type": "integer"
+          },
+          "carried_in_months": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Carried In Months",
+            "type": "array"
+          },
+          "credits_micros": {
+            "title": "Credits Micros",
+            "type": "integer"
+          },
+          "latest_usage_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Usage Date"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "platform_micros": {
+            "title": "Platform Micros",
+            "type": "integer"
+          },
+          "rounding_residual_micros": {
+            "title": "Rounding Residual Micros",
+            "type": "integer"
+          },
+          "unattributed_micros": {
+            "title": "Unattributed Micros",
+            "type": "integer"
+          },
+          "user_micros": {
+            "title": "User Micros",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "user_micros",
+          "platform_micros",
+          "always_on_micros",
+          "unattributed_micros",
+          "credits_micros",
+          "carried_in_micros",
+          "carried_in_months",
+          "rounding_residual_micros",
+          "latest_usage_date"
+        ],
+        "title": "ComputeMonthLinesRead",
+        "type": "object"
+      },
       "ConnectorDownload": {
         "properties": {
           "binary": {
@@ -26064,6 +26235,100 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/compute-usage/months/{month}": {
+      "get": {
+        "description": "The month's cost lines and reconciling lines as they stand.",
+        "operationId": "readMonth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeMonthLinesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Month",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/close": {
+      "post": {
+        "description": "Lock the month against Google's invoice; later restatements book later.",
+        "operationId": "close",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeMonthCloseRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The month is already closed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "No billing export table is configured to total from"
+          }
+        },
+        "summary": "Close",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/people": {
       "get": {
         "operationId": "readPeople",

@@ -20,7 +20,7 @@ adding pagination to a shipped array response is a breaking change.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
@@ -4150,6 +4150,48 @@ class PeopleRead(BaseModel):
     people: list[PersonRead]
     #: None when no WorkOS application is configured, so there is nothing to sync.
     deletion_sync: DeletionSyncRead | None
+
+
+class ComputeMonthLinesRead(BaseModel):
+    """One month's compute cost lines and reconciling lines, in micro-dollars."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    month: str
+    user_micros: int
+    platform_micros: int
+    always_on_micros: int
+    unattributed_micros: int
+    credits_micros: int
+    #: Restatements of earlier closed months booked here; this invoice lacks them.
+    carried_in_micros: int
+    carried_in_months: list[str]
+    #: What the per-attempt amounts rounded away to whole cents.
+    rounding_residual_micros: int
+    latest_usage_date: date | None
+
+
+class ComputeMonthCloseRead(BaseModel):
+    """A closed month: its lines, Google's invoice and the differences."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    invoice_month: str
+    closed_by: str
+    closed_at: datetime
+    user_micros: int
+    platform_micros: int
+    always_on_micros: int
+    unattributed_micros: int
+    credits_micros: int
+    carried_in_micros: int
+    carried_in_months: list[str]
+    rounding_residual_micros: int
+    invoice_micros: int
+    invoice_credits_micros: int
+    difference_micros: int
+    difference_credits_micros: int
+    latest_usage_date: date | None
 
 
 class PersonRoleUpdate(BaseModel):

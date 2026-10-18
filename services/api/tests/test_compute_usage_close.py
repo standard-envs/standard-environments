@@ -1,0 +1,223 @@
+"""The owner closes a month of compute usage against Google's invoice (R13, AE5)."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import (
+    ComputeBillLine,
+    ComputeMonthClose,
+    ComputeUsageAmount,
+    ComputeUsageAttempt,
+)
+from ge_api.routers.compute_usage import get_invoice_totals
+from ge_api.testing import as_user
+from ge_core.metering.cost_classes import CostClass
+from ge_core.metering.usage import AmountKind, UsageSource
+
+OWNER = "dev-admin"
+SEPT, OCT = "2026-09", "2026-10"
+
+
+class _Invoice:
+    """Google's totals per month, as the export query returns them."""
+
+    def __init__(self, **months: tuple[int, int]) -> None:
+        """Hold each month's (gross, credits) micro-dollars."""
+        self.months = {
+            month.replace("_", "-"): totals for month, totals in months.items()
+        }
+
+    async def invoice_total(self, month: str) -> tuple[int, int]:
+        """The month's totals."""
+        return self.months.get(month, (0, 0))
+
+
+@pytest.fixture
+def invoice(api_app):
+    """Install a fake invoice source; set its months in each test."""
+    fake = _Invoice()
+    api_app.dependency_overrides[get_invoice_totals] = lambda: fake
+    yield fake
+    api_app.dependency_overrides.pop(get_invoice_totals, None)
+
+
+def _line(
+    micros: int,
+    cost_class: CostClass,
+    *,
+    invoice_month: str = SEPT,
+    booked_month: str | None = None,
+    usage_date: date = date(2026, 9, 14),
+    credits: int = 0,
+) -> ComputeBillLine:
+    """One imported line of *micros* gross."""
+    return ComputeBillLine(
+        line_key=uuid4().hex,
+        usage_date=usage_date,
+        invoice_month=invoice_month,
+        booked_month=booked_month or invoice_month,
+        service="Compute Engine",
+        sku="N2 Instance Core running in Americas",
+        sku_id="BB77-5FDA-69D9",
+        usage_amount=Decimal(1),
+        usage_unit="hour",
+        cost_micros=micros,
+        credits_micros=credits,
+        cost_class=cost_class,
+        cost_class_version="v",
+        exported_at=datetime(2026, 9, 15, tzinfo=UTC),
+        import_run_id=uuid4(),
+    )
+
+
+async def _close(client, month: str, user: str = OWNER):  # noqa: ANN001, ANN202
+    """POST the close as *user*."""
+    return await client.post(
+        f"/admin/compute-usage/months/{month}/close", headers=as_user(user)
+    )
+
+
+async def test_a_month_matching_its_invoice_closes_with_no_difference(
+    client, session, users, invoice
+) -> None:
+    """Always-on and platform lines plus credits equal the invoice exactly."""
+    session.add_all(
+        [
+            _line(5_000_000, CostClass.ALWAYS_ON, credits=-1_000_000),
+            _line(2_500_000, CostClass.PLATFORM),
+        ]
+    )
+    await session.flush()
+    invoice.months[SEPT] = (7_500_000, -1_000_000)
+
+    response = await _close(client, SEPT)
+
+    assert response.status_code == 201
+    body = response.json()
+    assert (body["always_on_micros"], body["platform_micros"]) == (5_000_000, 2_500_000)
+    assert (body["difference_micros"], body["difference_credits_micros"]) == (0, 0)
+    assert body["closed_by"] == OWNER
+
+
+async def test_unattributed_cost_is_listed_on_its_own_line(
+    client, session, users, invoice
+) -> None:
+    """$0.40 nobody can be charged for closes as its own line."""
+    session.add(_line(400_000, CostClass.UNATTRIBUTED))
+    await session.flush()
+    invoice.months[SEPT] = (400_000, 0)
+
+    body = (await _close(client, SEPT)).json()
+
+    assert (body["unattributed_micros"], body["difference_micros"]) == (400_000, 0)
+
+
+async def test_only_the_owner_closes_a_month(client, users, invoice) -> None:
+    """A dev's admin reach stops at the books."""
+    assert (await _close(client, SEPT, "dev-dev")).status_code == 403
+
+
+async def test_a_month_closes_once(client, users, invoice) -> None:
+    """The second close of a month is refused; the first one stands."""
+    assert (await _close(client, SEPT)).status_code == 201
+
+    response = await _close(client, SEPT)
+
+    assert response.status_code == 409
+
+
+async def test_a_restatement_after_the_close_lands_in_the_next_month(
+    client, session, users, invoice
+) -> None:
+    """Covers AE5: September's close stands; October carries the $0.40 in and still
+    reconciles, listing it as carried in from September."""
+    session.add(_line(1_000_000, CostClass.ALWAYS_ON))
+    await session.flush()
+    invoice.months[SEPT] = (1_000_000, 0)
+    assert (await _close(client, SEPT)).status_code == 201
+    session.add_all(
+        [
+            # Imported after the close, so the sync booked it into October.
+            _line(400_000, CostClass.ALWAYS_ON, booked_month=OCT),
+            _line(
+                2_000_000,
+                CostClass.ALWAYS_ON,
+                invoice_month=OCT,
+                usage_date=date(2026, 10, 3),
+            ),
+        ]
+    )
+    await session.flush()
+    invoice.months[OCT] = (2_000_000, 0)
+
+    october = (await _close(client, OCT)).json()
+
+    closed = await session.scalar(
+        sa.select(ComputeMonthClose).where(ComputeMonthClose.invoice_month == SEPT)
+    )
+    assert closed is not None and closed.always_on_micros == 1_000_000
+    assert (october["carried_in_micros"], october["carried_in_months"]) == (
+        400_000,
+        [SEPT],
+    )
+    assert october["difference_micros"] == 0
+
+
+async def test_fractional_cents_reconcile_exactly_with_their_residual_listed(
+    client, session, users, invoice
+) -> None:
+    """Three lines of $0.333333 allocated as one dollar: the micro-dollars match the
+    invoice and the cent the attempt amounts rounded is one named line."""
+    attempt = ComputeUsageAttempt(
+        attempt_key="ge-x-agent",
+        source=UsageSource.LIVE,
+        user_id="dev-contributor",
+        feature="benchmark",
+        lane="gcpbatch",
+        subject_kind="job",
+        subject_id="x",
+        provisioning_model="STANDARD",
+        started_at=datetime(2026, 9, 14, 17, tzinfo=UTC),
+    )
+    session.add(attempt)
+    session.add_all([_line(333_333, CostClass.RUN_COMPUTE) for _ in range(3)])
+    await session.flush()
+    session.add(
+        ComputeUsageAmount(
+            attempt_id=attempt.attempt_id,
+            kind=AmountKind.ALLOCATED,
+            account="user:dev-contributor",
+            cents=100,
+            booked_month=SEPT,
+            allocation_run_id=uuid4(),
+            allocation_service="Compute Engine",
+            allocation_date=date(2026, 9, 14),
+        )
+    )
+    await session.flush()
+    invoice.months[SEPT] = (999_999, 0)
+
+    body = (await _close(client, SEPT)).json()
+
+    assert (body["user_micros"], body["rounding_residual_micros"]) == (1_000_000, -1)
+    assert body["difference_micros"] == 0
+
+
+async def test_no_export_table_refuses_the_close_saying_so(
+    client, users, api_app
+) -> None:
+    """With nothing to total from, the close answers 503 and writes nothing."""
+    api_app.dependency_overrides[get_invoice_totals] = lambda: None
+    try:
+        response = await _close(client, SEPT)
+    finally:
+        api_app.dependency_overrides.pop(get_invoice_totals, None)
+
+    assert response.status_code == 503
+    assert "GE_API_BILLING_EXPORT_TABLE" in response.json()["detail"]

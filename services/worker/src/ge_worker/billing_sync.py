@@ -21,6 +21,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
+from ge_api.services.compute_usage import IMPORT_LOCK
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
 from ge_core.metering.pricing import learned_price, prices_sku, same_price
@@ -34,7 +35,6 @@ BILLING_START = datetime(2026, 8, 1, tzinfo=UTC)
 WINDOW = timedelta(days=1)
 #: Rows newer than this may not be readable yet; the next sync takes them.
 EXPORT_LAG = timedelta(hours=1)
-_LOCK = "compute_bill_import"
 
 
 class _Export(Protocol):
@@ -82,7 +82,7 @@ async def sync_billing(
         lines = [line async for page in export.pages(since, until) for line in page]
         async with sessions() as session, session.begin():
             await session.execute(
-                sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(_LOCK)))
+                sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
             )
             current = await _watermark(session)
             if current is not None and current > since:
