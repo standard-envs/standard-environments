@@ -3523,11 +3523,12 @@ async def test_grading_retry_targets_another_version_of_the_task(
     assert await _configured_task_digests(session, retry.job_id) == {newer.digest}
 
 
-async def test_grading_retry_defaults_to_the_newest_regradable_version(
+async def test_a_shared_own_version_stays_the_default_and_a_newer_one_is_named(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
     """Nemotron 9936ea3f: its own version has a shared step, a newer one does not.
-    The page offers the newer one; the API switches only when it is named."""
+    Since 2026-10-18 the own version regrades and stays the default; the newer one
+    is offered too (a named version runs: test_grading_retry_targets_another_...)."""
     root = write_bundle(tmp_path / "shared-own")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
@@ -3550,21 +3551,21 @@ async def test_grading_retry_defaults_to_the_newest_regradable_version(
         f"/trials/{trial.trial_id}/retry-grading",
         headers=as_user("dev-contributor"),
     )
-    named = await client.post(
-        f"/trials/{trial.trial_id}/retry-grading",
-        json={"task_id": str(newer.task_id)},
-        headers=as_user("dev-contributor"),
-    )
 
     assert detail.json()["grading_retryable"] is True
     (default,) = [v for v in detail.json()["grading_task_versions"] if v["default"]]
-    assert default["task_id"] == str(newer.task_id)
+    assert default["task_id"] == str(task.task_id)
+    (offered,) = [
+        v
+        for v in detail.json()["grading_task_versions"]
+        if v["task_id"] == str(newer.task_id)
+    ]
+    assert offered["refusal"] is None
     # Codex security review: no task_id never runs another version's verifier.
-    assert unnamed.status_code == 409, unnamed.text
-    assert named.status_code == 202, named.text
-    retry = await session.get(JobSubmission, named.json()["job_id"])
-    assert retry is not None
-    assert retry.task_id == newer.task_id
+    assert unnamed.status_code == 202, unnamed.text
+    own = await session.get(JobSubmission, unnamed.json()["job_id"])
+    assert own is not None
+    assert own.task_id == task.task_id
 
 
 async def test_a_version_with_other_steps_is_never_offered(
@@ -3593,7 +3594,8 @@ async def test_a_version_with_other_steps_is_never_offered(
         f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
     )
 
-    assert detail.json()["grading_retryable"] is False
+    # The own version regrades (2026-10-18); only the renamed one is refused.
+    assert detail.json()["grading_retryable"] is True
     (newer,) = [
         v
         for v in detail.json()["grading_task_versions"]
@@ -3702,10 +3704,10 @@ async def test_a_pinned_regrade_never_moves_to_another_version(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
     """A run-group slot is one round's version: its regrade stays there even when
-    only a newer version could grade it."""
+    only a newer version could grade it (here the own version's steps differ)."""
     root = write_bundle(tmp_path / "shared-own-pinned")
     task_toml = root / "task.toml"
-    task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
+    task_toml.write_text(task_toml.read_text() + '\n[[steps]]\nname = "phase-two"\n')
     task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
     _, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="pinned"
@@ -3717,7 +3719,7 @@ async def test_a_pinned_regrade_never_moves_to_another_version(
     await session.flush()
     services = api_app.state.services
 
-    with pytest.raises(JobSubmissionRefused, match="shared-mode verifier"):
+    with pytest.raises(JobSubmissionRefused, match="differ from the recorded trial"):
         await retry_grading_job(
             session,
             trial.trial_id,

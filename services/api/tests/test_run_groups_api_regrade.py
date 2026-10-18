@@ -272,11 +272,11 @@ async def test_a_job_graded_in_place_regrades_through_its_trial(
     assert not regrade.sandbox_graded_in_place
 
 
-async def test_an_in_place_trial_harbor_refuses_is_not_offered_regrade(
+async def test_a_legacy_in_place_shared_trial_is_offered_regrade(
     client, session, users, tmp_path, bundle_storage
 ) -> None:
-    """Codex review, PR 978: a legacy in-place trial whose shared steps kept no
-    container record is refused by Harbor's rule, so the panel offers Retry only."""
+    """A legacy in-place trial whose shared steps kept no container record is
+    offered Regrade since 2026-10-18: Harbor keeps those steps' recorded verdicts."""
     root = write_bundle(tmp_path / "shared-bundle")
     (root / "task.toml").write_text(
         (root / "task.toml").read_text()
@@ -317,7 +317,7 @@ async def test_an_in_place_trial_harbor_refuses_is_not_offered_regrade(
     await session.flush()
 
     state = await _state(client, group_id)
-    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
 
 
 async def test_an_in_place_shared_trial_with_its_record_is_offered_regrade(
@@ -421,7 +421,7 @@ async def test_retry_state_reads_each_task_bundle_once(
 
     state = await _state(client, group_id)
 
-    assert (state["retryable_count"], state["regradable_count"]) == (2, 0)
+    assert (state["retryable_count"], state["regradable_count"]) == (2, 2)
     assert reads == [stored.archive_digest]
 
 
