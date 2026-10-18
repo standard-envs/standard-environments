@@ -1270,11 +1270,12 @@ export interface GradingTaskVersion {
 }
 
 /** What a regrade may change: the judge credential, the reviewed judge
- *  selectors and the task version. Empty keeps the source job's judge. */
+ *  selectors, the task version and the lane. Empty keeps the source job's. */
 export interface GradingRetryRequest {
   readonly judgeCredentialId?: string;
   readonly env?: Record<string, string>;
   readonly taskId?: string;
+  readonly environment?: string;
 }
 
 /** Parse retry controls from supplied trial detail, or fetch the detail when omitted. */
@@ -1314,6 +1315,7 @@ export async function retryTrialGrading(
       : {}),
     ...(request.env ? { env: request.env } : {}),
     ...(request.taskId ? { task_id: request.taskId } : {}),
+    ...(request.environment ? { environment: request.environment } : {}),
   };
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/retry-grading`,

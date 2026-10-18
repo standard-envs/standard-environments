@@ -7,9 +7,6 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from harbor.models.task.config import TaskConfig
-from harbor.models.trial.result import ContainerStateRecord, StepResult, TrialResult
-from harbor.trial.regrade import container_state_problem
-from pydantic import ValidationError
 
 from ge_core.task_tree import TaskPath
 
@@ -108,43 +105,11 @@ def recorded_step_names(payload: Mapping[str, Any]) -> tuple[str, ...]:
     )
 
 
-def _recorded_view(payload: Mapping[str, Any]) -> TrialResult:
-    """The parts of a recorded trial's result Harbor's container-state rule reads,
-    built without validating the rest of a payload that older Harbor versions wrote."""
-
-    def record(value: object) -> ContainerStateRecord | None:
-        """A stored container record, or None when the trial kept none or a
-        malformed one (then it is refused as missing, never a 503)."""
-        if not isinstance(value, Mapping):
-            return None
-        try:
-            return ContainerStateRecord.model_validate(value)
-        except ValidationError:
-            return None
-
-    steps = payload.get("step_results")
-    return TrialResult.model_construct(
-        container_state=record(payload.get("container_state")),
-        step_results=(
-            [
-                StepResult.model_construct(
-                    step_name=str(step.get("step_name")),
-                    container_state=record(step.get("container_state")),
-                )
-                for step in steps
-                if isinstance(step, Mapping)
-            ]
-            if isinstance(steps, list)
-            else None
-        ),
-    )
-
-
 def harbor_regrade_refusal(
     task_toml: str, recorded: Mapping[str, Any] | None = None
 ) -> str | None:
     """Why Harbor's regrade cannot grade *recorded* (a trial's result payload) with
-    this task, or None: Harbor's own same-steps and container-state rules."""
+    this task, or None: Harbor's same-steps rule. Missing container state is none."""
     try:
         config = TaskConfig.model_validate_toml(task_toml)
     except Exception as exc:  # Harbor raises TOML and validation errors alike
@@ -158,8 +123,4 @@ def harbor_regrade_refusal(
             f"task steps {names or 'none'} differ from the recorded trial's "
             f"{recorded_steps or 'none'}; Harbor replays the same ordered steps"
         )
-    # Replaying the agent's filesystem before a shared verifier is the live run's own
-    # trust: at launch that verifier already grades in the agent's container with the
-    # judge credential (two-vm-gcp-batch.md), and a regrade uses the run owner's
-    # credential (Codex review, PR 978).
-    return container_state_problem(config, _recorded_view(recorded))
+    return None

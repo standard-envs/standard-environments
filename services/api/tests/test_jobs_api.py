@@ -61,6 +61,7 @@ from ge_api.services.jobs import (
     prepare_grading_retry,
     retry_agent_job,
     retry_grading_job,
+    shipped_output_digest,
     shipped_regrade_root,
     submit_task_job,
 )
@@ -3427,19 +3428,21 @@ async def test_a_shared_step_with_its_container_record_is_regradable(
     assert response.status_code == 202, response.text
 
 
-async def test_grading_retry_refuses_a_shared_step_consistently(
+async def test_grading_retry_accepts_a_shared_step_without_a_record(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
     """A shared step from a trial with no container state record (every trial before
-    2026-10-15) cannot be regraded, the page and the submit saying why alike."""
+    2026-10-15, e.g. 9936ea3f) regrades: Harbor keeps its recorded verdict."""
     root = write_bundle(tmp_path / "multi-step-bundle")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
     task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
-    _, trial, _ = await _failed_grading_source(
-        client, api_app, session, task, tmp_path, suffix="multi-step"
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="multi-step-shared"
     )
+    _as_multi_step_tree(trial_dir)
     trial.harbor_payload = _STEP_PAYLOAD
+    await _reship(api_app, session, trial)
     await session.flush()
 
     detail = await client.get(
@@ -3450,25 +3453,10 @@ async def test_grading_retry_refuses_a_shared_step_consistently(
         headers=as_user("dev-contributor"),
     )
 
-    expected = (
-        "task cannot be regraded: a shared-mode verifier grades inside the agent's "
-        "container, which a regrade rebuilds from the recorded container state; it "
-        "is missing for phase-one (none). Trials recorded before container state "
-        "was kept cannot be regraded with this task."
-    )
     assert detail.status_code == 200, detail.text
-    assert detail.json()["grading_retryable"] is False
-    assert detail.json()["grading_retry_reason"] == expected
-    assert response.status_code == 409
-    assert response.json()["detail"] == expected
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(JobSubmission)
-            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
-        )
-        == 0
-    )
+    assert detail.json()["grading_retryable"] is True
+    assert detail.json()["grading_retry_reason"] is None
+    assert response.status_code == 202, response.text
 
 
 async def test_a_multi_step_trial_with_separate_steps_is_regradable(
@@ -5863,6 +5851,98 @@ async def test_a_remote_multi_trial_source_is_refused_with_the_reason(
     assert detail.json()["grading_retry_reason"] == expected
     assert response.status_code == 409
     assert response.json()["detail"] == expected
+
+
+def _admit_on(monkeypatch, admitted: list[str], kwargs: dict[str, object]) -> None:
+    """The retry route's lane admission, recording each lane it was asked for."""
+
+    async def admit(selection, **_kwargs):
+        """Admit *selection* as `resolve_sandbox` would, with fixed kwargs."""
+        admitted.append(selection.provider)
+        return selection.provider, dict(kwargs)
+
+    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", admit)
+
+
+async def test_a_local_trial_regrades_on_gcpbatch_from_its_shipped_tree(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """A retry may pick its lane (principal, 2026-10-18): a docker trial regrades on
+    gcpbatch from the tree its run shipped, named as that lane's CAS source."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="local-to-remote"
+    )
+    shipped = shipped_output_digest(source)
+    assert shipped is not None
+    admitted: list[str] = []
+    _admit_on(monkeypatch, admitted, {"project_id": "p", "region": "r"})
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"environment": "gcpbatch"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    ref = f"cas:{shipped}:{source.job_id}"
+    assert admitted == ["gcpbatch"]
+    assert replacement.environment == "gcpbatch"
+    assert replacement.sandbox_project_id == "p"
+    assert replacement.sandbox_region == "r"
+    assert replacement.source_evidence_digest == ref
+    assert "agents" not in replacement.harbor_job_config
+    assert replacement.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "cas", "path": ref}
+    ]
+
+
+async def test_a_remote_trial_regrades_on_docker_from_its_retained_tree(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """The other direction: a gcpbatch trial regrades on docker, its trial rebuilt
+    from the retained CAS tree the run archived under its own job id."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="remote-to-local"
+    )
+    shipped = shipped_output_digest(source)
+    assert shipped is not None
+    source.environment = "gcpbatch"
+    source.output_dir = None
+    source.retained_output_ref = f"cas:{shipped}:{source.job_id}"
+    source.provider_phases = []
+    source.harbor_job_config = {
+        **source.harbor_job_config,
+        "agents": [{"name": "nop"}],
+        "n_attempts": 1,
+    }
+    await session.flush()
+    admitted: list[str] = []
+    _admit_on(monkeypatch, admitted, {})
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"environment": "docker"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert admitted == ["docker"]
+    assert replacement.environment == "docker"
+    assert replacement.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": None}
+    ]
+    await prepare_grading_retry(
+        session,
+        replacement,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        storage=api_app.state.services.storage,
+    )
+    wrapper = Path(replacement.harbor_job_config["source_jobs"][0]["path"])
+    assert (wrapper / trial.trial_name / "result.json").is_file()
 
 
 async def test_a_remote_trial_without_retained_output_is_refused_with_the_reason(

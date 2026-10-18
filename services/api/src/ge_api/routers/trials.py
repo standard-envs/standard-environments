@@ -785,7 +785,7 @@ async def retry_trial_grading(
     request = body or GradingRetryRequest()
 
     async def admit_version(task: Task, selection: dict[str, Any]) -> dict[str, Any]:
-        """Admit another task version on the source's lane as a fresh run would."""
+        """Admit a task version on a lane as a fresh run would."""
         _, kwargs = await resolve_sandbox(
             SandboxSelection.model_validate(selection),
             settings=services.settings,
@@ -806,6 +806,7 @@ async def retry_trial_grading(
             judge_credential_id=request.judge_credential_id,
             env=request.env,
             task_id=request.task_id,
+            environment=request.environment,
             admit_version=admit_version,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
             image_liveness=image_liveness,

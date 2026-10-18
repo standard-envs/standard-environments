@@ -18,6 +18,13 @@ const TRIAL_DETAIL = {
 };
 const REPLACEMENT = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
 
+const LANES = {
+  lanes: [
+    { provider: "docker", label: "Local Docker", description: "", accepts_drafts: true, ready: true, reason: null },
+    { provider: "gcpbatch", label: "GCP Batch", description: "", accepts_drafts: true, ready: true, reason: null },
+  ],
+};
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -42,7 +49,9 @@ it("offers a retry when the retry state itself fails to load", async () => {
   let reads = 0;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => {
+    vi.fn(async (url: string) => {
+      // The lane list is its own read; only the trial's retry state fails here.
+      if (String(url).endsWith("/run-groups/readiness")) return Response.json(LANES);
       reads += 1;
       return reads === 1
         ? Response.json({ detail: "upstream unavailable" }, { status: 503 })
@@ -186,4 +195,33 @@ it("shows no version choice for a task with one version", async () => {
     await screen.findByRole("button", { name: "Retry grading" }),
   ).toBeEnabled();
   expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+it("grades on the chosen lane", async () => {
+  /** Picking a lane sends it with the retry; leaving it keeps the run's own. */
+  // 9936ea3f ran on Docker; its v4 grader builds only on amd64, so GCP Batch.
+  const posts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return Response.json({ job_id: REPLACEMENT }, { status: 202 });
+      }
+      if (String(url).endsWith("/run-groups/readiness")) return Response.json(LANES);
+      return Response.json(retryState([]));
+    }),
+  );
+  mount();
+
+  const select = await screen.findByRole("combobox", { name: "Lane to grade on" });
+  expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+    "the run's lane",
+    "Local Docker",
+    "GCP Batch",
+  ]);
+  await userEvent.selectOptions(select, "gcpbatch");
+  await userEvent.click(screen.getByRole("button", { name: "Retry grading" }));
+
+  await vi.waitFor(() => expect(posts).toEqual([{ environment: "gcpbatch" }]));
 });

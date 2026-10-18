@@ -1632,6 +1632,8 @@ class GradingRetryRequest(BaseModel):
     #: Another version of the trial's task (same org and name) to grade against;
     #: None takes the trial's own version when Harbor can regrade it, else the newest.
     task_id: UUID | None = None
+    #: The lane to regrade on, admitted as a fresh run's; None keeps the source's.
+    environment: str | None = Field(default=None, max_length=32)
 
 
 class GradingTaskVersionRead(BaseModel):
