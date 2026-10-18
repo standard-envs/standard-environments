@@ -22,7 +22,7 @@ TIMEOUT = (10, 90)
 QUERY_WAIT_MS = 60_000
 
 #: Every new export row since *since*, summed per import key. The partition filter is
-#: ingestion-day based and one day early, so a row exported at midnight is not missed.
+#: ingestion-day based, a day wide on each side, so a row exported at midnight is kept.
 QUERY = """
 SELECT
   FORMAT_DATE('%Y-%m-%d', DATE(usage_start_time, 'America/Los_Angeles')) AS usage_date,
@@ -43,6 +43,7 @@ SELECT
   FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6S+00:00', MAX(export_time)) AS exported_at
 FROM `{table}`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(@since, DAY), INTERVAL 1 DAY)
+  AND _PARTITIONTIME <= TIMESTAMP_ADD(TIMESTAMP_TRUNC(@until, DAY), INTERVAL 1 DAY)
   AND export_time > @since
   AND export_time <= @until
 GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11

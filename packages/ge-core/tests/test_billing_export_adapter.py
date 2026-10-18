@@ -97,3 +97,14 @@ async def test_cost_and_credits_are_whole_micro_dollars() -> None:
         for row in recorded["rows"]
     ]
     assert sum(line.cost_micros for line in lines[:40]) == int(sum(costs) * 1_000_000)
+
+
+def test_the_window_query_bounds_its_partitions_on_both_sides() -> None:
+    """Unbounded above, a window scanned every later partition (3.36 MB, 2026-10-18)."""
+    from ge_core.adapters.billing_export import QUERY
+
+    assert "_PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(@since, DAY)" in QUERY
+    assert (
+        "_PARTITIONTIME <= TIMESTAMP_ADD(TIMESTAMP_TRUNC(@until, DAY), INTERVAL 1 DAY)"
+        in QUERY
+    )
