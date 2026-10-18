@@ -200,3 +200,15 @@ def test_spot_gpu_skus_are_learned() -> None:
     )
     assert prices_sku("N1 Predefined Instance Core running in Virginia")
     assert prices_sku("Nvidia Tesla A100 80GB GPU running in Americas")
+
+
+def test_two_prices_learned_for_one_day_resolve_to_the_later() -> None:
+    """PR 1049 review: a second window can learn a new price for a day already priced;
+    rows come oldest recorded first, and the later one wins the tie."""
+    rows = [
+        _row("N2 Instance Core running in Americas", "hour", "0.03161"),
+        _row("N2 Instance Ram running in Americas", "gibibyte hour", "0.004237"),
+        _row("N2 Instance Core running in Americas", "hour", "0.04"),
+    ]
+    found = estimate(_batch(boot_disk_gib=None), Decimal(3600), rows, OCT)
+    assert found is not None and found.cents == 23  # 4 x 0.04 + 16 x 0.004237

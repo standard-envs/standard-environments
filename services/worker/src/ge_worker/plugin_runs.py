@@ -529,6 +529,8 @@ class PluginRunActivities:
             )
         if owner is not None and owner != self._deployment:
             # Another stack owns this run: stop only an execution this workflow started.
+            # Review note (PR 1048): no usage close here; the attempt key is per
+            # analysis, so the owning stack's finish closes it from the run it made.
             if launched is not None and launched.execution:
                 await deps.jobs.cancel(launched.execution)
             return

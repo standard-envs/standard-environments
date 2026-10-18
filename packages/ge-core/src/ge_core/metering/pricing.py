@@ -174,7 +174,8 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
 def _price_for(
     part: _Part, region: str | None, prices: Sequence[PriceRow], on: date
 ) -> PriceRow | None:
-    """The newest row for *part* in *region* in effect on *on*."""
+    """The newest row for *part* in *region* in effect on *on*; *prices* come oldest
+    recorded first, so a second row learned for the same day wins the tie."""
     found = [
         row
         for row in prices
@@ -183,7 +184,11 @@ def _price_for(
         and (row.sku == part.sku if part.exact else row.sku.startswith(part.sku))
         and (part.sku.startswith(SPOT_PREFIX) or not row.sku.startswith(SPOT_PREFIX))
     ]
-    return max(found, key=lambda row: row.effective_from, default=None)
+    return max(
+        enumerate(found),
+        key=lambda item: (item[1].effective_from, item[0]),
+        default=(0, None),
+    )[1]
 
 
 def _seconds_per(unit: str) -> int | None:

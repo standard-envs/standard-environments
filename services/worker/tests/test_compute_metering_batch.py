@@ -22,9 +22,11 @@ from ge_core.ports.runner import (
 from ge_worker import store
 from ge_worker.metering import (
     JobUsageMeter,
+    Launch,
     close_cloud_run,
     close_job_attempts,
     close_terminal_attempts,
+    record_launch,
 )
 
 NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
@@ -390,3 +392,28 @@ def test_every_metered_lane_runner_reports_its_launches(tmp_path):
     """The lane rows that meter compute are served by runners with the metering port."""
     assert {"gcpbatch"} == METERED_LANES
     assert isinstance(Harness(tmp_path).runner, RunnerLaunchMetering)
+
+
+async def test_an_attached_gpu_is_read_from_the_shape_spelling(session, users):
+    """PR 1049 review: the backfill gives only a machine type; a T4 attached to an n1
+    is still recorded with its GPU, as the live path records it."""
+    job = await _job(session)
+    await record_launch(
+        session,
+        Launch(
+            attempt_key=f"ge-{job.job_id}-agent",
+            user_id=job.submitted_by,
+            feature="harbor_run",
+            lane="gcpbatch",
+            subject_kind="job",
+            subject_id=str(job.job_id),
+            machine_type="n1-standard-4+nvidia-tesla-t4:1",
+            region="us-east1",
+            provisioning_model="STANDARD",
+            started_at=NOW,
+            phase="agent",
+        ),
+    )
+    attempt = await session.scalar(sa.select(ComputeUsageAttempt))
+    assert attempt is not None
+    assert (attempt.gpu_type, attempt.gpu_count, attempt.vcpus) == ("T4", 1, Decimal(4))

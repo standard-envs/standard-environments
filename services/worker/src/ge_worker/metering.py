@@ -25,6 +25,7 @@ from ge_core.adapters.cloud_run_jobs import (
     JobShape,
     LaunchRecorder,
 )
+from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, payer_for
 from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.shapes import machine_shape
@@ -70,6 +71,14 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
         shape = machine_shape(launch.machine_type)
         if shape is not None:
             vcpus, memory_mib = Decimal(shape.vcpus), shape.memory_mib
+    gpu_type, gpu_count = launch.gpu_type, launch.gpu_count
+    if not gpu_count and launch.machine_type:
+        try:  # a shape's spelling names its GPUs, as the live launch path reads them
+            gpu = gpu_of(launch.machine_type)
+        except GpuUnavailable:
+            gpu = None
+        if gpu is not None:
+            gpu_type, gpu_count = gpu.gpu_type, gpu.gpus
     region = launch.region.rsplit("/", 1)[-1] if launch.region else None
     await session.execute(
         pg_insert(ComputeUsageAttempt)
@@ -86,8 +95,8 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
             machine_type=launch.machine_type,
             vcpus=vcpus,
             memory_mib=memory_mib,
-            gpu_type=launch.gpu_type,
-            gpu_count=launch.gpu_count,
+            gpu_type=gpu_type,
+            gpu_count=gpu_count,
             boot_disk_gib=launch.boot_disk_gib,
             region=region,
             provisioning_model=launch.provisioning_model,
