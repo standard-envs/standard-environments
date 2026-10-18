@@ -4899,6 +4899,41 @@
         "title": "ComputeAttemptsRead",
         "type": "object"
       },
+      "ComputeCloudRunDayRead": {
+        "description": "One day's Cloud Run jobs pool beside its metered executions' estimates.",
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "estimate_cents": {
+            "title": "Estimate Cents",
+            "type": "integer"
+          },
+          "executions": {
+            "title": "Executions",
+            "type": "integer"
+          },
+          "pool_micros": {
+            "title": "Pool Micros",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "pool_micros",
+          "executions",
+          "unpriced",
+          "estimate_cents"
+        ],
+        "title": "ComputeCloudRunDayRead",
+        "type": "object"
+      },
       "ComputeFeatureRead": {
         "description": "One feature's attempts within a user-month.",
         "properties": {
@@ -27109,6 +27144,54 @@
           }
         },
         "summary": "Close",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/cloud-run-days": {
+      "get": {
+        "description": "Per day, the Cloud Run jobs pool beside the metered executions' estimates.",
+        "operationId": "readCloudRunDays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComputeCloudRunDayRead"
+                  },
+                  "title": "Response Readcloudrundays",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Cloud Run Days",
         "tags": [
           "admin"
         ]
