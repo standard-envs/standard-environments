@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
-from ge_core.metering.pricing import learned_price
+from ge_core.metering.pricing import learned_price, prices_sku, same_price
 from ge_core.metering.usage import next_month
 
 logger = logging.getLogger(__name__)
@@ -163,8 +163,8 @@ async def _refresh_prices(
     """Insert a dated price row for each SKU whose learned unit price moved (KTD6)."""
     totals: dict[tuple[str, str, str | None, str], tuple[Decimal, Decimal, date]] = {}
     for row in rows:
-        if row.cost_micros <= 0 or row.usage_amount <= 0:
-            continue  # free or rounded-away usage teaches no price
+        if row.cost_micros <= 0 or row.usage_amount <= 0 or not prices_sku(row.sku):
+            continue  # free, rounded away, or a SKU no estimate prices
         key = (row.sku, row.sku_id, row.region, row.usage_unit)
         cost, amount, day = totals.get(key, (Decimal(0), Decimal(0), row.usage_date))
         totals[key] = (
@@ -188,7 +188,7 @@ async def _refresh_prices(
             )
             .limit(1)
         )
-        if latest is not None and Decimal(latest) == price:
+        if latest is not None and same_price(price, Decimal(latest)):
             continue
         session.add(
             ComputePrice(
