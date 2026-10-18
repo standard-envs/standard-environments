@@ -1,0 +1,126 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:41Z"
+  kind: reread
+  status: pass
+  method: "Read the new Prompt caching section, the registry sentence and the login-entry rewrite sentence against platform_gateway_providers.cache_control_points, infra/litellm/config.yaml, cheaperinference_sync._registration, provider_sync._static_registration, ByokModelRegistration.payload, gateway_login_models._wanted, retained_cache_writes, DirectOpenRouterGateway.finish_run and the worker's _reconcile_model_usage; probe figures are the local LiteLLM 1.100.4 runs of 2026-10-18. Other sections were not reread."
+  details: "Prompt caching: per-row cache_marker_models drive LiteLLM injection points on four registration paths; login entries record cache_markers; cache writes are metered and priced apart from reads."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:42Z"
+  kind: reread
+  status: pass
+  method: "Read the DeepSeek paragraph against ProviderPrice, ModelProvider.cache_read_price_for_model, provider_http_catalogs._with_row_price and provider_sync._static_registration, and the prices against api-docs.deepseek.com/quick_start/pricing on 2026-10-18. Other sections were not reread."
+  details: "DeepSeek's static prices carry its peak cache-hit rate into the catalog route price and the gateway registration."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:43Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key route paragraph against migration e3a9c51f7b20, GatewayLoginModel and CostAttribution; searched the body for cost_attribution, cache-write attribution and schema head (the named heads are historical). Other sections were not reread."
+  details: "Migration e3a9c51f7b20 adds gateway_login_models.cache_markers and cost_attribution.n_cache_write_tokens."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/runbooks/relay-operations.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-prompt-caching"
+  at: "2026-10-18T20:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform_gateway_providers, model_providers, litellm_proxy, model_gateway, the worker service or schema_revision changed. Searched each body for cache_control, cache write/read, prompt caching, cost_attribution, gateway_login_models, ObservedModelUsage, finish_run, injection, session_id, model_list and schema-head claims; the only hits are historical heads or unrelated cache passages. Full notes were not reread."
+  details: "Gateway prompt-cache markers, cache-write metering, DeepSeek cache-hit price and schema head e3a9c51f7b20; no claim in these notes moves."

@@ -1827,6 +1827,10 @@ every child of a run group names the same model, `execution_snapshot` no longer 
 one name per child, which had refused every own-key launch of two or more tasks.
 The migration's downgrade refuses while `gateway_login_models` holds a live row or an
 own-key route is unreleased, because the table is the only record of those entries.
+Migration `e3a9c51f7b20` (2026-10-18) adds `gateway_login_models.cache_markers`, so an
+entry written without prompt-cache markers is rewritten on its login's next run, and
+`cost_attribution.n_cache_write_tokens`, the cache-write count a direct OpenRouter
+reconciliation priced and compares on replay.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries

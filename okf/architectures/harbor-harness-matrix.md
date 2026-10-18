@@ -135,7 +135,9 @@ credential (PR 346).
 as CheaperInference's does, under the same `GE_CHEAPERINFERENCE_BYOK_ENABLED`
 switch, with the same OpenAI-compatible Harbor channel and no new credential
 channel; its models are `deepseek/<model>`. DeepSeek is run-surface only; the
-judge dropdown does not offer it.
+judge dropdown does not offer it. Its static prices include DeepSeek's peak cache-hit
+rate (`ProviderPrice.input_cache_read_usd_per_million`, read 2026-10-18), which reaches
+both the catalog route price and the gateway registration.
 
 CheaperInference adds a credential-bound `byo_api_key` route without adding a
 new Harbor credential channel. The API advertises the provider only while the
