@@ -1,18 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { fetchBenchmarkShares, putBenchmarkShare, removeBenchmarkShare } from "@/data/custom-benchmarks-client";
+import { fetchBenchmarkShares, fetchShareCandidates, putBenchmarkShare, removeBenchmarkShare } from "@/data/custom-benchmarks-client";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 
-/** Manage named recipients without changing their application role. */
+/** Manage named recipients without changing their application role; the email field
+    suggests every account a share would accept. */
 export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
   benchmarkId: string; userId: string; onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const key = ["benchmark-shares", userId, benchmarkId];
   const recipients = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchBenchmarkShares(benchmarkId, signal) });
+  const candidatesKey = ["benchmark-share-candidates", userId, benchmarkId];
+  const candidates = useQuery({ queryKey: candidatesKey, queryFn: ({ signal }) => fetchShareCandidates(benchmarkId, signal) });
+  const candidatesList = useId();
   const [email, setEmail] = useState("");
   const [canEdit, setCanEdit] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
@@ -24,7 +28,10 @@ export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
       if ("userId" in action) await removeBenchmarkShare(benchmarkId, action.userId);
       else await putBenchmarkShare(benchmarkId, action.email, action.canEdit);
     },
-    onSuccess: async () => { setEmail(""); await queryClient.invalidateQueries({ queryKey: key }); },
+    onSuccess: async () => {
+      setEmail("");
+      await Promise.all([key, candidatesKey].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+    },
   });
 
   /** Submit only the email and selected permission shown in the form. */
@@ -41,7 +48,12 @@ export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
         <p className="text-sm text-muted">Share its tasks and evaluation results with an existing GE account. Edit also allows changes to the benchmark and tasks. Owner-only results stay private.</p>
         <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
           <label className="grid grow gap-1 text-sm">Account email
-            <input ref={input} className="input" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} disabled={change.isPending} />
+            <input ref={input} className="input" type="email" required autoComplete="off" list={candidatesList} value={email} onChange={(event) => setEmail(event.target.value)} disabled={change.isPending} />
+            <datalist id={candidatesList}>
+              {candidates.data?.map((person) => (
+                <option key={person.user_id} value={person.email} label={person.display_name ?? undefined} />
+              ))}
+            </datalist>
           </label>
           <label className="grid gap-1 text-sm">Access
             <select className="input" value={canEdit ? "edit" : "view"} onChange={(event) => setCanEdit(event.target.value === "edit")} disabled={change.isPending}>
@@ -66,6 +78,7 @@ export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
           ))}
         </ul>
         {change.error || recipients.error ? <p role="alert" className="text-sm text-err">{(change.error ?? recipients.error)?.message}</p> : null}
+        {candidates.error ? <p role="alert" className="text-sm text-err">Could not load account suggestions: {candidates.error.message}</p> : null}
         {change.isSuccess ? <p role="status" className="text-sm text-muted">Access updated.</p> : null}
         <div className="flex justify-end"><Button variant="ghost" onClick={onClose}>Done</Button></div>
       </div>

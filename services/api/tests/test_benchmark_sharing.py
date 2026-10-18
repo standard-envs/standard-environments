@@ -5,6 +5,7 @@ from test_custom_benchmarks_api import BODY, OWNER, STRANGER, _benchmark_with_fo
 
 from ge_api.db.tables import User
 from ge_api.testing import as_user
+from ge_core.ports.identity import Role
 
 
 async def test_share_view_edit_and_revoke(client, session, users) -> None:
@@ -414,3 +415,49 @@ async def test_later_unapproved_generated_evidence_is_not_shared(
     ]:
         response = await client.get(route, headers=as_user(STRANGER))
         assert response.status_code == 404, (route, response.text)
+
+
+async def test_share_candidates_offer_only_grantable_accounts(
+    client, session, users
+) -> None:
+    """Candidates are the accounts a grant would accept, shown to share managers."""
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 1)
+    session.add_all(
+        [
+            User(user_id="pal", role=Role.CONTRIBUTOR, email="pal@example.com"),
+            User(user_id="twin", role=Role.CONTRIBUTOR, email="LAB@example.com"),
+        ]
+    )
+    for user_id, email, active in [
+        (OWNER, "owner@example.com", True),
+        (STRANGER, "friend@example.com", True),
+        ("dev-lab", "lab@example.com", True),
+        ("dev-admin", "gone@example.com", False),
+    ]:
+        await session.execute(
+            sa.update(User)
+            .where(User.user_id == user_id)
+            .values(email=email, is_active=active)
+        )
+    path = f"/custom-benchmarks/{benchmark_id}"
+
+    async def emails() -> list[str]:
+        response = await client.get(f"{path}/share-candidates", headers=as_user(OWNER))
+        assert response.status_code == 200, response.text
+        return [row["email"] for row in response.json()]
+
+    # No email (dev-dev), duplicate (lab/LAB), inactive and the owner are left out.
+    assert await emails() == ["friend@example.com", "pal@example.com"]
+    assert (
+        await client.get(f"{path}/share-candidates", headers=as_user(STRANGER))
+    ).status_code == 404
+    grant = await client.put(
+        f"{path}/shares",
+        headers=as_user(OWNER),
+        json={"email": "friend@example.com", "can_edit": True},
+    )
+    assert grant.status_code == 204, grant.text
+    assert await emails() == ["pal@example.com"]
+    assert (
+        await client.get(f"{path}/share-candidates", headers=as_user(STRANGER))
+    ).status_code == 404

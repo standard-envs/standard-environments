@@ -32,6 +32,38 @@ async def require_share_manager(
     return benchmark
 
 
+async def share_candidates(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> list[User]:
+    """Active accounts a grant by email would accept: a unique email, not the owner,
+    and not already a recipient of this benchmark."""
+    benchmark = await require_share_manager(session, principal, benchmark_id)
+    email = sa.func.lower(User.email)
+    duplicated = (
+        sa.select(email)
+        .where(User.is_active.is_(True), User.email.is_not(None))
+        .group_by(email)
+        .having(sa.func.count() > 1)
+    )
+    shared = sa.select(CustomBenchmarkShare.user_id).where(
+        CustomBenchmarkShare.benchmark_id == benchmark_id
+    )
+    return list(
+        await session.scalars(
+            sa.select(User)
+            .where(
+                User.is_active.is_(True),
+                User.email.is_not(None),
+                User.email != "",
+                User.user_id != benchmark.owner_id,
+                User.user_id.not_in(shared),
+                email.not_in(duplicated),
+            )
+            .order_by(email, User.user_id)
+        )
+    )
+
+
 async def grant_benchmark(
     session: AsyncSession,
     principal: Principal,

@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the Sharing section (paragraphs on Share action, My tasks lists and owner-without-write Share) against custom-benchmark-cards.tsx, custom-benchmark-detail.tsx and benchmark_read in routers/custom_benchmarks.py; the rest of the note was not re-read."
   details: "Card share (2026-10-18): the Sharing section says the Share action is in the header's and each My benchmarks card's \u22ef menu, above Delete."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:30:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sharing section against benchmark_sharing.share_candidates, the share-candidates route in routers/custom_benchmarks.py and web/src/components/benchmark-sharing.tsx; the rest of the note was not re-read."
+  details: "Share picker (2026-10-18): the Sharing section says the email field suggests every account a grant would accept, from GET /custom-benchmarks/{id}/share-candidates, visible to owners and operators, 404 for editors and recipients."
