@@ -1,0 +1,14 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-cap-hint-four-rows"
+  at: "2026-10-18T18:47:30Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against SelectHeader, Capped, RunSelector and ModelRowSelector in benchmark-analyze.tsx and FourRowScroll; the rest of each note was not re-read."
+  details: "Analyze pickers: Select header shows the count against the eight-item Metrics cap, capped boxes explain it on hover, and both pickers show four rows and scroll."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-cap-hint-four-rows"
+  at: "2026-10-18T18:47:30Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against SelectHeader, Capped, RunSelector and ModelRowSelector in benchmark-analyze.tsx and FourRowScroll; the rest of each note was not re-read."
+  details: "Analyze pickers: Select header shows the count against the eight-item Metrics cap, capped boxes explain it on hover, and both pickers show four rows and scroll."

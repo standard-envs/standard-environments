@@ -18,6 +18,7 @@ const FIRST = "11111111-1111-4111-8111-111111111111";
 const XHIGH_ROW = "row:sha256:53109caf75f526c9ea3ae9d26f9cb9abf38a040f99a454907d5f7c29e396d337";
 const LOW_ROW = "row:sha256:ad55d4efe660b640bb26265318a837946d24e3a3eeb1eb11bf3602372bf5a608";
 const SECOND = "22222222-2222-4222-8222-222222222222";
+const CAP_TITLE = "Metrics compares up to 8 at a time. Clear one to pick this.";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
 vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable }: { launchable?: boolean }) => <span data-launchable={String(launchable)}>Analyze control</span> }));
@@ -643,6 +644,31 @@ it("bounds aggregate Metrics selections", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: /selected-8/ })).toBeDisabled();
   expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
+  expect(screen.getByRole("checkbox", { name: /selected-9/ }).parentElement).toHaveAttribute("title", CAP_TITLE);
+  expect(screen.getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
+  expect(within(screen.getByRole("region", { name: "Runs" })).getByRole("checkbox", { name: /selected-9/ })).toBeInTheDocument();
+});
+
+/** A custom benchmark's model rows show the same cap and scroll inside a four-row viewport. */
+it("explains the Metrics cap on custom model rows and lifts it in GE Analyze", async () => {
+  const [base] = groupPage.items;
+  const items = Array.from({ length: 9 }, (_, index) => ({ ...base, configuration_id: `sha256:cap-${index}`,
+    configuration: { ...base.configuration, reasoning_effort: `effort-${index}` } }));
+  const page = { ...groupPage, items, total: items.length };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", `/?view=analyze&${items.slice(0, 8).map((item) => `compare=row:${item.configuration_id}`).join("&")}`);
+  mount("custom");
+  const ninth = await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · effort-8" });
+  expect(ninth).toBeDisabled();
+  expect(ninth.parentElement).toHaveAttribute("title", CAP_TITLE);
+  const region = screen.getByRole("region", { name: "Model rows" });
+  expect(within(region).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
+  expect(screen.queryByText(/Compare up to 8/)).not.toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  expect(ninth).toBeEnabled();
+  expect(ninth.parentElement).not.toHaveAttribute("title");
+  expect(within(region).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent(/^Select$/);
 });
 
 /** Analysis status does not load unused live snapshots, even for an oversized shared selection. */
