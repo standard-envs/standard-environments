@@ -4,13 +4,15 @@ A Nextra (Next.js) site that takes a new Python/TypeScript engineer through the 
 
 ## View it
 
+From `ramp-up/` at the repo root:
+
 ```sh
-npm ci
-npm run build
-npm start        # http://localhost:3000
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start      # http://localhost:3000
 ```
 
-or `npm run dev` for live editing.
+or `pnpm dev` for live editing.
 
 ## Known gaps
 
