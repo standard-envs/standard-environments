@@ -2861,4 +2861,4 @@ keeping a trial audit row does not retain its derived metrics.
 
 Runtime schema readiness uses compute-usage revision head `e689f6cb0dec`, which
 adds the append-only compute usage books (`compute-usage-metering.md`) after
-prompt-content revision `d58b9e4c2a71`. It changes no run execution or evidence tables.
+analysis-trials revision `e7a3c91f5b20`. It changes no run execution or evidence tables.

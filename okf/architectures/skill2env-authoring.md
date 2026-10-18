@@ -1112,4 +1112,4 @@ creation receipt, Oracle/NOP control or solver score establishes that approval.
 
 ## Compute usage metering (2026-10-18)
 
-skill2env's Batch runner reports each phase VM it creates to the compute usage meter; with no phase report, its attempt closes from launch to terminal and says so (`compute-usage-metering.md`).
+skill2env's Batch runner reports each phase VM it creates to the compute usage meter. Generation's attempt ends at its own VM's Batch event times when validation starts; validation, the last phase, has no phase report, so it closes from launch to terminal and says so (`compute-usage-metering.md`).
