@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/metrics-hint-wording"
+  at: "2026-10-18T21:25:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-benchmark Analyze paragraph against benchmark-analyze.tsx's ModelRowSelector hint text (Metrics branch); other sections not re-read."
+  details: "Metrics hint points to the GE Analyze tab."
