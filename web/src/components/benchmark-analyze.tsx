@@ -126,7 +126,7 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
     }
     // A row that is a whole run targets it, so its earlier reports show; any other row analyzes the jobs behind its attempts.
     const only = wholeGroup && runs.size === 1 && rowsPerRun.get([...runs.keys()][0]) === 1 ? [...runs.keys()][0] : undefined;
-    const target: AnalysisTarget = only ? { kind: "run_group", groupId: only } : { kind: "jobs", jobIds: [...new Set(row.evidence.map((item) => item.job_id))] };
+    const target: AnalysisTarget = only ? { kind: "run_group", groupId: only } : { kind: "jobs", jobIds: [...new Set(row.evidence.map((item) => item.job_id))], trialIds: [...new Set(row.evidence.map((item) => item.trial_id))].sort() };
     // A run that launched several targets pools into several rows, so its id is scoped to the row.
     const children = [...runs].map(([groupId, evidence]): Candidate => ({
       id: `row:${row.configuration_id}/run:${groupId}`, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison, trialRuns,

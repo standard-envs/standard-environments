@@ -4199,6 +4199,8 @@ class AnalysisRead(BaseModel):
     baseline_analysis_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
+    #: The trials a row-scoped jobs analysis read; empty when it read whole jobs.
+    trial_ids: list[UUID] = Field(default_factory=list)
     file_count: int | None = Field(default=None, ge=1)
     unpacked_bytes: int | None = Field(default=None, ge=0)
     producer: str
@@ -4242,6 +4244,8 @@ class PluginRunLaunch(BaseModel):
     round_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: list[UUID] = Field(default_factory=list)
+    #: Narrows `job_ids` to these trials, so one model of a multi-model run is read.
+    trial_ids: list[UUID] = Field(default_factory=list)
 
 
 class PluginLaunchOptionsRead(BaseModel):

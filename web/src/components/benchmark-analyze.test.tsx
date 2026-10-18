@@ -312,7 +312,7 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
 function savedAnalysis(fields: Partial<Analysis>): Analysis {
   return {
     analysisId: FIRST, targetKind: "run_group", roundId: null, roundRevision: null, currentRevision: null, stale: false,
-    groupId: null, jobIds: [], status: "ready", agent: "codex", error: null, canCancel: false, canDelete: false,
+    groupId: null, jobIds: [], trialIds: [], status: "ready", agent: "codex", error: null, canCancel: false, canDelete: false,
     tokens: null, fileCount: 3, producer: "run-analysis@0.4.1", model: null, author: "Ada", createdAt: "2026-10-13T12:00:00Z",
     ...fields,
   };
@@ -598,13 +598,13 @@ it("analyzes a row pooled from several runs by its jobs, launchable only when th
   const user = userEvent.setup();
   mount("custom");
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
-  const target = JSON.stringify({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id, other.job_id] });
+  const target = JSON.stringify({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id, other.job_id], trialIds: xhigh.evidence.map((item) => item.trial_id).sort() });
   const pooled = await waitFor(() => screen.getAllByText("Analyze control").find((control) => control.getAttribute("data-target") === target)!);
   await waitFor(() => expect(fetchRunGroup).toHaveBeenCalledWith(other.group_id, expect.anything()));
   expect(pooled).toHaveAttribute("data-launchable", "false");
 });
 
-it("analyzes a run that feeds several rows by each row's own jobs, not the whole run", async () => {
+it("analyzes a run that feeds several rows by each row's own trials, not the whole run or its jobs", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const shared = xhigh.evidence[0].group_id;
   // One run group that launched both targets pools into both model rows.
@@ -617,7 +617,8 @@ it("analyzes a run that feeds several rows by each row's own jobs, not the whole
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
   const targets = (await screen.findAllByText("Analyze control")).map((control) => JSON.parse(control.getAttribute("data-target")!));
   expect(targets).not.toContainEqual({ kind: "run_group", groupId: shared });
-  expect(targets).toContainEqual({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id] });
+  // The shared run's jobs hold every model's trials, so the row names its own.
+  expect(targets).toContainEqual({ kind: "jobs", jobIds: [xhigh.evidence[0].job_id], trialIds: xhigh.evidence.map((item) => item.trial_id).sort() });
 });
 
 it("keeps the selection's Task QA handoff while a row's report is viewed", async () => {

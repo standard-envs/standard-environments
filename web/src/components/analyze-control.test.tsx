@@ -27,6 +27,7 @@ function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.An
     stale: false,
     groupId: GROUP_ID,
     jobIds: [],
+    trialIds: [],
     status: "ready",
     agent: null,
     error: null,

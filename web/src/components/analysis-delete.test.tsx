@@ -13,7 +13,7 @@ const ID = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
 function analysis(fields: Partial<analysesApi.Analysis> = {}): analysesApi.Analysis {
   return {
     analysisId: ID, targetKind: "run_group", roundId: null, roundRevision: null, currentRevision: null, stale: false,
-    groupId: "11111111-1111-4111-8111-111111111111", jobIds: [], status: "ready", agent: "codex", error: null,
+    groupId: "11111111-1111-4111-8111-111111111111", jobIds: [], trialIds: [], status: "ready", agent: "codex", error: null,
     canCancel: false, canDelete: true, tokens: null, fileCount: 3, producer: "run-analysis@0.4.1", model: null,
     author: "Ada", createdAt: "2026-10-14T01:00:00Z", ...fields,
   };

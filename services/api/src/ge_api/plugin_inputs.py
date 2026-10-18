@@ -23,7 +23,14 @@ from ge_api.comparison_limits import (
     MAX_COMPARISON_INPUT_BYTES,
     encode_comparison_snapshot,
 )
-from ge_api.db.tables import Analysis, AnalysisJob, AnalysisSource, JobSubmission, User
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisJob,
+    AnalysisSource,
+    AnalysisTrial,
+    JobSubmission,
+    User,
+)
 
 # Review (PR 827), by design: the recorder calls the read routes themselves, so the
 # recorded bodies and their access checks are exactly what `ra_fetch` gets over HTTP;
@@ -126,16 +133,26 @@ class _Recorder:
         return body
 
     async def job(
-        self, job_id: str, selected_trials: set[str] | None = None
+        self,
+        job_id: str,
+        selected_trials: set[str] | None = None,
+        *,
+        redact: bool = True,
     ) -> dict[str, Any] | None:
-        """Record a job and task, limiting trials to selected_trials when given."""
+        """Record a job and task, limiting trials to selected_trials when given; a
+        refinement also *redact*s the job to its status fields, a row scope does not."""
         p, s = self.principal, self.session
         job = await self.read(
             f"/jobs/{job_id}", get_job(p, s, self.reads.live_relays, UUID(job_id))
         )
         if job is None:
             return None
-        if selected_trials is not None:
+        if selected_trials is not None and not redact:
+            job = dict(job)
+            self.responses[f"/jobs/{job_id}"] = job
+            for key in ("trial_ids", "live_trial_ids"):
+                job[key] = [t for t in job.get(key, []) if str(t) in selected_trials]
+        elif selected_trials is not None:
             job = {
                 key: job[key]
                 for key in (
@@ -235,9 +252,14 @@ async def record_inputs(
         job_ids = await recorder.group(spec.group_id)
     else:
         job_ids = [str(job_id) for job_id in spec.job_ids]
+    # A refinement's selection redacts each job; a row-scoped target only narrows it.
+    scope = set(map(str, spec.trial_ids)) or None
     trial_ids: list[str] = []
     for job_id in dict.fromkeys(job_ids):
-        job = await recorder.job(job_id, selected_trials)
+        if selected_trials is not None:
+            job = await recorder.job(job_id, selected_trials)
+        else:
+            job = await recorder.job(job_id, scope, redact=False)
         trial_ids += [str(trial_id) for trial_id in (job or {}).get("trial_ids", [])]
     entries: list[LayerEntry] = []
     for trial_id in dict.fromkeys(trial_ids):
@@ -488,6 +510,13 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
         .where(AnalysisJob.analysis_id == analysis.analysis_id)
         .order_by(AnalysisJob.job_id)
     )
+    trial_ids = tuple(
+        await session.scalars(
+            sa.select(AnalysisTrial.trial_id)
+            .where(AnalysisTrial.analysis_id == analysis.analysis_id)
+            .order_by(AnalysisTrial.trial_id)
+        )
+    )
     source_ids = tuple(
         await session.scalars(
             sa.select(AnalysisSource.source_analysis_id)
@@ -512,6 +541,7 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
         round_id=analysis.round_id,
         group_id=analysis.group_id,
         job_ids=tuple(job_ids),
+        trial_ids=trial_ids,
         analysis_ids=source_ids,
         baseline_analysis_id=analysis.baseline_analysis_id,
     )

@@ -704,7 +704,8 @@ their configuration ahead of `requested`, so pooled harness versions stay one se
 A row's snapshot is cached in the browser until its trial list changes, and Analyze
 reads the leaderboard page once per comparison instead of polling it.
 On the GE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
-selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names.
+selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.
+The narrowed set is stored in `analysis_trials`, staged with only those trials (job bodies unredacted), and matched exactly.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
 fetch full trajectory bodies. Both responses share a typed compact projection contract,
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.

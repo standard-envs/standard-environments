@@ -40,3 +40,45 @@
   status: pass
   method: "Re-read the merged custom-benchmark Analyze paragraph and the Metrics-cap and model-row paragraphs after merging #1046 (71e3e8d14), against the merged benchmark-analyze.tsx; other sections not re-read."
   details: "Merged #1046's four-row scroll and cap hint with per-row GE Analyze; GE Analyze rows have no selection."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T20:17:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-benchmark Analyze paragraph, the GE Analyze model-row lines and the analyses-table paragraph against services/analyses.py (target_spec, _check_trials, analysis_facts), plugin_runs.py launch and _active_launch, plugin_inputs.py record_inputs and staging_target, the 20261018 migration and benchmark-analyze.tsx rowCandidates; other sections not re-read."
+  details: "Row-scoped GE Analyze: jobs targets narrowed by trial_ids, stored in analysis_trials and staged with only those trials."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T20:17:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-benchmark Analyze paragraph, the GE Analyze model-row lines and the analyses-table paragraph against services/analyses.py (target_spec, _check_trials, analysis_facts), plugin_runs.py launch and _active_launch, plugin_inputs.py record_inputs and staging_target, the 20261018 migration and benchmark-analyze.tsx rowCandidates; other sections not re-read."
+  details: "Row-scoped GE Analyze: jobs targets narrowed by trial_ids, stored in analysis_trials and staged with only those trials."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T20:17:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-benchmark Analyze paragraph, the GE Analyze model-row lines and the analyses-table paragraph against services/analyses.py (target_spec, _check_trials, analysis_facts), plugin_runs.py launch and _active_launch, plugin_inputs.py record_inputs and staging_target, the 20261018 migration and benchmark-analyze.tsx rowCandidates; other sections not re-read."
+  details: "Row-scoped GE Analyze: jobs targets narrowed by trial_ids, stored in analysis_trials and staged with only those trials."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T20:18:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for trial_ids, selected trial and the refinement staging paragraph (lines 262-268), read it against plugin_inputs.Recorder.job: a refinement still passes selected_trials and keeps the allowlisted, redacted job body; the new row scope uses redact=False and is described in run-outcome-classification. Other sections not read."
+  details: "plugin_inputs/plugin_runs changed for row-scoped jobs targets; refinement staging unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T20:18:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py exports the new AnalysisTrial model; searched both notes for analysis_jobs, AnalysisJob, trial_ids and launch_plugin_run duplicate-launch wording and found no statement the change alters. Bodies not otherwise read."
+  details: "New analysis_trials table export only."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T20:18:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py exports the new AnalysisTrial model; searched both notes for analysis_jobs, AnalysisJob, trial_ids and launch_plugin_run duplicate-launch wording and found no statement the change alters. Bodies not otherwise read."
+  details: "New analysis_trials table export only."
