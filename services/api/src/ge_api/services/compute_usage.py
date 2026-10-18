@@ -10,15 +10,28 @@ lines less the carried-in ones equal Google's invoice for it.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date
-from typing import Protocol
+from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from enum import StrEnum
+from typing import Any, Protocol
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputeUsageAmount
+from ge_api.db.tables import (
+    ComputeBillLine,
+    ComputeMarkup,
+    ComputeMonthClose,
+    ComputeUsageAmount,
+    ComputeUsageAttempt,
+    ComputeUsageClose,
+)
 from ge_core.metering.cost_classes import CostClass
+from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.usage import PLATFORM_COMPUTE_ACCOUNT, AmountKind
 
 MICROS_PER_CENT = 10_000
@@ -55,6 +68,8 @@ class MonthLines:
     carried_in_months: list[str] = field(default_factory=list)
     rounding_residual_micros: int = 0
     latest_usage_date: date | None = None
+    #: The always-on line by bill service (Cloud SQL, Compute Engine, ...).
+    always_on_by_service: dict[str, int] = field(default_factory=dict)
 
     @property
     def total_micros(self) -> int:
@@ -92,6 +107,15 @@ async def month_lines(session: AsyncSession, month: str) -> MonthLines:
             lines.unattributed_micros += int(cost or 0)
         else:
             run_compute = int(cost or 0)
+    by_service = await session.execute(
+        sa.select(ComputeBillLine.service, sa.func.sum(ComputeBillLine.cost_micros))
+        .where(booked, ComputeBillLine.cost_class == CostClass.ALWAYS_ON)
+        .group_by(ComputeBillLine.service)
+        .order_by(sa.func.sum(ComputeBillLine.cost_micros).desc())
+    )
+    lines.always_on_by_service = {
+        name: int(cost or 0) for name, cost in by_service.tuples()
+    }
     carried = await session.execute(
         sa.select(
             ComputeBillLine.invoice_month,
@@ -216,3 +240,329 @@ async def close_month(
     session.add(row)
     await session.flush()
     return row
+
+
+# The owner's reading views (R15-R18). A user-month is the attempts that started in
+# that month on the bill's own day (America/Los_Angeles); the lines and the close
+# above are the money booked into it. Each attempt carries three numbers, and a
+# number with no value carries one named state instead, so no blank reads as $0.00.
+
+BILL_DAY = ZoneInfo("America/Los_Angeles")
+#: Google exports a day's usage over the next day or so (probe 2026-10-18: each
+#: partition holds usage from the day before), so the newest imported day and the
+#: one before it are still filling.
+EXPORT_FILLING_DAYS = 1
+
+
+class NumberState(StrEnum):
+    """Why an attempt's number has no value yet, or `value` when it has one."""
+
+    VALUE = "value"
+    RUNNING = "running"
+    UNPRICED = "unpriced"
+    PENDING_EXPORT = "pending_export"
+    NOT_BILLED_PER_RUN = "not_billed_per_run"
+    UNMATCHED = "unmatched"
+
+
+@dataclass(frozen=True, slots=True)
+class Number:
+    """One of an attempt's three numbers: cents, or the state saying why none."""
+
+    cents: int | None
+    state: NumberState
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptView:
+    """One attempt as the drill-down shows it."""
+
+    attempt: ComputeUsageAttempt
+    close: ComputeUsageClose | None
+    estimate: Number
+    billed: Number
+    allocated: Number
+
+    @property
+    def outcome(self) -> str:
+        """How it ended, or `running`."""
+        return self.close.outcome.value if self.close is not None else "running"
+
+
+@dataclass(frozen=True, slots=True)
+class Markup:
+    """The markup row prices are shown at."""
+
+    markup_id: UUID
+    multiplier: Decimal
+    effective_from: date
+
+    def price(self, cents: int) -> int:
+        """*cents* at this markup, whole cents half up."""
+        return int((cents * self.multiplier).quantize(Decimal(1), ROUND_HALF_UP))
+
+
+async def current_markup(session: AsyncSession, today: date) -> Markup | None:
+    """The markup row in effect *today*."""
+    row = await session.scalar(
+        sa.select(ComputeMarkup)
+        .where(ComputeMarkup.effective_from <= today)
+        .order_by(ComputeMarkup.effective_from.desc())
+        .limit(1)
+    )
+    return (
+        Markup(row.markup_id, Decimal(row.multiplier), row.effective_from)
+        if row
+        else None
+    )
+
+
+def _month_bounds(month: str) -> tuple[datetime, datetime]:
+    """The month's first and next month's first instant, on the bill's day."""
+    year, number = (int(part) for part in month.split("-"))
+    start = datetime(year, number, 1, tzinfo=BILL_DAY)
+    following = datetime(year + number // 12, number % 12 + 1, 1, tzinfo=BILL_DAY)
+    return start, following
+
+
+async def attempt_views(
+    session: AsyncSession, month: str, *, user_id: str | None = None
+) -> list[AttemptView]:
+    """Every attempt started in *month* (one user's when named), newest first."""
+    start, end = _month_bounds(month)
+    where = [
+        ComputeUsageAttempt.started_at >= start,
+        ComputeUsageAttempt.started_at < end,
+    ]
+    if user_id is not None:
+        where.append(ComputeUsageAttempt.user_id == user_id)
+    rows = (
+        (
+            await session.execute(
+                sa.select(ComputeUsageAttempt, ComputeUsageClose)
+                .outerjoin(
+                    ComputeUsageClose,
+                    ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id,
+                )
+                .where(*where)
+                .order_by(
+                    ComputeUsageAttempt.started_at.desc(),
+                    ComputeUsageAttempt.attempt_key,
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    if not rows:
+        return []
+    ids = [attempt.attempt_id for attempt, _ in rows]
+    estimates: dict[UUID, int] = {}
+    billed: dict[UUID, int] = {}
+    allocated: dict[UUID, int] = {}
+    latest = _latest_runs()
+    amounts = await session.execute(
+        sa.select(
+            ComputeUsageAmount.attempt_id,
+            ComputeUsageAmount.kind,
+            ComputeUsageAmount.cents,
+            ComputeUsageAmount.allocation_run_id,
+        ).where(
+            ComputeUsageAmount.attempt_id.in_(ids),
+            sa.or_(
+                ComputeUsageAmount.kind != AmountKind.ALLOCATED,
+                ComputeUsageAmount.allocation_run_id.in_(
+                    sa.select(latest.c.allocation_run_id).where(latest.c.rank == 1)
+                ),
+            ),
+        )
+    )
+    for attempt_id, kind, cents, _ in amounts.tuples():
+        if kind is AmountKind.ESTIMATE:
+            estimates[attempt_id] = cents
+        elif kind is AmountKind.ALLOCATED:
+            allocated[attempt_id] = allocated.get(attempt_id, 0) + cents
+        else:
+            billed[attempt_id] = billed.get(attempt_id, 0) + cents
+    newest_day = await session.scalar(
+        sa.select(sa.func.max(ComputeBillLine.usage_date))
+    )
+    return [
+        _view(attempt, close, estimates, billed, allocated, newest_day)
+        for attempt, close in rows
+    ]
+
+
+def _latest_runs() -> sa.Subquery:
+    """Each (service, day)'s allocation runs ranked newest first."""
+    return (
+        sa.select(
+            ComputeUsageAmount.allocation_run_id,
+            sa.func.row_number()
+            .over(
+                partition_by=(
+                    ComputeUsageAmount.allocation_service,
+                    ComputeUsageAmount.allocation_date,
+                ),
+                order_by=ComputeUsageAmount.recorded_at.desc(),
+            )
+            .label("rank"),
+        )
+        .where(ComputeUsageAmount.kind == AmountKind.ALLOCATED)
+        .subquery()
+    )
+
+
+def _view(
+    attempt: ComputeUsageAttempt,
+    close: ComputeUsageClose | None,
+    estimates: dict[UUID, int],
+    billed: dict[UUID, int],
+    allocated: dict[UUID, int],
+    newest_day: date | None,
+) -> AttemptView:
+    """The attempt's three numbers, each a value or the state saying why not."""
+    key = attempt.attempt_id
+
+    def number(found: dict[UUID, int], missing: NumberState) -> Number:
+        """The value in *found*, else running while open, else *missing*."""
+        if key in found:
+            return Number(found[key], NumberState.VALUE)
+        return Number(None, NumberState.RUNNING if close is None else missing)
+
+    filling = (
+        close is None
+        or newest_day is None
+        or (
+            close.ended_at.astimezone(BILL_DAY).date()
+            >= newest_day - timedelta(days=EXPORT_FILLING_DAYS)
+        )
+    )
+    waiting = NumberState.PENDING_EXPORT if filling else NumberState.UNMATCHED
+    per_run = attempt.lane != CLOUD_RUN_LANE
+    return AttemptView(
+        attempt,
+        close,
+        number(estimates, NumberState.UNPRICED),
+        number(billed, waiting)
+        if per_run
+        else Number(None, NumberState.NOT_BILLED_PER_RUN),
+        number(allocated, waiting),
+    )
+
+
+@dataclass
+class Totals:
+    """Summed numbers for a group of attempts, with how many lack each one."""
+
+    attempts: int = 0
+    estimate_cents: int = 0
+    billed_cents: int = 0
+    allocated_cents: int = 0
+    running: int = 0
+    unpriced: int = 0
+    pending_export: int = 0
+
+    def add(self, view: AttemptView) -> None:
+        """Count *view* in."""
+        self.attempts += 1
+        self.estimate_cents += view.estimate.cents or 0
+        self.billed_cents += view.billed.cents or 0
+        self.allocated_cents += view.allocated.cents or 0
+        self.running += view.close is None
+        self.unpriced += view.estimate.state is NumberState.UNPRICED
+        self.pending_export += NumberState.PENDING_EXPORT in (
+            view.billed.state,
+            view.allocated.state,
+        )
+
+
+def totals_by(
+    views: Iterable[AttemptView], key: Callable[[AttemptView], str]
+) -> dict[str, Totals]:
+    """*views* summed per *key*, in first-seen order."""
+    found: dict[str, Totals] = {}
+    for view in views:
+        found.setdefault(key(view), Totals()).add(view)
+    return found
+
+
+@dataclass
+class Accuracy:
+    """One lane's estimate set against billed and against allocated, over the attempts
+    that have both numbers, so a missing one never reads as a miss."""
+
+    lane: str
+    billed_attempts: int = 0
+    estimate_for_billed_cents: int = 0
+    billed_cents: int = 0
+    allocated_attempts: int = 0
+    estimate_for_allocated_cents: int = 0
+    allocated_cents: int = 0
+
+
+def accuracy(views: Iterable[AttemptView]) -> list[Accuracy]:
+    """Per lane, estimate against billed and estimate against allocated (R17)."""
+    found: dict[str, Accuracy] = {}
+    for view in views:
+        if view.estimate.cents is None:
+            continue
+        row = found.setdefault(view.attempt.lane, Accuracy(view.attempt.lane))
+        if view.billed.cents is not None:
+            row.billed_attempts += 1
+            row.estimate_for_billed_cents += view.estimate.cents
+            row.billed_cents += view.billed.cents
+        if view.allocated.cents is not None:
+            row.allocated_attempts += 1
+            row.estimate_for_allocated_cents += view.estimate.cents
+            row.allocated_cents += view.allocated.cents
+    return sorted(found.values(), key=lambda row: row.lane)
+
+
+_SORTS: dict[str, Callable[[AttemptView], Any]] = {
+    "started": lambda view: view.attempt.started_at,
+    "estimate": lambda view: view.estimate.cents or -1,
+    "billed": lambda view: view.billed.cents or -1,
+    "outcome": lambda view: view.outcome,
+}
+ATTEMPT_SORTS = tuple(_SORTS)
+
+
+def attempt_page(
+    views: Sequence[AttemptView], *, sort: str, page: int, page_size: int
+) -> tuple[list[AttemptView], int]:
+    """One page of *views*, largest or newest first by *sort*, and the total count."""
+    ordered = sorted(views, key=_SORTS[sort], reverse=True)
+    first = (page - 1) * page_size
+    return ordered[first : first + page_size], len(ordered)
+
+
+async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
+    """Every month the books hold, newest first: (month, closed, newest usage day)."""
+    booked = await session.execute(
+        sa.select(
+            ComputeBillLine.booked_month, sa.func.max(ComputeBillLine.usage_date)
+        ).group_by(ComputeBillLine.booked_month)
+    )
+    found: dict[str, date | None] = dict(booked.tuples().all())
+    started = await session.scalars(
+        sa.select(
+            sa.func.to_char(
+                sa.func.timezone("America/Los_Angeles", ComputeUsageAttempt.started_at),
+                "YYYY-MM",
+            )
+        ).distinct()
+    )
+    for month in started:
+        found.setdefault(month, None)
+    closed = set(await session.scalars(sa.select(ComputeMonthClose.invoice_month)))
+    return [
+        (month, month in closed, found[month]) for month in sorted(found, reverse=True)
+    ]
+
+
+async def month_close(session: AsyncSession, month: str) -> ComputeMonthClose | None:
+    """The month's close row, if it is closed."""
+    return await session.scalar(
+        sa.select(ComputeMonthClose).where(ComputeMonthClose.invoice_month == month)
+    )

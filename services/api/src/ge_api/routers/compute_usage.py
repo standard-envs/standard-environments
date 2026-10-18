@@ -2,23 +2,57 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
+from ge_api.db.tables.identity import User
 from ge_api.deps import ApiConfig, DbSession, Owner
-from ge_api.schemas import ComputeMonthCloseRead, ComputeMonthLinesRead
+from ge_api.schemas import (
+    ComputeAccuracyRead,
+    ComputeAttemptRead,
+    ComputeAttemptsRead,
+    ComputeFeatureRead,
+    ComputeGapRead,
+    ComputeMarkupRead,
+    ComputeMonthCloseRead,
+    ComputeMonthLinesRead,
+    ComputeMonthRead,
+    ComputeMonthsRead,
+    ComputeMonthSummaryRead,
+    ComputeNumberRead,
+    ComputeTotalsRead,
+    ComputeUserMonthRead,
+)
 from ge_api.services.compute_usage import (
+    MICROS_PER_CENT,
+    AttemptView,
     InvoiceTotals,
+    Markup,
     MonthAlreadyClosed,
+    Number,
+    Totals,
+    accuracy,
+    attempt_page,
+    attempt_views,
     close_month,
+    current_markup,
+    month_close,
     month_lines,
+    months,
+    totals_by,
 )
 from ge_core.adapters.billing_export import BillingExport
 
 router = APIRouter(prefix="/admin/compute-usage", tags=["admin"])
 
 Month = Annotated[str, Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+#: Platform jobs (no submitting user) are listed under this id.
+PLATFORM_USER = "platform"
+#: Attempts per drill-down page.
+PAGE_SIZE = 50
 
 
 def get_invoice_totals(api: ApiConfig) -> InvoiceTotals | None:
@@ -32,13 +66,222 @@ def get_invoice_totals(api: ApiConfig) -> InvoiceTotals | None:
 Invoices = Annotated[InvoiceTotals | None, Depends(get_invoice_totals)]
 
 
-@router.get("/months/{month}", response_model=ComputeMonthLinesRead)
+def _markup_read(markup: Markup | None) -> ComputeMarkupRead | None:
+    """The markup row as read."""
+    if markup is None:
+        return None
+    return ComputeMarkupRead(
+        markup_id=markup.markup_id,
+        multiplier=str(markup.multiplier),
+        effective_from=markup.effective_from,
+    )
+
+
+def _priced(cents: int, markup: Markup | None) -> int | None:
+    """*cents* at the markup, or None with no markup row."""
+    return markup.price(cents) if markup is not None else None
+
+
+def _totals(totals: Totals, markup: Markup | None) -> ComputeTotalsRead:
+    """A group's totals with each number's price at the markup."""
+    return ComputeTotalsRead(
+        attempts=totals.attempts,
+        estimate_cents=totals.estimate_cents,
+        billed_cents=totals.billed_cents,
+        allocated_cents=totals.allocated_cents,
+        estimate_at_markup_cents=_priced(totals.estimate_cents, markup),
+        billed_at_markup_cents=_priced(totals.billed_cents, markup),
+        allocated_at_markup_cents=_priced(totals.allocated_cents, markup),
+        running=totals.running,
+        unpriced=totals.unpriced,
+        pending_export=totals.pending_export,
+    )
+
+
+def _number(number: Number, markup: Markup | None) -> ComputeNumberRead:
+    """One number with its price at the markup."""
+    priced = None if number.cents is None else _priced(number.cents, markup)
+    return ComputeNumberRead(
+        cents=number.cents, at_markup_cents=priced, state=number.state.value
+    )
+
+
+def _user_of(view: AttemptView) -> str:
+    """The user-month a view belongs to."""
+    return view.attempt.user_id or PLATFORM_USER
+
+
+async def _markup(session: DbSession) -> Markup | None:
+    """The markup in effect today."""
+    return await current_markup(session, datetime.now(UTC).date())
+
+
+@router.get("/months", response_model=ComputeMonthsRead)
+async def read_months(principal: Owner, session: DbSession) -> ComputeMonthsRead:
+    """Every month the books hold, marked open or closed, and the current markup."""
+    del principal
+    return ComputeMonthsRead(
+        months=[
+            ComputeMonthSummaryRead(
+                month=month, closed=closed, latest_usage_date=latest
+            )
+            for month, closed, latest in await months(session)
+        ],
+        markup=_markup_read(await _markup(session)),
+    )
+
+
+@router.get("/months/{month}", response_model=ComputeMonthRead)
 async def read_month(
     month: Month, principal: Owner, session: DbSession
-) -> ComputeMonthLinesRead:
-    """The month's cost lines and reconciling lines as they stand."""
+) -> ComputeMonthRead:
+    """The month's lines, its users' totals at the markup, the gap and any close."""
     del principal
-    return ComputeMonthLinesRead.model_validate(await month_lines(session, month))
+    lines = await month_lines(session, month)
+    markup = await _markup(session)
+    totals = Totals()
+    for view in await attempt_views(session, month):
+        totals.add(view)
+
+    def gap(cents: int) -> int | None:
+        """Margin at the markup on *cents* of user cost, less always-on cost."""
+        if markup is None:
+            return None
+        margin = markup.price(cents) - cents
+        return margin * MICROS_PER_CENT - lines.always_on_micros
+
+    close = await month_close(session, month)
+    return ComputeMonthRead(
+        lines=ComputeMonthLinesRead.model_validate(lines),
+        totals=_totals(totals, markup),
+        gap=ComputeGapRead(
+            estimate_micros=gap(totals.estimate_cents),
+            billed_micros=gap(totals.billed_cents),
+            allocated_micros=gap(totals.allocated_cents),
+        ),
+        markup=_markup_read(markup),
+        close=ComputeMonthCloseRead.model_validate(close) if close else None,
+    )
+
+
+@router.get("/months/{month}/users", response_model=list[ComputeUserMonthRead])
+async def read_users(
+    month: Month, principal: Owner, session: DbSession
+) -> list[ComputeUserMonthRead]:
+    """Every user with attempts started in the month, largest estimate first."""
+    del principal
+    markup = await _markup(session)
+    grouped = totals_by(await attempt_views(session, month), _user_of)
+    found = await session.execute(
+        sa.select(User.user_id, User.display_name).where(User.user_id.in_(grouped))
+    )
+    names = dict(found.tuples().all())
+    rows = [
+        ComputeUserMonthRead(
+            user_id=user_id,
+            display_name=names.get(user_id),
+            **_totals(totals, markup).model_dump(),
+        )
+        for user_id, totals in grouped.items()
+    ]
+    return sorted(rows, key=lambda row: (-row.estimate_cents, row.user_id))
+
+
+@router.get("/months/{month}/accuracy", response_model=list[ComputeAccuracyRead])
+async def read_accuracy(
+    month: Month, principal: Owner, session: DbSession
+) -> list[ComputeAccuracyRead]:
+    """Per lane, estimate against billed and against allocated."""
+    del principal
+    return [
+        ComputeAccuracyRead.model_validate(row)
+        for row in accuracy(await attempt_views(session, month))
+    ]
+
+
+async def _user_views(
+    session: DbSession, month: str, user_id: str
+) -> list[AttemptView]:
+    """One user-month's attempts; `platform` names the jobs no user submitted."""
+    if user_id != PLATFORM_USER:
+        return await attempt_views(session, month, user_id=user_id)
+    views = await attempt_views(session, month)
+    return [view for view in views if view.attempt.user_id is None]
+
+
+@router.get(
+    "/months/{month}/users/{user_id}/features",
+    response_model=list[ComputeFeatureRead],
+)
+async def read_features(
+    month: Month, user_id: str, principal: Owner, session: DbSession
+) -> list[ComputeFeatureRead]:
+    """A user-month's features, each with its totals."""
+    del principal
+    markup = await _markup(session)
+    grouped = totals_by(
+        await _user_views(session, month, user_id), lambda view: view.attempt.feature
+    )
+    rows = [
+        ComputeFeatureRead(feature=feature, **_totals(totals, markup).model_dump())
+        for feature, totals in grouped.items()
+    ]
+    return sorted(rows, key=lambda row: (-row.estimate_cents, row.feature))
+
+
+@router.get(
+    "/months/{month}/users/{user_id}/attempts", response_model=ComputeAttemptsRead
+)
+async def read_attempts(
+    month: Month,
+    user_id: str,
+    principal: Owner,
+    session: DbSession,
+    feature: str | None = None,
+    sort: Literal["started", "estimate", "billed", "outcome"] = "started",
+    page: Annotated[int, Query(ge=1)] = 1,
+) -> ComputeAttemptsRead:
+    """A page of a user-month's attempts (one feature's when named), newest or
+    largest first."""
+    del principal
+    markup = await _markup(session)
+    views = await _user_views(session, month, user_id)
+    if feature is not None:
+        views = [view for view in views if view.attempt.feature == feature]
+    shown, total = attempt_page(views, sort=sort, page=page, page_size=PAGE_SIZE)
+    return ComputeAttemptsRead(
+        attempts=[_attempt(view, markup) for view in shown],
+        page=page,
+        page_size=PAGE_SIZE,
+        total=total,
+        sort=sort,
+    )
+
+
+def _attempt(view: AttemptView, markup: Markup | None) -> ComputeAttemptRead:
+    """One attempt as the drill-down reads it."""
+    attempt, close = view.attempt, view.close
+    flags = {*attempt.approximations, *(close.approximations if close else ())}
+    return ComputeAttemptRead(
+        attempt_id=attempt.attempt_id,
+        attempt_key=attempt.attempt_key,
+        feature=attempt.feature,
+        lane=attempt.lane,
+        phase=attempt.phase,
+        machine_type=(close.machine_type if close else None) or attempt.machine_type,
+        source=attempt.source.value,
+        started_at=attempt.started_at,
+        running_at=close.running_at if close else None,
+        ended_at=close.ended_at if close else None,
+        outcome=view.outcome,
+        reason=close.reason if close else None,
+        payer=close.payer.value if close else None,
+        payer_rule_version=close.payer_rule_version if close else None,
+        approximations=sorted(flags),
+        estimate=_number(view.estimate, markup),
+        billed=_number(view.billed, markup),
+        allocated=_number(view.allocated, markup),
+    )
 
 
 @router.post(
