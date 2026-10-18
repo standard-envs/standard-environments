@@ -164,31 +164,35 @@ describe("AnalysisView", () => {
     expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(ANALYSIS_ID, destination, expect.any(AbortSignal));
   });
 
-  it.each(["extra.csv", "RESULTS.CSV", "nested/results.csv"])("keeps unsupported CSV %s as an ordinary link", async (path) => {
+  // A relative link resolves against this page's URL, where no report file lives (the
+  // GE Analyze results.csv bug, 2026-10-18), so a file the viewer cannot open is text.
+  it.each(["extra.csv", "RESULTS.CSV", "nested/results.csv"])("shows unsupported CSV %s as text, not a link", async (path) => {
     renderView({ ...DETAIL, files: [...DETAIL.files, file(path)] });
     vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({
       path: "SUMMARY.md", content: `[Supplement](${path})`,
       digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
     });
-    expect(await screen.findByRole("link", { name: "Supplement" })).toHaveAttribute("href", path);
+    expect(await screen.findByText("Supplement")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Supplement" })).toBeNull();
   });
 
   it.each([
-    ["sections/tool_api_use/%73ummary.md#evidence", true],
-    ["sections/missing.md", false],
-    ["sections", false],
-    ["https://example.org/sections/tool_api_use/summary.md", false],
-    ["//example.org/sections/tool_api_use/summary.md", false],
-    ["sections/%ZZ.md", false],
-  ])("resolves only retained report files: %s", async (href, retained) => {
+    ["sections/tool_api_use/%73ummary.md#evidence", "button"],
+    ["sections/missing.md", "text"],
+    ["sections", "text"],
+    ["https://example.org/sections/tool_api_use/summary.md", "link"],
+    ["//example.org/sections/tool_api_use/summary.md", "link"],
+    ["sections/%ZZ.md", "text"],
+  ] as const)("resolves only retained report files: %s", async (href, kind) => {
     renderView();
     vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({
       path: "SUMMARY.md", content: `[Evidence](${href})`,
       digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
     });
-    const citation = await screen.findByRole(retained ? "button" : "link", { name: "Evidence" });
+    const citation = kind === "text" ? await screen.findByText("Evidence") : await screen.findByRole(kind, { name: "Evidence" });
     expect(citation).toBeInTheDocument();
-    if (retained) {
+    if (kind === "text") expect(citation.closest("a, button")).toBeNull();
+    if (kind === "button") {
       await userEvent.setup().click(citation);
       expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(
         ANALYSIS_ID, "sections/tool_api_use/summary.md", expect.any(AbortSignal),

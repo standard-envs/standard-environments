@@ -176,7 +176,7 @@ export interface OpenedFile {
 }
 
 /** Markdown links for a report file at *current*: a citation of a retained file is a button
- *  that calls *onOpen*, any other link stays a link; stable per file, so a click never misses. */
+ *  that calls *onOpen*, an unretained relative path is text, and stable per file, so a click never misses. */
 export function useCitations(current: string | undefined, paths: ReadonlySet<string>, onOpen: (next: OpenedFile) => void): Components {
   const openRef = useRef(onOpen);
   useEffect(() => {
@@ -187,6 +187,8 @@ export function useCitations(current: string | undefined, paths: ReadonlySet<str
       /** Open retained citations here and preserve ordinary links elsewhere. */
       a: ({ children, href }) => {
         const destination = href && current ? reportFile(href, current, paths) : null;
+        // A relative path the report did not keep opens nowhere: show it as text.
+        if (!destination && href && !/^(?:[a-z][a-z\d+.-]*:|[/\\#])/i.test(href)) return <span>{children}</span>;
         if (!destination) return <MarkdownLink href={href}>{children}</MarkdownLink>;
         return (
           <button type="button" className="text-accent underline underline-offset-2" onClick={() => openRef.current(destination)}>
