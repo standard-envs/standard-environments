@@ -4830,6 +4830,13 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
             prior_reconciled_trial_ids=frozenset({trial_id}),
         )
 
+    # The trajectory is the harness's own: a write count past the input is ignored.
+    stored_trial.harbor_payload[RETAINED_METRICS_KEY]["trajectories"][0]["metrics"][
+        "extra"
+    ]["total_cache_write_input_tokens"] = 101
+    await service._reconcile_model_usage(session, job, RunStatus.SUCCEEDED)
+    assert gateway.finished[-1].n_cache_write_tokens is None
+
 
 async def test_reconciliation_matches_harbors_unprefixed_model_name(
     session, users, ingested_task, bundle_storage, tmp_path

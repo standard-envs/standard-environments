@@ -233,7 +233,7 @@ def retained_cache_writes(summary: Mapping[str, Any] | None) -> int | None:
         or len(trajectories) != summary.get("total_trajectories")
     ):
         return None
-    writes: list[int] = []
+    writes: list[int | float] = []
     for trajectory in trajectories:
         metrics = trajectory.get("metrics") if isinstance(trajectory, Mapping) else None
         extra = metrics.get("extra") if isinstance(metrics, Mapping) else None
@@ -244,8 +244,9 @@ def retained_cache_writes(summary: Mapping[str, Any] | None) -> int | None:
         )
         if value is None:
             return None
-        writes.append(int(value))
-    return sum(writes)
+        writes.append(value)
+    total = metric_sum(writes, count=True)
+    return int(total) if total is not None else None
 
 
 def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:
