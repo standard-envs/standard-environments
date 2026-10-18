@@ -238,6 +238,55 @@ class RunnerPhaseAdmission(Protocol):
         ...
 
 
+class LaunchRecord(BaseModel):
+    """What a VM runner is about to create, sent to the meter before the create call."""
+
+    job_id: UUID
+    #: The provider's id for this attempt (`ge-<job>-<phase>[-rN]` on Batch).
+    attempt_key: str
+    phase: str
+    attempt: int
+    machine_type: str
+    region: str
+    provisioning_model: str
+    boot_disk_gib: int | None = None
+    gpu_type: str | None = None
+    gpu_count: int = 0
+
+
+class PhaseEnding(BaseModel):
+    """A metered attempt the runner has finished with, before the job itself ends."""
+
+    attempt_key: str
+    running_at: datetime | None
+    ended_at: datetime
+    #: True when the phase completed; False when the runner replaced the attempt.
+    completed: bool
+    machine_type: str | None = None
+
+
+@runtime_checkable
+class LaunchMeter(Protocol):
+    """Records attempts for billing; it checks nothing and never refuses a launch."""
+
+    async def launched(self, record: LaunchRecord) -> None:
+        """Write the usage record for an attempt about to start."""
+        ...
+
+    async def ended(self, ending: PhaseEnding) -> None:
+        """Close an attempt the runner finished with while the job runs on."""
+        ...
+
+
+@runtime_checkable
+class RunnerLaunchMetering(Protocol):
+    """A VM runner reports each attempt it creates to the usage books."""
+
+    def use_launch_meter(self, meter: LaunchMeter) -> None:
+        """Report every later launch to *meter*; the runner object stays the same."""
+        ...
+
+
 @runtime_checkable
 class PhaseTreeSource(Protocol):
     """A remote runner whose output ingest reads from its shipped phase manifests."""

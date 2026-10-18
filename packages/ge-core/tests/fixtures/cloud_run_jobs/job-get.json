@@ -1,0 +1,55 @@
+{
+  "status": 200,
+  "body": {
+    "name": "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-plugin-run",
+    "uid": "b6397dd6-458d-4701-973d-ddc52789de3e",
+    "generation": "133",
+    "labels": {
+      "goog-terraform-provisioned": "true"
+    },
+    "createTime": "2026-10-12T09:56:43.127460Z",
+    "updateTime": "2026-10-18T01:34:16.207977Z",
+    "creator": "owner@example.com",
+    "lastModifier": "ge-dev-deployer@general-envs-poc-20260824.iam.gserviceaccount.com",
+    "client": "gcloud",
+    "clientVersion": "589.0.0",
+    "launchStage": "BETA",
+    "template": {
+      "parallelism": 1,
+      "taskCount": 1,
+      "template": {
+        "containers": [
+          {
+            "image": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run@sha256:9c4ecf3751333221e336ac021c5b3e8e62e1bf7a4b4b12064b417ae2ea3cbbe7",
+            "resources": {
+              "limits": {
+                "cpu": "2",
+                "memory": "8Gi"
+              }
+            },
+            "sandboxLauncher": true
+          }
+        ],
+        "maxRetries": 0,
+        "timeout": "21600s",
+        "serviceAccount": "ge-dev-plugin-run@general-envs-poc-20260824.iam.gserviceaccount.com",
+        "executionEnvironment": "EXECUTION_ENVIRONMENT_GEN2"
+      },
+      "client": "gcloud",
+      "clientVersion": "589.0.0"
+    },
+    "observedGeneration": "133",
+    "terminalCondition": {
+      "type": "Ready",
+      "state": "CONDITION_SUCCEEDED"
+    },
+    "executionCount": 51,
+    "latestCreatedExecution": {
+      "name": "ge-plugin-run-lwfjb",
+      "createTime": "2026-10-17T18:34:18.511739Z",
+      "completionTime": "2026-10-17T18:40:13.910681Z",
+      "completionStatus": "EXECUTION_SUCCEEDED"
+    },
+    "etag": "\"CJjE0NYGEKj0lWM/cHJvamVjdHMvZ2VuZXJhbC1lbnZzLXBvYy0yMDI2MDgyNC9sb2NhdGlvbnMvdXMtZWFzdDEvam9icy9nZS1wbHVnaW4tcnVu\""
+  }
+}

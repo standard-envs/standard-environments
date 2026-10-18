@@ -63,7 +63,8 @@ class ComputeUsageAttempt(Base):
     source: Mapped[UsageSource] = mapped_column(
         pg_enum(UsageSource, "compute_usage_source"), nullable=False
     )
-    user_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Who started it; NULL for a launch no user asked for, which the platform pays.
+    user_id: Mapped[str | None] = mapped_column(sa.Text)
     feature: Mapped[str] = mapped_column(sa.Text, nullable=False)
     lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: "job", "analysis" or "task_qa_session"; with `subject_id`, a soft reference.
@@ -162,6 +163,8 @@ class ComputeBillLine(Base):
     is_restatement: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
+    #: The newest export time among the rows summed here; the next sync reads after it.
+    exported_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     import_run_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     recorded_at: Mapped[datetime] = created_at()
 
@@ -172,12 +175,14 @@ class ComputePrice(Base):
     __tablename__ = "compute_prices"
     __table_args__ = (
         sa.CheckConstraint("unit_price >= 0", name="unit_price_non_negative"),
-        sa.Index("ix_compute_prices_sku", "sku", "effective_from"),
+        sa.Index("ix_compute_prices_sku", "sku", "region", "effective_from"),
     )
 
     price_id: Mapped[UUID] = _uuid_pk()
     sku: Mapped[str] = mapped_column(sa.Text, nullable=False)
     sku_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The export line's region; one SKU name can cover several (`Americas`).
+    region: Mapped[str | None] = mapped_column(sa.Text)
     unit: Mapped[str] = mapped_column(sa.Text, nullable=False)
     unit_price: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
     effective_from: Mapped[date] = mapped_column(sa.Date, nullable=False)

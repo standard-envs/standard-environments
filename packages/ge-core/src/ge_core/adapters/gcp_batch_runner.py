@@ -47,7 +47,7 @@ from ge_core.gcp_batch.client import (
     SecretClient,
 )
 from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
-from ge_core.gcp_batch.gpus import gpu_of
+from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
@@ -105,6 +105,9 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
+    LaunchMeter,
+    LaunchRecord,
+    PhaseEnding,
     PlacementObserver,
     RunHandle,
     RunStatus,
@@ -385,6 +388,8 @@ class GcpBatchRunner:
         self._prepared_runner_image: str | None = None
         # API startup and worker construction bind publication trust.
         self._publication_verifier: PublicationVerifier | None = None
+        #: The worker binds one meter at startup; None reports nothing.
+        self._meter: LaunchMeter | None = None
 
     @property
     def publication_verifier(self) -> PublicationVerifier | None:
@@ -407,6 +412,10 @@ class GcpBatchRunner:
     def runner_image_request(self, provider: str) -> RunnerImageRequest:
         """Freeze this deployment's configured image authority before admission."""
         return build_request(provider, self.runner_image_reference)
+
+    def use_launch_meter(self, meter: LaunchMeter) -> None:
+        """Report every later launch to *meter*; job-local copies inherit it."""
+        self._meter = meter
 
     def for_runner_image(self, reference: str) -> GcpBatchRunner:
         """Pin a job-local adapter without changing the shared configured image."""
@@ -1073,9 +1082,16 @@ class GcpBatchRunner:
 
     async def _write_handle(self, handle: GcpBatchHandle) -> None:
         """Keep the handle as the job's row before the provider call it precedes."""
+        prior = None
+        if self._meter is not None:
+            raw = await self._handles.load(handle.job_id)
+            prior = _parse_handle(raw, "runner_handles row") if raw else None
         await self._handles.save(
             handle.job_id, PROVIDER, handle.model_dump_json(indent=2)
         )
+        if self._meter is not None:
+            for ending in _phase_endings(prior, handle, self._clock()):
+                await self._meter.ended(ending)
 
     async def read_typed_handle(self, job_id: UUID) -> GcpBatchHandle | None:
         """None when no handle was kept; `GcpBatchRefused` for a newer schema or an
@@ -2193,6 +2209,8 @@ class GcpBatchRunner:
             typed.model_dump_json(),
             preparing=typed.live().runner_preparation_held_at is not None,
         )
+        if self._meter is not None:
+            await self._meter.launched(_launch_record(typed, request, attempt))
         try:
             view = await self._create_job(request)
         except BatchJobExists as exc:
@@ -3445,6 +3463,70 @@ def _gpu_types(shapes: list[str]) -> str:
     """`T4/L4` for a GPU phase's shapes; empty for a CPU phase."""
     found = (gpu_of(shape) for shape in shapes)
     return "/".join(dict.fromkeys(g.gpu_type for g in found if g is not None))
+
+
+def _launch_record(
+    typed: GcpBatchHandle, request: BatchJobRequest, attempt: int
+) -> LaunchRecord:
+    """The usage record for the Batch job *request* is about to create."""
+    try:
+        gpu = gpu_of(request.machine_type)
+    except GpuUnavailable:
+        gpu = None
+    return LaunchRecord(
+        job_id=typed.job_id,
+        attempt_key=request.job_id,
+        phase=typed.phase.value,
+        attempt=attempt,
+        machine_type=request.machine_type,
+        region=request.region,
+        provisioning_model=request.provisioning_model,
+        boot_disk_gib=request.boot_disk_gb,
+        gpu_type=gpu.gpu_type if gpu else None,
+        gpu_count=gpu.gpus if gpu else 0,
+    )
+
+
+def _phase_endings(
+    prior: GcpBatchHandle | None, current: GcpBatchHandle, now: datetime
+) -> list[PhaseEnding]:
+    """Attempts this handle write finishes: a phase that just succeeded, or one replaced
+    by a new Batch job; failures and cancels are closed at job terminal instead."""
+    endings: list[PhaseEnding] = []
+    for old, new in (
+        (prior.agent if prior else None, current.agent),
+        (prior.grader if prior else None, current.grader),
+    ):
+        if (
+            old is not None
+            and old.job_name
+            and (new is None or new.job_name != old.job_name)
+        ):
+            endings.append(_ending(old, now, completed=False))
+        if (
+            new is not None
+            and new.job_name
+            and new.state == SUCCEEDED
+            and not (
+                old is not None
+                and old.job_name == new.job_name
+                and old.state == SUCCEEDED
+            )
+        ):
+            endings.append(_ending(new, now, completed=True))
+    return endings
+
+
+def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEnding:
+    """A record's attempt key (the Batch job id ending its name) and its times."""
+    assert record.job_name is not None
+    return PhaseEnding(
+        attempt_key=record.job_name.rsplit("/", 1)[-1],
+        running_at=record.running_at,
+        ended_at=record.ended_at or now,
+        completed=completed,
+        machine_type=record.machine_type,
+    )
 
 
 def _reservation_name(job_id: UUID, phase: BatchPhase, attempt: int) -> str:

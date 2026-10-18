@@ -5,7 +5,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "e689f6cb0dec"
-down_revision = "d58b9e4c2a71"
+down_revision = "e3a9c51f7b20"
 branch_labels = None
 depends_on = None
 
@@ -72,7 +72,7 @@ def upgrade() -> None:
         _uuid_pk("attempt_id"),
         sa.Column("attempt_key", sa.Text(), nullable=False),
         sa.Column("source", _enum("compute_usage_source"), nullable=False),
-        sa.Column("user_id", sa.Text(), nullable=False),
+        sa.Column("user_id", sa.Text()),
         sa.Column("feature", sa.Text(), nullable=False),
         sa.Column("lane", sa.Text(), nullable=False),
         sa.Column("subject_kind", sa.Text(), nullable=False),
@@ -170,6 +170,7 @@ def upgrade() -> None:
         sa.Column(
             "is_restatement", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
+        sa.Column("exported_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("import_run_id", sa.Uuid(), nullable=False),
         _recorded_at(),
     )
@@ -193,6 +194,7 @@ def upgrade() -> None:
         _uuid_pk("price_id"),
         sa.Column("sku", sa.Text(), nullable=False),
         sa.Column("sku_id", sa.Text(), nullable=False),
+        sa.Column("region", sa.Text()),
         sa.Column("unit", sa.Text(), nullable=False),
         sa.Column("unit_price", sa.Numeric(), nullable=False),
         sa.Column("effective_from", sa.Date(), nullable=False),
@@ -202,7 +204,7 @@ def upgrade() -> None:
         ),
     )
     op.create_index(
-        "ix_compute_prices_sku", "compute_prices", ["sku", "effective_from"]
+        "ix_compute_prices_sku", "compute_prices", ["sku", "region", "effective_from"]
     )
 
     op.create_table(

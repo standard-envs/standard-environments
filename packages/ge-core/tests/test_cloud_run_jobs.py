@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,7 @@ from ge_core.adapters.cloud_run_jobs import (
     CloudRunJobError,
     CloudRunJobs,
     ExecutionState,
+    JobShape,
 )
 
 RECORDED = Path(__file__).parent / "fixtures" / "cloud_run_jobs"
@@ -63,14 +66,51 @@ def _jobs(session: _Session) -> CloudRunJobs:
     )
 
 
+async def _ignore(shape: JobShape) -> None:
+    """A launch recorder that keeps nothing."""
+
+
+async def test_run_records_the_templates_shape_before_starting() -> None:
+    """The recorder sees the job's own CPU and memory (recorded 2026-10-18) first."""
+    session = _Session("job-get", "run-short")
+    seen: list[tuple[JobShape, int]] = []
+
+    async def record(shape: JobShape) -> None:
+        seen.append((shape, len(session.calls)))
+
+    await _jobs(session).run({}, timeout_seconds=60, record=record)
+
+    ((shape, calls),) = seen
+    assert (shape.vcpus, shape.memory_mib, shape.region) == (
+        Decimal(2),
+        8192,
+        "us-east1",
+    )
+    assert calls == 1  # only the template read happened before the record
+    assert [call[0] for call in session.calls] == ["GET", "POST"]
+
+
+async def test_get_reads_the_executions_own_times() -> None:
+    """A finished plugin-run execution (recorded 2026-10-18) carries start and end."""
+    view = await _jobs(_Session("get-plugin-run-final")).get(EXECUTION)
+
+    assert view is not None and view.state is ExecutionState.SUCCEEDED
+    assert view.start_time == datetime(2026, 10, 17, 18, 34, 45, 495914, tzinfo=UTC)
+    assert view.completion_time == datetime(
+        2026, 10, 17, 18, 40, 13, 910681, tzinfo=UTC
+    )
+
+
 async def test_run_sends_the_overrides_and_returns_the_execution_name() -> None:
     """`jobs:run` carries the env and timeout; the operation names the execution."""
-    session = _Session("run-short")
+    session = _Session("job-get", "run-short")
 
-    name = await _jobs(session).run({"PLUGIN_RUN": "abc"}, timeout_seconds=3600)
+    name = await _jobs(session).run(
+        {"PLUGIN_RUN": "abc"}, timeout_seconds=3600, record=_ignore
+    )
 
     assert name == EXECUTION
-    method, url, body = session.calls[0]
+    method, url, body = session.calls[1]
     assert (method, url) == (
         "POST",
         "https://run.googleapis.com/v2/projects/general-envs-poc-20260824/"
@@ -134,14 +174,14 @@ async def test_cancel_of_a_finished_execution_is_done_not_an_error() -> None:
 async def test_every_call_is_bounded_by_a_timeout() -> None:
     """CI review (PR 827): `requests` waits forever by default, and a thread stuck on a
     stalled call outlives the activity that started it."""
-    session = _Session("run-short", "get-long-running", "cancel-long")
+    session = _Session("job-get", "run-short", "get-long-running", "cancel-long")
     jobs = _jobs(session)
 
-    await jobs.run({}, timeout_seconds=60)
+    await jobs.run({}, timeout_seconds=60, record=_ignore)
     await jobs.get(EXECUTION)
     await jobs.cancel(EXECUTION)
 
-    assert session.timeouts == [TIMEOUT] * 3
+    assert session.timeouts == [TIMEOUT] * 4
 
 
 @pytest.mark.parametrize("call", ["run", "get", "cancel"])
@@ -149,7 +189,7 @@ async def test_a_server_error_is_raised_with_its_status(call: str) -> None:
     """A 5xx from any call raises, so the poll retries it instead of reading a state."""
     jobs = _jobs(_Session("unavailable"))
     calls = {
-        "run": lambda: jobs.run({}, timeout_seconds=60),
+        "run": lambda: jobs.run({}, timeout_seconds=60, record=_ignore),
         "get": lambda: jobs.get(EXECUTION),
         "cancel": lambda: jobs.cancel(EXECUTION),
     }

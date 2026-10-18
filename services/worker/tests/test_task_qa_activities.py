@@ -375,9 +375,9 @@ async def test_stop_racing_with_launch_cancels_the_returned_execution(
     )
     run = jobs.run
 
-    async def stop_during_run(env, *, timeout_seconds):
+    async def stop_during_run(env, *, timeout_seconds, record):
         """Commit the API's stopped-startup state while Cloud Run is launching."""
-        execution = await run(env, timeout_seconds=timeout_seconds)
+        execution = await run(env, timeout_seconds=timeout_seconds, record=record)
         async with sessions() as db, db.begin():
             row = await db.get(TaskQaSession, session_id)
             row.status, row.token_hash = "idle", None

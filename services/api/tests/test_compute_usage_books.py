@@ -71,6 +71,7 @@ async def _one_of_each(session) -> dict[str, object]:
         credits_micros=0,
         cost_class=CostClass.RUN_COMPUTE,
         cost_class_version="v",
+        exported_at=NOW,
         import_run_id=uuid4(),
     )
     rows = {

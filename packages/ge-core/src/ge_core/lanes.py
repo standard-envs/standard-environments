@@ -32,6 +32,11 @@ class LaneSpec:
     #: VM runner images invoke this module through the common bootstrap.
     runner_module: str | None = None
 
+    @property
+    def meters_compute(self) -> bool:
+        """The platform pays for this lane's VMs, so its runner reports each launch."""
+        return self.uses_vm and self.queue_scope is QueueScope.SHARED
+
 
 LANES: dict[RunnerEnvironment, LaneSpec] = {
     spec.environment: spec
@@ -112,6 +117,10 @@ WORKER_LOCAL_ENVIRONMENTS = frozenset(
 #: Lanes whose phases ship their output tree to a bucket.
 REMOTE_PHASE_LANES = frozenset(
     spec.environment.value for spec in LANES.values() if spec.ships_phase_output
+)
+#: Lanes whose runners must implement `RunnerLaunchMetering` (worker test enforces it).
+METERED_LANES = frozenset(
+    spec.environment.value for spec in LANES.values() if spec.meters_compute
 )
 #: Lanes whose running jobs count against the concurrent-VM ceiling.
 VM_LANES = frozenset(spec.environment.value for spec in LANES.values() if spec.uses_vm)

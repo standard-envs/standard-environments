@@ -1,0 +1,378 @@
+"""Writes the compute usage books from the launch paths (KTD2-KTD4).
+
+Every write is idempotent on the attempt's provider key, so a retried activity or an
+adopted Batch job never records an attempt twice. Nothing here refuses a launch.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Protocol
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
+from ge_core.adapters.cloud_run_jobs import (
+    ExecutionState,
+    ExecutionView,
+    JobShape,
+    LaunchRecorder,
+)
+from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, payer_for
+from ge_core.metering.pricing import CLOUD_RUN_LANE
+from ge_core.metering.shapes import machine_shape
+from ge_core.metering.usage import UsageSource
+from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
+
+#: Why the runner re-created a phase's Batch job: its placement loop moved on.
+REPLACED_REASON = "capacity_unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class Launch:
+    """One attempt's usage record, as every launch path describes it."""
+
+    attempt_key: str
+    user_id: str | None
+    feature: str
+    lane: str
+    subject_kind: str
+    subject_id: str
+    machine_type: str | None
+    region: str | None
+    provisioning_model: str
+    started_at: datetime
+    phase: str | None = None
+    attempt_number: int | None = None
+    vcpus: Decimal | None = None
+    memory_mib: int | None = None
+    boot_disk_gib: int | None = None
+    gpu_type: str | None = None
+    gpu_count: int = 0
+    source: UsageSource = UsageSource.LIVE
+    approximations: tuple[str, ...] = ()
+
+
+async def record_launch(session: AsyncSession, launch: Launch) -> None:
+    """Insert *launch*'s attempt unless its key is already recorded."""
+    vcpus, memory_mib = launch.vcpus, launch.memory_mib
+    if vcpus is None and launch.machine_type:
+        shape = machine_shape(launch.machine_type)
+        if shape is not None:
+            vcpus, memory_mib = Decimal(shape.vcpus), shape.memory_mib
+    region = launch.region.rsplit("/", 1)[-1] if launch.region else None
+    await session.execute(
+        pg_insert(ComputeUsageAttempt)
+        .values(
+            attempt_key=launch.attempt_key,
+            source=launch.source,
+            user_id=launch.user_id,
+            feature=launch.feature,
+            lane=launch.lane,
+            subject_kind=launch.subject_kind,
+            subject_id=launch.subject_id,
+            phase=launch.phase,
+            attempt_number=launch.attempt_number,
+            machine_type=launch.machine_type,
+            vcpus=vcpus,
+            memory_mib=memory_mib,
+            gpu_type=launch.gpu_type,
+            gpu_count=launch.gpu_count,
+            boot_disk_gib=launch.boot_disk_gib,
+            region=region,
+            provisioning_model=launch.provisioning_model,
+            started_at=launch.started_at,
+            approximations=list(launch.approximations),
+        )
+        .on_conflict_do_nothing(index_elements=["attempt_key"])
+    )
+
+
+async def record_close(
+    session: AsyncSession,
+    attempt_key: str,
+    *,
+    running_at: datetime | None,
+    ended_at: datetime,
+    outcome: AttemptOutcome,
+    failure_reason: str | None = None,
+    machine_type: str | None = None,
+    execution_name: str | None = None,
+    approximations: tuple[str, ...] = (),
+) -> bool:
+    """Close the attempt named *attempt_key* once; False when it was never recorded."""
+    attempt = await session.scalar(
+        sa.select(ComputeUsageAttempt).where(
+            ComputeUsageAttempt.attempt_key == attempt_key
+        )
+    )
+    if attempt is None:
+        return False
+    payer = payer_for(outcome, failure_reason)
+    if attempt.user_id is None:
+        payer = payer_for(AttemptOutcome.NEVER_STARTED)
+    if running_at is not None and running_at > ended_at:
+        running_at = ended_at
+    await session.execute(
+        pg_insert(ComputeUsageClose)
+        .values(
+            attempt_id=attempt.attempt_id,
+            running_at=running_at,
+            ended_at=ended_at,
+            outcome=outcome,
+            reason=failure_reason,
+            payer=payer,
+            payer_rule_version=PAYER_RULE_VERSION,
+            machine_type=machine_type,
+            execution_name=execution_name,
+            approximations=list(approximations),
+        )
+        .on_conflict_do_nothing(index_elements=["attempt_id"])
+    )
+    return True
+
+
+def feature_of(job: JobSubmission) -> str:
+    """The feature a job's compute is reported under: its kind."""
+    return job.kind
+
+
+class JobUsageMeter:
+    """The `LaunchMeter` VM runners report to; it reads each job's owner by id."""
+
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        """Write through *sessionmaker*, committing each record itself."""
+        self._sessionmaker = sessionmaker
+        self._clock = clock
+
+    async def launched(self, record: LaunchRecord) -> None:
+        """Write the attempt before the runner's create call."""
+        async with self._sessionmaker() as session:
+            job = await session.get(JobSubmission, record.job_id)
+            if job is None:
+                return
+            await record_launch(
+                session,
+                Launch(
+                    attempt_key=record.attempt_key,
+                    user_id=job.submitted_by,
+                    feature=feature_of(job),
+                    lane=job.environment,
+                    subject_kind="job",
+                    subject_id=str(record.job_id),
+                    phase=record.phase,
+                    attempt_number=record.attempt,
+                    machine_type=record.machine_type,
+                    region=record.region,
+                    provisioning_model=record.provisioning_model,
+                    boot_disk_gib=record.boot_disk_gib,
+                    gpu_type=record.gpu_type,
+                    gpu_count=record.gpu_count,
+                    started_at=self._clock(),
+                ),
+            )
+            await session.commit()
+
+    async def ended(self, ending: PhaseEnding) -> None:
+        """Close a phase that succeeded, or an attempt the runner replaced."""
+        async with self._sessionmaker() as session:
+            await record_close(
+                session,
+                ending.attempt_key,
+                running_at=ending.running_at,
+                ended_at=ending.ended_at,
+                outcome=AttemptOutcome.COMPLETED
+                if ending.completed
+                else AttemptOutcome.FAILED,
+                failure_reason=None if ending.completed else REPLACED_REASON,
+                machine_type=ending.machine_type,
+            )
+            await session.commit()
+
+
+_TERMINAL_OUTCOMES = {
+    RunStatus.SUCCEEDED: AttemptOutcome.COMPLETED,
+    RunStatus.CANCELLED: AttemptOutcome.CANCELLED,
+    RunStatus.FAILED: AttemptOutcome.FAILED,
+}
+
+
+async def close_job_attempts(
+    session: AsyncSession,
+    job: JobSubmission,
+    status: RunStatus,
+    metadata: Callable[[], Awaitable[Mapping[str, Any] | None]],
+    now: datetime,
+) -> None:
+    """At job terminal, close every attempt of *job* still open (KTD4).
+
+    An attempt the runner's phase report names keeps its own times; one it does not
+    name never started, unless the lane reports no phases, when its launch is the start.
+    """
+    open_attempts = list(
+        await session.scalars(
+            sa.select(ComputeUsageAttempt)
+            .outerjoin(ComputeUsageClose)
+            .where(
+                ComputeUsageAttempt.subject_kind == "job",
+                ComputeUsageAttempt.subject_id == str(job.job_id),
+                ComputeUsageClose.attempt_id.is_(None),
+            )
+        )
+    )
+    if not open_attempts:
+        return
+    report = await metadata()
+    phases = _phase_records(report)
+    outcome = _TERMINAL_OUTCOMES[status]
+    for attempt in open_attempts:
+        record = phases.get(attempt.attempt_key)
+        approximations: tuple[str, ...] = ()
+        if record is not None:
+            running_at = _when(record.get("running_at"))
+            ended_at = _when(record.get("ended_at")) or now
+        elif not phases:
+            running_at, ended_at = attempt.started_at, now
+            approximations = ("launch_to_terminal",)
+        else:
+            running_at, ended_at = None, now
+        ending = outcome if running_at is not None else AttemptOutcome.NEVER_STARTED
+        await record_close(
+            session,
+            attempt.attempt_key,
+            running_at=running_at,
+            ended_at=ended_at,
+            outcome=ending,
+            failure_reason=job.failure_reason
+            if ending is AttemptOutcome.FAILED
+            else None,
+            machine_type=record.get("machine_type") if record else None,
+            approximations=approximations,
+        )
+
+
+def _phase_records(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """The runner's phase records keyed by attempt key (the job name's last part)."""
+    found: dict[str, dict[str, Any]] = {}
+    for record in ((metadata or {}).get("phases") or {}).values():
+        if isinstance(record, dict) and record.get("job_name"):
+            found[str(record["job_name"]).rsplit("/", 1)[-1]] = record
+    return found
+
+
+def _when(raw: object) -> datetime | None:
+    """An ISO timestamp from a phase report, or None."""
+    return datetime.fromisoformat(raw) if isinstance(raw, str) and raw else None
+
+
+class _Executions(Protocol):
+    """The part of `CloudRunJobs` a close reads."""
+
+    async def get(self, name: str) -> ExecutionView | None:
+        """One execution as it stands."""
+        ...
+
+
+def cloud_run_recorder(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    attempt_key: str,
+    user_id: str | None,
+    feature: str,
+    subject_kind: str,
+    subject_id: str,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> LaunchRecorder:
+    """The recorder `CloudRunJobs.run` calls before `:run`, committing on its own."""
+
+    async def record(shape: JobShape) -> None:
+        """Write the attempt with the job template's shape."""
+        async with sessions() as session:
+            await record_launch(
+                session,
+                Launch(
+                    attempt_key=attempt_key,
+                    user_id=user_id,
+                    feature=feature,
+                    lane=CLOUD_RUN_LANE,
+                    subject_kind=subject_kind,
+                    subject_id=subject_id,
+                    machine_type=None,
+                    region=shape.region,
+                    provisioning_model="STANDARD",
+                    vcpus=shape.vcpus,
+                    memory_mib=shape.memory_mib,
+                    started_at=clock(),
+                ),
+            )
+            await session.commit()
+
+    return record
+
+
+_EXECUTION_OUTCOMES = {
+    ExecutionState.SUCCEEDED: AttemptOutcome.COMPLETED,
+    ExecutionState.CANCELLED: AttemptOutcome.CANCELLED,
+    ExecutionState.FAILED: AttemptOutcome.FAILED,
+    ExecutionState.RUNNING: AttemptOutcome.CANCELLED,
+}
+
+
+async def close_cloud_run(
+    sessions: async_sessionmaker[AsyncSession],
+    jobs: _Executions,
+    attempt_key: str,
+    execution: str,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> None:
+    """Close a Cloud Run attempt from its execution's own start and completion."""
+    view = await jobs.get(execution) if execution else None
+    running_at = view.start_time if view is not None else None
+    outcome = (
+        _EXECUTION_OUTCOMES[view.state]
+        if view is not None and running_at is not None
+        else AttemptOutcome.NEVER_STARTED
+    )
+    async with sessions() as session:
+        await record_close(
+            session,
+            attempt_key,
+            running_at=running_at,
+            ended_at=(view.completion_time if view is not None else None) or now(),
+            outcome=outcome,
+            execution_name=execution or None,
+        )
+        await session.commit()
+
+
+def plugin_run_attempt_key(analysis_id: str) -> str:
+    """The attempt key of one plugin run's execution."""
+    return f"plugin_run:{analysis_id}"
+
+
+def task_qa_attempt_key(session_id: str, generation: int) -> str:
+    """The attempt key of one Task QA generation's execution."""
+    return f"task_qa:{session_id}:{generation}"
+
+
+__all__ = [
+    "CLOUD_RUN_LANE",
+    "close_cloud_run",
+    "cloud_run_recorder",
+    "plugin_run_attempt_key",
+    "task_qa_attempt_key",
+    "JobUsageMeter",
+    "Launch",
+    "close_job_attempts",
+    "record_close",
+    "record_launch",
+]

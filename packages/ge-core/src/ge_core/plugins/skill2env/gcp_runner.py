@@ -38,7 +38,14 @@ from ge_core.plugins.skill2env.contracts import (
     GenerationResult,
 )
 from ge_core.plugins.skill2env.plugin import PLUGIN
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.runner import (
+    JobSpec,
+    LaunchMeter,
+    LaunchRecord,
+    RunHandle,
+    RunStatus,
+    RuntimeState,
+)
 from ge_core.runner_code import RunnerCode
 from ge_core.runner_contract import image_contract_digest, worker_runner_contract_digest
 from ge_core.runner_images import (
@@ -119,6 +126,7 @@ class Skill2EnvGcpRunner:
         self._job_id: UUID | None = None
         self._image_probe_owner = self
         self._admit_image: Callable[[UUID, str, str], Awaitable[None]] | None = None
+        self._meter: LaunchMeter | None = None
         self._prepared_runner_image: str | None = None
         self._launch_runner_image: ContextVar[tuple[UUID | None, str, str] | None] = (
             ContextVar("skill2env_phase_runner_image", default=None)
@@ -278,6 +286,10 @@ class Skill2EnvGcpRunner:
             if replacement is not None:
                 return [], replacement
         return [reason], None
+
+    def use_launch_meter(self, meter: LaunchMeter) -> None:
+        """Report every later phase VM to *meter*; job-local copies inherit it."""
+        self._meter = meter
 
     def for_phase_admission(
         self, admit: Callable[[UUID], Awaitable[None]]
@@ -668,6 +680,19 @@ class Skill2EnvGcpRunner:
         created_name = state.batch_name
         if self._admit_image is not None:
             await self._admit_image(state.job_id, phase.runner_image_policy_key, image)
+        if self._meter is not None:
+            await self._meter.launched(
+                LaunchRecord(
+                    job_id=state.job_id,
+                    attempt_key=request.job_id,
+                    phase=state.phase,
+                    attempt=0,
+                    machine_type=request.machine_type,
+                    region=request.region,
+                    provisioning_model=request.provisioning_model,
+                    boot_disk_gib=request.boot_disk_gb,
+                )
+            )
         try:
             created_name = (await c.batch.create_job(request)).name
         except BatchJobExists as exc:

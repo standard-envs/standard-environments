@@ -1,0 +1,211 @@
+"""Batch attempts reach the usage books at launch and close by phase or at terminal."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
+from ge_core.gcp_batch.testing import Harness
+from ge_core.lanes import METERED_LANES
+from ge_core.metering.payer import AttemptOutcome, Payer
+from ge_core.ports.runner import (
+    LaunchRecord,
+    PhaseEnding,
+    RunnerLaunchMetering,
+    RunStatus,
+)
+from ge_worker.metering import JobUsageMeter, close_job_attempts
+
+NOW = datetime(2026, 9, 14, 12, tzinfo=UTC)
+
+
+async def _job(session, *, kind: str = "harbor_run") -> JobSubmission:
+    """A gcpbatch job submitted by the dev contributor."""
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind=kind,
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        submitted_by="dev-contributor",
+        harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+        max_attempts=3,
+    )
+    session.add(job)
+    await session.flush()
+    return job
+
+
+def _launch(job: JobSubmission, phase: str, attempt: int = 0) -> LaunchRecord:
+    """The record the Batch runner sends for *phase* (as `_launch_record` builds it)."""
+    suffix = f"-r{attempt}" if attempt else ""
+    return LaunchRecord(
+        job_id=job.job_id,
+        attempt_key=f"ge-{job.job_id}-{phase}{suffix}",
+        phase=phase,
+        attempt=attempt,
+        machine_type="n2-standard-4",
+        region="us-east1",
+        provisioning_model="STANDARD",
+        boot_disk_gib=50,
+    )
+
+
+def _meter(session, job: JobSubmission) -> JobUsageMeter:
+    """A meter writing through the test transaction."""
+    sessions = async_sessionmaker(
+        session.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+    return JobUsageMeter(sessions, clock=lambda: NOW)
+
+
+async def _closes(session, job: JobSubmission) -> dict[str, ComputeUsageClose]:
+    """The job's closes keyed by attempt key."""
+    rows = await session.execute(
+        sa.select(ComputeUsageAttempt.attempt_key, ComputeUsageClose)
+        .join(ComputeUsageClose)
+        .where(ComputeUsageAttempt.subject_id == str(job.job_id))
+    )
+    return {key: close for key, close in rows.all()}
+
+
+async def test_a_launch_records_the_owner_kind_lane_and_shape(session, users):
+    """The attempt carries who, what, where and the shape the request names."""
+    job = await _job(session)
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+    await meter.launched(_launch(job, "agent"))  # an adopted job writes nothing twice
+
+    (attempt,) = (
+        await session.scalars(
+            sa.select(ComputeUsageAttempt).where(
+                ComputeUsageAttempt.subject_id == str(job.job_id)
+            )
+        )
+    ).all()
+    assert (attempt.user_id, attempt.feature, attempt.lane) == (
+        "dev-contributor",
+        "harbor_run",
+        "gcpbatch",
+    )
+    assert (attempt.vcpus, attempt.memory_mib) == (Decimal(4), 16384)
+    assert (attempt.region, attempt.provisioning_model) == ("us-east1", "STANDARD")
+    assert attempt.started_at == NOW
+
+
+async def test_a_finished_phase_is_the_users_and_a_replaced_one_the_platforms(
+    session, users
+):
+    """A succeeded agent phase bills the user; a placement re-create is ours."""
+    job = await _job(session)
+    meter = _meter(session, job)
+    for record in (_launch(job, "agent"), _launch(job, "grader", 1)):
+        await meter.launched(record)
+    await meter.ended(
+        PhaseEnding(
+            attempt_key=f"ge-{job.job_id}-agent",
+            running_at=NOW,
+            ended_at=NOW + timedelta(minutes=6),
+            completed=True,
+        )
+    )
+    await meter.ended(
+        PhaseEnding(
+            attempt_key=f"ge-{job.job_id}-grader-r1",
+            running_at=None,
+            ended_at=NOW,
+            completed=False,
+        )
+    )
+    closes = await _closes(session, job)
+    agent = closes[f"ge-{job.job_id}-agent"]
+    assert (agent.outcome, agent.payer) == (AttemptOutcome.COMPLETED, Payer.USER)
+    replaced = closes[f"ge-{job.job_id}-grader-r1"]
+    assert (replaced.payer, replaced.reason) == (Payer.PLATFORM, "capacity_unavailable")
+
+
+async def test_terminal_closes_every_open_attempt_from_the_phase_report(session, users):
+    """Times come from the runner's report; an unreported attempt never started."""
+    job = await _job(session)
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+    await meter.launched(_launch(job, "grader"))
+    await meter.launched(_launch(job, "grader", 1))
+
+    async def report():
+        return {
+            "phases": {
+                "agent": {
+                    "job_name": f"projects/p/locations/r/jobs/ge-{job.job_id}-agent",
+                    "running_at": NOW.isoformat(),
+                    "ended_at": (NOW + timedelta(minutes=4)).isoformat(),
+                },
+                "grader": {
+                    "job_name": f"projects/p/locations/r/jobs/ge-{job.job_id}-grader",
+                    "running_at": NOW.isoformat(),
+                },
+            }
+        }
+
+    job.failure_reason = "runner_image_stale"
+    await close_job_attempts(
+        session, job, RunStatus.FAILED, report, NOW + timedelta(minutes=9)
+    )
+    closes = await _closes(session, job)
+    agent = closes[f"ge-{job.job_id}-agent"]
+    assert agent.ended_at == NOW + timedelta(minutes=4)
+    assert (agent.outcome, agent.payer) == (AttemptOutcome.FAILED, Payer.PLATFORM)
+    grader = closes[f"ge-{job.job_id}-grader"]
+    assert grader.ended_at == NOW + timedelta(minutes=9)
+    never = closes[f"ge-{job.job_id}-grader-r1"]
+    assert (never.outcome, never.running_at) == (AttemptOutcome.NEVER_STARTED, None)
+
+
+async def test_a_user_cancel_closes_as_cancelled_and_is_the_users(session, users):
+    """A job the user cancels mid-agent pays for the minutes it ran."""
+    job = await _job(session)
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+
+    async def report():
+        return {
+            "phases": {
+                "agent": {
+                    "job_name": f"ge-{job.job_id}-agent",
+                    "running_at": NOW.isoformat(),
+                }
+            }
+        }
+
+    await close_job_attempts(
+        session, job, RunStatus.CANCELLED, report, NOW + timedelta(minutes=4)
+    )
+    close = (await _closes(session, job))[f"ge-{job.job_id}-agent"]
+    assert (close.outcome, close.payer) == (AttemptOutcome.CANCELLED, Payer.USER)
+
+
+async def test_a_lane_with_no_phase_report_closes_from_its_launch(session, users):
+    """skill2env reports no phases: the attempt runs from launch to terminal, marked."""
+    job = await _job(session, kind="skill2env_generation")
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "generation"))
+
+    async def report():
+        return None
+
+    await close_job_attempts(
+        session, job, RunStatus.SUCCEEDED, report, NOW + timedelta(minutes=30)
+    )
+    close = (await _closes(session, job))[f"ge-{job.job_id}-generation"]
+    assert (close.running_at, close.ended_at) == (NOW, NOW + timedelta(minutes=30))
+    assert close.approximations == ["launch_to_terminal"]
+
+
+def test_every_metered_lane_runner_reports_its_launches(tmp_path):
+    """The lane rows that meter compute are served by runners with the metering port."""
+    assert {"gcpbatch"} == METERED_LANES
+    assert isinstance(Harness(tmp_path).runner, RunnerLaunchMetering)

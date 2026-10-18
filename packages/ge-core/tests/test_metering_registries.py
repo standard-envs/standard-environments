@@ -20,6 +20,10 @@ from ge_core.retry_policy import SystemErrorKind, TerminalOutcomeKind
         (AttemptOutcome.COMPLETED, None, Payer.USER),
         (AttemptOutcome.FAILED, TerminalOutcomeKind.MODEL_FAILURE, Payer.USER),
         (AttemptOutcome.NEVER_STARTED, None, Payer.PLATFORM),
+        (AttemptOutcome.FAILED, "runner_image_stale", Payer.PLATFORM),
+        (AttemptOutcome.FAILED, "placement_no_capacity", Payer.PLATFORM),
+        (AttemptOutcome.FAILED, "gateway_transport", Payer.USER),
+        (AttemptOutcome.FAILED, "batch_job_failed", Payer.USER),
     ],
 )
 def test_payer_rows(outcome, reason, expected):

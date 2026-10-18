@@ -9,7 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ge_core.retry_policy import RetryReason, SystemErrorKind, TerminalOutcomeKind
+from ge_core.retry_policy import (
+    RETRY_POLICY_REGISTRY,
+    RetryReason,
+    SystemErrorKind,
+    TerminalOutcomeKind,
+)
 
 
 class Payer(StrEnum):
@@ -69,7 +74,19 @@ OUTCOME_PAYERS: dict[AttemptOutcome, Payer] = {
     AttemptOutcome.NEVER_STARTED: Payer.PLATFORM,
 }
 
+#: Runner failure reasons outside the retry registry that only the platform causes:
+#: a stale or missing runner build, a GPU-shape config gap, our own ingest failing.
+PLATFORM_FAILURE_REASONS = frozenset(
+    {
+        "runner_image_stale",
+        "runner_code_unavailable",
+        "gpu_shape_mismatch",
+        "terminal_result_processing_failed",
+    }
+)
+
 _BY_REASON = {row.reason: row.payer for row in PAYER_ROWS}
+_KINDS = {str(kind): kind for kind in (*SystemErrorKind, *TerminalOutcomeKind)}
 
 
 def _check_complete() -> None:
@@ -86,8 +103,13 @@ def _check_complete() -> None:
 _check_complete()
 
 
-def payer_for(outcome: AttemptOutcome, reason: RetryReason | None = None) -> Payer:
-    """Who pays for an attempt that ended this way; an unexplained failure: the user."""
-    if outcome is AttemptOutcome.FAILED:
-        return _BY_REASON[reason] if reason is not None else Payer.USER
-    return OUTCOME_PAYERS[outcome]
+def payer_for(outcome: AttemptOutcome, failure_reason: str | None = None) -> Payer:
+    """Who pays for an attempt; a failure reads its reason via the retry registry."""
+    if outcome is not AttemptOutcome.FAILED:
+        return OUTCOME_PAYERS[outcome]
+    if failure_reason in PLATFORM_FAILURE_REASONS:
+        return Payer.PLATFORM
+    row = RETRY_POLICY_REGISTRY.get(failure_reason or "")
+    kind = row.kind if row is not None else _KINDS.get(failure_reason or "")
+    # Not shown to be the platform's: the user pays, per the payer rule.
+    return _BY_REASON[kind] if kind is not None else Payer.USER
