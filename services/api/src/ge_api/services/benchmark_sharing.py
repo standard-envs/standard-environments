@@ -38,6 +38,10 @@ async def share_candidates(
     """Active accounts a grant by email would accept: a unique email, not the owner,
     and not already a recipient of this benchmark."""
     benchmark = await require_share_manager(session, principal, benchmark_id)
+    # Review note (2026-10-18): the principal chose to list every grantable account to
+    # any share manager, over owner-only or typed lookup; it reverses #1004's
+    # no-directory rule, is stated in okf/datasets/custom-benchmarks.md, and has no
+    # cap because no measured problem calls for one.
     email = sa.func.lower(User.email)
     duplicated = (
         sa.select(email)
