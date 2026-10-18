@@ -1,0 +1,105 @@
+"""The payer rule and cost-class rows say who pays and which bill lines are whose."""
+
+from __future__ import annotations
+
+import pytest
+
+from ge_core.metering import payer as payer_module
+from ge_core.metering.cost_classes import BillLineFacts, CostClass, classify
+from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
+from ge_core.retry_policy import SystemErrorKind, TerminalOutcomeKind
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason", "expected"),
+    [
+        (AttemptOutcome.PREEMPTED, None, Payer.PLATFORM),
+        (AttemptOutcome.FAILED, SystemErrorKind.PLATFORM_FAILURE, Payer.PLATFORM),
+        (AttemptOutcome.FAILED, SystemErrorKind.SANDBOX_STARTUP_LOSS, Payer.PLATFORM),
+        (AttemptOutcome.CANCELLED, None, Payer.USER),
+        (AttemptOutcome.COMPLETED, None, Payer.USER),
+        (AttemptOutcome.FAILED, TerminalOutcomeKind.MODEL_FAILURE, Payer.USER),
+        (AttemptOutcome.NEVER_STARTED, None, Payer.PLATFORM),
+    ],
+)
+def test_payer_rows(outcome, reason, expected):
+    """Platform-caused endings are the platform's; everything the user ran is theirs."""
+    assert payer_for(outcome, reason) is expected
+
+
+def test_a_reason_without_a_row_fails_the_check(monkeypatch):
+    """Removing one reason's row makes the completeness check refuse."""
+    monkeypatch.setattr(
+        payer_module,
+        "_BY_REASON",
+        {
+            r.reason: r.payer
+            for r in payer_module.PAYER_ROWS
+            if r.reason != SystemErrorKind.RATE_LIMIT
+        },
+    )
+    with pytest.raises(RuntimeError, match="rate_limit"):
+        payer_module._check_complete()
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        (
+            BillLineFacts(
+                "Compute Engine",
+                "N2 Instance Core running in Americas",
+                "ge-1d3c-grader-res",
+                False,
+            ),
+            CostClass.PLATFORM,
+        ),
+        (
+            BillLineFacts(
+                "Compute Engine",
+                "E2 Instance Core running in Americas",
+                "projects/453345977606/instances/ge-dev-main",
+                False,
+            ),
+            CostClass.ALWAYS_ON,
+        ),
+        (
+            BillLineFacts(
+                "Cloud Run",
+                "Services Min Instance CPU (Request-based billing)",
+                "ge-litellm-poc",
+                False,
+            ),
+            CostClass.ALWAYS_ON,
+        ),
+        (
+            BillLineFacts("Cloud Run", "Jobs CPU in us-east1", "ge-plugin-run", False),
+            CostClass.RUN_COMPUTE,
+        ),
+        (
+            BillLineFacts(
+                "Cloud Run",
+                "Jobs CPU in us-east1",
+                "ge-litellm-poc-catalog-sync",
+                False,
+            ),
+            CostClass.ALWAYS_ON,
+        ),
+        (
+            BillLineFacts(
+                "Compute Engine",
+                "N2 Instance Core running in Americas",
+                "projects/453345977606/instances/ge-1d3cgroup0-0-t588",
+                True,
+            ),
+            CostClass.RUN_COMPUTE,
+        ),
+        (
+            BillLineFacts("Vertex AI", "Training", None, False),
+            CostClass.UNATTRIBUTED,
+        ),
+    ],
+)
+def test_cost_classes(facts, expected):
+    """Each probed bill line shape lands on the line the plan assigns it."""
+    assert classify(facts)[0] is expected

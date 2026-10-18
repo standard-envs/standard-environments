@@ -1,0 +1,44 @@
+"""Shared vocabulary for usage records: amount kinds, sources, accounts and months."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from enum import StrEnum
+
+from ge_core.metering.payer import Payer
+
+
+class AmountKind(StrEnum):
+    """The kinds of number one attempt can carry."""
+
+    ESTIMATE = "estimate"
+    BILLED = "billed"
+    ALLOCATED = "allocated"
+    ADJUSTMENT = "adjustment"
+
+
+class UsageSource(StrEnum):
+    """Whether a record was written at launch or rebuilt from saved run data."""
+
+    LIVE = "live"
+    BACKFILL = "backfill"
+
+
+#: The ledger account platform-absorbed compute posts to.
+PLATFORM_COMPUTE_ACCOUNT = "platform:compute"
+
+
+def account_for(payer: Payer, user_id: str) -> str:
+    """The ledger account name an attempt's amounts are booked to."""
+    return f"user:{user_id}" if payer is Payer.USER else PLATFORM_COMPUTE_ACCOUNT
+
+
+def month_of(moment: date | datetime) -> str:
+    """The `YYYY-MM` month a date or timestamp falls in."""
+    return f"{moment.year:04d}-{moment.month:02d}"
+
+
+def next_month(month: str) -> str:
+    """The `YYYY-MM` month after *month*."""
+    year, number = (int(part) for part in month.split("-"))
+    return f"{year + number // 12:04d}-{number % 12 + 1:02d}"
