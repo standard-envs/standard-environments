@@ -282,6 +282,7 @@ const errorWireSchema = z.object({ detail: z.unknown() });
 
 /** A compute usage request the API refused, with its status and detail. */
 export class ComputeUsageRequestError extends Error {
+  /** Keep the API's *message* and the HTTP *status* it answered with. */
   constructor(
     message: string,
     readonly status: number,
