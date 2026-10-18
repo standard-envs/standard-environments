@@ -280,7 +280,17 @@ def pushed_reference(tag: str) -> str | None:
     return f"{tag.rsplit(':', 1)[0]}@{json.loads(inspected.stdout)['digest']}"
 
 
-def drop_older_local_copies(tag: str) -> None:
+def local_image_id(tag: str) -> str | None:
+    """The local image ID *tag* names, or None when the local store has no such tag."""
+    found = subprocess.run(
+        ["docker", "image", "inspect", tag, "--format", "{{.Id}}"],
+        capture_output=True,
+        text=True,
+    )
+    return (found.stdout.strip() or None) if found.returncode == 0 else None
+
+
+def drop_older_local_copies(tag: str, displaced: str | None = None) -> None:
     """Untag the repository's other local copies once *tag* is pushed (the registry
     keeps every tag); a copy in use stays and a failed removal never fails a build."""
     repository = tag.rsplit(":", 1)[0]
@@ -307,6 +317,9 @@ def drop_older_local_copies(tag: str) -> None:
         for ref, image_id in rows
         if ref != tag
     ]
+    # A same-tag rebuild leaves the image it displaced untagged, outside the listing.
+    if displaced is not None and displaced != local_image_id(tag):
+        older.append(displaced)
     if older:
         subprocess.run(
             ["docker", "image", "rm", *older], capture_output=True, text=True
@@ -359,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         context = Path(tmp)
         image.stage(context)
         push = not args.no_push
+        displaced = local_image_id(tag) if push else None
         command = build_command(image, tag, source_commit, context, push=push)
         print(shlex.join(command), flush=True)
         status = subprocess.call(command)
@@ -371,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         if pushed is None:
             raise SystemExit(f"pushed {tag} but buildx reported no digest")
         print(f"pushed {pushed}")
-        drop_older_local_copies(tag)
+        drop_older_local_copies(tag, displaced)
         _print_record(args, tag, pushed, source_commit)
     return 0
 

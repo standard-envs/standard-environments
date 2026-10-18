@@ -5,12 +5,28 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+
+
+@pytest.fixture(autouse=True)
+def _no_host_images(monkeypatch) -> None:
+    """Keep every test off the host's Docker image store; tests that read it stub it."""
+    real_run = subprocess.run
+
+    def run(command, *args, **kwargs):
+        """Answer `docker image` as an empty store, running anything else for real."""
+        if command[:2] == ["docker", "image"]:
+            missing = command[2] == "inspect"
+            return subprocess.CompletedProcess(command, int(missing), "", "")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
 
 
 def _load():
@@ -611,14 +627,19 @@ def test_fetch_node_refuses_a_tarball_whose_checksum_differs(tmp_path: Path) -> 
 
 
 def _local_store(
-    monkeypatch, mod, listing: str, *, rm_status: int = 0
+    monkeypatch, mod, listing: str, *, rm_status: int = 0, ids: list[str] | None = None
 ) -> list[list[str]]:
-    """`docker image ls <repository>` as beast printed it on 2026-10-18, and the
-    removals asked for; every other command runs for real."""
+    """`docker image ls <repository>` as beast printed it on 2026-10-18, the tag's
+    image *ids* in inspection order, and the removals asked for."""
     calls: list[list[str]] = []
     real_run = mod.subprocess.run
+    inspected = list(ids or [])
 
     def run(command, *args, **kwargs):
+        """Answer the image store's listing, inspection and removal from the fixture."""
+        if command[:3] == ["docker", "image", "inspect"]:
+            found = inspected.pop(0) if inspected else ""
+            return mod.subprocess.CompletedProcess(command, int(not found), found, "")
         if command[:3] == ["docker", "image", "ls"]:
             calls.append(command)
             return mod.subprocess.CompletedProcess(command, 0, listing, "")
@@ -635,6 +656,7 @@ def _pushing_build(mod, digest: str):
     """A buildx push that reports *digest* in its metadata file."""
 
     def build(command: list[str]) -> int:
+        """Write the pushed digest where buildx's --metadata-file points."""
         metadata = Path(command[command.index("--metadata-file") + 1])
         metadata.write_text(json.dumps({"containerimage.digest": digest}))
         return 0
@@ -760,3 +782,37 @@ def test_a_stray_listing_line_never_costs_the_pushed_record(
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["ref"] == (
         f"{BEAST_WEB}@sha256:{'9' * 64}"
     )
+
+
+@pytest.mark.parametrize(
+    ("after", "removed"), [("sha256:new", True), ("sha256:old", False)]
+)
+def test_a_same_tag_rebuild_drops_the_image_it_displaced(
+    monkeypatch, after: str, removed: bool
+) -> None:
+    """A manual rebuild at the same tag leaves the image it replaced dangling, which the
+    repository listing never shows; an identical rebuild keeps its one image."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(
+        mod.subprocess, "call", _pushing_build(mod, "sha256:" + "8" * 64)
+    )
+    calls = _local_store(
+        monkeypatch,
+        mod,
+        f"{BEAST_WEB}:sha-new 82a1f7479d6f\n",
+        ids=["sha256:old", after],
+    )
+
+    status = mod.main(
+        ["web", "--registry", BEAST_WEB.rsplit("/", 1)[0], "--image-version", "sha-new"]
+    )
+
+    assert status == 0
+    removals = [call for call in calls if call[:3] == ["docker", "image", "rm"]]
+    assert removals == ([["docker", "image", "rm", "sha256:old"]] if removed else [])
