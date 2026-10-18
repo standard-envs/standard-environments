@@ -404,7 +404,22 @@ async def close_cloud_run(
     execution: str,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> None:
-    """Close a Cloud Run attempt from its execution's own start and completion."""
+    """Close a Cloud Run attempt from its execution's own start and completion; a
+    failure is logged, so a books error never holds back a finished run."""
+    try:
+        await _close_cloud_run(sessions, jobs, attempt_key, execution, now)
+    except Exception:  # noqa: BLE001 -- the usage books never fail a finished run
+        logger.warning("usage close failed for %s", attempt_key, exc_info=True)
+
+
+async def _close_cloud_run(
+    sessions: async_sessionmaker[AsyncSession],
+    jobs: _Executions,
+    attempt_key: str,
+    execution: str,
+    now: Callable[[], datetime],
+) -> None:
+    """Read the execution's times and write the attempt's close."""
     view = await jobs.get(execution) if execution else None
     running_at = view.start_time if view is not None else None
     outcome = (

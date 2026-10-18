@@ -312,8 +312,8 @@ class TaskQaActivities:
                         row,
                         error or "Runtime stopped before saving its final checkpoint",
                     )
-            # Last, inside the guard: a books error still deletes the secret below,
-            # and the retry re-closes idempotently after the rotation is published.
+            # Last, inside the guard: the close fails open, and the secret below is
+            # deleted even if a books error escapes it.
             await close_cloud_run(
                 self.deps.sessions,
                 self.deps.jobs,

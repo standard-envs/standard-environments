@@ -22,6 +22,7 @@ from ge_core.ports.runner import (
 from ge_worker import store
 from ge_worker.metering import (
     JobUsageMeter,
+    close_cloud_run,
     close_job_attempts,
     close_terminal_attempts,
 )
@@ -120,6 +121,24 @@ async def test_a_books_failure_never_refuses_a_batch_launch(session, users):
             completed=True,
         )
     )
+
+
+async def test_a_books_failure_never_fails_a_cloud_run_finish():
+    """PR 1048 review: a `jobs.get` or database error is logged, not raised."""
+
+    class Unreachable:
+        """Cloud Run answers no execution read."""
+
+        async def get(self, name):
+            """Fail as a 503 would."""
+            raise RuntimeError("Cloud Run 503")
+
+    def down():
+        """A session factory whose database is unreachable."""
+        raise ConnectionError("database down")
+
+    await close_cloud_run(down, Unreachable(), "plugin_run:x", "executions/x")  # type: ignore[arg-type]
+    await close_cloud_run(down, Unreachable(), "plugin_run:x", "")  # type: ignore[arg-type]
 
 
 async def test_a_finished_phase_is_the_users_and_a_replaced_one_the_platforms(

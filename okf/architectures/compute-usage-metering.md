@@ -76,7 +76,8 @@ started. Cloud Run executions record the job template's shape (read with `jobs.g
 before `:run` and close from the execution's own start and completion; the Task QA
 close runs inside the finish guard, so a books error never skips the secret delete.
 A failed record (a template read error, a database error) is logged and the launch
-goes ahead, since the books never refuse a run.
+goes ahead, since the books never refuse a run; a failed Cloud Run close is logged the
+same way and leaves the attempt open until the backfill is rerun.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked

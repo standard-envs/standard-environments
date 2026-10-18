@@ -66,3 +66,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Attestation only: lanes.py gained LaneSpec.meters_compute and METERED_LANES, which this retired lane's note names nothing about; searched the note for meter, usage and queue_scope; the rest was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:45:25Z"
+  kind: reread
+  status: pass
+  method: "Reread Recording launches against metering.close_cloud_run (now fail-open) and its callers in plugin_runs.finish and task_qa.finish."
+  details: "A failed Cloud Run close is logged and leaves the attempt open until the backfill reruns."
