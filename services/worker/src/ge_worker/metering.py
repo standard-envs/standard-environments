@@ -30,11 +30,12 @@ from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.shapes import machine_shape
 from ge_core.metering.usage import UsageSource
 from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunStatus
+from ge_core.retry_policy import SystemErrorKind
 
 logger = logging.getLogger(__name__)
 
 #: Why the runner re-created a phase's Batch job: its placement loop moved on.
-REPLACED_REASON = "capacity_unavailable"
+REPLACED_REASON = SystemErrorKind.CAPACITY_UNAVAILABLE.value
 
 
 @dataclass(frozen=True, slots=True)
