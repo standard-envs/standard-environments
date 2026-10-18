@@ -699,7 +699,7 @@ it.each([true, false])("reads Analysis status without live snapshots; saved repo
   await screen.findByRole("alert");
   await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
   if (savedExists) await waitFor(() => expect(screen.getAllByRole("button", { name: "Use recommendations" })).toHaveLength(9));
-  else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report for this run yet/)).toHaveLength(9));
+  else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report yet/)).toHaveLength(9));
   expect(fetchAnalysisFile).not.toHaveBeenCalled();
   expect(fetchRunObservability).not.toHaveBeenCalled();
   expect(loadRunTraces).not.toHaveBeenCalled();

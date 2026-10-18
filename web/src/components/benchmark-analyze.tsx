@@ -439,7 +439,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
         <GEAnalysisResults analysisId={data.ready.analysisId} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
-      </> : !isPending && !error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}
+      </> : !isPending && !error ? <p className="text-sm text-muted">No completed GE Analyze report yet. Use GE analyze to make one; metrics alone do not produce analyst findings.</p> : null}
     </article>;
   })}</div>;
 }
