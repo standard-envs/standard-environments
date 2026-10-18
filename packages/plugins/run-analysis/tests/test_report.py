@@ -514,3 +514,29 @@ def test_missing_grade_is_counted_separately_from_execution_failure(analyzed, ou
     assert after["scored"] == before["scored"]
     assert after["mean_scored_reward"] == before["mean_scored_reward"]
     assert "| Executions ungraded | 1 |" in run.stats_markdown(tasks)
+
+
+def test_a_partial_summary_must_list_each_unanalyzed_path_as_its_own_bullet(analyzed, out, capsys):
+    """Codex (PR 1054): a longer path that merely contains the missing one does not name it."""
+    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    (out / path).write_text("no block\n")
+    write_all_reports(out, capsys)
+    summary = ra_common.draft(out / "SUMMARY.md")
+    summary.write_text(summary.read_text().replace(f"- `{path}`", f"- `{path}.old`"))
+
+    code, printed = report("finish", out, capsys, "--partial")
+
+    assert code == 1
+    assert printed["problems"] == [f"SUMMARY.md: does not name {path} under Tasks not analyzed"]
+
+
+def test_a_task_without_a_valid_analysis_links_no_analysis_file(analyzed, out, capsys):
+    """Codex (PR 1054): the report UI opens every analysis_path, so an unanalyzed task's rows carry none."""
+    (out / ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
+    write_all_reports(out, capsys)
+
+    report("finish", out, capsys, "--partial")
+
+    name = analyzed["tasks"][TASK_FAILED_THEN_PASSED]["name"]
+    assert {row["analysis_path"] for row in rows(out) if row["task_name"] == name} == {""}
+    assert all(row["analysis_path"] for row in rows(out) if row["task_name"] != name)

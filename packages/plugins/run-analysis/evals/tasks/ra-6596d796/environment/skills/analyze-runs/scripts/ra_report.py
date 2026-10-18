@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -288,9 +289,9 @@ class Run:
         path = self.out / "SUMMARY.md"
         if not path.is_file():
             return ["no SUMMARY.md yet"]
-        # Only a valid task analysis can record a habit, so only those count toward the minimum.
+        # The minimum counts the run's tasks: a partial run's one valid analysis cannot make a pattern.
         prior = ra_common.prior_run_suggestions(self.out)
-        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), len(self.blocks), prior)
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), len(self.results), prior)
 
     def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
@@ -525,7 +526,10 @@ def csv_text(run: Run) -> str:
                             "weaknesses": "; ".join(judged.get("weaknesses", [])),
                             "what_changed": judged.get("what_changed", ""),
                             "improvement": judged.get("improvement", ""),
-                            "analysis_path": ra_common.analysis_path(run.index, task_id),
+                            # Only a valid analysis is a report to open; the rest read "(not analyzed)".
+                            "analysis_path": ra_common.analysis_path(run.index, task_id)
+                            if run.results.get(task_id, ("",))[0] == "valid"
+                            else "",
                             "observations": json.dumps(judged.get("observations", []), ensure_ascii=False),
                         }.items()
                     }
@@ -565,6 +569,12 @@ def write_single_summary(run: Run) -> None:
     )
 
 
+def not_analyzed_paths(summary: str) -> set[str]:
+    """The paths a summary's "## Tasks not analyzed" section lists, one per bullet, up to the next heading."""
+    section = summary.partition("\n## Tasks not analyzed")[2].split("\n## ", 1)[0]
+    return {match.group(1) for match in re.finditer(r"^- `([^`]+)`", section, re.MULTILINE)}
+
+
 def finish(run: Run, partial: bool = False) -> dict[str, Any]:
     """Write results.csv and list everything still missing from the three report levels; with
     *partial* (an app job), a task without a valid analysis is a recorded failure, not a problem."""
@@ -591,11 +601,11 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
             problems.append("SUMMARY.md: missing, or built from older capability-group summaries")
         else:
             problems += [f"SUMMARY.md: {message}" for message in run.run_block_problems()]
-            _, section, listed = (run.out / "SUMMARY.md").read_text(encoding="utf-8").partition("## Tasks not analyzed")
+            listed = not_analyzed_paths((run.out / "SUMMARY.md").read_text(encoding="utf-8"))
             problems += [
                 f"SUMMARY.md: does not name {path} under Tasks not analyzed"
                 for path in unanalyzed
-                if not section or path not in listed
+                if path not in listed
             ]
     return {
         "csv": str(run.out / "results.csv"),
