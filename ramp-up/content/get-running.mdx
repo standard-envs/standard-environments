@@ -31,7 +31,10 @@ Why the Windows `pnpm test` failures are not your code: `spawnSync uv ENOENT` (u
 uv sync --all-packages           # needs read access to davidbzyk/harbor-patches
 pnpm --dir web install --frozen-lockfile
 make install-hooks               # sets core.hooksPath to .githooks
-mise run dev:db                  # isolated mode: local Postgres ge_test_dev_<user>
+mise run dev:db                  # creates and migrates ge_test_dev_<user>, prints its URL
+# copy the "Isolated mode" block of .env.local.example into the root .env and set
+# GE_API_DATABASE_URL there to the URL dev:db printed
+mise run temporal                # local Temporal dev server on :7233
 mise run dev                     # API on :8001
 mise run web                     # Next on :3000 (also needs uv: scripts/web_dev.py)
 ```

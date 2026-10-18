@@ -199,11 +199,12 @@ Needs the repo venv and a local Postgres you own.
 
 ```sh
 cd services/api
-export GE_API_DATABASE_URL=postgresql+asyncpg://ge:ge@127.0.0.1:5432/ge_test_<ticket>   # local only
+export GE_API_DATABASE_URL=postgresql+asyncpg://ge:ge@127.0.0.1:5432/ge_test_rampup   # local only; use your own ge_test_ name
 python -m alembic -c alembic.ini upgrade head
-python -m alembic -c alembic.ini current        # -> b7e1a6c93f20 (head)
+python -m alembic -c alembic.ini current        # -> <revision> (head)
+grep ALEMBIC_HEAD src/ge_api/db/schema_revision.py   # the same <revision>
 python -m alembic -c alembic.ini heads          # one line
 python -m alembic -c alembic.ini check          # -> No new upgrade operations detected.
 ```
 
-You should see the outputs in the comments (the `alembic check` run also prints a harmless SQLAlchemy "Computed default" UserWarning first). Then, on a branch: add `rampup_note: Mapped[str | None]` to `JobSubmission`, write the migration, bump `ALEMBIC_HEAD`, add `rampup_note: str | None = None` to `JobSubmissionRead` and copy it in `_read`. `export_openapi.py` should then add a `rampup_note` property (`anyOf string/null`) under `JobSubmissionRead`, and `alembic check` should print `No new upgrade operations detected.`
+You should see the outputs in the comments, with `current` printing the same revision as `ALEMBIC_HEAD` (it was `b7e1a6c93f20` when this page was captured; later migrations move it) (the `alembic check` run also prints a harmless SQLAlchemy "Computed default" UserWarning first). Then, on a branch: add `rampup_note: Mapped[str | None]` to `JobSubmission`, write the migration, bump `ALEMBIC_HEAD`, add `rampup_note: str | None = None` to `JobSubmissionRead` and copy it in `_read`. `export_openapi.py` should then add a `rampup_note` property (`anyOf string/null`) under `JobSubmissionRead`, and `alembic check` should print `No new upgrade operations detected.`

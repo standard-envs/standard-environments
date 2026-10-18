@@ -247,9 +247,9 @@ The real Next.js trial page for each outcome, fed by the replay's rows through a
 ## Try it
 
 ```sh
-# workspace root, repo venv (Windows: .venv/Scripts/python.exe)
+# workspace root (Windows: .venv/Scripts/python.exe -m pytest ... instead of uv run pytest)
 export PYTHONDONTWRITEBYTECODE=1
-.venv/Scripts/python.exe -m pytest packages/ge-core/tests/test_attempt_outcome.py -q -p no:cacheprovider
+uv run pytest packages/ge-core/tests/test_attempt_outcome.py -q -p no:cacheprovider
 ```
 
 Expect `128 passed, 2 failed` on Windows (2 symlink tests; `0 failed` on macOS/Linux). The replay script ([replay_ingest.py](/media/results-ingest/replay_ingest.py)) writes only to a local database and rolls back; its raw output is [replay-output.txt](/media/results-ingest/replay-output.txt). Exercise: in the script, change case 3's `ZERO_USAGE` `n_output_tokens` from `0` to `1` and rerun. Case 3 should flip from `agent/agent_no_model_calls -> failed` to `reward=0.0 -> scored` with criterion rows and no attempt failure: a model call is evidence the agent ran, so a 0 grade is a real score. (Predicted from the code; not re-run after the edit.)

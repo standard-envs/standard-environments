@@ -54,7 +54,7 @@ flowchart TB
 ## The path of one job, in five sentences
 
 1. The browser calls the Next.js **bridge** (`/api/ge/...`), never the API directly; the bridge attaches identity.
-2. The **API** validates the request and writes one `job_submissions` row with `status=pending`, then answers `202`. It never talks to Temporal or a lane.
+2. The **API** validates the request and writes one `job_submissions` row with `status=pending`, then answers `202`. After commit it sends a best-effort wake to Temporal's dispatcher; it does not launch the job itself.
 3. The **worker** finds that row by scanning the database, starts one Temporal `JobWorkflow` per row, admits it under a capacity ceiling, and launches `harbor run` on a **lane** (local Docker, or two GCP Batch VMs).
 4. When Harbor finishes, the worker **ingests** the result directory into `trials`, reward and criterion rows, and classifies each trial: scored, no answer, failed attempt, or void.
 5. The web UI reads those rows back through the same bridge and renders runs, trial pages and criterion scores.
