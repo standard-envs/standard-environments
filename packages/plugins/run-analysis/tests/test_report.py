@@ -28,10 +28,10 @@ MARKER = re.compile(r"<!-- built-from: [0-9a-f]{16} -->")
 WRITE_PATH = re.compile(r"`(/[^`]+\.md)`")
 
 
-def report(step, out, capsys):
+def report(step, out, capsys, *extra):
     """Run one ra_report step and return (exit code, printed JSON)."""
     capsys.readouterr()
-    code = ra_report.main([step, "--out", str(out), "--json"])
+    code = ra_report.main([step, "--out", str(out), "--json", *extra])
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -147,7 +147,27 @@ def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analy
     ]
     lines = [r for r in rows(out) if r["task_id"] == TASK_FAILED_THEN_PASSED]
     assert [(r["round"], r["outcome"]) for r in lines] == [("1", "failed"), ("2", "scored")]
-    assert {(r["error_type"], r["strengths"], r["improvement"]) for r in lines} == {("", "", "")}
+    # Its failed execution is recorded as a failure of the analysis; the passed one has no type.
+    assert [(r["error_type"], r["strengths"], r["improvement"]) for r in lines] == [
+        ("(not analyzed)", "", ""),
+        ("", "", ""),
+    ]
+
+
+def test_an_app_jobs_partial_check_files_the_report_and_names_each_unanalyzed_task(analyzed, out, capsys):
+    """Principal, Q3 (2026-10-18): an app job's check accepts tasks left pending or invalid,
+    records them as not analyzed, and the master brief names them for SUMMARY.md."""
+    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    (out / path).write_text("no block\n")
+    _, master = write_all_reports(out, capsys)
+    brief = Path(master).read_text()
+
+    strict, _ = report("finish", out, capsys)
+    code, printed = report("finish", out, capsys, "--partial")
+
+    assert strict == 1
+    assert code == 0 and printed["problems"] == [] and printed["unanalyzed"] == [path]
+    assert f"- `{path}`: invalid" in brief and "## Tasks not analyzed" in brief
 
 
 def test_capability_group_brief_numbers_equal_the_csv(analyzed, out, capsys):

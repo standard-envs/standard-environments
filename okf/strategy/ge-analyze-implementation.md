@@ -293,6 +293,23 @@ A master summary whose block fails the check is briefed again. Cause: in the six
 only that task's misses, while the habits worth adopting were the ones several tasks
 and several models shared.
 
+Run-analysis 0.6.0 finishes an app job's task work instead of failing it. With `--yes`,
+after a group's agent returns, the skill re-plans that group alone (`ra_plan.py
+--capability`, which writes `briefs/tasks-<group>.md` and `briefs/plan-<group>.json` and
+leaves `plan.json` and every other group's brief alone) and starts a fresh agent on what is
+still pending or refused, each refused task carrying the check's own message, until a round
+leaves as many unfinished as before. Still one agent at a time per group; interactive runs
+keep "re-run the skill". The app's final check runs `finish --partial` (principal, Q3,
+2026-10-18): a task left without a valid analysis no longer fails the run; its failed
+executions read `(not analyzed)` in `results.csv` and the numbers, `ledger.tsv` keeps its
+state, and the master brief lists it so `SUMMARY.md` names it under "Tasks not analyzed".
+Missing group reports or a stale `SUMMARY.md` still fail the run. The task brief says to
+read each task's facts and outline before writing its file and never to write analysis
+files with a script. The comparison brief reads `metrics.json` and each source's
+`raw/sources/<id>/SUMMARY.md` and `recommendations.json`, never the whole snapshot.
+Cause: in 2f4c470b a 152-task group's agent wrote 10 analyses and stopped, and in its second
+execution generated all 152 from one script; b6bd3d52 failed with 9 of 10 tasks valid.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and

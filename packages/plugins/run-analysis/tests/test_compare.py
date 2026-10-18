@@ -200,3 +200,24 @@ def test_limits_accept_complete_boundary_comparison(monkeypatch):
     assert len(metrics["comparisons"]) == 4
     assert sum(len(row["matched_tasks"]) for row in metrics["comparisons"]) == 8
     assert all(row["unchanged"] == 2 for row in metrics["comparisons"])
+
+
+def test_prepare_points_the_brief_at_per_source_files(tmp_path):
+    """The analyst reads each source's summary and recommendations on their own and the
+    computed metrics, never the whole snapshot (up to 32 MiB as sources grow)."""
+    inputs, out = tmp_path / "inputs", tmp_path / "out"
+    inputs.mkdir()
+    snapshot = {
+        "baseline_analysis_id": "a",
+        "sources": [source("a", [entry("one", 0)]), source("b", [entry("one", 1)])],
+    }
+    snapshot["sources"][1]["files"]["SUMMARY.md"] = "# Candidate analysis\n"
+    (inputs / "comparison.json").write_text(json.dumps(snapshot))
+
+    assert ra_fetch.main(["--comparison", "id", "--recorded", str(inputs), "--out", str(out), "--json"]) == 0
+
+    brief = (out / "briefs" / "comparison.md").read_text()
+    assert "raw/comparison.json" not in brief and "raw/sources/<analysis id>/SUMMARY.md" in brief
+    assert (out / "raw" / "sources" / "b" / "SUMMARY.md").read_text() == "# Candidate analysis\n"
+    assert (out / "raw" / "sources" / "a" / "recommendations.json").read_text() == ('{"schema": 1, "suggestions": []}')
+    assert (out / "raw" / "comparison.json").is_file()
