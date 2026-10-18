@@ -55,8 +55,8 @@ shared recording once while the logical content is **168 GB**. Tar expands
 hardlinks, so archiving each task separately writes roughly fifteen times what
 the directory appears to hold. Its largest single task is 2.0 GB on its own.
 Both
-hashing and archiving therefore stream: `bundles._file_sha256` reads in chunks
-and `LocalFileStorage.put_dir` packs straight to a temp file. Nothing in this
+hashing and archiving therefore stream: `ge_core.file_digest.sha256_file` reads in
+chunks and `LocalFileStorage.put_dir` packs straight to a temp file. Nothing in this
 module ever holds a task in memory.
 
 ---

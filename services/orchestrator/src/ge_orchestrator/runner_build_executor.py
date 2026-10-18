@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
-import io
 import json
 import re
 import shlex
@@ -21,6 +20,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from ge_core.config import RunnerCloudBuildSettings, get_settings
+from ge_core.file_digest import sha256_file
 from ge_core.harbor.pin import HarborPin
 from ge_core.runner_build_admission import verify_build_admission
 from ge_core.runner_contract import (
@@ -139,10 +139,10 @@ async def source_archive(
         tarfile.open(fileobj=compressed, mode="w") as tar,
     ):
         for path in (bundle, harbor_bundle):
-            data = path.read_bytes()
             member = tarfile.TarInfo(path.name)
-            member.size, member.mode = len(data), 0o600
-            tar.addfile(member, io.BytesIO(data))
+            member.size, member.mode = path.stat().st_size, 0o600
+            with path.open("rb") as handle:
+                tar.addfile(member, handle)
     return archive
 
 
@@ -463,7 +463,7 @@ async def remote_build(
                 {"invocation": invocation},
             )
             archive = await source_archive(checkout, env, run, pin)
-            source_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
+            source_hash, _ = await asyncio.to_thread(sha256_file, archive)
             source_name = f"runner-builds/{invocation}/{sequence}/{source_hash}.tar.gz"
             generation = await _call(
                 client.upload_source(source_name, archive), {"invocation": invocation}

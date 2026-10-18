@@ -72,7 +72,7 @@ installing or updating its host files; Temporal server provisioning stays separa
 Systemd waits for the signer to enter its Temporal worker context before startup
 succeeds, with a 120-second deadline. The provisioner precompiles the signer's bytecode,
 since the signer cannot write it into its release; uncompiled, its imports took 117
-seconds on 2026-10-07 and the builder looped on that deadline while runs waited. Host-file updates explicitly restart it and restore the prior checkout
+seconds on 2026-10-07 and the builder looped on that deadline while runs waited. The signer imports only `ge_core` and its own runner modules, never `ge_api`: the Temporal helpers it shares with the API live in `ge_core.temporal_client`. Importing the API pulled in litellm and held 336 MB of this 2 GB VM at idle (measured 2026-10-18); the signer now imports in 95 MB, and `test_runner_main_does_not_import_the_api` keeps it there. Its source archive streams each Git bundle and hashes in chunks (`ge_core.file_digest`), so a build no longer holds the 144 MB repository bundle in memory. Host-file updates explicitly restart it and restore the prior checkout
 and unit if startup fails. Successful activation of a different revision keeps
 current and preceding managed checkouts and removes older registered revisions.
 Reinstalling the active revision skips worktree removal, so older registered

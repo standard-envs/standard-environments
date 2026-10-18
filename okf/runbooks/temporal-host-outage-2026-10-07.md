@@ -78,7 +78,11 @@ Three unrelated symptoms surfaced the same evening and were easy to blame on it:
 ## Still open
 
 - **Confirm the memory limits hold.** Read Temporal's memory a day after the
-  provision; it was about 1.0 GB right after.
+  provision; it was about 1.0 GB right after. On 2026-10-18 `temporal-server` held
+  743 MB (peak 757 MB) and the runner signer 416 MB (peak 653 MB), leaving 365 MB
+  free; no OOM kill was logged. The signer's share came from importing the API and
+  reading whole Git bundles; both are removed (signer import 95 MB, archive build
+  91 MB). Re-read both processes' `VmRSS`/`VmHWM` after the next runner build.
 - **512 history shards on one small node.** The shard count is fixed for the
   cluster's life. If memory or CPU stays high, a fresh cluster with a small count
   is the next lever.

@@ -1,6 +1,8 @@
 """Signing execution must remain separate from catalog script workers."""
 
 import asyncio
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -301,3 +303,15 @@ async def test_template_requires_operator_pinned_managed_toolchain(
     await runner_main.run()
     connection.assert_awaited_once()
     assert worker.call_args.kwargs["activities"] == ["runner"]
+
+
+def test_runner_main_does_not_import_the_api():
+    """The signing worker loads neither the API package nor litellm at startup."""
+    probe = (
+        "import sys, ge_orchestrator.runner_main; "
+        "print(sorted({m.split('.')[0] for m in sys.modules} & {'ge_api', 'litellm'}))"
+    )
+    loaded = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert loaded == "[]"

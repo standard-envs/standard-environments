@@ -2,6 +2,9 @@
 
 import asyncio
 import copy
+import gzip
+import hashlib
+import io
 import json
 import os
 import subprocess
@@ -126,7 +129,8 @@ class ManagedService:
 
     async def upload_source(self, _, archive):
         """Preserve controller-generated archive bytes for boundary assertions."""
-        self.archives.append(archive.read_bytes())
+        with archive.open("rb") as handle:
+            self.archives.append(handle.read())
         return str(len(self.archives))
 
     async def delete_source(self, name, generation):
@@ -387,6 +391,68 @@ async def test_real_bundles_preserve_provenance_without_controller_credentials(
     assert "credential" not in (guest / "checkout/.git/config").read_text()
     git(guest, "clone", "--quiet", "harbor.bundle", "harbor")
     assert git(guest / "harbor", "rev-parse", "HEAD") == fork_sha
+
+
+def _refuse_whole_reads(monkeypatch, *suffixes):
+    """Fail any whole-file read of a bundle or archive the builder must stream."""
+    original = Path.read_bytes
+
+    def read_bytes(self):
+        """Allow small reads; refuse the large build artifacts."""
+        if self.name.endswith(suffixes):
+            raise AssertionError(f"{self.name} read whole into memory")
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+
+async def test_source_archive_streams_bundles_and_keeps_bytes(tmp_path, monkeypatch):
+    """Bundles stream into the archive, whose bytes match the in-memory build."""
+    source, fork = tmp_path / "source", tmp_path / "private-fork"
+    repository(source, {"marker": "authorized"})
+    fork_sha = repository(fork, {"fork-marker": "private"})
+    pin = HarborPin("git", None, str(fork), fork_sha)
+
+    async def run(argv, *, cwd, env):
+        """Execute the controller's real Git commands."""
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await proc.communicate()
+        return proc.returncode, out.decode(), err.decode()
+
+    with monkeypatch.context() as patch:
+        _refuse_whole_reads(patch, ".bundle")
+        archive = await module.source_archive(source, os.environ.copy(), run, pin)
+    # gzip records the output file's name, so the reference uses the same name.
+    expected = tmp_path / "reference" / "source.tar.gz"
+    expected.parent.mkdir()
+    with (
+        expected.open("wb") as raw,
+        gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as compressed,
+        tarfile.open(fileobj=compressed, mode="w") as tar,
+    ):
+        for name in ("source.bundle", "harbor.bundle"):
+            data = (archive.parent / name).read_bytes()
+            member = tarfile.TarInfo(name)
+            member.size, member.mode = len(data), 0o600
+            tar.addfile(member, io.BytesIO(data))
+    assert archive.read_bytes() == expected.read_bytes()
+
+
+async def test_remote_build_hashes_archive_without_reading_it_whole(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """The source object name comes from a streamed digest of the archive."""
+    service = ManagedService()
+    _refuse_whole_reads(monkeypatch, ".tar.gz")
+    await module.remote_build(image_request, tmp_path, {}, no_command, client=service)
+    digest = hashlib.sha256(b"authorized bundles").hexdigest()
+    assert service.intent.data["source_name"].endswith(f"/{digest}.tar.gz")
 
 
 async def test_rest_uses_regional_control_plane_and_generation_fenced_intent(config):
