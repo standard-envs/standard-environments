@@ -937,6 +937,7 @@ def test_openrouter_missing_effort_list_does_not_invent_choices(reasoning):
 async def test_direct_finish_prices_cache_writes_at_the_write_rate(
     write_rate: str | None, written: int | None, expected: Decimal
 ) -> None:
+    """Written tokens cost the catalog's write rate, or input when it has none."""
     module = _gateway_module()
     from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
     from ge_core.ports.meter import SpendCeiling
@@ -977,6 +978,7 @@ async def test_direct_finish_prices_cache_writes_at_the_write_rate(
 
 
 def test_usage_refuses_more_cached_and_written_tokens_than_its_input() -> None:
+    """Cached plus written tokens can never exceed the input they are part of."""
     module = _gateway_module()
 
     with pytest.raises(ValueError, match="coherent"):

@@ -17,6 +17,7 @@ from ge_api.db.tables import JobGatewayRoute, JobModelRoute, JobModelTarget
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.trajectory_metrics import (
     MAX_METRIC_COUNT,
+    WRITE_TOTAL_KEYS,
     combine_summaries,
     metric_number,
 )
@@ -105,9 +106,7 @@ def _token_cost(
         return None
     write = (
         metric_number(
-            extra.get("total_cache_write_input_tokens")
-            if "total_cache_write_input_tokens" in extra
-            else extra.get("total_cache_creation_input_tokens"),
+            next((extra[k] for k in WRITE_TOTAL_KEYS if k in extra), None),
             count=True,
         )
         if isinstance(extra, Mapping)

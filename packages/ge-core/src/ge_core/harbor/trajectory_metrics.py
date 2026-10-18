@@ -10,6 +10,12 @@ from typing import Any
 MAX_METRIC_COUNT = (1 << 63) - 1
 RETAINED_METRICS_KEY = "_ge_retained_metrics"
 ESTIMATED_COST_SOURCES = frozenset({"litellm_estimate"})
+#: A sealed cache-write total under either name harnesses use.
+WRITE_TOTAL_KEYS = (
+    "total_cache_write_input_tokens",
+    "total_cache_creation_input_tokens",
+)
+
 METRIC_FIELDS = (
     ("total_prompt_tokens", "prompt_tokens"),
     ("total_cached_tokens", "cached_tokens"),
@@ -93,7 +99,7 @@ def trajectory_metrics(document: Mapping[str, Any] | None) -> dict[str, Any]:
         if isinstance(metrics.get("extra"), Mapping)
         else {}
     )
-    write_keys = ("total_cache_write_input_tokens", "total_cache_creation_input_tokens")
+    write_keys = WRITE_TOTAL_KEYS
     sealed_write = next((extra[key] for key in write_keys if key in extra), None)
     if metric_number(sealed_write, count=True) is None:
         writes = []
@@ -238,7 +244,10 @@ def retained_cache_writes(summary: Mapping[str, Any] | None) -> int | None:
         metrics = trajectory.get("metrics") if isinstance(trajectory, Mapping) else None
         extra = metrics.get("extra") if isinstance(metrics, Mapping) else None
         value = (
-            metric_number(extra.get("total_cache_write_input_tokens"), count=True)
+            metric_number(
+                next((extra[k] for k in WRITE_TOTAL_KEYS if k in extra), None),
+                count=True,
+            )
             if isinstance(extra, Mapping)
             else None
         )

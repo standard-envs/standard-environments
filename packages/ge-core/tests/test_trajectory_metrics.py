@@ -83,6 +83,7 @@ def _retained_summary(*documents: dict) -> dict:
 
 
 def test_retained_cache_writes_sums_every_trajectorys_writes() -> None:
+    """Every trajectory's write total adds into the trial's count."""
     from ge_core.harbor.trajectory_metrics import retained_cache_writes
 
     summary = _retained_summary(_terminus_document(2000, 0), _terminus_document(300))
@@ -104,6 +105,26 @@ def test_retained_cache_writes_sums_every_trajectorys_writes() -> None:
     ],
 )
 def test_retained_cache_writes_is_unknown_unless_every_call_reports(summary) -> None:
+    """A missing, partial or short inventory leaves the count unknown."""
     from ge_core.harbor.trajectory_metrics import retained_cache_writes
 
     assert retained_cache_writes(summary) is None
+
+
+def test_retained_cache_writes_reads_claude_codes_sealed_creation_total() -> None:
+    """Claude Code's ATIF seals writes as total_cache_creation_input_tokens, which
+    the projection keeps under that name."""
+    from ge_core.harbor.trajectory_metrics import retained_cache_writes
+
+    document = {
+        "schema_version": "ATIF-v1.8",
+        "steps": [],
+        "final_metrics": {
+            "total_prompt_tokens": 5000,
+            "total_cached_tokens": 3000,
+            "total_completion_tokens": 40,
+            "extra": {"total_cache_creation_input_tokens": 1500},
+        },
+    }
+
+    assert retained_cache_writes(_retained_summary(document)) == 1500
