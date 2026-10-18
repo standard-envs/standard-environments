@@ -227,3 +227,12 @@ it("picks among a target's ready analyses, newest first, when it shows reports i
   await user.click(screen.getByRole("button", { name: "View analysis" }));
   expect(onView).toHaveBeenCalledTimes(1);
 });
+
+it("links an uploaded-only report to its page instead of offering to show it in place", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis({ producer: "upload@1" })]);
+  const onView = vi.fn();
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={onView} onPick={vi.fn()} />);
+  const link = await screen.findByRole("link", { name: "View analysis" });
+  expect(link).toHaveAttribute("href", "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
+  expect(screen.queryByRole("button", { name: "View analysis" })).toBeNull();
+});

@@ -156,7 +156,8 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
       {newest && newest.status !== "ready" ? (
         <AnalysisState key={newest.analysisId} newest={newest} onCancelled={() => void queryClient.invalidateQueries({ queryKey: key })} />
       ) : null}
-      {report && onView ? (
+      {/* In place only for hosted run-analysis reports; an uploaded-only target keeps its page link. */}
+      {ready.length && onView ? (
         <>
           {onPick && ready.length > 1 ? (
             <select
