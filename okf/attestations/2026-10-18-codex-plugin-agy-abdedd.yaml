@@ -26,3 +26,10 @@
   status: pass
   method: "Read checkpoint publication, SQLite codec, shared structured ATIF masking and merged usage conversion against the note"
   details: "Declared resume-state paths govern freshness; NULL metadata preserves size; checkpoint and one-shot ATIF use shared structured masking, with invalid checkpoint ATIF falling back to native state. Upstream per-session usage excludes non-source AGY streams."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-18T23:26:46Z"
+  kind: reread
+  status: pass
+  method: "Read shared SQLite snapshot binding and one-shot usage aggregation against the note"
+  details: "SQLite opens verified private hardlinks for the database and journals, with uploader identity preserved and scratch outside the sandbox. Shared run-stream identities contribute usage once while retaining all session ATIFs; incomplete conversions remain unknown."

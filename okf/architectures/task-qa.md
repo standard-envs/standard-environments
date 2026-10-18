@@ -42,6 +42,7 @@ covers:
   - "packages/ge-core/src/ge_core/agy_mcp_bridge.py"
   - "packages/ge-core/src/ge_core/agy_usage.py"
   - "packages/ge-core/tests/test_agy_checkpoint.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_security.py"
   - "packages/ge-core/tests/test_agy_checkpoint_freshness.py"
   - "packages/ge-core/tests/test_agy_conversation.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
@@ -390,7 +391,12 @@ the native artifact. Generated ATIF is masked again before retention and hashing
 including text a converter reads from an auxiliary event stream. The chat labels
 failed conversions and exports retain that status.
 Antigravity separately declares SQLite resume-state paths. The trusted parent takes
-a WAL-consistent snapshot, checks the measured table and column schema, masks protobuf
+a WAL-consistent snapshot through private hardlinks to checked database and journal
+inodes. Directory traversal and file opens refuse symlinks; the uploader passes its
+already-checked file identity. SQLite opens only the private aliases, and changed
+or incomplete journal sets fail before retention. Scratch must share the source
+filesystem and remain outside the child sandbox. The parent checks the measured
+table and column schema, masks protobuf
 text while rebuilding wire lengths, and vacuums obsolete pages. CAS stores that state
 as an `agy-sqlite-v1` JSON/base64 envelope at the native `.db` path, with explicit
 encoding metadata; this artifact is decoded before native resume and excluded from ATIF
@@ -409,8 +415,11 @@ include cache reads and writes; both conversation and one-shot modes use shared
 Antigravity usage results are cumulative across turns and native resume; the adapter
 restores the last stream counters and records only the increase for each new turn.
 Its cached input is included in shared input totals and also recorded separately.
-One-shot plugin runs (`task-qa`, `trace-to-skill`) record the sum of Harbor's per-session
-counts over every agent session (`plugin_exec.session_usage`); conversation usage is unchanged.
+One-shot plugin runs record the sum of Harbor's per-session counts over every
+agent session (`plugin_exec.session_usage`). When several transcripts use the same
+run-wide usage stream, its file identity contributes once; AGY keeps every session's
+ATIF without multiplying its cumulative token totals. Missing counts or a failed
+conversion still leave usage unknown. Conversation usage is unchanged.
 
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries

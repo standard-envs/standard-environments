@@ -1809,11 +1809,12 @@ async def test_a_run_cancelled_midway_through_conversion_leaves_no_harbor_folder
 
 
 @pytest.mark.parametrize("home_stream", [False, True])
+@pytest.mark.parametrize("session_count", [1, 2])
 async def test_agy_conversion_selects_transcripts_and_maps_native_usage(
-    tmp_path: Path, home_stream: bool
+    tmp_path: Path, home_stream: bool, session_count: int
 ) -> None:
-    """AGY's stream supplies usage for its renamed transcript, while raw stream traces
-    stay retained without becoming unknown-usage sessions or failed ATIF exports."""
+    """AGY's run stream counts once across every exported session; native transcripts
+    and raw stream traces remain retained with each transcript's ATIF."""
     from ge_core.pinned_clis import pinned_cli
     from ge_core.plugin_exec import (
         _conversion,
@@ -1826,19 +1827,23 @@ async def test_agy_conversion_selects_transcripts_and_maps_native_usage(
     assert row is not None and row.run is not None and row.run.event_trace
     home, logs = tmp_path / "home", tmp_path / "logs"
     logs.mkdir()
-    transcript = home / ".gemini/antigravity-cli/brain/thread/transcript_full.jsonl"
-    transcript.parent.mkdir(parents=True)
-    transcript.write_text(
-        json.dumps(
-            {
-                "step_index": 0,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "synthetic-private-credential-12345",
-            }
+    transcripts = [
+        home / f".gemini/antigravity-cli/brain/thread-{i}/transcript_full.jsonl"
+        for i in range(session_count)
+    ]
+    for transcript in transcripts:
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(
+            json.dumps(
+                {
+                    "step_index": 0,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "content": "synthetic-private-credential-12345",
+                }
+            )
+            + "\n"
         )
-        + "\n"
-    )
     stream = home / row.run.event_trace
     stream.write_text(
         json.dumps(
@@ -1866,7 +1871,7 @@ async def test_agy_conversion_selects_transcripts_and_maps_native_usage(
     assert conversion is not None
     conversions = convert_traces(home, logs, row.run.traces, conversion)
     try:
-        assert len(conversions) == 1
+        assert len(conversions) == session_count
         assert session_usage(conversions) == {
             "input_tokens": 18,
             "cached_input_tokens": 3,
@@ -1883,16 +1888,33 @@ async def test_agy_conversion_selects_transcripts_and_maps_native_usage(
             conversions=conversions,
         )
         kept = _kept(tmp_path / "bucket")
-        name = "home/" + transcript.relative_to(home).as_posix()
-        trajectory = json.loads(kept[name + ".trajectory.json"])
-        assert trajectory["steps"][0]["message"] == "[redacted:credential]"
-        assert trajectory["final_metrics"]["total_prompt_tokens"] == 18
+        for transcript in transcripts:
+            name = "home/" + transcript.relative_to(home).as_posix()
+            trajectory = json.loads(kept[name + ".trajectory.json"])
+            assert trajectory["steps"][0]["message"] == "[redacted:credential]"
+            assert trajectory["final_metrics"]["total_prompt_tokens"] == 18
         assert "home/.gemini/antigravity-cli/stream.jsonl" in kept
         assert not any(name.endswith(".atif-status.json") for name in kept)
     finally:
         for converted in conversions.values():
             if converted.trajectory is not None:
                 shutil.rmtree(converted.trajectory.parent)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_shared_usage_source_keeps_failed_or_incomplete_sessions_unknown(
+    failed: bool,
+) -> None:
+    """A shared usage source cannot hide another session's missing counts or failure."""
+    from ge_core.plugin_exec import Converted, session_usage
+
+    shared = Converted(None, 18, 3, 2, usage_source=(1, 10))
+    broken = (
+        dataclasses.replace(shared, error="ValueError")
+        if failed
+        else dataclasses.replace(shared, cached=None)
+    )
+    assert session_usage({(1, 1): shared, (1, 2): broken}) is None
 
 
 def test_agy_converter_unwraps_only_selected_native_transcripts(tmp_path: Path) -> None:

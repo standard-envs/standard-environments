@@ -438,12 +438,25 @@ def _masked(text: str, material: Sequence[str]) -> str:
     return text
 
 
-def mask_native(source: Path, target: IO[str], material: Sequence[str]) -> None:
+def mask_native(
+    source: Path,
+    target: IO[str],
+    material: Sequence[str],
+    *,
+    identity: tuple[int, int] | None = None,
+    directory: Path | None = None,
+) -> None:
     """Keep text traces masked and encode supported SQLite state without corruption."""
     if source.suffix == ".db":
         from ge_core.agy_checkpoint import masked_database
 
-        masked_database(source, target, lambda text: _masked(text, material))
+        masked_database(
+            source,
+            target,
+            lambda text: _masked(text, material),
+            identity=identity,
+            directory=directory,
+        )
     else:
         with source.open(encoding="utf-8", errors="replace") as stream:
             _mask_stream(stream, target, material)
@@ -554,6 +567,8 @@ class Converted:
     cached: int | None = None
     output: int | None = None
     error: str | None = None
+    #: A run stream's identity when its counts are shared by multiple session ATIFs.
+    usage_source: tuple[int, int] | None = None
 
 
 def harbor_conversion(
@@ -578,6 +593,7 @@ def harbor_conversion(
     if source_name and path.name != source_name:
         return None
     logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
+    usage_source = None
     try:
         linked = logs / place / (filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
@@ -587,6 +603,8 @@ def harbor_conversion(
             raise ValueError("not the file that was checked")
         if events is not None and stream_name and plain_file(events.parent, events):
             shutil.copyfile(events, logs / stream_name)
+            stream_info = events.stat()
+            usage_source = (stream_info.st_dev, stream_info.st_ino)
         made = AgentFactory.get_agent_class(AgentName(agent))(
             logs_dir=logs, model_name=model
         )
@@ -599,12 +617,12 @@ def harbor_conversion(
         )
         out = logs / "trajectory.json"
         if out.is_file():
-            return Converted(out, *counts)
+            return Converted(out, *counts, usage_source=usage_source)
     except BaseException:
         shutil.rmtree(logs, ignore_errors=True)
         raise
     shutil.rmtree(logs, ignore_errors=True)
-    return Converted(None, *counts)
+    return Converted(None, *counts, usage_source=usage_source)
 
 
 def harbor_trajectory(
@@ -656,17 +674,25 @@ def convert_traces(
 def session_usage(
     conversions: Mapping[tuple[int, int], Converted],
 ) -> dict[str, int] | None:
-    """The run's usage summed over every session Harbor read; None when there are none,
+    """Sum session usage, counting a shared run stream once; None when there are none,
     one failed or lacks a count, or a total overflows the column."""
     found = list(conversions.values())
     if not found or any(
         c.error is not None or None in (c.input, c.cached, c.output) for c in found
     ):
         return None
+    sources: set[tuple[int, int]] = set()
+    counted = []
+    for converted in found:
+        if converted.usage_source is not None:
+            if converted.usage_source in sources:
+                continue
+            sources.add(converted.usage_source)
+        counted.append(converted)
     totals = {
-        "input_tokens": sum(c.input or 0 for c in found),
-        "cached_input_tokens": sum(c.cached or 0 for c in found),
-        "output_tokens": sum(c.output or 0 for c in found),
+        "input_tokens": sum(c.input or 0 for c in counted),
+        "cached_input_tokens": sum(c.cached or 0 for c in counted),
+        "output_tokens": sum(c.output or 0 for c in counted),
     }
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
@@ -718,7 +744,13 @@ async def store_traces(
                 # by the principal's choice, so it cannot delete it.
                 with store.open_write(trace_name(analysis_id, name)) as target:
                     if path.suffix == ".db":
-                        mask_native(path, target, material)
+                        mask_native(
+                            path,
+                            target,
+                            material,
+                            identity=identity,
+                            directory=logs.parent,
+                        )
                     else:
                         _mask_stream(source, target, material)
             kept += 1

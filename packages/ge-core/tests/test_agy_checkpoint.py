@@ -4,6 +4,8 @@ import base64
 import io
 import json
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -82,9 +84,18 @@ def test_checkpoint_snapshots_wal_and_removes_obsolete_secret_pages(
         )
         writer.commit()
         assert native_database.with_name(native_database.name + "-wal").is_file()
+        inodes = {
+            suffix: Path(str(native_database) + suffix).stat().st_ino
+            for suffix in ("", "-wal", "-shm")
+        }
         output = io.StringIO()
-        masked_database(native_database, output, _mask)
+        masked_database(native_database, output, _mask, directory=tmp_path)
         assert writer.execute("SELECT step_payload FROM steps").fetchone() == (payload,)
+        assert {
+            suffix: Path(str(native_database) + suffix).stat().st_ino
+            for suffix in inodes
+        } == inodes
+        assert not list(tmp_path.glob("agy-snapshot-*"))
 
     encoded = json.loads(output.getvalue())
     sqlite_bytes = base64.b64decode(encoded["data"], validate=True)
@@ -106,6 +117,49 @@ def test_checkpoint_snapshots_wal_and_removes_obsolete_secret_pages(
         assert connection.execute(
             "SELECT cascade_id FROM trajectory_meta"
         ).fetchone() == (_mask(SECRET),)
+
+
+def test_checkpoint_reads_wal_from_another_process(
+    native_database: Path, tmp_path: Path
+):
+    """Private hardlink aliases share live WAL locks with a separate native writer."""
+    script = """
+import sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+connection.execute('PRAGMA journal_mode=WAL')
+connection.execute('PRAGMA wal_autocheckpoint=0')
+connection.execute("INSERT INTO trajectory_meta VALUES ('writer-wal', ?, 1, 0)",
+                   (sys.argv[2],))
+connection.commit()
+print('ready', flush=True)
+sys.stdin.readline()
+connection.close()
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(native_database), SECRET],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as writer:
+        try:
+            assert writer.stdout is not None
+            assert writer.stdout.readline().strip() == "ready"
+            output = io.StringIO()
+            masked_database(native_database, output, _mask, directory=tmp_path)
+        finally:
+            writer.communicate("\n", timeout=10)
+    assert writer.returncode == 0
+    restored = tmp_path / "restored.db"
+    restored.write_text(output.getvalue())
+    restore_database(restored)
+    with sqlite3.connect(restored) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert connection.execute("SELECT * FROM trajectory_meta").fetchone() == (
+            "writer-wal",
+            _mask(SECRET),
+            1,
+            0,
+        )
 
 
 def test_checkpoint_preserves_null_generation_metadata(

@@ -150,7 +150,7 @@ def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]
             with tempfile.TemporaryFile(
                 mode="w+", encoding="utf-8", dir=home
             ) as masked:
-                mask_native(source, masked, material)
+                mask_native(source, masked, material, directory=home.parent)
                 masked.flush()
                 masked.seek(0)
                 digest = hashlib.sha256()
@@ -207,7 +207,7 @@ def _stage_checkpoint(
             target = kept / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("w") as target_file:
-                mask_native(source, target_file, material)
+                mask_native(source, target_file, material, directory=scratch)
             artifacts.append(
                 {
                     "path": str(relative),

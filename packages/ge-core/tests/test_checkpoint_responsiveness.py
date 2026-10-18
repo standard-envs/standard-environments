@@ -20,11 +20,11 @@ def blocked_mask(tmp_path, monkeypatch):
     responsive = []
     mask = runtime.mask_native
 
-    def paused(*args):
+    def paused(*args, **kwargs):
         """A short wait models a blocking large trace while retaining real masking."""
         entered.set()
         responsive.append(release.wait(0.5))
-        return mask(*args)
+        return mask(*args, **kwargs)
 
     monkeypatch.setattr(runtime, "mask_native", paused)
     monkeypatch.setattr(runtime, "_converter", lambda *args: None)

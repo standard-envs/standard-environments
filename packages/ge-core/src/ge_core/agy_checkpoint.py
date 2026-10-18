@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sqlite3
-from collections.abc import Callable
+import stat
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import IO
 
@@ -114,13 +118,101 @@ def _validate(database: sqlite3.Connection) -> None:
             raise ValueError("Unsupported Antigravity checkpoint columns")
 
 
-def masked_database(source: Path, target: IO[str], mask: Callable[[str], str]) -> None:
-    """Snapshot WAL state, mask logical values and discard obsolete SQLite pages."""
+@contextmanager
+def _parent_descriptor(source: Path) -> Iterator[int]:
+    """Pin the source directory without following a symlink in any path component."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(source.anchor, flags)
+    try:
+        for component in source.parts[1:-1]:
+            child = os.open(component, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def _identity_at(parent: int, name: str) -> tuple[int, int] | None:
+    """Read a directory-relative identity without following a replaced filename."""
+    try:
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _link_checked(
+    parent: int, name: str, destination: Path, identity: tuple[int, int]
+) -> None:
+    """Pin a verified regular inode and reject a filename swap during hardlinking."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    with closing(os.fdopen(os.open(name, flags, dir_fd=parent), "rb")) as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
+            raise ValueError("Antigravity checkpoint file changed")
+        os.link(name, destination, src_dir_fd=parent, follow_symlinks=False)
+        linked = destination.lstat()
+        if (
+            not stat.S_ISREG(linked.st_mode)
+            or (
+                linked.st_dev,
+                linked.st_ino,
+            )
+            != identity
+        ):
+            raise ValueError("Antigravity checkpoint file changed during linking")
+
+
+@contextmanager
+def _snapshot(
+    source: Path, identity: tuple[int, int] | None, directory: Path | None
+) -> Iterator[sqlite3.Connection]:
+    """Let SQLite read only checked private aliases of the database and its journals."""
+    source = source.absolute()
     with (
-        sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True) as original,
-        sqlite3.connect(":memory:") as snapshot,
+        _parent_descriptor(source) as parent,
+        tempfile.TemporaryDirectory(prefix="agy-snapshot-", dir=directory) as temporary,
     ):
-        original.backup(snapshot)
+        identities = {
+            suffix: _identity_at(parent, source.name + suffix)
+            for suffix in ("", "-wal", "-shm", "-journal")
+        }
+        if identities[""] is None or (
+            identity is not None and identities[""] != identity
+        ):
+            raise ValueError("Antigravity checkpoint is not the checked file")
+        if (identities["-wal"] is None) != (identities["-shm"] is None):
+            raise ValueError("Antigravity checkpoint has incomplete WAL state")
+        linked = Path(temporary) / "snapshot.db"
+        for suffix, expected in identities.items():
+            if expected is not None:
+                _link_checked(
+                    parent, source.name + suffix, Path(str(linked) + suffix), expected
+                )
+        with (
+            closing(
+                sqlite3.connect(f"{linked.as_uri()}?mode=ro", uri=True)
+            ) as original,
+            closing(sqlite3.connect(":memory:")) as snapshot,
+        ):
+            original.backup(snapshot)
+            for suffix, expected in identities.items():
+                if suffix and _identity_at(parent, source.name + suffix) != expected:
+                    raise ValueError("Antigravity checkpoint journal changed")
+            yield snapshot
+
+
+def masked_database(
+    source: Path,
+    target: IO[str],
+    mask: Callable[[str], str],
+    *,
+    identity: tuple[int, int] | None = None,
+    directory: Path | None = None,
+) -> None:
+    """Snapshot checked WAL state in private scratch, then mask logical values."""
+    with _snapshot(source, identity, directory) as snapshot:
         _validate(snapshot)
         for table, columns in SCHEMA.items():
             for row in snapshot.execute(f'SELECT rowid, * FROM "{table}"').fetchall():
