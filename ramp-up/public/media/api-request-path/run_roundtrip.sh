@@ -1,4 +1,5 @@
 #!/bin/bash
+set -o pipefail
 # Real session: write + verify an Alembic revision against a local scratch DB.
 # Nothing is written inside the workspace; the scratch revision lives in ./scratch/versions.
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="C:/Users/Froredion/Documents/GitHub/general-environments/services/worker/src"

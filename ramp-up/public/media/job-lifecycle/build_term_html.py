@@ -8,7 +8,7 @@ import re
 import sys
 
 
-def render(lines, title, replay=False):
+def render(lines, title):
     """Return the HTML page for the captured lines, with colour spans added."""
     out = []
     for ln in lines:
