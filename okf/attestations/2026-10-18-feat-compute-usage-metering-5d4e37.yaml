@@ -126,3 +126,9 @@
   status: pass
   method: "Reread each note's Compute usage metering section, which this layer edits: the Settings clause against settings-sections.ts (compute-usage, owner-only, after People) and the billing_export_table clause against ge_api/settings.py and the close route. The rest of each note was not reread."
   details: "The section names the owner-only Settings section (task-qa) and the API's billing_export_table setting (dataset-loading-pipeline)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T22:03:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because layer 3's openapi.json gained the compute-usage admin fields (ended, unmatched, billed_per_run) and the close's 409 and 502; searched the note for compute usage and /admin/ routes: it names only the books revision head (e689f6cb0dec, unchanged here) and the run purge routes; the rest was not reread."
