@@ -292,7 +292,7 @@ it("starts an externally selected comparison at its first page and current revis
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
   await act(async () => {
     localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([SECOND, null]));
-    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: `ge.leaderboard-group:owner:${ID}` }));
   });
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => {
     const params = new URL(url, "http://localhost").searchParams;
@@ -304,7 +304,7 @@ it("starts an externally selected comparison at its first page and current revis
   })).toBe(false);
   await act(async () => {
     localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([ID, null]));
-    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: `ge.leaderboard-group:owner:${ID}` }));
   });
   await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(ID));
   expect(screen.getByLabelText("Benchmark revision")).toHaveValue(CURRENT);
@@ -616,4 +616,34 @@ it("shows no per-round usage for an in-progress row with no complete round", asy
   fireEvent.click(await screen.findByText("Details", { selector: "summary" }));
   expect(screen.queryByText(/Means per complete round/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Per round:/)).not.toBeInTheDocument();
+});
+
+
+it("refreshes edited inactive group evidence before sharing its selection", async () => {
+  let settings = groupSettings();
+  const fetch = mount((url, init) => {
+    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (init?.method === "PUT") settings = { ...settings, version: "saved", groups: JSON.parse(String(init.body)).groups };
+    return settings;
+  });
+  let finish!: (value: object) => void;
+  const result = { groups: groupSettings().groups.map((group) => ({ id: group.group_id, name: group.name, unavailable: false, choices: [] })), executions: [] };
+  const inventory = vi.fn<() => Promise<object>>().mockResolvedValueOnce(result).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  const observer = new QueryObserver(fetch.client, { queryKey: qaEvidenceChoicesKey("owner", ID), queryFn: inventory, staleTime: Infinity });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+    fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Edited first group" } });
+    await act(async () => {
+      window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}`);
+      localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([SECOND, null]));
+      window.dispatchEvent(new StorageEvent("storage", { key: `ge.leaderboard-group:owner:${ID}` }));
+    });
+    await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(SECOND));
+    fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+    await waitFor(() => expect(inventory).toHaveBeenCalledTimes(2));
+    expect(new URL(window.location.href).searchParams.get("leaderboard_group")).toBe(SECOND);
+    await act(async () => { finish(result); });
+    await waitFor(() => expect(new URL(window.location.href).searchParams.get("leaderboard_group")).toBe(ID));
+  } finally { unsubscribe(); }
 });

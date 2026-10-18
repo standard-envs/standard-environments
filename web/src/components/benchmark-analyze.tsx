@@ -188,7 +188,7 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
     const url = new URL(window.location.href);
     if (e.target.value) url.searchParams.set("baseline_configuration", e.target.value);
     else url.searchParams.delete("baseline_configuration");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    replaceAnalyzeUrl(`${url.pathname}${url.search}`);
   }}><option value="">Choose the baseline model and configuration</option>{baseModels.map((model) => <option key={model} value={model}>{labels.get(model)}</option>)}</select></label> : null}{models.map((model) => {
     const own = executions.filter((e) => configurationKey(e) === model);
     const base = baseline?.filter((e) => baseModels.length === 1 || configurationKey(e) === baselineConfiguration) ?? [];
@@ -485,6 +485,14 @@ function subscribeSelection(listener: () => void) {
   };
 }
 
+/** Preserve entry metadata while letting Next refresh its URL state. */
+function replaceAnalyzeUrl(url: string) {
+  const state = { ...window.history.state };
+  delete state.__NA;
+  delete state._N;
+  window.history.replaceState(state, "", url);
+}
+
 /** Defer browser preferences until hydration. */
 function serverSelection(): null { return null; }
 
@@ -529,7 +537,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (!url.searchParams.has("compare") && !url.searchParams.has("baseline") && savedSelection) {
       const saved = new URLSearchParams(savedSelection);
       copySelection(saved, url.searchParams);
-      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      replaceAnalyzeUrl(`${url.pathname}${url.search}${url.hash}`);
     }
   }, [storageKey, savedSelection]);
   const explicitSelection = new URLSearchParams();
@@ -598,7 +606,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (baseline) url.searchParams.set("baseline", baseline);
     else url.searchParams.delete("baseline");
     if (baselineChanged) url.searchParams.delete("baseline_configuration");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    replaceAnalyzeUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey]);
   const reports = useQueries({ queries: chosen.map((c) => ({
@@ -643,7 +651,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       const url = new URL(window.location.href);
       url.searchParams.set("comparison", saved.analysisId);
       await client.invalidateQueries({ queryKey: ["comparison-history", identity.userId] });
-      window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+      replaceAnalyzeUrl(`${url.pathname}${url.search}`);
     },
   });
 
@@ -657,7 +665,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (nextBase !== baseline) url.searchParams.delete("baseline_configuration");
     if (nextBase) url.searchParams.set("baseline", nextBase);
     else url.searchParams.delete("baseline");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    replaceAnalyzeUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }
 
@@ -704,7 +712,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     const selectedId = url.searchParams.get("comparison");
     if (!selectedId || !deletedIds.includes(selectedId)) return;
     url.searchParams.delete("comparison");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    replaceAnalyzeUrl(`${url.pathname}${url.search}${url.hash}`);
   }
 
   const comparisonId = params.get("comparison");

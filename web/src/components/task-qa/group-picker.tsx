@@ -170,7 +170,7 @@ export function GroupPicker({
       if (!initial) return;
       observedGroup.current = initial;
     }
-    if (observedGroup.current === sharedGroup || !query.data || !sharedGroup) return;
+    if (observedGroup.current === sharedGroup || !query.data || !sharedGroup || catalog.isFetching || catalog.error || query.isFetching || query.error) return;
     const choice = query.data.groups.find((group) => group.id === sharedGroup);
     if (!choice) {
       if (requestedGroup.current !== sharedGroup) { requestedGroup.current = sharedGroup; void query.refetch(); }
@@ -182,7 +182,7 @@ export function GroupPicker({
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
     onChange(executionContext(draft, filterExecutions(query.data, next), next, query.data.max_selected_runs, query.data.max_selected_execution_identities));
-  }, [query, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange]);
+  }, [query, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -192,6 +192,8 @@ export function GroupPicker({
       query.data.max_selected_execution_identities,
     ));
   }
+  // An unresolved default stays undefined; its first catalog response initializes observation
+  // before comparison, so clearing while that request is pending cannot restage it.
   const clear = (draft.group_ids.length > 0 || draft.job_ids.length > 0 || filter.comparison_id) && (
     <button
       onClick={() => { observedGroup.current = sharedGroup; onChange(clearRunEvidence(draft)); }}

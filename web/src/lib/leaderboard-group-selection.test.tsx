@@ -39,7 +39,7 @@ it("observes storage events and browser history without replacing an explicit li
   render(<Screen />);
   act(() => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["external", null]));
-    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   expect(screen.getByLabelText("group")).toHaveTextContent("external/all");
   act(() => {
@@ -91,7 +91,7 @@ it("follows shared preferences after Back restores an implicit entry and after r
   expect(screen.getByLabelText("group")).toHaveTextContent("original/all");
   act(() => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["external", null]));
-    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   expect(screen.getByLabelText("group")).toHaveTextContent("external/all");
   mounted.unmount();
@@ -105,4 +105,32 @@ it("ignores a restored implicit entry marker on a fresh mount", () => {
   window.history.replaceState({ geLeaderboardSelection: { "ge.leaderboard-group:owner:benchmark": ["historic", null] } }, "", "/?view=qa");
   render(<Screen />);
   expect(screen.getByLabelText("group")).toHaveTextContent("latest/all");
+});
+
+
+it("keeps restored history local when unrelated storage changes", async () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["original", null]));
+  render(<Screen />);
+  fireEvent.click(screen.getByText("Choose group"));
+  await act(async () => {
+    const returned = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history.back(); await returned;
+  });
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["shared", "partition"]));
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:other" })));
+  expect(screen.getByLabelText("group")).toHaveTextContent("original/all");
+});
+
+it("does not persist Back snapshots over the latest shared preference", async () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["original", null]));
+  const mounted = render(<Screen />);
+  fireEvent.click(screen.getByText("Choose group"));
+  await act(async () => {
+    const returned = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history.back(); await returned;
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("original/all");
+  expect(JSON.parse(localStorage.getItem("ge.leaderboard-group:owner:benchmark")!)).toEqual(["shared", "partition"]);
+  mounted.unmount(); render(<Screen />);
+  expect(screen.getByLabelText("group")).toHaveTextContent("shared/partition");
 });

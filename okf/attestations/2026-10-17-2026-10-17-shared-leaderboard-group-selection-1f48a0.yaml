@@ -61,3 +61,24 @@
   status: pass
   method: "Read the shared navigation and evidence paragraphs against history-event ownership, effective group transitions and canonical catalog query dependencies; unrelated sections were not reread."
   details: "Refresh private evidence choices across tabs through canonical group definitions, preserve retained drafts and partitions, and keep unavailable group transitions pending."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-18T00:28:22Z"
+  kind: reread
+  status: pass
+  method: "Read the shared selection and evidence paragraphs against scoped event handling, history persistence and Analyze URL metadata, plus save refresh ordering and picker error gating; unrelated sections were not reread."
+  details: "Keep history snapshots local, preserve Next URL updates, refresh saved memberships before sharing a new active choice, and cover catalog failure and pending clear recovery."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-18T00:28:22Z"
+  kind: reread
+  status: pass
+  method: "Read the shared selection and evidence paragraphs against scoped event handling, history persistence and Analyze URL metadata, plus save refresh ordering and picker error gating; unrelated sections were not reread."
+  details: "Keep history snapshots local, preserve Next URL updates, refresh saved memberships before sharing a new active choice, and cover catalog failure and pending clear recovery."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-18T00:31:39Z"
+  kind: reread
+  status: pass
+  method: "Read the selector and URL-state paragraph against replaceAnalyzeUrl and all six manual URL replacements in benchmark-analyze.tsx; unrelated implementation sections were not reread."
+  details: "Preserve group history snapshots during Analyze selection cleanup without suppressing Next search-parameter updates."

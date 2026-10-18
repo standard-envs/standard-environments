@@ -9,7 +9,7 @@ import {
   type EvidenceChoices,
 } from "./group-picker";
 import { type QaContext } from "@/data/task-qa-client";
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "group", name: "Code review", legacy: false, unavailable: false, task_ids: ["task"], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
+vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => catalog() }));
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
@@ -21,8 +21,10 @@ const context: QaContext = {
   analysis_ids: [],
   editable_paths: [],
 };
+const catalogData = { archived: false, groups: [{ group_id: "group", name: "Code review", legacy: false, unavailable: false, task_ids: ["task"], run_group_ids: null as string[] | null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] };
+let catalog = async () => catalogData;
 let inventory: () => Promise<EvidenceChoices> = async () => data;
-beforeEach(() => { inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
+beforeEach(() => { catalog = async () => catalogData; inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
 afterEach(cleanup);
 
 const data: EvidenceChoices = {
@@ -265,12 +267,12 @@ it("preserves retained draft evidence on mount before staging a later shared gro
   expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(retained);
   await act(async () => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
-    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter.comparison_id).toBe("second"));
   await act(async () => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
-    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-a", "run-b"]));
 });
@@ -288,11 +290,11 @@ it("preserves an explicit All scope through inventory updates and stages later s
     expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter.comparison_id).toBe("all");
     await act(async () => {
       localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
-      window.dispatchEvent(new Event("storage"));
+      window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
     });
     await act(async () => {
       localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
-      window.dispatchEvent(new Event("storage"));
+      window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
     });
     await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter.comparison_id).toBe("group"));
   } finally { data.groups.pop(); }
@@ -319,7 +321,7 @@ it("refetches and stages an externally created group after its inventory arrives
   await screen.findByLabelText("Evidence group");
   await act(async () => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["created", null]));
-    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   await waitFor(() => expect(reads).toBe(2));
   expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
@@ -351,7 +353,7 @@ it("stages a real shared group change made while the first inventory is loading"
   render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
   await act(async () => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
-    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   await act(async () => { finish(data); });
@@ -387,7 +389,7 @@ it("stages a selected unavailable group when its repaired inventory arrives", as
   await screen.findByLabelText("Evidence group");
   await act(async () => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
-    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
   current = data;
@@ -408,7 +410,56 @@ it("keeps an All draft when the implicit default is normalized to its explicit g
   await screen.findByLabelText("Evidence group");
   await act(async () => {
     localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
-    window.dispatchEvent(new Event("storage"));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
   });
   expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
+});
+
+
+it("preserves a clear while the default catalog is pending", async () => {
+  let finish!: (value: typeof catalogData) => void;
+  catalog = () => new Promise((resolve) => { finish = resolve; });
+  render(<QueryClientProvider client={new QueryClient()}><Harness initial={{ ...context, group_ids: ["retained"] }} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  await act(async () => { finish(catalogData); });
+  await screen.findByLabelText("Evidence group");
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter).toBeNull();
+});
+
+it("keeps retained evidence recoverable when the catalog fails and retries without reading inventory early", async () => {
+  const summary = vi.fn().mockRejectedValue(new Error("catalog offline"));
+  catalog = summary;
+  const reads = vi.fn(async () => data); inventory = reads;
+  const initial = { ...context, group_ids: ["retained"] };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Harness initial={initial} /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("catalog offline");
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
+  expect(reads).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  summary.mockResolvedValue(catalogData);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByLabelText("Evidence group");
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+});
+
+it("waits for a refreshing catalog before staging a newly selected edited group", async () => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+  let current = data; inventory = async () => current;
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+  await screen.findByLabelText("Evidence group");
+  let finish!: (value: typeof catalogData) => void;
+  catalog = () => new Promise((resolve) => { finish = resolve; });
+  await act(async () => {
+    void client.invalidateQueries({ queryKey: ["custom-benchmarks", "owner", "benchmark", "leaderboard", "groups-summary"] });
+    localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["second", null]));
+    window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:owner:benchmark" }));
+  });
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+  current = { ...data, groups: data.groups.map((group) => group.id === "second" ? { ...group, choices: [2] } : group) };
+  await act(async () => { finish({ ...catalogData, groups: [...catalogData.groups, { ...catalogData.groups[0], group_id: "second", run_group_ids: ["run-b"] }] }); });
+  await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-b"]));
 });

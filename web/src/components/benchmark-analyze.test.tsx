@@ -1004,3 +1004,16 @@ it("keeps shared reports comparable while no selected group can launch", async (
   for (const control of screen.getAllByText("Analyze control")) expect(control).toHaveAttribute("data-launchable", "false");
   await waitFor(() => expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeEnabled());
 });
+
+
+it("preserves a restored group snapshot while cleaning unavailable Analyze rows", async () => {
+  const state = { geLeaderboardSelection: { [`ge.leaderboard-group:dev-contributor:${FIRST}`]: [groupsSummary.groups[0].group_id, null] }, other: "retained" };
+  window.history.replaceState({ ...state, __NA: true, _N: true }, "", "/?view=analyze&compare=missing-row&baseline=missing-row");
+  const original = window.history.replaceState.bind(window.history);
+  const writes = vi.spyOn(window.history, "replaceState").mockImplementation((data, unused, url) => original(data, unused, url));
+  onTestFinished(() => writes.mockRestore());
+  mount("custom");
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain("missing-row"));
+  expect(window.history.state).toMatchObject(state);
+  expect(writes.mock.calls.every(([data]) => !data?.__NA && !data?._N)).toBe(true);
+});

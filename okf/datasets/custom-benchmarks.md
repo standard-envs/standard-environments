@@ -749,7 +749,9 @@ changes. A Task QA group change stages a new selection for Apply without rewriti
 the chat's retained evidence, and group saves invalidate its cached inventory.
 Back restores the previous group even when that history entry omitted its group
 parameter, and Forward restores an explicit clear to the default. A later shared
-choice or fresh mount uses the latest preference rather than that entry marker. Each shared group
+choice or fresh mount uses the latest preference rather than that entry marker. History
+restoration never rewrites the shared preference; unrelated storage keys and Analyze
+URL cleanup preserve the entry snapshot. Each shared group
 transition resets historical revision and page, including returning to a previous group.
 Task QA refetches missing externally created groups before staging; changed inventory
 labels an existing draft retained evidence until Update from group is chosen.

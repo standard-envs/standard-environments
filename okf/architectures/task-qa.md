@@ -176,7 +176,9 @@ Leaderboard, Analyze Metrics, GE Analyze and Task QA share the canonical saved-g
 catalog and active group/partition preference per user and benchmark. Explicit URL
 selections take precedence over the browser preference; navigation and storage events
 refresh mounted pickers. Canonical group definitions key the private inventory, so cross-tab
-group edits refresh choices without persisting execution evidence. A changed active
+group edits refresh choices without persisting execution evidence. Group saves refresh
+catalog and inventory before publishing their active choice; staging waits for in-flight
+reads and leaves retained evidence recoverable when catalog loading fails. A changed active
 group stages evidence in Task QA after the picker opens; unavailable groups remain pending
 until usable, and implicit-to-explicit default normalization preserves the draft. Opening preserves retained
 drafts, including All and narrower choices. A changed group missing from the cached
