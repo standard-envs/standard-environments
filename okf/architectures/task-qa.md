@@ -368,6 +368,8 @@ evidence, feedback, usage and artifact links; nothing automatically enters train
 Chat token usage is recorded separately from evaluation spend. Claude prompt totals
 include cache reads and writes; both conversation and one-shot modes use shared
 `cached_input_tokens` and `cache_write_input_tokens` fields for those portions.
+One-shot plugin runs (`task-qa`, `trace-to-skill`) record the sum of Harbor's per-session
+counts over every agent session (`plugin_exec.session_usage`); conversation usage is unchanged.
 
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries

@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-session-usage"
+  at: "2026-10-18T20:34:22Z"
+  kind: reread
+  status: pass
+  method: "Read the In-app plugin runs result, traces and poll paragraphs and the Task QA runtime usage paragraph against plugin_exec.convert_traces, session_usage, harbor_conversion, run_plugin and store_traces, and ge_worker.plugin_runs.poll; other sections not re-read."
+  details: "Usage from every agent session via Harbor's counts, converted once before the result; the poll stops an execution once its analysis is filed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-session-usage"
+  at: "2026-10-18T20:34:22Z"
+  kind: reread
+  status: pass
+  method: "Read the In-app plugin runs result, traces and poll paragraphs and the Task QA runtime usage paragraph against plugin_exec.convert_traces, session_usage, harbor_conversion, run_plugin and store_traces, and ge_worker.plugin_runs.poll; other sections not re-read."
+  details: "Usage from every agent session via Harbor's counts, converted once before the result; the poll stops an execution once its analysis is filed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-session-usage"
+  at: "2026-10-18T20:34:44Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run paragraph (dispatch, poll, finish) against ge_worker.plugin_runs.poll and finish; other sections not re-read."
+  details: "The poll stops an execution whose analysis is no longer queued."

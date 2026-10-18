@@ -2705,7 +2705,7 @@ download, scrubbed, inside the published skill folder. It writes the admin's cre
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
-when the analysis was cancelled, then publishes credential rotations and files the
+once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
 result before deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.
 If execution starts but recording its handle fails or is cancelled, the launch activity
@@ -2737,9 +2737,14 @@ The worker and API VM runtime each have a custom `storage.objects.delete` grant 
 to CAS `plugin-runs/`; these grants do not authorize deletion under `sha256/`.
 Claude errors-only terminal results retain newline-joined diagnostics through the
 same result-text projection as Task QA, before existing masking and tail limits.
-Claude terminal usage includes cache reads and writes in `input_tokens` and maps
-read/write counts to `cached_input_tokens`/`cache_write_input_tokens`, using the
-same projection as Task QA. Native transcript counters stay unchanged.
+The token counts are every agent session's, lead and subagents: once the CLI exits, before
+`result.json`, `plugin_exec.convert_traces` has the row's Harbor agent read each HOME session
+once and `session_usage` sums the `n_input_tokens`, `n_cache_tokens` and `n_output_tokens` it
+fills (codex `exec --json` and Claude's `result` report only the lead). A killed or timed-out
+CLI still records them. If any session fails to convert or lacks a count, usage is unknown
+(null), never a partial sum; with no session file, or no `harbor_agent`, usage is the stdout
+events' (`parse_usage`). Claude stdout usage includes cache reads and writes in `input_tokens`,
+using the same projection as Task QA.
 However the CLI ended (finished, failed, timed out or refused at the check or the report), the
 entrypoint writes `result.json` and only then keeps the run's traces under
 `plugin-runs/<analysis_id>/traces/` (`plugin_exec.store_traces`), whole and uncapped. A
@@ -2751,8 +2756,8 @@ container killed during that upload still leaves the result the run is filed fro
   Neither pattern includes sign-in files. A file reached again by another hard link
   is kept once.
 - `home/<path>.trajectory.json`: beside each HOME trace, the ATIF trajectory Harbor's own
-  agent writes from it. The row's `harbor_agent` names the agent and `harbor_logs` the place
-  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`). `plugin_exec.harbor_trajectory`
+  agent wrote from it in that pre-result conversion (never converted twice). The row's `harbor_agent` names the agent and `harbor_logs` the place
+  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`). `plugin_exec.harbor_conversion`
   links the file there and calls the agent's `populate_context_post_run`, so no converter is
   copied into this repo. A conversion that fails or writes nothing keeps a sibling
   `<path>.atif-status.json` receipt with the failure type, without exception text.
