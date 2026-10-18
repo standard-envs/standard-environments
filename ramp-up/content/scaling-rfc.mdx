@@ -1,0 +1,145 @@
+# RFC: Scaling the control plane
+
+| | |
+|---|---|
+| Author | Erickson Talaue |
+| Status | Draft, for discussion |
+| Date | 2026-10-18 |
+| Affects | ADR-0011 (main VM hosting) |
+
+## Summary
+
+Everything users touch runs on one VM. The one stateful server we run ourselves, Temporal, took every run down for about nine hours on Oct 7. Trials already scale out on GCP Batch, so the risk is not page traffic: it is a large benchmark launch, and any single machine failing.
+
+I propose we measure first, move Temporal to a managed service, fix the code that assumes one API process, and move the API and web to Cloud Run. Three decisions are needed, listed at the end.
+
+## What's new
+
+Checked against the standard system-design fundamentals, today's design leaves eight of them unaddressed. The first two would break as soon as a second API process runs.
+
+| Fundamental | What we had not considered | Where it lands in this RFC |
+|---|---|---|
+| Rate limiting | No request limit per user or API key. The three limits that exist (uploads, credential listings, bundle readers) live in one process's memory, so N copies give each user N times the limit (`services/api/src/ge_api/deps.py:480`) | Code changes, first row |
+| Long-lived connections | Each live trial viewer holds a server-sent-event stream that reads the bucket every 1.5 s on its own, so load grows with viewers, not trials. A host that cuts connections, such as Cloud Run at 60 minutes, breaks the stream | Code changes, second row |
+| Capacity estimation | No numbers for runs a day, trials per run, writes per second or storage growth, so every threshold is a guess | Measurements |
+| Disaster recovery | Backups exist, but there is no target for data loss or recovery time, no restore drill, and no stance on a us-east1 outage | Decision 3; a phase 1 drill |
+| Caching | Only per-process caches. Nothing says what Cloudflare caches at the edge | Phase 1 check |
+| Consistency | Read replicas lag behind the primary, and nothing says which pages may show stale data | Phase 3 replicas; open questions |
+| Query performance | Nothing watches slow queries | Phase 1, Query Insights |
+| Failure testing | A load test is planned, but nothing tests past the limit, and no drill stops the VM, Temporal or an outside service (WorkOS, model providers, GCS) | Phase 1, on staging |
+
+## Where we are
+
+```mermaid
+flowchart TB
+  CF[Cloudflare tunnel] --> web
+  subgraph VM["ge-dev-main: e2-standard-2, us-east1-b"]
+    web[web: Next.js] --> api[api: one uvicorn process]
+    worker[worker: shared, control, imports queues]
+    sync[identity sync loop]
+  end
+  api --> SQL[(Cloud SQL Postgres 18, ZONAL)]
+  worker --> SQL
+  sync --> SQL
+  worker --> T[Temporal: one e2-small VM]
+  T --> SQL
+  worker --> B[GCP Batch: machines per run]
+  worker --> R[Cloud Run: model gateway, jobs]
+```
+
+- **One copy of everything on the request path.** `ge-dev-main` runs web, a single `uvicorn` process, the worker and the identity sync (`infra/main-vm/compose.yaml`).
+- **Temporal is one e2-small (2 GB)** with 512 history shards, storing its data in the app's Cloud SQL instance. On Oct 7 it stopped answering for about nine hours, and a user noticed before anything alerted (`okf/runbooks/temporal-host-outage-2026-10-07.md`).
+- **Postgres 18 on Cloud SQL, `ZONAL`, 2 vCPU / 8 GB.** Backups and 7-day point-in-time recovery are on; there is no standby.
+- **Every release restarts API and web in place** (`compose pull`, then `compose up -d` in `infra/main-vm/ge-release.sh`), so requests likely fail for a few seconds on each merge.
+- **Terraform defines one alert**, Cloud SQL connections above 300. Nothing in it watches uptime, CPU or Temporal.
+- **No staging.** Every merge to `main` deploys straight to production.
+
+## Measurements
+
+Read-only from Cloud Monitoring, filled in before this goes out.
+
+| Metric | Value | Window |
+|---|---|---|
+| `ge-dev-main` CPU, p95 | _TBD_ | 7 days |
+| `ge-dev-main` memory used | _TBD_ | 7 days |
+| Temporal VM CPU and memory, p95 | _TBD_ | 7 days |
+| Cloud SQL CPU p95 / peak connections | _TBD_ | 7 days |
+| Failed requests during one release | _TBD_ | one merge |
+| Largest run so far, in trials | _TBD_ | all time |
+| Runs a day and trials per run, at peak | _TBD_ | 30 days |
+| Status writes per second, at peak | _TBD_ | 7 days |
+| Growth a month: Cloud SQL storage, run files in GCS | _TBD_ | 3 months |
+
+## Proposal
+
+1. Design for a large benchmark launch, not page views.
+2. Buy stateful services instead of running them, and keep our own code stateless.
+3. Keep one Postgres primary: scale it up, and add a pooler or replicas only when measurements call for them.
+4. No change starts without the metric that justifies it.
+
+| Layer | Today | Proposed |
+|---|---|---|
+| Edge | Cloudflare tunnel to one VM | Cloudflare in front of Cloud Run |
+| Web and API | Containers on `ge-dev-main` | Cloud Run services; API keeps at least 2 instances warm with CPU always on |
+| Workers | One process on `ge-dev-main` | Small instance group: N workers on `shared` and `imports`, one on `control` with a standby |
+| Identity sync | Shell loop in a container | Cloud Run job on Cloud Scheduler, like `catalog_sync` |
+| Orchestration | Self-hosted Temporal on an e2-small | Temporal Cloud |
+| Database | `ZONAL`, shared with Temporal | `REGIONAL`, app only, pooler in front |
+| Trials | GCP Batch per run | No change; request quota ahead of large runs |
+
+Why Cloud Run rather than an instance group: we already run the model gateway on it, and it gives us two zones, health-checked rolling releases, rollback and autoscaling. With an instance group we would build the load balancer, tunnel connectors and rolling-release logic ourselves.
+
+```mermaid
+flowchart TB
+  CF[Cloudflare] --> web[Cloud Run: web]
+  web --> api[Cloud Run: API, 2+ instances]
+  api --> PG[(Cloud SQL Postgres, REGIONAL, behind a pooler)]
+  api --> TC[Temporal Cloud]
+  W[Workers: instance group] --> TC
+  W --> PG
+  W --> B[GCP Batch: machines per run]
+  S[Cloud Scheduler] --> J[Cloud Run job: identity sync]
+  J --> PG
+```
+
+## Code changes before a second API copy
+
+| Blocker | Today | Change |
+|---|---|---|
+| Per-user limits | Uploads in flight, credential listings and an 8-thread bundle reader pool live in process memory; `services/api/src/ge_api/deps.py:480` already notes this | Move the counters to Postgres; otherwise N copies give each user N times every limit |
+| Live trial stream | Server-sent events: one open connection per viewer, polling the bucket every 1.5 s | Reconnect cleanly; size Cloud Run concurrency for open streams, which end at its 60-minute request limit |
+| Release step | Restarts containers in place | Replaced by Cloud Run revisions |
+| Identity sync | One loop per VM | The scheduled job above |
+| Database connections | One worker's pool can reach 210; the alert is at 300 | A pooler, or smaller pools per process |
+
+Already safe for several copies: sessions are sealed cookies (WorkOS AuthKit), the share-permission cache already invalidates across processes through `pg_notify`, the worker's control queue is held by one process through an advisory lock, and the containers keep no state on the host.
+
+## Plan
+
+| Phase | Work | Starts |
+|---|---|---|
+| 1 | Uptime, CPU, memory and Temporal alerts; Query Insights; the measurements above | Now |
+| 1 | Shared per-user limits; Temporal Cloud or a larger VM (decision 1) | Now |
+| 1 | Staging environment from the same Terraform, with failure drills: stop the VM, Temporal and an outside service | Now |
+| 1 | One restore drill from backup; confirm Cloudflare caches static assets | Now |
+| 2 | API and web on Cloud Run; identity sync as a scheduled job | After phase 1, or sooner if CPU p95 passes 70% |
+| 3 | Workers on their own group; `REGIONAL` database and pooler | Run volume, or an uptime commitment |
+| 3 | Read replicas for leaderboards and analytics, once we decide which pages may show stale data | Cloud SQL CPU p95 above 70% |
+
+The thresholds are starting values; phase 1's measurements will set them.
+
+## Decisions needed
+
+1. **Temporal:** Temporal Cloud, or keep self-hosting on a larger VM?
+2. **API and web hosting:** Cloud Run, which amends ADR-0011's "rejected for now", or an instance group that keeps the bucket release?
+3. **Targets:** an uptime goal (none while invite-only, 99.5% or 99.9%), how much data we can afford to lose and how fast we must recover, and a monthly budget ceiling.
+
+## Not proposed
+
+Kubernetes, splitting into microservices, multi-region, sharding Postgres, or a message bus beside Temporal. None of them fixes a problem we have measured.
+
+## Open questions
+
+- How should Cloudflare reach Cloud Run: public ingress restricted to Cloudflare, or the tunnel to an internal load balancer?
+- Do we accept a full us-east1 outage as a risk for now?
+- Once replicas exist, which pages can show slightly stale data?
