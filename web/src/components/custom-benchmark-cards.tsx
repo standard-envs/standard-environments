@@ -24,8 +24,8 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
-/** Links to the caller's custom benchmarks, each with its task count, primary taxonomy and a
-    ⋯ menu: Share for an owner or operator, Delete for one who also has write access. */
+/** Links to custom benchmarks the caller owns or was shared, each with its task count, primary
+    taxonomy and a ⋯ menu: Share for an owner or operator, Delete when the benchmark allows it. */
 export function CustomBenchmarkCards({
   benchmarks,
 }: {

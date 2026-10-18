@@ -77,6 +77,7 @@ it("suggests the accounts a share would accept and drops a new recipient from th
   const user = userEvent.setup();
   mount();
   const field = screen.getByLabelText("Account email");
+  /** The email values the field currently suggests, in order. */
   const options = () => [...(field as HTMLInputElement).list!.options].map((option) => option.value);
   await waitFor(() => expect(options()).toEqual(["friend@example.com", "pal@example.com"]));
   expect(field).toHaveAttribute("autocomplete", "off");
@@ -85,7 +86,7 @@ it("suggests the accounts a share would accept and drops a new recipient from th
   await waitFor(() => expect(options()).toEqual(["pal@example.com"]));
 });
 
-it("says when account suggestions fail to load and still accepts a typed email", async () => {
+it("says when account suggestions fail to load and keeps the email field usable", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) =>
     url.endsWith("/share-candidates")
       ? new Response(JSON.stringify({ detail: "directory down" }), { status: 500 })
