@@ -698,6 +698,8 @@ ids counted) is refused with 413 before any query. Executions carry the row's `c
 their configuration ahead of `requested`, so pooled harness versions stay one series.
 A row's snapshot is cached in the browser until its trial list changes, and Analyze
 reads the leaderboard page once per comparison instead of polling it.
+On the GE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
+selection: one-run rows target that `run_group`, pooled rows the `jobs` their evidence names.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
 fetch full trajectory bodies. Both responses share a typed compact projection contract,
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.
