@@ -290,6 +290,7 @@ from ge_worker.studio_admission import (
     reserve_lanes,
     studio_admission_for_tick,
 )
+from ge_worker.usage_allocate import allocate_usage
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
@@ -5277,6 +5278,10 @@ class JobService:
             )
         export = BillingExport(project=table.split(".", 1)[0], table=table)
         return await sync_billing(self._sessionmaker, export, now=datetime.now(UTC))
+
+    async def allocate_compute_usage(self) -> int:
+        """One `usage-allocate` pass: estimates, billed matches and the daily split."""
+        return await allocate_usage(self._sessionmaker, now=datetime.now(UTC))
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:

@@ -425,5 +425,7 @@ def test_the_billing_sync_is_scheduled_only_where_it_is_switched_on() -> None:
     }
     assert on["billing-sync"].every == timedelta(hours=6)
     assert on["billing-sync"].method == "sync_compute_billing"
-    off = housekeeping(WorkerSettings())
-    assert "billing-sync" not in {row.schedule_id for row in off}
+    assert on["usage-allocate"].every == timedelta(hours=6)
+    assert on["usage-allocate"].method == "allocate_compute_usage"
+    off = {row.schedule_id for row in housekeeping(WorkerSettings())}
+    assert not off & {"billing-sync", "usage-allocate"}

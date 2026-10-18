@@ -1,0 +1,303 @@
+"""Billed matching and the daily split give attempts their bill-backed numbers."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import (
+    ComputeBillLine,
+    ComputePrice,
+    ComputeUsageAmount,
+    ComputeUsageAttempt,
+    ComputeUsageClose,
+)
+from ge_core.metering.cost_classes import CostClass
+from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
+from ge_core.metering.usage import AmountKind, UsageSource
+from ge_worker.usage_allocate import allocate_usage, split_cents
+
+JOB = "c50ca9ba-6026-41cb-9d33-11a235d6316e"
+#: 2026-08-01 10:00 in Los Angeles, the bill's day.
+T0 = datetime(2026, 8, 1, 17, tzinfo=UTC)
+DAY = date(2026, 8, 1)
+NOW = datetime(2026, 8, 3, tzinfo=UTC)
+
+
+@pytest.fixture
+def sessions(isolated_engine):
+    """Sessions on the isolated test database."""
+    return async_sessionmaker(isolated_engine, expire_on_commit=False)
+
+
+async def _attempt(
+    sessions,  # noqa: ANN001
+    key: str,
+    minutes: float | None,
+    *,
+    lane: str = "gcpbatch",
+    phase: str | None = "agent",
+    vcpus: int = 4,
+    memory_mib: int = 16384,
+    payer: Payer = Payer.USER,
+) -> UUID:
+    """A launched attempt that ran *minutes* from T0 and closed (None: still open)."""
+    attempt_id = uuid4()
+    async with sessions() as session, session.begin():
+        session.add(
+            ComputeUsageAttempt(
+                attempt_id=attempt_id,
+                attempt_key=key,
+                source=UsageSource.LIVE,
+                user_id="alice",
+                feature="benchmark",
+                lane=lane,
+                subject_kind="job" if lane != "cloudrun" else "analysis",
+                subject_id=JOB if lane != "cloudrun" else key,
+                phase=phase,
+                machine_type="n2-standard-4" if lane != "cloudrun" else None,
+                vcpus=Decimal(vcpus),
+                memory_mib=memory_mib,
+                region="us-east1",
+                provisioning_model="STANDARD",
+                started_at=T0,
+            )
+        )
+        if minutes is not None:
+            await session.flush()
+            session.add(
+                ComputeUsageClose(
+                    attempt_id=attempt_id,
+                    running_at=T0,
+                    ended_at=T0 + timedelta(minutes=minutes),
+                    outcome=AttemptOutcome.COMPLETED,
+                    payer=payer,
+                    payer_rule_version=PAYER_RULE_VERSION,
+                )
+            )
+    return attempt_id
+
+
+async def _bill(
+    sessions,  # noqa: ANN001
+    cents: int,
+    *,
+    batch_job_id: str | None = None,
+    service: str = "Compute Engine",
+    sku: str = "N2 Instance Core running in Americas",
+    restatement: bool = False,
+    key: str | None = None,
+    labelled: bool = True,
+) -> None:
+    """One run-compute bill line of *cents* for the job's agent phase on DAY."""
+    async with sessions() as session, session.begin():
+        session.add(
+            ComputeBillLine(
+                line_key=key or uuid4().hex,
+                usage_date=DAY,
+                invoice_month="2026-08",
+                booked_month="2026-08",
+                service=service,
+                sku=sku,
+                sku_id="BB77-5FDA-69D9",
+                region="us-east1",
+                resource_name="vm",
+                batch_job_id=batch_job_id,
+                ge_job_id=JOB if labelled else None,
+                ge_phase="agent" if labelled else None,
+                usage_amount=Decimal(1),
+                usage_unit="hour",
+                cost_micros=cents * 10_000,
+                credits_micros=0,
+                cost_class=CostClass.RUN_COMPUTE,
+                cost_class_version="v",
+                is_restatement=restatement,
+                exported_at=T0 + timedelta(hours=len(key or "") + 1),
+                import_run_id=uuid4(),
+            )
+        )
+
+
+async def _amounts(sessions, kind: AmountKind) -> dict[UUID, list[ComputeUsageAmount]]:  # noqa: ANN001
+    """Each attempt's amounts of *kind*, oldest first."""
+    async with sessions() as session:
+        rows = await session.scalars(
+            sa.select(ComputeUsageAmount)
+            .where(ComputeUsageAmount.kind == kind)
+            .order_by(ComputeUsageAmount.recorded_at)
+        )
+        found: dict[UUID, list[ComputeUsageAmount]] = {}
+        for row in rows:
+            found.setdefault(row.attempt_id, []).append(row)
+        return found
+
+
+async def test_an_exact_batch_job_line_bills_its_one_attempt(sessions) -> None:
+    """One job, one agent attempt, one $0.42 line with its `batch-job-id`."""
+    attempt = await _attempt(sessions, f"ge-{JOB}-agent", 30)
+    await _bill(sessions, 42, batch_job_id=f"ge-{JOB}-agent")
+
+    await allocate_usage(sessions, now=NOW)
+
+    (billed,) = (await _amounts(sessions, AmountKind.BILLED))[attempt]
+    assert (billed.cents, billed.account, billed.split_ratio) == (
+        42,
+        "user:alice",
+        None,
+    )
+
+
+async def test_each_placement_retry_bills_its_own_line(sessions) -> None:
+    """Attempts `-r1` and `-r2` each get their own line, with no split."""
+    first = await _attempt(sessions, f"ge-{JOB}-agent-r1", 5)
+    second = await _attempt(sessions, f"ge-{JOB}-agent-r2", 25)
+    await _bill(sessions, 7, batch_job_id=f"ge-{JOB}-agent-r1")
+    await _bill(sessions, 31, batch_job_id=f"ge-{JOB}-agent-r2")
+
+    await allocate_usage(sessions, now=NOW)
+
+    billed = await _amounts(sessions, AmountKind.BILLED)
+    assert [a.cents for a in billed[first]] == [7]
+    assert [a.cents for a in billed[second]] == [31]
+
+
+async def test_a_label_only_line_splits_by_tracked_time(sessions) -> None:
+    """KTD9: 6 and 10 minutes share $1.60 as 60 and 100 cents, ratio stored."""
+    short = await _attempt(sessions, f"ge-{JOB}-agent-a", 6)
+    long = await _attempt(sessions, f"ge-{JOB}-agent-b", 10)
+    await _bill(sessions, 160)
+
+    await allocate_usage(sessions, now=NOW)
+
+    billed = await _amounts(sessions, AmountKind.BILLED)
+    assert (billed[short][0].cents, billed[long][0].cents) == (60, 100)
+    assert billed[short][0].split_ratio == Decimal("0.375")
+
+
+async def test_a_restatement_line_is_an_adjustment(sessions) -> None:
+    """KTD12: a later line for a billed key lands as an adjustment, negative allowed."""
+    attempt = await _attempt(sessions, f"ge-{JOB}-agent", 30)
+    await _bill(sessions, 42, batch_job_id=f"ge-{JOB}-agent", key="k")
+    await _bill(sessions, -5, batch_job_id=f"ge-{JOB}-agent", key="k", restatement=True)
+
+    await allocate_usage(sessions, now=NOW)
+
+    assert [
+        a.cents for a in (await _amounts(sessions, AmountKind.BILLED))[attempt]
+    ] == [42]
+    adjustments = await _amounts(sessions, AmountKind.ADJUSTMENT)
+    assert [a.cents for a in adjustments[attempt]] == [-5]
+
+
+async def test_a_line_waits_for_its_open_attempt_and_one_with_no_attempt_stays_unbilled(
+    sessions,
+) -> None:
+    """Nothing is billed to an open attempt; a labelled line with no attempt is left."""
+    await _attempt(sessions, f"ge-{JOB}-agent", None)
+    await _bill(sessions, 42, batch_job_id=f"ge-{JOB}-agent")
+    await _bill(sessions, 9, batch_job_id="ge-other-agent", labelled=False)
+
+    await allocate_usage(sessions, now=NOW)
+
+    assert await _amounts(sessions, AmountKind.BILLED) == {}
+
+
+async def test_the_daily_pool_gives_each_batch_attempt_an_allocated_share(
+    sessions,
+) -> None:
+    """Covers R8: the day's Compute Engine pool is split by size-weighted seconds."""
+    small = await _attempt(sessions, "ge-a-agent", 60, vcpus=2, memory_mib=8192)
+    big = await _attempt(sessions, "ge-b-agent", 60, vcpus=4, memory_mib=16384)
+    await _bill(sessions, 90, batch_job_id="ge-a-agent")
+
+    await allocate_usage(sessions, now=NOW)
+
+    allocated = await _amounts(sessions, AmountKind.ALLOCATED)
+    assert (allocated[small][0].cents, allocated[big][0].cents) == (30, 60)
+    assert allocated[small][0].allocation_date == DAY
+
+
+async def test_a_cloud_run_pool_splits_by_execution_time(sessions) -> None:
+    """Covers AE4: $0.30 over 2-vCPU executions of 10 and 20 minutes is 10 and 20."""
+    ten = await _attempt(
+        sessions,
+        "plugin_run:1",
+        10,
+        lane="cloudrun",
+        phase=None,
+        vcpus=2,
+        memory_mib=8192,
+    )
+    twenty = await _attempt(
+        sessions,
+        "plugin_run:2",
+        20,
+        lane="cloudrun",
+        phase=None,
+        vcpus=2,
+        memory_mib=8192,
+    )
+    await _bill(
+        sessions, 30, service="Cloud Run", sku="Jobs CPU in us-east1", labelled=False
+    )
+
+    await allocate_usage(sessions, now=NOW)
+
+    allocated = await _amounts(sessions, AmountKind.ALLOCATED)
+    assert (allocated[ten][0].cents, allocated[twenty][0].cents) == (10, 20)
+
+
+async def test_a_rerun_adds_no_superseding_run_when_nothing_changed(sessions) -> None:
+    """Idempotent per day: the same inputs write no second allocation run; a new
+    line for the day writes one superseding run whose shares sum to the new pool."""
+    attempt = await _attempt(sessions, "ge-a-agent", 60)
+    await _bill(sessions, 90, batch_job_id="ge-a-agent")
+    await allocate_usage(sessions, now=NOW)
+    await allocate_usage(sessions, now=NOW)
+    assert len((await _amounts(sessions, AmountKind.ALLOCATED))[attempt]) == 1
+
+    await _bill(sessions, 10, labelled=False)
+    await allocate_usage(sessions, now=NOW)
+
+    runs = (await _amounts(sessions, AmountKind.ALLOCATED))[attempt]
+    assert [a.cents for a in runs] == [90, 100]
+    assert runs[0].allocation_run_id != runs[1].allocation_run_id
+
+
+async def test_a_closed_attempt_gets_its_estimate_once(sessions) -> None:
+    """Priced from the bill's rows: 4 vCPU and 16 GiB for an hour."""
+    attempt = await _attempt(sessions, "ge-a-agent", 60)
+    async with sessions() as session, session.begin():
+        for sku, unit, price in (
+            ("N2 Instance Core running in Americas", "hour", "0.03161"),
+            ("N2 Instance Ram running in Americas", "gibibyte hour", "0.004237"),
+        ):
+            session.add(
+                ComputePrice(
+                    sku=sku,
+                    sku_id="x",
+                    region="us-east1",
+                    unit=unit,
+                    unit_price=Decimal(price),
+                    effective_from=date(2026, 7, 1),
+                )
+            )
+
+    await allocate_usage(sessions, now=NOW)
+    await allocate_usage(sessions, now=NOW)
+
+    (estimate,) = (await _amounts(sessions, AmountKind.ESTIMATE))[attempt]
+    assert estimate.cents == 19  # 4 x 0.03161 + 16 x 0.004237 = $0.194
+    assert len(estimate.price_ids or []) == 2
+
+
+def test_shares_sum_to_the_pool_with_remainders_to_the_largest() -> None:
+    """Three equal weights over 100 cents: 34, 33, 33, the first taking the cent."""
+    assert split_cents(100, [Decimal(1)] * 3) == [34, 33, 33]
+    assert sum(split_cents(101, [Decimal(2), Decimal(3), Decimal(5)])) == 101
+    assert split_cents(7, []) == []
