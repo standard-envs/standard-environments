@@ -680,6 +680,9 @@ class Skill2EnvGcpRunner:
         created_name = state.batch_name
         if self._admit_image is not None:
             await self._admit_image(state.job_id, phase.runner_image_policy_key, image)
+        # Every launch is metered: `JobService._runner_for` binds the meter on the
+        # shared runner before `for_preparation`/`for_runner_image` copy it, and the
+        # copies keep `_meter` (PR 1048 review asked whether skill2env skips it).
         if self._meter is not None:
             await self._meter.launched(
                 LaunchRecord(

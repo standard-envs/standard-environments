@@ -142,3 +142,61 @@ def test_every_part_an_estimate_asks_for_is_a_learned_sku() -> None:
     for shape in shapes:
         for part in _parts(shape) or []:
             assert prices_sku(f"{part.sku} Americas"), part.sku
+
+
+def test_the_gpu_shapes_the_platform_places_are_priced() -> None:
+    """PR 1048 review: T4 on n1 and Spot L4 on g2, at the catalog's own SKU names
+    (probe `2026-10-18-gpu-family-skus.txt`), including Spot GPUs' "attached to"."""
+    from ge_core.metering.shapes import machine_shape
+
+    rows = [
+        _row("N1 Predefined Instance Core running in Americas", "hour", "0.03"),
+        _row(
+            "N1 Predefined Instance Ram running in Americas", "gibibyte hour", "0.004"
+        ),
+        _row("Nvidia Tesla T4 GPU running in Americas", "hour", "0.35"),
+        _row("Spot Preemptible G2 Instance Core running in Americas", "hour", "0.01"),
+        _row(
+            "Spot Preemptible G2 Instance Ram running in Americas",
+            "gibibyte hour",
+            "0.001",
+        ),
+        _row(
+            "Nvidia L4 GPU attached to Spot Preemptible VMs running in Americas",
+            "hour",
+            "0.20",
+        ),
+    ]
+    n1 = machine_shape("n1-standard-4")
+    g2 = machine_shape("g2-standard-4")
+    assert n1 is not None and (n1.vcpus, n1.memory_mib) == (4, 15360)
+    assert g2 is not None and (g2.vcpus, g2.memory_mib) == (4, 16384)
+    t4 = _batch(
+        machine_type="n1-standard-4+nvidia-tesla-t4:1",
+        memory_mib=15360,
+        boot_disk_gib=None,
+        gpu_type="T4",
+        gpu_count=1,
+    )
+    l4 = _batch(
+        machine_type="g2-standard-4",
+        provisioning_model="SPOT",
+        boot_disk_gib=None,
+        gpu_type="L4",
+        gpu_count=1,
+    )
+    t4_found = estimate(t4, Decimal(3600), rows, OCT)
+    l4_found = estimate(l4, Decimal(3600), rows, OCT)
+    assert t4_found is not None and t4_found.cents == 53  # 0.12 + 0.06 + 0.35
+    assert l4_found is not None and l4_found.cents == 26  # 0.04 + 0.016 + 0.20
+
+
+def test_spot_gpu_skus_are_learned() -> None:
+    """Spot GPUs are billed as "<gpu> attached to Spot Preemptible VMs running in"."""
+    from ge_core.metering.pricing import prices_sku
+
+    assert prices_sku(
+        "Nvidia L4 GPU attached to Spot Preemptible VMs running in Americas"
+    )
+    assert prices_sku("N1 Predefined Instance Core running in Virginia")
+    assert prices_sku("Nvidia Tesla A100 80GB GPU running in Americas")

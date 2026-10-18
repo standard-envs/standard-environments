@@ -19,6 +19,9 @@ MEMORY_MIB_PER_VCPU: dict[tuple[str, str], int] = {
     ("e2", "standard"): 4096,
     ("e2", "highmem"): 8192,
     ("e2", "highcpu"): 1024,
+    # The GPU hosts `gcp_batch.gpus` places (probe `2026-10-18-gpu-family-skus.txt`).
+    ("n1", "standard"): 3840,
+    ("g2", "standard"): 4096,
     ("n2", "standard"): 4096,
     ("n2", "highmem"): 8192,
     ("n2", "highcpu"): 1024,

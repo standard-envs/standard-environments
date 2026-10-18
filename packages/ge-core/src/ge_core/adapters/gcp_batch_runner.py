@@ -1084,8 +1084,11 @@ class GcpBatchRunner:
         """Keep the handle as the job's row before the provider call it precedes."""
         prior = None
         if self._meter is not None:
-            raw = await self._handles.load(handle.job_id)
-            prior = _parse_handle(raw, "runner_handles row") if raw else None
+            try:  # read only for the meter, which never refuses a launch
+                raw = await self._handles.load(handle.job_id)
+                prior = _parse_handle(raw, "runner_handles row") if raw else None
+            except Exception:  # noqa: BLE001 -- the terminal sweep closes what it misses
+                logger.warning("prior handle unreadable for %s", handle.job_id)
         await self._handles.save(
             handle.job_id, PROVIDER, handle.model_dump_json(indent=2)
         )

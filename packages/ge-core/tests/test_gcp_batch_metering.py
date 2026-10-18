@@ -102,3 +102,32 @@ async def test_a_job_local_copy_keeps_reporting_to_the_shared_meter(
     h.runner = h.runner.for_runner_image(h.settings.runner_image or "")
     await h.launch(h.spec())
     assert len(meter.launched_at) == 1
+
+
+async def test_a_failed_meter_only_read_never_blocks_the_handle_write(
+    tmp_path: Path,
+) -> None:
+    """PR 1048 review: the prior-handle read exists only for the meter, so its
+    failure is logged and the handle is still saved before the provider call."""
+    h, meter = _metered(tmp_path)
+    spec = h.spec()
+    await h.launch(spec)
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None
+    saved: list[str] = []
+    real_save = h.handles.save
+
+    async def broken_load(job_id):  # noqa: ANN001, ANN202
+        """The handle row cannot be read."""
+        raise ConnectionError("database down")
+
+    async def save(job_id, provider, raw):  # noqa: ANN001, ANN202
+        """Save through the fake, noting the write."""
+        saved.append(raw)
+        await real_save(job_id, provider, raw)
+
+    h.handles.load = broken_load  # type: ignore[method-assign]
+    h.handles.save = save  # type: ignore[method-assign]
+    await h.runner._write_handle(typed)
+
+    assert saved and meter.endings == []

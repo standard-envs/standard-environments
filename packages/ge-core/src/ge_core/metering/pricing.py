@@ -13,9 +13,12 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
-#: Machine family -> the name its core and RAM SKUs start with.
+#: Machine family -> the name its core and RAM SKUs start with (catalog names in
+#: probe `2026-10-18-gpu-family-skus.txt` for the GPU hosts n1 and g2).
 FAMILY_SKU: dict[str, str] = {
     "e2": "E2",
+    "n1": "N1 Predefined",
+    "g2": "G2",
     "n2": "N2",
     "n2d": "N2D AMD",
     "c2d": "C2D AMD",
@@ -27,7 +30,7 @@ GPU_SKU: dict[str, str] = {
     "T4": "Nvidia Tesla T4 GPU",
     "L4": "Nvidia L4 GPU",
     "A100": "Nvidia Tesla A100 GPU",
-    "A100-80GB": "Nvidia A100 80GB GPU",
+    "A100-80GB": "Nvidia Tesla A100 80GB GPU",
     "H100": "Nvidia H100 80GB GPU",
 }
 #: Batch boot disks are balanced persistent disks.
@@ -36,6 +39,8 @@ SPOT_PREFIX = "Spot Preemptible "
 #: How each part's SKU name starts; `_parts` and `prices_sku` both read these.
 INSTANCE_SKU = "{family} Instance {part} running in"
 ACCELERATOR_SKU = "{gpu} running in"
+#: A GPU on a Spot VM is its own SKU, named this way rather than with `SPOT_PREFIX`.
+SPOT_ACCELERATOR_SKU = "{gpu} attached to Spot Preemptible VMs running in"
 CLOUD_RUN_SKU = "Jobs {part} in "
 #: The lane Cloud Run job executions are recorded under.
 CLOUD_RUN_LANE = "cloudrun"
@@ -114,7 +119,11 @@ def prices_sku(sku: str) -> bool:
             for custom in ("", " Custom")
             for part in ("Core", "Ram")
         ),
-        *(ACCELERATOR_SKU.format(gpu=gpu) for gpu in GPU_SKU.values()),
+        *(
+            template.format(gpu=gpu)
+            for gpu in GPU_SKU.values()
+            for template in (ACCELERATOR_SKU, SPOT_ACCELERATOR_SKU)
+        ),
         DISK_SKU,
         *(CLOUD_RUN_SKU.format(part=part) for part in ("CPU", "Memory")),
     ]
@@ -157,9 +166,8 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
         gpu = GPU_SKU.get(shape.gpu_type or "")
         if gpu is None:
             return None
-        parts.append(
-            _Part(spot + ACCELERATOR_SKU.format(gpu=gpu), Decimal(shape.gpu_count))
-        )
+        template = SPOT_ACCELERATOR_SKU if spot else ACCELERATOR_SKU
+        parts.append(_Part(template.format(gpu=gpu), Decimal(shape.gpu_count)))
     return parts
 
 
