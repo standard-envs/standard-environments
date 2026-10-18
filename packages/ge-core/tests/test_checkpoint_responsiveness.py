@@ -18,7 +18,7 @@ def blocked_mask(tmp_path, monkeypatch):
     trace.write_text('{"answer":"retained", "token":"secret-value"}\n')
     entered, release = threading.Event(), threading.Event()
     responsive = []
-    mask = runtime._mask_stream
+    mask = runtime.mask_native
 
     def paused(*args):
         """A short wait models a blocking large trace while retaining real masking."""
@@ -26,7 +26,7 @@ def blocked_mask(tmp_path, monkeypatch):
         responsive.append(release.wait(0.5))
         return mask(*args)
 
-    monkeypatch.setattr(runtime, "_mask_stream", paused)
+    monkeypatch.setattr(runtime, "mask_native", paused)
     monkeypatch.setattr(runtime, "_converter", lambda *args: None)
     return home, entered, release, responsive
 
