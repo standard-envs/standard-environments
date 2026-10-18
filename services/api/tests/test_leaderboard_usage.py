@@ -324,3 +324,37 @@ def test_unknown_shared_predecessor_keeps_every_dependent_attempt_partial():
     assert usage.input_covered_attempts == 0
     assert usage.output_covered_attempts == 0
     assert usage.cost_complete_attempts == 0
+
+
+def test_per_round_usage_divides_balanced_sample_totals_by_rounds():
+    """A multi-round row reports one round's usage, comparable to a 1-round row."""
+    usage = aggregate_usage(
+        [
+            {
+                "source_input_tokens": 100,
+                "source_output_tokens": 10,
+                "source_cost_usd": 1,
+                "source_started_at": FINISHED,
+                "source_finished_at": FINISHED + timedelta(seconds=60),
+            },
+            {
+                "source_input_tokens": 300,
+                "source_output_tokens": 30,
+                "source_cost_usd": 3,
+                "source_started_at": FINISHED,
+                "source_finished_at": FINISHED + timedelta(seconds=120),
+            },
+        ],
+        rounds=2,
+    )
+    assert usage.rounds == 2
+    assert usage.total_tokens == 440
+    assert usage.per_round is not None
+    assert usage.per_round.input_tokens == 200
+    assert usage.per_round.output_tokens == 20
+    assert usage.per_round.cached_input_tokens is None
+    assert usage.per_round.total_tokens == 220
+    assert usage.per_round.cost_usd == 2
+    assert usage.per_round.completion_seconds == 90
+    assert aggregate_usage([{}], rounds=1).per_round.cost_usd is None
+    assert aggregate_usage([]).per_round is None

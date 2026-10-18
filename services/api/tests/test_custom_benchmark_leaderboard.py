@@ -95,7 +95,7 @@ async def test_balanced_samples_mean_and_standard_pass_at_k(client, session, use
     )
     row = (await _read(client, benchmark)).json()["items"][0]
     assert row["mean_score"] == pytest.approx(2.8 / 6)
-    assert row["pass_at_k"] == {"2": pytest.approx(2 / 3)}
+    assert row["pass_at_k"] == {"2": pytest.approx(2 / 3), "3": pytest.approx(1)}
     assert row["completed_rounds"] == 3
     assert row["next_round_covered_tasks"] == 1
     assert sum(e["included"] for e in row["evidence"]) == 6
@@ -346,6 +346,18 @@ def test_harbor_binary_adapter_matches_combinatorial_estimator():
             assert set(result) == {str(k) for k in (2, 4, 5, 8, 10) if k <= n}
             for k, score in result.items():
                 assert score == pytest.approx(1 - comb(n - c, int(k)) / comb(n, int(k)))
+
+
+def test_pass_at_k_includes_the_completed_round_count():
+    """Three rounds show pass@3 even though Harbor's k ladder skips 3."""
+    from math import comb
+
+    from ge_api.services.custom_benchmark_leaderboard import binary_pass_at_k
+
+    result = binary_pass_at_k([[True, False, False]], include_pass_at_1=True)
+    assert set(result) == {"1", "2", "3"}
+    assert result["3"] == pytest.approx(1 - comb(2, 3) / comb(3, 3))
+    assert set(binary_pass_at_k([[True, False, True]])) == {"2", "3"}
 
 
 async def test_unrelated_value_error_is_not_reported_as_missing_revision(
