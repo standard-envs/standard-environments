@@ -38,6 +38,7 @@ function jobsAnalysis(analysisId: string, status: analysesApi.AnalysisStatus): a
     stale: false,
     groupId: null,
     jobIds: ["job-1"],
+    trialIds: [],
     status,
     agent: "claude-code",
     error: null,

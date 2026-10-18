@@ -20,11 +20,12 @@ export type AnalysisTargetKind = z.infer<typeof analysisTargetKindSchema>;
 export const analysisStatusSchema = z.enum(["queued", "ready", "failed", "cancelled"]);
 export type AnalysisStatus = z.infer<typeof analysisStatusSchema>;
 
-/** Exactly one target: a completed round, a run group, or a set of jobs. */
+/** Exactly one target: a completed round, a run group, or a set of jobs, which
+ *  `trialIds` narrows to one model's trials of a multi-model run. */
 export type AnalysisTarget =
   | { readonly kind: "round"; readonly roundId: string }
   | { readonly kind: "run_group"; readonly groupId: string }
-  | { readonly kind: "jobs"; readonly jobIds: readonly string[] };
+  | { readonly kind: "jobs"; readonly jobIds: readonly string[]; readonly trialIds?: readonly string[] };
 
 /** A plugin run's token counts, as its CLI reported them. */
 export interface AnalysisTokens {
@@ -46,6 +47,8 @@ export interface Analysis {
   readonly baselineAnalysisId?: string | null;
   readonly previousAnalysisId?: string | null;
   readonly jobIds: readonly string[];
+  /** The trials a row-scoped jobs analysis read; empty when it read whole jobs. */
+  readonly trialIds: readonly string[];
   readonly status: AnalysisStatus;
   readonly agent: string | null;
   readonly error: string | null;
@@ -97,6 +100,7 @@ const analysisWireSchema = z.object({
   baseline_analysis_id: z.string().uuid().nullable().optional(),
   previous_analysis_id: z.string().uuid().nullable().optional(),
   job_ids: z.array(z.string().uuid()).optional(),
+  trial_ids: z.array(z.string().uuid()).optional(),
   status: analysisStatusSchema.optional(),
   agent: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
@@ -142,6 +146,7 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
     baselineAnalysisId: wire.baseline_analysis_id ?? null,
     previousAnalysisId: wire.previous_analysis_id ?? null,
     jobIds: wire.job_ids ?? [],
+    trialIds: wire.trial_ids ?? [],
     status: wire.status ?? "ready",
     agent: wire.agent ?? null,
     error: wire.error ?? null,
@@ -169,9 +174,14 @@ export function analysesKey(userId: string | undefined, target: AnalysisTarget) 
 }
 
 /** Whether *entry* analyzed *target* itself: a jobs list also holds analyses of larger
- *  job sets that include these jobs. */
+ *  job sets, and of other trial sets within these jobs. */
 export function analyzedTarget(entry: Analysis, target: AnalysisTarget): boolean {
-  return target.kind !== "jobs" || readsSameJobs(entry, target.jobIds);
+  return target.kind !== "jobs" || (readsSameJobs(entry, target.jobIds) && sameIds(entry.trialIds, target.trialIds ?? []));
+}
+
+/** Whether two id lists name the same set. */
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && b.every((id) => a.includes(id));
 }
 
 /** Whether *entry* read exactly *jobIds*, not just one of them. */
@@ -266,7 +276,7 @@ export async function launchAnalysis(target: AnalysisTarget, previousAnalysisId?
     ...(previousAnalysisId ? { previous_analysis_id: previousAnalysisId } : {}),
     ...(target.kind === "round" ? { round_id: target.roundId } : {}),
     ...(target.kind === "run_group" ? { group_id: target.groupId } : {}),
-    ...(target.kind === "jobs" ? { job_ids: target.jobIds } : {}),
+    ...(target.kind === "jobs" ? { job_ids: target.jobIds, ...(target.trialIds?.length ? { trial_ids: target.trialIds } : {}) } : {}),
   });
 }
 

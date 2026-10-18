@@ -158,6 +158,25 @@ class AnalysisJob(Base):
     )
 
 
+class AnalysisTrial(Base):
+    """One trial a row-scoped `jobs` analysis read; when present, its jobs are read
+    only for these trials, so one model of a multi-model run is analyzed alone."""
+
+    __tablename__ = "analysis_trials"
+    __table_args__ = (sa.Index("ix_analysis_trials_trial", "trial_id"),)
+
+    analysis_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+
 class PluginSettings(Base):
     """An admin's settings for one in-app plugin, keyed by its manifest name: who may
     launch it, and the run form's one-target pick its runs use."""

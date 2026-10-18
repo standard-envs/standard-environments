@@ -20,9 +20,11 @@ from ge_api.db.tables import (
     AnalysisJob,
     AnalysisSource,
     AnalysisTarget,
+    AnalysisTrial,
     CompletedRound,
     JobSubmission,
     RunGroup,
+    Trial,
     User,
 )
 from ge_api.services.authoring import MAX_MANIFEST_BYTES
@@ -102,6 +104,8 @@ class AnalysisTargetSpec:
     round_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: tuple[UUID, ...] = ()
+    #: A jobs target's trials when it reads only some of them (one model's row).
+    trial_ids: tuple[UUID, ...] = ()
     analysis_ids: tuple[UUID, ...] = ()
     baseline_analysis_id: UUID | None = None
     refinement_id: UUID | None = None
@@ -131,6 +135,7 @@ def target_spec(
     max_jobs: int | None = MAX_ANALYSIS_JOBS,
     analysis_ids: Sequence[UUID] = (),
     baseline_analysis_id: UUID | None = None,
+    trial_ids: Sequence[UUID] = (),
 ) -> AnalysisTargetSpec:
     """The one target the arguments name; refused when they name none or several, or
     more than *max_jobs* jobs (None for a launch, which reads every job it is given)."""
@@ -158,11 +163,14 @@ def target_spec(
     unique = tuple(dict.fromkeys(job_ids))
     if max_jobs is not None and len(unique) > max_jobs:
         raise AnalysisRefused(f"an analysis names at most {max_jobs} jobs")
+    if trial_ids and named[0] is not AnalysisTarget.JOBS:
+        raise AnalysisRefused("trial_id narrows a jobs target; name the jobs too")
     return AnalysisTargetSpec(
         kind=named[0],
         round_id=round_id,
         group_id=group_id,
         job_ids=unique,
+        trial_ids=tuple(sorted(set(trial_ids))),
         analysis_ids=sources,
         baseline_analysis_id=baseline_analysis_id,
     )
@@ -258,7 +266,27 @@ async def resolve_target(
     missing = next((j for j in spec.job_ids if j not in found), None)
     if missing is not None:
         raise AnalysisTargetMissing(f"no job {missing}")
+    await _check_trials(session, spec)
     return [found[job_id] for job_id in spec.job_ids]
+
+
+async def _check_trials(session: AsyncSession, spec: AnalysisTargetSpec) -> None:
+    """A narrowed jobs target names only trials of its jobs and some trial of each;
+    `AnalysisTargetMissing` names the first that breaks this."""
+    if not spec.trial_ids:
+        return
+    rows = await session.execute(
+        sa.select(Trial.trial_id, Trial.job_id).where(
+            Trial.trial_id.in_(spec.trial_ids)
+        )
+    )
+    owners: dict[UUID, UUID] = {trial_id: job_id for trial_id, job_id in rows.all()}
+    stray = next((t for t in spec.trial_ids if owners.get(t) not in spec.job_ids), None)
+    if stray is not None:
+        raise AnalysisTargetMissing(f"no trial {stray} in the named jobs")
+    empty = next((j for j in spec.job_ids if j not in owners.values()), None)
+    if empty is not None:
+        raise AnalysisTargetMissing(f"job {empty} has none of the named trials")
 
 
 async def check_report_readable(
@@ -381,6 +409,7 @@ class AnalysisFacts:
     deletable: frozenset[UUID] = frozenset()
     stale: frozenset[UUID] = frozenset()
     source_ids: dict[UUID, list[UUID]] = field(default_factory=dict)
+    trial_ids: dict[UUID, list[UUID]] = field(default_factory=dict)
 
 
 def may_cancel(analysis: Analysis, principal: Principal) -> bool:
@@ -456,6 +485,15 @@ async def analysis_facts(
         )
         for analysis_id, job_id in pairs.all():
             job_ids.setdefault(analysis_id, []).append(job_id)
+    trial_ids: dict[UUID, list[UUID]] = {}
+    if job_ids:
+        pairs = await session.execute(
+            sa.select(AnalysisTrial.analysis_id, AnalysisTrial.trial_id)
+            .where(AnalysisTrial.analysis_id.in_(job_ids))
+            .order_by(AnalysisTrial.trial_id)
+        )
+        for analysis_id, trial_id in pairs.all():
+            trial_ids.setdefault(analysis_id, []).append(trial_id)
     round_ids = {row.round_id for row in rows if row.round_id is not None}
     revisions: dict[UUID, int] = {}
     if round_ids:
@@ -647,6 +685,7 @@ async def analysis_facts(
     retained_refinements = await retained_refinement_analysis_ids(session, ids)
     return AnalysisFacts(
         job_ids=job_ids,
+        trial_ids=trial_ids,
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
         source_ids={
