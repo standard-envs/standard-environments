@@ -147,7 +147,10 @@ async def write_estimates(session: AsyncSession) -> int:
         return 0
     prices = [
         PriceRow(p.price_id, p.sku, p.region, p.unit, p.unit_price, p.effective_from)
-        for p in await session.scalars(sa.select(ComputePrice))
+        # Oldest recorded first: `_price_for` gives a same-day tie to the later row.
+        for p in await session.scalars(
+            sa.select(ComputePrice).order_by(ComputePrice.recorded_at)
+        )
     ]
     closed = await _closed_months(session)
     written = 0
