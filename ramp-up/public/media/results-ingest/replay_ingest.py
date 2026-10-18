@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import sys
 import tempfile
 import uuid
@@ -286,7 +287,9 @@ FROM trials t ORDER BY t.trial_name
 
 def main() -> None:
     """Replay each case, write rows in a rolled-back transaction, print outcomes."""
-    root = Path(tempfile.mkdtemp(prefix="ge-rampup-trials-"))
+    scratch = Path.home() / ".cache" / "ge-ramp-up"
+    scratch.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="trials-", dir=scratch))
     print(f"# trial dirs materialised under {root}\n")
     report = []
     conn = psycopg.connect(DB_URL)
@@ -428,6 +431,7 @@ def main() -> None:
         cur.execute("SELECT count(*) FROM trials")
         left = cur.fetchone()[0]
         conn.close()
+        shutil.rmtree(root)
     print(f"after ROLLBACK trials in ge_test_rampup = {left}\n")
 
     hdr = (
