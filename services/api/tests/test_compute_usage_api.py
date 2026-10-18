@@ -442,3 +442,39 @@ def test_a_negative_billed_adjustment_sorts_above_a_missing_number() -> None:
     negative = SimpleNamespace(billed=SimpleNamespace(cents=-500))
     missing = SimpleNamespace(billed=SimpleNamespace(cents=None))
     assert _SORTS["billed"](negative) > _SORTS["billed"](missing)
+
+
+async def test_a_month_past_the_drivers_parameter_limit_still_reads(
+    session, users
+) -> None:
+    """PR 1053 review: asyncpg binds at most 32,767 parameters per query, so a month's
+    amounts are selected by the month's own attempts in SQL, not by a listed id each."""
+    import sqlalchemy as sa
+
+    from ge_api.services.compute_usage import attempt_views
+
+    count = 32_800
+    await session.execute(
+        sa.insert(ComputeUsageAttempt),
+        [
+            {
+                "attempt_key": f"ge-{n}-agent",
+                "source": UsageSource.LIVE,
+                "user_id": "dev-contributor",
+                "feature": "harbor_run",
+                "lane": "gcpbatch",
+                "subject_kind": "job",
+                "subject_id": str(n),
+                "phase": "agent",
+                "machine_type": "n2-standard-4",
+                "vcpus": Decimal(4),
+                "memory_mib": 16384,
+                "provisioning_model": "STANDARD",
+                "started_at": T0,
+            }
+            for n in range(count)
+        ],
+    )
+    await session.flush()
+
+    assert len(await attempt_views(session, SEPT)) == count

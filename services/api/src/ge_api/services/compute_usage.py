@@ -350,7 +350,8 @@ async def attempt_views(
     )
     if not rows:
         return []
-    ids = [attempt.attempt_id for attempt, _ in rows]
+    # The ids stay in SQL: asyncpg binds at most 32,767 parameters per query.
+    ids = sa.select(ComputeUsageAttempt.attempt_id).where(*where)
     estimates: dict[UUID, int] = {}
     billed: dict[UUID, int] = {}
     allocated: dict[UUID, int] = {}

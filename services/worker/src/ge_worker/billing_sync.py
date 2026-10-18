@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 BILLING_START = datetime(2026, 8, 1, tzinfo=UTC)
 #: One window per transaction: a day of export, so no transaction waits on BigQuery.
 WINDOW = timedelta(days=1)
+#: Keys looked up per query: asyncpg refuses more than 32,767 bind parameters in one
+#: (PR 1053's 32,800-line window test hit it), so a large day is checked in batches.
+KEYS_PER_LOOKUP = 10_000
 #: Rows newer than this may not be readable yet; the next sync takes them.
 EXPORT_LAG = timedelta(hours=1)
 
@@ -103,13 +106,18 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
         ((line_key(line), line) for line in lines),
         key=lambda pair: (pair[0], pair[1].invoice_month),
     )
-    seen = set(
-        await session.scalars(
-            sa.select(ComputeBillLine.line_key)
-            .where(ComputeBillLine.line_key.in_({key for key, _ in keyed}))
-            .distinct()
+    keys = sorted({key for key, _ in keyed})
+    seen: set[str] = set()
+    for start in range(0, len(keys), KEYS_PER_LOOKUP):
+        seen.update(
+            await session.scalars(
+                sa.select(ComputeBillLine.line_key)
+                .where(
+                    ComputeBillLine.line_key.in_(keys[start : start + KEYS_PER_LOOKUP])
+                )
+                .distinct()
+            )
         )
-    )
     rows = []
     for key, line in keyed:
         booked = line.invoice_month
