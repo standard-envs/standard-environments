@@ -6,6 +6,10 @@ model_list:
       model: openrouter/anthropic/*
       api_key: os.environ/OPENROUTER_API_KEY
       allowed_openai_params: [reasoning_effort]
+      # Review (PR 1052): 1.100.4 stands these down on any client marker, tool
+      # markers included (`_request_has_cache_control`). Measured 2026-10-18: a
+      # marked tool plus three marked messages reached upstream with 4 markers,
+      # a lone marked tool with 1, an unmarked request with the 2 injected.
       cache_control_injection_points:
         - location: message
           role: system
