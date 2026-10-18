@@ -108,3 +108,33 @@ def test_the_window_query_bounds_its_partitions_on_both_sides() -> None:
         "_PARTITIONTIME <= TIMESTAMP_ADD(TIMESTAMP_TRUNC(@until, DAY), INTERVAL 1 DAY)"
         in QUERY
     )
+
+
+def test_window_money_is_summed_as_numeric() -> None:
+    """PR 1049 review: `cost` is FLOAT64, so each value is cast before the sum."""
+    from ge_core.adapters.billing_export import QUERY
+
+    assert "SUM(CAST(cost AS NUMERIC))" in QUERY
+    assert "SUM(CAST(c.amount AS NUMERIC))" in QUERY
+
+
+async def test_credentials_are_found_off_the_event_loop() -> None:
+    """PR 1049 review: `google.auth.default()` may call the metadata server, so the
+    first authorized session is built in the worker thread, not on the loop."""
+    import threading
+
+    loop_thread = threading.current_thread()
+    seen: list[threading.Thread] = []
+    session = _Session("query-first-page", "query-last-page")
+    export = BillingExport(project="p", table=TABLE)
+
+    def authorized() -> _Session:
+        """Note the thread that discovers credentials."""
+        seen.append(threading.current_thread())
+        return session
+
+    export._authorized = authorized  # type: ignore[method-assign]
+    window = datetime(2026, 10, 15, tzinfo=UTC), datetime(2026, 10, 15, 6, tzinfo=UTC)
+    _ = [line async for page in export.pages(*window) for line in page]
+
+    assert seen and all(thread is not loop_thread for thread in seen)

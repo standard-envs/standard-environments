@@ -160,22 +160,25 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
 async def _refresh_prices(
     session: AsyncSession, rows: Sequence[ComputeBillLine]
 ) -> None:
-    """Insert a dated price row for each SKU whose learned unit price moved (KTD6)."""
-    totals: dict[tuple[str, str, str | None, str], tuple[Decimal, Decimal, date]] = {}
+    """Insert a dated price row for each SKU whose learned unit price moved (KTD6),
+    one learned price per usage date, oldest first."""
+    totals: dict[tuple[str, str, str | None, str, date], tuple[Decimal, Decimal]] = {}
     for row in rows:
         if row.cost_micros <= 0 or row.usage_amount <= 0 or not prices_sku(row.sku):
             continue  # free, rounded away, or a SKU no estimate prices
-        key = (row.sku, row.sku_id, row.region, row.usage_unit)
-        cost, amount, day = totals.get(key, (Decimal(0), Decimal(0), row.usage_date))
+        key = (row.sku, row.sku_id, row.region, row.usage_unit, row.usage_date)
+        cost, amount = totals.get(key, (Decimal(0), Decimal(0)))
         totals[key] = (
             cost + Decimal(row.cost_micros) / 1_000_000,
             amount + row.usage_amount,
-            max(day, row.usage_date),
         )
-    for (sku, sku_id, region, unit), (cost, amount, day) in totals.items():
+    for (sku, sku_id, region, unit, day), (cost, amount) in sorted(
+        totals.items(), key=lambda item: item[0][4]
+    ):
         price = learned_price(cost, amount)
         if price is None:
             continue
+        await session.flush()  # a row added for an earlier date is the one to compare
         latest = await session.scalar(
             sa.select(ComputePrice.unit_price)
             .where(

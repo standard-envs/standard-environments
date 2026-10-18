@@ -262,13 +262,12 @@ def _signed_split(total: int, weights: Sequence[Decimal]) -> list[int]:
 async def _line_attempts(
     session: AsyncSession, line: ComputeBillLine
 ) -> list[_Attempt]:
-    """The attempts one bill line bills: exact Batch job first, then job and phase."""
+    """The attempts one bill line bills: its exact Batch job, or for a label-only line
+    the job and phase; an exact line with no attempt bills nobody."""
     if line.batch_job_id:
-        exact = await _attempts(
+        return await _attempts(
             session, [ComputeUsageAttempt.attempt_key == line.batch_job_id]
         )
-        if exact:
-            return exact
     if not line.ge_job_id:
         return []
     return await _attempts(

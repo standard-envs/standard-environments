@@ -23,6 +23,8 @@ TIMEOUT = (10, 90)
 #: How long one `jobs.query` call waits for the query before returning a job to poll.
 QUERY_WAIT_MS = 60_000
 
+#: Money is summed as NUMERIC: `cost` is FLOAT64, and a float sum drifts off the
+#: micro-dollar (344.36599999999908 for September 2026's 344.366, probe 2026-10-18).
 #: Every new export row since *since*, summed per import key. The partition filter is
 #: ingestion-day based, a day wide on each side, so a row exported at midnight is kept.
 QUERY = """
@@ -39,9 +41,9 @@ SELECT
   (SELECT value FROM UNNEST(labels) WHERE key = 'ge-phase') AS ge_phase,
   usage.pricing_unit AS usage_unit,
   CAST(SUM(usage.amount_in_pricing_units) AS STRING) AS usage_amount,
-  CAST(SUM(cost) AS STRING) AS cost,
-  CAST(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS STRING)
-    AS credits,
+  CAST(SUM(CAST(cost AS NUMERIC)) AS STRING) AS cost,
+  CAST(SUM(IFNULL((SELECT SUM(CAST(c.amount AS NUMERIC)) FROM UNNEST(credits) c), 0))
+    AS STRING) AS credits,
   FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6S+00:00', MAX(export_time)) AS exported_at
 FROM `{table}`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(@since, DAY), INTERVAL 1 DAY)
@@ -112,8 +114,10 @@ class BillingExport:
         self, method: str, url: str, body: Any = None, params: Any = None
     ) -> Any:
         """One request off the event loop; its decoded body, or an error."""
+        # Credential discovery may call the metadata server, so it is off the loop too.
+        session = await asyncio.to_thread(self._authorized)
         response = await asyncio.to_thread(
-            self._authorized().request,
+            session.request,
             method,
             url,
             json=body,

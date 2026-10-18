@@ -219,3 +219,31 @@ async def test_a_moved_price_adds_a_row_and_an_unchanged_one_does_not(sessions) 
         (Decimal("0.03161"), date(2026, 8, 1)),
         (Decimal("0.03500"), date(2026, 8, 3)),
     ]
+
+
+async def test_one_window_learns_each_usage_dates_own_price(sessions) -> None:
+    """PR 1049 review: two usage dates in one export window, either side of a price
+    move, each learn their own dated row instead of one blended price."""
+    window = datetime(2026, 8, 2, 6, tzinfo=UTC)
+    export = _Export(
+        _line(exported_at=window),
+        _line(
+            usage_date=date(2026, 8, 2),
+            exported_at=window,
+            resource_name="vm-2",
+            cost_micros=140_000,
+        ),
+    )
+
+    await sync_billing(sessions, export, now=NOW)
+
+    async with sessions() as session:
+        prices = list(
+            await session.scalars(
+                sa.select(ComputePrice).order_by(ComputePrice.effective_from)
+            )
+        )
+    assert [(p.unit_price, p.effective_from) for p in prices] == [
+        (Decimal("0.03161"), date(2026, 8, 1)),
+        (Decimal("0.03500"), date(2026, 8, 2)),
+    ]

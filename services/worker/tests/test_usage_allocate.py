@@ -207,6 +207,19 @@ async def test_a_line_waits_for_its_open_attempt_and_one_with_no_attempt_stays_u
     assert await _amounts(sessions, AmountKind.BILLED) == {}
 
 
+async def test_an_exact_line_with_no_attempt_never_falls_back_to_its_siblings(
+    sessions,
+) -> None:
+    """PR 1049 review: a `batch-job-id` line whose attempt was never recorded (a failed
+    meter write) stays unbilled rather than landing on another retry of the phase."""
+    sibling = await _attempt(sessions, f"ge-{JOB}-agent", 30)
+    await _bill(sessions, 42, batch_job_id=f"ge-{JOB}-agent-r1")
+
+    await allocate_usage(sessions, now=NOW)
+
+    assert sibling not in await _amounts(sessions, AmountKind.BILLED)
+
+
 async def test_the_daily_pool_gives_each_batch_attempt_an_allocated_share(
     sessions,
 ) -> None:

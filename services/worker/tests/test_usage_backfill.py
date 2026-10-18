@@ -213,3 +213,30 @@ async def test_a_deleted_jobs_lines_stay_unattributed(sessions) -> None:
             )
         )
     assert billed == 0
+
+
+async def test_a_live_task_qa_generation_is_left_for_its_own_close(sessions) -> None:
+    """PR 1049 review: a generation still starting or running is not closed at its
+    heartbeat, since the append-only close would keep that truncated end for good."""
+    async with sessions() as session, session.begin():
+        for status in ("starting", "running"):
+            session.add(
+                TaskQaSession(
+                    session_id=uuid4(),
+                    owner_id="dev-contributor",
+                    plugin_version="1.0.0",
+                    model="gpt-6-luna",
+                    generation=1,
+                    status=status,
+                    created_at=SEPT,
+                    heartbeat_at=SEPT + timedelta(minutes=3),
+                )
+            )
+
+    await backfill(sessions, now=NOW, shape=SHAPE)
+
+    async with sessions() as session:
+        closes = await session.scalar(
+            sa.select(sa.func.count(ComputeUsageClose.attempt_id))
+        )
+    assert closes == 0

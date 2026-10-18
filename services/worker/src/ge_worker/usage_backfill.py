@@ -208,6 +208,8 @@ async def backfill_task_qa(
         .where(
             TaskQaSession.generation > 0,
             TaskQaSession.heartbeat_at.is_not(None),
+            # A live generation is closed by its own finish, never at a heartbeat.
+            TaskQaSession.status.not_in(("starting", "running")),
             TaskQaSession.created_at >= since,
         )
         .order_by(TaskQaSession.created_at)
