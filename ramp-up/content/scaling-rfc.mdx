@@ -143,6 +143,17 @@ Kubernetes, splitting into microservices, multi-region, sharding Postgres, or a 
 
 ## Open questions
 
+Raised in review and not yet designed; each needs an answer before its phase starts:
+
+- **Every Temporal workflow, not only runner preparations, needs a cutover.** Dataset publications start their workflow once and are never recreated in a new namespace (`services/api/src/ge_api/services/dataset_pipelines.py:301-368`).
+- **Beast's dataset orchestrator is missing from both topologies.** It alone polls dataset publish, image builds, catalog sync and the registry probe, on its own queue (`okf/runbooks/main-vm.md:517`, `services/orchestrator/src/ge_orchestrator/main.py:45-55`).
+- **Task QA calls the API directly**, with only `X-QA-Capability` (`packages/ge-core/src/ge_core/plugin_session.py:75-90`), so a private API also needs `run.invoker` and an identity token for the plugin-run job.
+- **A self-hosted Temporal on a larger VM is still one zonal server.** Either Temporal Cloud is required for the uptime goal, or orchestration downtime is an accepted part of decision 3.
+- **A per-identity request rate limit is still absent.** Moving the existing gates to Postgres does not add one; the rate-limiting row either gains one at the edge or API, or records the gap as accepted.
+- **The connection cap must hold during deploys.** A revision-level maximum of five can briefly run ten instances (210 + 10 × 15 = 360), so the cap belongs on the service with margin ([Cloud Run maximum instances](https://docs.cloud.google.com/run/docs/configuring/max-instances-limits)).
+
+Also open:
+
 - How should Cloudflare reach Cloud Run: public ingress restricted to Cloudflare, or the tunnel to an internal load balancer? The tunnel's `cloudflared` runs only on `ge-dev-main` today (`infra/main-vm/startup.sh:166-179`), so that option needs redundant connectors before the VM goes.
 - Do we accept a full us-east1 outage as a risk for now?
 - Once replicas exist, which pages can show slightly stale data?
