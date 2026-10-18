@@ -144,7 +144,12 @@ class BillingExport:
             raise BillingExportError(
                 f"BigQuery request failed: {type(exc).__name__}: {exc}"
             ) from exc
-        payload = response.json() if response.content else {}
+        try:
+            payload = response.json() if response.content else {}
+        except ValueError as exc:
+            raise BillingExportError(
+                f"BigQuery {response.status_code}: body is not JSON"
+            ) from exc
         if response.status_code != 200:
             message = ((payload or {}).get("error") or {}).get("message")
             raise BillingExportError(

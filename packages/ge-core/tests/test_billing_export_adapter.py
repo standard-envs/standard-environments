@@ -158,3 +158,32 @@ async def test_a_timeout_reaches_callers_as_an_export_error() -> None:
     export = BillingExport(project="p", table=TABLE, session=_TimingOut())
     with pytest.raises(BillingExportError, match="Timeout"):
         await export.invoice_total("2026-09")
+
+
+async def test_a_malformed_body_reaches_callers_as_an_export_error() -> None:
+    """PR 1053 review: a body that is not JSON is an unreadable invoice, so it surfaces
+    as `BillingExportError` and the close answers 502 for it too."""
+    import pytest
+
+    from ge_core.adapters.billing_export import BillingExportError
+
+    class _Garbled:
+        """A 200 whose body does not decode."""
+
+        status_code = 200
+        content = b"<html>gateway</html>"
+
+        def json(self) -> Any:
+            """Fail to decode, as `requests` does."""
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    class _Session:
+        """Answers every request with the garbled body."""
+
+        def request(self, method: str, url: str, **kw: Any) -> Any:
+            """The garbled response."""
+            return _Garbled()
+
+    export = BillingExport(project="p", table=TABLE, session=_Session())
+    with pytest.raises(BillingExportError, match="not JSON"):
+        await export.invoice_total("2026-09")

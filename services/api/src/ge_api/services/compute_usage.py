@@ -557,9 +557,9 @@ async def cloud_run_days(
     return sorted(found.values(), key=lambda row: row.day)
 
 
-def _cents_key(cents: int | None) -> int:
-    """A number's sort key: a real 0 ranks above a missing one."""
-    return -1 if cents is None else cents
+def _cents_key(cents: int | None) -> tuple[bool, int]:
+    """A number's sort key: a real amount, even 0 or negative, ranks above none."""
+    return (cents is not None, cents or 0)
 
 
 _SORTS: dict[str, Callable[[AttemptView], Any]] = {

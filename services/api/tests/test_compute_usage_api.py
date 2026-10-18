@@ -410,3 +410,15 @@ def test_a_real_zero_sorts_above_a_missing_number() -> None:
     )
     for sort in ("estimate", "billed"):
         assert _SORTS[sort](priced) > _SORTS[sort](missing)
+
+
+def test_a_negative_billed_adjustment_sorts_above_a_missing_number() -> None:
+    """PR 1053 review: a restatement can leave an attempt billed below zero, and that
+    known amount still ranks above one with no billed number."""
+    from types import SimpleNamespace
+
+    from ge_api.services.compute_usage import _SORTS
+
+    negative = SimpleNamespace(billed=SimpleNamespace(cents=-500))
+    missing = SimpleNamespace(billed=SimpleNamespace(cents=None))
+    assert _SORTS["billed"](negative) > _SORTS["billed"](missing)
