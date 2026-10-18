@@ -288,12 +288,6 @@ class TaskQaActivities:
                     execution = execution or row.execution or ""
         if execution and error:
             await self.deps.jobs.cancel(execution)
-        await close_cloud_run(
-            self.deps.sessions,
-            self.deps.jobs,
-            task_qa_attempt_key(session_id, generation),
-            execution,
-        )
         try:
             try:
                 await self.publish_rotation(session_id, generation)
@@ -318,6 +312,14 @@ class TaskQaActivities:
                         row,
                         error or "Runtime stopped before saving its final checkpoint",
                     )
+            # Last, inside the guard: a books error still deletes the secret below,
+            # and the retry re-closes idempotently after the rotation is published.
+            await close_cloud_run(
+                self.deps.sessions,
+                self.deps.jobs,
+                task_qa_attempt_key(session_id, generation),
+                execution,
+            )
         finally:
             await self.deps.secrets.delete_secret(
                 f"ge-task-qa-{session_id}-{generation}"

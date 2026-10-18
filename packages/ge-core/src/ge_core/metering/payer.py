@@ -76,6 +76,8 @@ OUTCOME_PAYERS: dict[AttemptOutcome, Payer] = {
 
 #: Runner failure reasons outside the retry registry that only the platform causes:
 #: a stale or missing runner build, a GPU-shape config gap, our own ingest failing.
+#: `terminal_result_processing_failed` is set when the worker's ingest or cleanup
+#: exhausts its retries; output that crashes ingest is an ingest bug, so we pay.
 PLATFORM_FAILURE_REASONS = frozenset(
     {
         "runner_image_stale",

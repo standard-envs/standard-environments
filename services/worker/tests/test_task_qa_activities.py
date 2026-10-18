@@ -3,6 +3,7 @@
 import json
 from uuid import uuid4
 
+import pytest
 from test_plugin_run_activities import (
     ADMIN,
     FakeJobs,
@@ -449,3 +450,31 @@ async def test_claude_subscription_launch_skips_unsupported_refresh(
     private = json.loads(secrets.versions[f"ge-task-qa-{session_id}-1"][0])
     assert private["credential"] == token
     assert order.cli == "claude-code" and order.credential.value == "signin"
+
+
+async def test_a_metering_failure_still_deletes_the_generation_secret(
+    sessions, store, tmp_path, monkeypatch
+):
+    """Security review: closing the usage record never stands between a finished
+    generation and its secret's deletion."""
+    import ge_worker.task_qa as task_qa
+
+    session_id = await seed_conversation(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    await activities.launch(str(session_id), 1)
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("usage books unavailable")
+
+    monkeypatch.setattr(task_qa, "close_cloud_run", broken)
+    with pytest.raises(RuntimeError, match="usage books"):
+        await activities.finish(str(session_id), 1, "", "")
+    assert f"ge-task-qa-{session_id}-1" in secrets.deleted
