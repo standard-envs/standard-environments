@@ -281,7 +281,7 @@ function ClosedMonth({ books }: { books: UsageMonth }) {
       <p className="flex flex-wrap items-center gap-1 text-muted">
         <span>Closed {close.closedAt.slice(0, 10)} by</span>
         <PersonName person={names.data?.get(close.closedBy)} settled={!names.isPending} />
-        <span>, through export day {close.latestUsageDate ?? "none"}.</span>
+        <span>, through usage day {close.latestUsageDate ?? "none"}.</span>
       </p>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
         <dt className="text-muted">Invoice</dt>
@@ -312,7 +312,7 @@ function CloseMonth({ books }: { books: UsageMonth }) {
     <div role="group" aria-label="Confirm close" className="space-y-2 border-t border-border pt-3">
       <p>
         Closing locks {books.month} for good: its lines and amounts never change again, and later
-        restatements land in the next open month. The newest export day imported is{" "}
+        restatements land in the next open month. The newest usage day billed so far is{" "}
         {books.latestUsageDate ?? "none"}.
       </p>
       <div className="flex gap-2">

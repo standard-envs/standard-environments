@@ -195,16 +195,29 @@ async def _refuse_if_closed(session: AsyncSession, month: str) -> None:
         raise MonthAlreadyClosed(f"{month} is already closed")
 
 
+async def _booked_lines(session: AsyncSession, month: str) -> int:
+    """How many bill lines are booked into *month*; the books only ever add rows."""
+    return int(
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(ComputeBillLine)
+            .where(ComputeBillLine.booked_month == month)
+        )
+        or 0
+    )
+
+
 async def close_month(
     session: AsyncSession, month: str, *, closed_by: str, invoice: InvoiceTotals
 ) -> ComputeMonthClose:
     """Lock *month* with one close row: each line, the invoice and the differences.
 
-    Google's total is read first, so the import lock is never held across BigQuery;
-    under it, no sync window can book into the month between the sums and the row.
+    Google's total is read first, so the import lock is held across BigQuery only when
+    a sync booked into the month during that read; then the total is read again.
     """
     began = not session.in_transaction()
     await _refuse_if_closed(session, month)  # a repeat needs no BigQuery read
+    booked = await _booked_lines(session, month)
     if began:  # end our own read, so no connection idles in it across BigQuery
         await session.rollback()
     invoice_micros, invoice_credits = await invoice.invoice_total(month)
@@ -212,6 +225,8 @@ async def close_month(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
     )
     await _refuse_if_closed(session, month)  # a close that landed while we read
+    if await _booked_lines(session, month) != booked:
+        invoice_micros, invoice_credits = await invoice.invoice_total(month)
     lines = await month_lines(session, month)
     row = ComputeMonthClose(
         invoice_month=month,

@@ -322,3 +322,38 @@ async def test_a_month_that_has_not_ended_is_never_closed(
     assert "has not ended" in refused.json()["detail"]
     assert {row["month"]: row["ended"] for row in months}[OCT] is False
     assert (await _close(client, "2026-12")).status_code == 409
+
+
+async def test_an_import_during_the_invoice_read_is_read_again_under_the_lock(
+    isolated_engine, users
+) -> None:
+    """PR 1053 review: a sync that books a late line between Google's total and the lock
+    makes the close read that total again, so it records no false difference."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.compute_usage import close_month
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup:
+        setup.add(_line(1_000_000, CostClass.ALWAYS_ON))
+        await setup.commit()
+    calls: list[int] = []
+
+    class _LateExport:
+        """Google's total; a late line is imported while the first read is in flight."""
+
+        async def invoice_total(self, month: str) -> tuple[int, int]:
+            """The total as Google holds it at each read."""
+            calls.append(1)
+            if len(calls) == 1:
+                async with sessions() as sync:
+                    sync.add(_line(500_000, CostClass.ALWAYS_ON))
+                    await sync.commit()
+                return 1_000_000, 0
+            return 1_500_000, 0
+
+    async with sessions() as session:
+        row = await close_month(session, SEPT, closed_by=OWNER, invoice=_LateExport())
+        await session.commit()
+
+    assert (len(calls), row.invoice_micros, row.difference_micros) == (2, 1_500_000, 0)

@@ -361,7 +361,7 @@ describe("ComputeUsage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
     const confirm = screen.getByRole("group", { name: "Confirm close" });
     expect(within(confirm).getByText(/locks 2026-09 for good/)).toBeInTheDocument();
-    expect(within(confirm).getByText(/2026-09-30/)).toBeInTheDocument();
+    expect(within(confirm).getByText(/newest usage day billed so far is 2026-09-30/)).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     await userEvent.click(within(confirm).getByRole("button", { name: "Close 2026-09 permanently" }));
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
@@ -399,6 +399,7 @@ describe("ComputeUsage", () => {
 
     const close = await screen.findByLabelText("Month close");
     expect(within(close).getByText("Closed 2026-09-05 by")).toBeInTheDocument();
+    expect(within(close).getByText(/through usage day/)).toBeInTheDocument();
     expect(await within(close).findByText("David")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close month" })).toBeNull();
   });

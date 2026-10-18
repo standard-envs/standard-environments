@@ -150,8 +150,8 @@ no money and sets no threshold.
 `POST /admin/compute-usage/months/{month}/close` (owner only) refuses a month that has
 not ended on the bill day's calendar (the page offers no close until then; principal, Q13,
 2026-10-18) and a closed month before reading anything, reads Google's invoice total live (a failed read answers 502),
-then under the import lock, which every `usage-allocate` write also takes, writes one
-close row with the user, platform,
+then under the import lock, which every `usage-allocate` write also takes, reads that
+total again if a sync booked into the month meanwhile and writes one close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the
 cent-rounding residual, and the differences. Settings → Compute usage reads the same
 routes: months, lines with always-on by service, per-user totals at the markup
