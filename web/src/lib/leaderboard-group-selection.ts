@@ -31,6 +31,7 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
       window.removeEventListener("ge-leaderboard-group", shared);
     };
   }, [key]);
+  /** Read the explicit URL, traversed history state, then local preference in precedence order. */
   const read = useCallback(() => {
     if (!enabled) return "";
     const params = new URLSearchParams(window.location.search);
