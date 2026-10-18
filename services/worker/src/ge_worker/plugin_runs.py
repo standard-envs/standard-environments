@@ -607,6 +607,21 @@ class PluginRunActivities:
         return [self.start_workflows, self.stage, self.launch, self.poll, self.finish]
 
 
+def plugin_run_jobs(worker: Any, credentials: Any) -> Any:
+    """The plugin-run job, called as *credentials*: the impersonated Batch worker
+    account holds the executor role and `run.viewer` there; the VM's holds neither."""
+    from google.auth.transport.requests import AuthorizedSession
+
+    from ge_core.adapters.cloud_run_jobs import CloudRunJobs
+
+    return CloudRunJobs(
+        project=worker.plugin_run_project,
+        region=worker.plugin_run_region,
+        job=worker.plugin_run_job,
+        session=AuthorizedSession(credentials),
+    )
+
+
 async def build_plugin_run_deps(
     worker: Any,
     services: Any,
@@ -620,9 +635,7 @@ async def build_plugin_run_deps(
     bucket, cas_project = settings.storage.bucket, settings.storage.project
     if not (project and account and bucket and cas_project):
         return None
-    from google.auth.transport.requests import AuthorizedSession
 
-    from ge_core.adapters.cloud_run_jobs import CloudRunJobs
     from ge_core.adapters.factory import gcp_worker_credentials
     from ge_core.gcp_batch.client import GoogleSecretClient
     from ge_core.gcp_batch.objects import GcsNamedObjectStore
@@ -634,12 +647,7 @@ async def build_plugin_run_deps(
         reads=reads,
         store=services.secrets,
         storage=services.storage,
-        jobs=CloudRunJobs(
-            project=project,
-            region=worker.plugin_run_region,
-            job=worker.plugin_run_job,
-            session=AuthorizedSession(credentials),
-        ),
+        jobs=plugin_run_jobs(worker, credentials),
         secrets=GoogleSecretClient(
             project=project,
             credentials=credentials,

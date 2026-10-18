@@ -190,6 +190,9 @@ class ApiSettings(BaseSettings):
     github_app_private_key: SecretStr | None = Field(default=None, exclude=True)
     #: How often the deletion reconcile runs; People calls the sync stale after three.
     identity_sync_interval_seconds: int = Field(default=300, gt=0)
+    #: The billing export table (`project.dataset.table`) a month close totals the
+    #: invoice from; empty refuses closes saying so.
+    billing_export_table: str = ""
     #: `GE_API_CATALOG_KEYS__ANTHROPIC`, `_OPENAI`, `_GOOGLE` (191): the
     #: operator's platform-wide enumeration keys, never a launch credential.
     catalog_keys: dict[CredentialProvider, SecretStr] = Field(

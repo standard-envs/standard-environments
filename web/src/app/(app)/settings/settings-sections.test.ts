@@ -30,6 +30,13 @@ describe("settings sections", () => {
     expect(settingsSectionHref("profile")).toBe("/settings?section=profile");
   });
 
+  it("shows Compute usage to the owner alone, as its routes allow", () => {
+    const usage = SETTINGS_SECTIONS.find((section) => section.id === "compute-usage");
+    expect(usage).toMatchObject({ label: "Compute usage", audience: "owner" });
+    expect(sectionVisibleTo("owner", { isAdmin: true, isOwner: false, canWrite: true })).toBe(false);
+    expect(sectionVisibleTo("owner", { isAdmin: true, isOwner: true, canWrite: true })).toBe(true);
+  });
+
   it("shows Organizations only to accounts that can write, since its routes need it", () => {
     const orgs = SETTINGS_SECTIONS.find((section) => section.id === "organizations");
     expect(orgs?.audience).toBe("write");

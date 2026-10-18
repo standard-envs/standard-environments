@@ -4666,6 +4666,940 @@
         "title": "ComponentRead",
         "type": "object"
       },
+      "ComputeAccuracyRead": {
+        "description": "One lane's estimate against billed and against allocated (R17).",
+        "properties": {
+          "allocated_attempts": {
+            "title": "Allocated Attempts",
+            "type": "integer"
+          },
+          "allocated_cents": {
+            "title": "Allocated Cents",
+            "type": "integer"
+          },
+          "billed_attempts": {
+            "title": "Billed Attempts",
+            "type": "integer"
+          },
+          "billed_cents": {
+            "title": "Billed Cents",
+            "type": "integer"
+          },
+          "billed_per_run": {
+            "title": "Billed Per Run",
+            "type": "boolean"
+          },
+          "estimate_for_allocated_cents": {
+            "title": "Estimate For Allocated Cents",
+            "type": "integer"
+          },
+          "estimate_for_billed_cents": {
+            "title": "Estimate For Billed Cents",
+            "type": "integer"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "billed_per_run",
+          "billed_attempts",
+          "estimate_for_billed_cents",
+          "billed_cents",
+          "allocated_attempts",
+          "estimate_for_allocated_cents",
+          "allocated_cents"
+        ],
+        "title": "ComputeAccuracyRead",
+        "type": "object"
+      },
+      "ComputeAttemptRead": {
+        "description": "One attempt in the drill-down: its three numbers, outcome and payer rule.",
+        "properties": {
+          "allocated": {
+            "$ref": "#/components/schemas/ComputeNumberRead"
+          },
+          "approximations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approximations",
+            "type": "array"
+          },
+          "attempt_id": {
+            "format": "uuid",
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "attempt_key": {
+            "title": "Attempt Key",
+            "type": "string"
+          },
+          "billed": {
+            "$ref": "#/components/schemas/ComputeNumberRead"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/ComputeNumberRead"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "machine_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machine Type"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "payer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payer"
+          },
+          "payer_rule_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payer Rule Version"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "running_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "attempt_key",
+          "feature",
+          "lane",
+          "phase",
+          "machine_type",
+          "source",
+          "started_at",
+          "running_at",
+          "ended_at",
+          "outcome",
+          "reason",
+          "payer",
+          "payer_rule_version",
+          "approximations",
+          "estimate",
+          "billed",
+          "allocated"
+        ],
+        "title": "ComputeAttemptRead",
+        "type": "object"
+      },
+      "ComputeAttemptsRead": {
+        "description": "One page of a user-month's attempts.",
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/ComputeAttemptRead"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "sort": {
+            "title": "Sort",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempts",
+          "page",
+          "page_size",
+          "total",
+          "sort"
+        ],
+        "title": "ComputeAttemptsRead",
+        "type": "object"
+      },
+      "ComputeCloudRunDayRead": {
+        "description": "One day's Cloud Run jobs pool beside its metered executions' estimates.",
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "estimate_cents": {
+            "title": "Estimate Cents",
+            "type": "integer"
+          },
+          "executions": {
+            "title": "Executions",
+            "type": "integer"
+          },
+          "pool_micros": {
+            "title": "Pool Micros",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "pool_micros",
+          "executions",
+          "unpriced",
+          "estimate_cents"
+        ],
+        "title": "ComputeCloudRunDayRead",
+        "type": "object"
+      },
+      "ComputeFeatureRead": {
+        "description": "One feature's attempts within a user-month.",
+        "properties": {
+          "allocated_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated At Markup Cents"
+          },
+          "allocated_cents": {
+            "title": "Allocated Cents",
+            "type": "integer"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "billed_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed At Markup Cents"
+          },
+          "billed_cents": {
+            "title": "Billed Cents",
+            "type": "integer"
+          },
+          "estimate_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate At Markup Cents"
+          },
+          "estimate_cents": {
+            "title": "Estimate Cents",
+            "type": "integer"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "pending_export": {
+            "title": "Pending Export",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempts",
+          "estimate_cents",
+          "billed_cents",
+          "allocated_cents",
+          "estimate_at_markup_cents",
+          "billed_at_markup_cents",
+          "allocated_at_markup_cents",
+          "running",
+          "unpriced",
+          "pending_export",
+          "unmatched",
+          "feature"
+        ],
+        "title": "ComputeFeatureRead",
+        "type": "object"
+      },
+      "ComputeGapRead": {
+        "description": "Margin at the markup less always-on cost, per cost basis, in micro-dollars.",
+        "properties": {
+          "allocated_micros": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated Micros"
+          },
+          "billed_micros": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed Micros"
+          },
+          "estimate_micros": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate Micros"
+          }
+        },
+        "required": [
+          "estimate_micros",
+          "billed_micros",
+          "allocated_micros"
+        ],
+        "title": "ComputeGapRead",
+        "type": "object"
+      },
+      "ComputeMarkupRead": {
+        "description": "The markup row prices are shown at.",
+        "properties": {
+          "effective_from": {
+            "format": "date",
+            "title": "Effective From",
+            "type": "string"
+          },
+          "markup_id": {
+            "format": "uuid",
+            "title": "Markup Id",
+            "type": "string"
+          },
+          "multiplier": {
+            "title": "Multiplier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markup_id",
+          "multiplier",
+          "effective_from"
+        ],
+        "title": "ComputeMarkupRead",
+        "type": "object"
+      },
+      "ComputeMonthCloseRead": {
+        "description": "A closed month: its lines, Google's invoice and the differences.",
+        "properties": {
+          "always_on_micros": {
+            "title": "Always On Micros",
+            "type": "integer"
+          },
+          "carried_in_micros": {
+            "title": "Carried In Micros",
+            "type": "integer"
+          },
+          "carried_in_months": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Carried In Months",
+            "type": "array"
+          },
+          "closed_at": {
+            "format": "date-time",
+            "title": "Closed At",
+            "type": "string"
+          },
+          "closed_by": {
+            "title": "Closed By",
+            "type": "string"
+          },
+          "credits_micros": {
+            "title": "Credits Micros",
+            "type": "integer"
+          },
+          "difference_credits_micros": {
+            "title": "Difference Credits Micros",
+            "type": "integer"
+          },
+          "difference_micros": {
+            "title": "Difference Micros",
+            "type": "integer"
+          },
+          "invoice_credits_micros": {
+            "title": "Invoice Credits Micros",
+            "type": "integer"
+          },
+          "invoice_micros": {
+            "title": "Invoice Micros",
+            "type": "integer"
+          },
+          "invoice_month": {
+            "title": "Invoice Month",
+            "type": "string"
+          },
+          "latest_usage_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Usage Date"
+          },
+          "platform_micros": {
+            "title": "Platform Micros",
+            "type": "integer"
+          },
+          "rounding_residual_micros": {
+            "title": "Rounding Residual Micros",
+            "type": "integer"
+          },
+          "unattributed_micros": {
+            "title": "Unattributed Micros",
+            "type": "integer"
+          },
+          "user_micros": {
+            "title": "User Micros",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "invoice_month",
+          "closed_by",
+          "closed_at",
+          "user_micros",
+          "platform_micros",
+          "always_on_micros",
+          "unattributed_micros",
+          "credits_micros",
+          "carried_in_micros",
+          "carried_in_months",
+          "rounding_residual_micros",
+          "invoice_micros",
+          "invoice_credits_micros",
+          "difference_micros",
+          "difference_credits_micros",
+          "latest_usage_date"
+        ],
+        "title": "ComputeMonthCloseRead",
+        "type": "object"
+      },
+      "ComputeMonthLinesRead": {
+        "description": "One month's compute cost lines and reconciling lines, in micro-dollars.",
+        "properties": {
+          "always_on_by_service": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Always On By Service",
+            "type": "object"
+          },
+          "always_on_micros": {
+            "title": "Always On Micros",
+            "type": "integer"
+          },
+          "carried_in_micros": {
+            "title": "Carried In Micros",
+            "type": "integer"
+          },
+          "carried_in_months": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Carried In Months",
+            "type": "array"
+          },
+          "credits_micros": {
+            "title": "Credits Micros",
+            "type": "integer"
+          },
+          "latest_usage_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Usage Date"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "platform_micros": {
+            "title": "Platform Micros",
+            "type": "integer"
+          },
+          "rounding_residual_micros": {
+            "title": "Rounding Residual Micros",
+            "type": "integer"
+          },
+          "unattributed_micros": {
+            "title": "Unattributed Micros",
+            "type": "integer"
+          },
+          "user_micros": {
+            "title": "User Micros",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "user_micros",
+          "platform_micros",
+          "always_on_micros",
+          "unattributed_micros",
+          "credits_micros",
+          "carried_in_micros",
+          "carried_in_months",
+          "rounding_residual_micros",
+          "latest_usage_date",
+          "always_on_by_service"
+        ],
+        "title": "ComputeMonthLinesRead",
+        "type": "object"
+      },
+      "ComputeMonthRead": {
+        "description": "A month's lines, its users' totals at the markup, the gap, and its close.",
+        "properties": {
+          "close": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeMonthCloseRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gap": {
+            "$ref": "#/components/schemas/ComputeGapRead"
+          },
+          "lines": {
+            "$ref": "#/components/schemas/ComputeMonthLinesRead"
+          },
+          "markup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeMarkupRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ComputeTotalsRead"
+          }
+        },
+        "required": [
+          "lines",
+          "totals",
+          "gap",
+          "markup",
+          "close"
+        ],
+        "title": "ComputeMonthRead",
+        "type": "object"
+      },
+      "ComputeMonthSummaryRead": {
+        "description": "A month the books hold.",
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "ended": {
+            "title": "Ended",
+            "type": "boolean"
+          },
+          "latest_usage_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Usage Date"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "closed",
+          "ended",
+          "latest_usage_date"
+        ],
+        "title": "ComputeMonthSummaryRead",
+        "type": "object"
+      },
+      "ComputeMonthsRead": {
+        "description": "Every month, newest first, and the markup prices are shown at.",
+        "properties": {
+          "markup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeMarkupRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/ComputeMonthSummaryRead"
+            },
+            "title": "Months",
+            "type": "array"
+          }
+        },
+        "required": [
+          "months",
+          "markup"
+        ],
+        "title": "ComputeMonthsRead",
+        "type": "object"
+      },
+      "ComputeNumberRead": {
+        "description": "One of an attempt's three numbers: cents and its price at the markup, or the\nstate saying why there is none (`running`, `unpriced`, `pending_export`,\n`not_billed_per_run`, `unmatched`).",
+        "properties": {
+          "at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Markup Cents"
+          },
+          "cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cents"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cents",
+          "at_markup_cents",
+          "state"
+        ],
+        "title": "ComputeNumberRead",
+        "type": "object"
+      },
+      "ComputeTotalsRead": {
+        "description": "Summed numbers for a group of attempts, each beside its price at the markup,\nwith how many attempts lack each number.",
+        "properties": {
+          "allocated_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated At Markup Cents"
+          },
+          "allocated_cents": {
+            "title": "Allocated Cents",
+            "type": "integer"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "billed_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed At Markup Cents"
+          },
+          "billed_cents": {
+            "title": "Billed Cents",
+            "type": "integer"
+          },
+          "estimate_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate At Markup Cents"
+          },
+          "estimate_cents": {
+            "title": "Estimate Cents",
+            "type": "integer"
+          },
+          "pending_export": {
+            "title": "Pending Export",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempts",
+          "estimate_cents",
+          "billed_cents",
+          "allocated_cents",
+          "estimate_at_markup_cents",
+          "billed_at_markup_cents",
+          "allocated_at_markup_cents",
+          "running",
+          "unpriced",
+          "pending_export",
+          "unmatched"
+        ],
+        "title": "ComputeTotalsRead",
+        "type": "object"
+      },
+      "ComputeUserMonthRead": {
+        "description": "One user's attempts started in the month; `platform` holds platform jobs.\nNames come from `/identity/names`, as on every other page.",
+        "properties": {
+          "allocated_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated At Markup Cents"
+          },
+          "allocated_cents": {
+            "title": "Allocated Cents",
+            "type": "integer"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "billed_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed At Markup Cents"
+          },
+          "billed_cents": {
+            "title": "Billed Cents",
+            "type": "integer"
+          },
+          "estimate_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate At Markup Cents"
+          },
+          "estimate_cents": {
+            "title": "Estimate Cents",
+            "type": "integer"
+          },
+          "pending_export": {
+            "title": "Pending Export",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempts",
+          "estimate_cents",
+          "billed_cents",
+          "allocated_cents",
+          "estimate_at_markup_cents",
+          "billed_at_markup_cents",
+          "allocated_at_markup_cents",
+          "running",
+          "unpriced",
+          "pending_export",
+          "unmatched",
+          "user_id"
+        ],
+        "title": "ComputeUserMonthRead",
+        "type": "object"
+      },
       "ConnectorDownload": {
         "properties": {
           "binary": {
@@ -26064,6 +26998,422 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/compute-usage/months": {
+      "get": {
+        "description": "Every month the books hold, marked open or closed and whether it has ended,\nand the current markup.",
+        "operationId": "readMonths",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeMonthsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Months",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}": {
+      "get": {
+        "description": "The month's lines, its users' totals at the markup, the gap and any close.",
+        "operationId": "readMonth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeMonthRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Month",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/accuracy": {
+      "get": {
+        "description": "Per lane, estimate against billed and against allocated.",
+        "operationId": "readAccuracy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComputeAccuracyRead"
+                  },
+                  "title": "Response Readaccuracy",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Accuracy",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/close": {
+      "post": {
+        "description": "Lock an ended month against Google's invoice; later restatements book later.",
+        "operationId": "close",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeMonthCloseRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The month is already closed, or has not ended"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "Google's invoice could not be read from the export"
+          },
+          "503": {
+            "description": "No billing export table is configured to total from"
+          }
+        },
+        "summary": "Close",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/cloud-run-days": {
+      "get": {
+        "description": "Per day, the Cloud Run jobs pool beside the metered executions' estimates.",
+        "operationId": "readCloudRunDays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComputeCloudRunDayRead"
+                  },
+                  "title": "Response Readcloudrundays",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Cloud Run Days",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/users": {
+      "get": {
+        "description": "Every user with attempts started in the month, largest estimate first.",
+        "operationId": "readUsers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComputeUserMonthRead"
+                  },
+                  "title": "Response Readusers",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Users",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/users/{user_id}/attempts": {
+      "get": {
+        "description": "A page of a user-month's attempts (one feature's when named), newest or\nlargest first.",
+        "operationId": "readAttempts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "feature",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Feature"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "started",
+              "enum": [
+                "started",
+                "estimate",
+                "billed",
+                "outcome"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeAttemptsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Attempts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/compute-usage/months/{month}/users/{user_id}/features": {
+      "get": {
+        "description": "A user-month's features, each with its totals.",
+        "operationId": "readFeatures",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComputeFeatureRead"
+                  },
+                  "title": "Response Readfeatures",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Features",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/people": {
       "get": {
         "operationId": "readPeople",

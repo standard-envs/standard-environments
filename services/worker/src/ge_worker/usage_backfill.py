@@ -15,6 +15,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, JobProviderPhase, JobSubmission, TaskQaSession
 from ge_core.adapters.cloud_run_jobs import JobShape
+from ge_core.adapters.factory import gcp_worker_credentials
 from ge_core.lanes import METERED_LANES
 from ge_core.metering.payer import AttemptOutcome
 from ge_core.metering.pricing import CLOUD_RUN_LANE
@@ -37,6 +39,7 @@ from ge_worker.metering import (
     record_launch,
     task_qa_attempt_key,
 )
+from ge_worker.plugin_runs import plugin_run_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -266,23 +269,24 @@ async def backfill(
     return count
 
 
+async def current_shape(worker: Any, settings: Any) -> JobShape | None:
+    """The plugin job's template now, read as live plugin runs read it; each record
+    says so (`current_template_shape`). None when no plugin job is set."""
+    if not worker.plugin_run_project:
+        return None
+    return await plugin_run_jobs(worker, await gcp_worker_credentials(settings)).shape()
+
+
 async def _main() -> None:
     """Backfill from the worker's own settings, then run one allocation pass."""
     from ge_api.db.session import dispose_engine, get_sessionmaker  # noqa: PLC0415
-    from ge_core.adapters.cloud_run_jobs import CloudRunJobs  # noqa: PLC0415
+    from ge_core.config import get_settings  # noqa: PLC0415
     from ge_worker.settings import WorkerSettings  # noqa: PLC0415
     from ge_worker.usage_allocate import allocate_usage  # noqa: PLC0415
 
     settings = WorkerSettings()
     sessions = get_sessionmaker()
-    shape = None
-    if settings.plugin_run_project:
-        # The template as it stands now; each record says so (`current_template_shape`).
-        shape = await CloudRunJobs(
-            project=settings.plugin_run_project,
-            region=settings.plugin_run_region,
-            job=settings.plugin_run_job,
-        ).shape()
+    shape = await current_shape(settings, get_settings())
     now = datetime.now(UTC)
     try:
         count = await backfill(sessions, now=now, shape=shape)

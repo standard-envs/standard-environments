@@ -27,6 +27,9 @@ class UsageSource(StrEnum):
 
 #: The bill's day: the export's `usage_date` is the date in this zone (U5 query).
 BILL_DAY = ZoneInfo("America/Los_Angeles")
+#: The advisory lock a month close, `billing-sync` and `usage-allocate` all take, so no
+#: import or split lands between a close's sums and its row.
+IMPORT_LOCK = "compute_bill_import"
 #: The ledger account platform-absorbed compute posts to.
 PLATFORM_COMPUTE_ACCOUNT = "platform:compute"
 

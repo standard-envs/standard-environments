@@ -105,3 +105,43 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Attestation only: main_vm.tf gained the runtime account's project roles/bigquery.jobUser binding for the billing sync; searched the ADR for roles/, IAM and runtime account: its decisions name no BigQuery access and none changed (the grant is in compute-usage-metering.md Access and main-vm.md). The rest was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:25:21Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole note against layer 3: the API compute_usage service and router (close, months, users, accuracy, cloud-run-days, attempts), the Settings page and its client and hooks."
+  details: "Adds the month close, the owner's page and the Cloud Run daily pool check."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T21:20:23Z"
+  kind: reread
+  status: pass
+  method: "Reread each note's Compute usage metering section, which this layer edits: the Settings clause against settings-sections.ts (compute-usage, owner-only, after People) and the billing_export_table clause against ge_api/settings.py and the close route. The rest of each note was not reread."
+  details: "The section names the owner-only Settings section (task-qa) and the API's billing_export_table setting (dataset-loading-pipeline)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T21:20:23Z"
+  kind: reread
+  status: pass
+  method: "Reread each note's Compute usage metering section, which this layer edits: the Settings clause against settings-sections.ts (compute-usage, owner-only, after People) and the billing_export_table clause against ge_api/settings.py and the close route. The rest of each note was not reread."
+  details: "The section names the owner-only Settings section (task-qa) and the API's billing_export_table setting (dataset-loading-pipeline)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T22:03:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because layer 3's openapi.json gained the compute-usage admin fields (ended, unmatched, billed_per_run) and the close's 409 and 502; searched the note for compute usage and /admin/ routes: it names only the books revision head (e689f6cb0dec, unchanged here) and the run purge routes; the rest was not reread."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T22:11:31Z"
+  kind: reread
+  status: pass
+  method: "Reread the billing paragraph (line 678) against .env.local.example, infra/main-vm/env.example and ge_api/settings.py billing_export_table: it names GE_API_BILLING_EXPORT_TABLE beside the worker's table, as layer 3 adds it to the local template. The rest of the note was not reread."
+  details: "No text change: the note already names the API's billing export table setting."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T22:11:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md, which it depends on, gained one clause on the API's billing_export_table setting; searched this note for compute usage and billing: it names neither; the rest was not reread."
