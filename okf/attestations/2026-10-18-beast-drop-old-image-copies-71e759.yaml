@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/beast-drop-old-image-copies"
+  at: "2026-10-18T19:52:47Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against build_hosted_image.drop_older_local_copies and main, and the three new tests (the drop test failed before the change). The rest of the runbook was not re-read."
+  details: "Build section: a pushed build untags its repository's older local copies (drop_older_local_copies); in-use copies and --no-push builds keep theirs."

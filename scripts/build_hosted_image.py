@@ -280,6 +280,31 @@ def pushed_reference(tag: str) -> str | None:
     return f"{tag.rsplit(':', 1)[0]}@{json.loads(inspected.stdout)['digest']}"
 
 
+def drop_older_local_copies(tag: str) -> None:
+    """Untag the repository's other local copies once *tag* is pushed (the registry
+    keeps every tag); a copy in use stays and a failed removal never fails a build."""
+    repository = tag.rsplit(":", 1)[0]
+    listed = subprocess.run(
+        [
+            "docker",
+            "image",
+            "ls",
+            repository,
+            "--format",
+            "{{.Repository}}:{{.Tag}} {{.ID}}",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    older = [
+        line.split()[0] for line in listed.stdout.splitlines() if line.split()[0] != tag
+    ]
+    if listed.returncode == 0 and older:
+        subprocess.run(
+            ["docker", "image", "rm", *older], capture_output=True, text=True
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", choices=sorted(IMAGES))
@@ -338,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         if pushed is None:
             raise SystemExit(f"pushed {tag} but buildx reported no digest")
         print(f"pushed {pushed}")
+        drop_older_local_copies(tag)
         _print_record(args, tag, pushed, source_commit)
     return 0
 
