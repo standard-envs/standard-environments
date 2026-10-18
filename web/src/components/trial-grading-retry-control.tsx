@@ -89,7 +89,6 @@ export function TrialGradingRetryControl({
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   // "" keeps the run's own lane; a lane is admitted as a fresh run's would be.
   const [pickedLane, setPickedLane] = useState("");
-  const lanes = useExecutionLanes(devUserId).data?.lanes ?? [];
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: async () => {
@@ -115,6 +114,9 @@ export function TrialGradingRetryControl({
       ? replacementJob.data.status
       : stateStatus;
   const active = isActiveStatus(replacementStatus);
+  // Readiness probes the daemon and Batch, so only a regradable trial asks (Codex).
+  const lanes =
+    useExecutionLanes(devUserId, state.data?.retryable === true).data?.lanes ?? [];
   // The job whose finish still owes a trial-wide refresh: set when a retry is
   // queued or seen active, cleared once its terminal state has been consumed.
   const watched = useRef<string | null>(null);

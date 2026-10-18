@@ -5864,6 +5864,50 @@ def _admit_on(monkeypatch, admitted: list[str], kwargs: dict[str, object]) -> No
 
     monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", admit)
 
+    async def ready(*_args, **_kwargs) -> list[str]:
+        """The named lane passes its live readiness check."""
+        return []
+
+    monkeypatch.setattr(
+        "ge_api.routers.trials.remote_lane_reasons", ready, raising=False
+    )
+
+
+async def test_a_named_lane_that_fails_its_live_check_is_refused(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex review: a named lane passes the live readiness check a fresh run's
+    lane does, so an unready GCP Batch is refused at submit, not left to fail."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="lane-not-ready"
+    )
+    _admit_on(monkeypatch, [], {"project_id": "p", "region": "r"})
+
+    async def unready(provider, *_args, **_kwargs) -> list[str]:
+        """GCP Batch fails its contract check."""
+        return [f"{provider} runner contract check failed"]
+
+    monkeypatch.setattr(
+        "ge_api.routers.trials.remote_lane_reasons", unready, raising=False
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"environment": "gcpbatch"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "gcpbatch runner contract check failed"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
+
 
 async def test_a_local_trial_regrades_on_gcpbatch_from_its_shipped_tree(
     client, api_app, session, users, task, tmp_path, monkeypatch

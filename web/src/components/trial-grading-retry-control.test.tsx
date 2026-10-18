@@ -197,6 +197,27 @@ it("shows no version choice for a task with one version", async () => {
   expect(screen.queryByRole("combobox")).toBeNull();
 });
 
+it("polls lane readiness only for a trial it can regrade", async () => {
+  /** Codex review: readiness probes the daemon and Batch, so a page with no
+   * retry to offer never asks for it. */
+  const urls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      urls.push(String(url));
+      return Response.json({
+        ...retryState([]),
+        grading_retryable: false,
+        grading_retry_reason: "the grading already succeeded",
+      });
+    }),
+  );
+  mount();
+
+  await screen.findByText("grading retry unavailable");
+  expect(urls.some((url) => url.endsWith("/run-groups/readiness"))).toBe(false);
+});
+
 it("disables a lane that is unavailable and cannot prepare", async () => {
   /** Review: as the run selector does, an unavailable lane is shown but not offered. */
   vi.stubGlobal(

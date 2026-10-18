@@ -83,6 +83,7 @@ from ge_api.services.retained_grading import (
     RetainedGradingRead,
     normalize_retained_grading,
 )
+from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import (
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -783,6 +784,11 @@ async def retry_trial_grading(
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
     request = body or GradingRetryRequest()
+    # A named lane passes the live check a fresh run's lane does (Codex review).
+    if request.environment and (
+        reasons := await remote_lane_reasons(request.environment, services, session)
+    ):
+        raise HTTPException(status_code=409, detail="; ".join(reasons))
 
     async def admit_version(task: Task, selection: dict[str, Any]) -> dict[str, Any]:
         """Admit a task version on a lane as a fresh run would."""
