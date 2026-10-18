@@ -56,7 +56,7 @@ flowchart TB
 
 ## Measurements
 
-Read-only, filled in before this goes out. Machine and database figures come from Cloud Monitoring. Run, trial and status-write figures come from read-only SQL on `run_groups`, `job_submissions` and `trials`, and failed requests during a release from the API and Cloudflare logs; no custom metric carries them today.
+Read-only, filled in before this goes out. Machine and database figures come from Cloud Monitoring. Run and trial figures come from read-only SQL on `run_groups`, `job_submissions` and `trials`. Status writes do not: the worker overwrites `job_submissions.status`, so peak writes come from Cloud SQL's rows-updated metric (`postgresql/tuples_processed_count`, updates) in Cloud Monitoring, and failed requests during a release from the API and Cloudflare logs; no custom metric carries them today.
 
 | Metric | Value | Window |
 |---|---|---|
