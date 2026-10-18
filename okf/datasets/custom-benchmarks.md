@@ -513,8 +513,7 @@ alike. The retry lineage (`agent_receipts._parent_job`) follows a replacement's
 `predecessor_job_id` where an agent retry follows `retry_of_job_id`. A slot's failed
 attempts are therefore superseded once a later attempt succeeds: they count as attempts
 and retained usage but not as error trials, on private rounds and the public dataset
-leaderboard alike. Until 2026-10-18 a replacement was dropped, so a task whose launch
-failed left its configuration short of a complete round. Completed-round members name a
+leaderboard alike. Completed-round members name a
 replacement's group the same way. Only the owner's (or an admin's view of the owner's) groups count.
 Owner-only groups, trials and marked execution jobs remain visible only to their
 submitter, including for peer admins. The viewer predicate runs before lineage
