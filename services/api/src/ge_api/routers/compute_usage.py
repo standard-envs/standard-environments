@@ -45,6 +45,7 @@ from ge_api.services.compute_usage import (
     totals_by,
 )
 from ge_core.adapters.billing_export import BillingExport, BillingExportError
+from ge_core.metering.payer import Payer
 
 router = APIRouter(prefix="/admin/compute-usage", tags=["admin"])
 
@@ -139,9 +140,14 @@ async def read_month(
     del principal
     lines = await month_lines(session, month)
     markup = await _markup(session)
-    totals = Totals()
+    totals, user_paid = Totals(), Totals()
     for view in await attempt_views(session, month):
         totals.add(view)
+        # Margin is earned only on what a user pays; an open attempt is theirs so far.
+        if view.attempt.user_id and (
+            view.close is None or view.close.payer is Payer.USER
+        ):
+            user_paid.add(view)
 
     def gap(cents: int) -> int | None:
         """Margin at the markup on *cents* of user cost, less always-on cost."""
@@ -155,9 +161,9 @@ async def read_month(
         lines=ComputeMonthLinesRead.model_validate(lines),
         totals=_totals(totals, markup),
         gap=ComputeGapRead(
-            estimate_micros=gap(totals.estimate_cents),
-            billed_micros=gap(totals.billed_cents),
-            allocated_micros=gap(totals.allocated_cents),
+            estimate_micros=gap(user_paid.estimate_cents),
+            billed_micros=gap(user_paid.billed_cents),
+            allocated_micros=gap(user_paid.allocated_cents),
         ),
         markup=_markup_read(markup),
         close=ComputeMonthCloseRead.model_validate(close) if close else None,

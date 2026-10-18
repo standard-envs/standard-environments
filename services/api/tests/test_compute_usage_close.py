@@ -245,3 +245,23 @@ async def test_an_unreadable_invoice_answers_502_saying_so(
 
     assert response.status_code == 502
     assert "HTTP 403" in response.json()["detail"]
+
+
+async def test_a_closed_month_refuses_again_without_reading_the_invoice(
+    client, users, invoice, api_app
+) -> None:
+    """PR 1053 review: a second close answers 409 even while BigQuery is down."""
+    invoice.months[SEPT] = (0, 0)
+    assert (await _close(client, SEPT)).status_code == 201
+
+    class _Down:
+        """An export that must not be read."""
+
+        async def invoice_total(self, month: str) -> tuple[int, int]:
+            """Fail if reached."""
+            raise AssertionError("the invoice was read for a closed month")
+
+    api_app.dependency_overrides[get_invoice_totals] = lambda: _Down()
+    response = await _close(client, SEPT)
+
+    assert response.status_code == 409

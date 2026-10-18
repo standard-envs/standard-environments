@@ -138,3 +138,23 @@ async def test_credentials_are_found_off_the_event_loop() -> None:
     _ = [line async for page in export.pages(*window) for line in page]
 
     assert seen and all(thread is not loop_thread for thread in seen)
+
+
+async def test_a_timeout_reaches_callers_as_an_export_error() -> None:
+    """PR 1053 review: a BigQuery timeout is the likeliest outage, and it surfaces as
+    `BillingExportError` like a refused call, so the close answers 502 for it too."""
+    import pytest
+    import requests
+
+    from ge_core.adapters.billing_export import BillingExportError
+
+    class _TimingOut:
+        """A session whose every request times out."""
+
+        def request(self, method: str, url: str, **kw: Any) -> Any:
+            """Time out."""
+            raise requests.Timeout("read timed out")
+
+    export = BillingExport(project="p", table=TABLE, session=_TimingOut())
+    with pytest.raises(BillingExportError, match="Timeout"):
+        await export.invoice_total("2026-09")

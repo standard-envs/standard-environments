@@ -14,6 +14,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
+import requests
+from google.auth.exceptions import GoogleAuthError
+
 from ge_core.metering.usage import BILL_DAY
 
 API = "https://bigquery.googleapis.com/bigquery/v2"
@@ -126,16 +129,21 @@ class BillingExport:
         self, method: str, url: str, body: Any = None, params: Any = None
     ) -> Any:
         """One request off the event loop; its decoded body, or an error."""
-        # Credential discovery may call the metadata server, so it is off the loop too.
-        session = await asyncio.to_thread(self._authorized)
-        response = await asyncio.to_thread(
-            session.request,
-            method,
-            url,
-            json=body,
-            params=params,
-            timeout=TIMEOUT,
-        )
+        try:
+            # Credential discovery may call the metadata server, so it is off the loop.
+            session = await asyncio.to_thread(self._authorized)
+            response = await asyncio.to_thread(
+                session.request,
+                method,
+                url,
+                json=body,
+                params=params,
+                timeout=TIMEOUT,
+            )
+        except (requests.RequestException, GoogleAuthError) as exc:
+            raise BillingExportError(
+                f"BigQuery request failed: {type(exc).__name__}: {exc}"
+            ) from exc
         payload = response.json() if response.content else {}
         if response.status_code != 200:
             message = ((payload or {}).get("error") or {}).get("message")

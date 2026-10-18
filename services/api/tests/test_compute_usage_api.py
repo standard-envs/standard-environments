@@ -37,6 +37,7 @@ async def _attempt(
     estimate: int | None = None,
     billed: int | None = None,
     allocated: int | None = None,
+    payer: Payer = Payer.USER,
 ) -> UUID:
     """An attempt with whichever of its numbers are given (None minutes: open)."""
     attempt = ComputeUsageAttempt(
@@ -63,7 +64,7 @@ async def _attempt(
                 running_at=started,
                 ended_at=started + timedelta(minutes=minutes),
                 outcome=AttemptOutcome.COMPLETED,
-                payer=Payer.USER,
+                payer=payer,
                 payer_rule_version=PAYER_RULE_VERSION,
             )
         )
@@ -224,6 +225,18 @@ async def test_the_lines_view_shows_each_line_and_the_gap(
     # $5.00 at 2.0 leaves $5.00 margin, less $3.50 always-on.
     assert body["gap"]["estimate_micros"] == 1_500_000
     assert body["close"] is None
+
+
+async def test_the_gap_counts_only_what_users_pay(client, session, users) -> None:
+    """PR 1053 review: platform-paid compute earns no margin, so only the user's $5.00
+    counts; at 2.0 that is $5.00 of margin, not $8.00."""
+    await _attempt(session, estimate=500)
+    await _attempt(session, estimate=300, payer=Payer.PLATFORM)
+
+    body = (await client.get(f"{BASE}/months/{SEPT}", headers=as_user(OWNER))).json()
+
+    assert body["gap"]["estimate_micros"] == 5_000_000
+    assert body["totals"]["estimate_cents"] == 800
 
 
 async def test_accuracy_sets_estimate_against_billed_and_allocated_per_lane(

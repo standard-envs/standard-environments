@@ -178,6 +178,16 @@ async def _allocated(session: AsyncSession, month: str) -> tuple[dict[str, int],
     return {name: int(total or 0) for name, total in cents.tuples()}, int(covered or 0)
 
 
+async def _refuse_if_closed(session: AsyncSession, month: str) -> None:
+    """Raise `MonthAlreadyClosed` when *month* already has its close row."""
+    if await session.scalar(
+        sa.select(ComputeMonthClose.close_id).where(
+            ComputeMonthClose.invoice_month == month
+        )
+    ):
+        raise MonthAlreadyClosed(f"{month} is already closed")
+
+
 async def close_month(
     session: AsyncSession, month: str, *, closed_by: str, invoice: InvoiceTotals
 ) -> ComputeMonthClose:
@@ -186,16 +196,12 @@ async def close_month(
     Google's total is read first, so the import lock is never held across BigQuery;
     under it, no sync window can book into the month between the sums and the row.
     """
+    await _refuse_if_closed(session, month)  # a repeat needs no BigQuery read
     invoice_micros, invoice_credits = await invoice.invoice_total(month)
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
     )
-    if await session.scalar(
-        sa.select(ComputeMonthClose.close_id).where(
-            ComputeMonthClose.invoice_month == month
-        )
-    ):
-        raise MonthAlreadyClosed(f"{month} is already closed")
+    await _refuse_if_closed(session, month)  # a close that landed while we read
     lines = await month_lines(session, month)
     row = ComputeMonthClose(
         invoice_month=month,
