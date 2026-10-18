@@ -1,9 +1,11 @@
 """Sharing grants stay scoped to a benchmark and distinguish read from edit."""
 
+from datetime import UTC, datetime
+
 import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY, OWNER, STRANGER, _benchmark_with_forks
 
-from ge_api.db.tables import User
+from ge_api.db.tables import Identity, IdentityDeletion, User
 from ge_api.testing import as_user
 from ge_core.ports.identity import Role
 
@@ -426,6 +428,20 @@ async def test_share_candidates_offer_only_grantable_accounts(
         [
             User(user_id="pal", role=Role.CONTRIBUTOR, email="pal@example.com"),
             User(user_id="twin", role=Role.CONTRIBUTOR, email="LAB@example.com"),
+            User(user_id="ghost", role=Role.CONTRIBUTOR, email="ghost@example.com"),
+        ]
+    )
+    await session.flush()
+    # WorkOS deletion tombstones ghost's identity but leaves `is_active` set.
+    session.add_all(
+        [
+            Identity(provider="workos", subject="ghost-sub", user_id="ghost"),
+            IdentityDeletion(
+                provider="workos",
+                subject="ghost-sub",
+                event_id="evt-ghost",
+                deleted_at=datetime.now(UTC),
+            ),
         ]
     )
     for user_id, email, active in [
@@ -447,8 +463,15 @@ async def test_share_candidates_offer_only_grantable_accounts(
         assert response.status_code == 200, response.text
         return [row["email"] for row in response.json()]
 
-    # No email (dev-dev), duplicate (lab/LAB), inactive and the owner are left out.
+    # No email (dev-dev), duplicate (lab/LAB), inactive, tombstoned and the owner are
+    # left out.
     assert await emails() == ["friend@example.com", "pal@example.com"]
+    tombstoned = await client.put(
+        f"{path}/shares",
+        headers=as_user(OWNER),
+        json={"email": "ghost@example.com", "can_edit": False},
+    )
+    assert tombstoned.status_code == 422, tombstoned.text
     assert (
         await client.get(f"{path}/share-candidates", headers=as_user(STRANGER))
     ).status_code == 404

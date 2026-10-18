@@ -180,6 +180,9 @@ export function RowMenu({
                 item.tone === "danger" ? "text-err" : "text-text",
               )}
               onClick={() => {
+                // Focus goes back to the button before the item unmounts, so a dialog the
+                // action opens records the button as the opener to return focus to.
+                trigger.current?.focus();
                 setOpen(false);
                 item.onSelect();
               }}

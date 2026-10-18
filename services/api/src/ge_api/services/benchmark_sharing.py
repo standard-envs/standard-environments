@@ -16,6 +16,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     load_owned,
 )
+from ge_api.services.identity import can_sign_in
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
 from ge_core.ports.identity import Principal
 
@@ -63,7 +64,7 @@ async def share_candidates(
     email = sa.func.lower(User.email)
     duplicated = (
         sa.select(email)
-        .where(User.is_active.is_(True), User.email.is_not(None))
+        .where(can_sign_in(), User.email.is_not(None))
         .group_by(email)
         .having(sa.func.count() > 1)
     )
@@ -74,7 +75,7 @@ async def share_candidates(
         await session.scalars(
             sa.select(User)
             .where(
-                User.is_active.is_(True),
+                can_sign_in(),
                 User.email.is_not(None),
                 User.email != "",
                 User.user_id != benchmark.owner_id,
@@ -100,7 +101,7 @@ async def grant_benchmark(
             sa.select(User)
             .where(
                 sa.func.lower(User.email) == email.strip().lower(),
-                User.is_active.is_(True),
+                can_sign_in(),
             )
             .limit(2)
         )

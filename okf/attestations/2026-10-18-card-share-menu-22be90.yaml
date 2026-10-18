@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Named only because services/api/openapi.json changed. The only change is the new GET /custom-benchmarks/{benchmark_id}/share-candidates path and the BenchmarkShareCandidateRead schema. Searched each note for share-candidates, /shares and custom-benchmarks/{ paths: none describes the share routes (matches are rounds, tasks/append and an older attestation). The notes were not otherwise re-read."
   details: "Share picker (2026-10-18): openapi.json adds the share-candidates route; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/card-share-menu"
+  at: "2026-10-18T18:51:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sharing section against services/identity.py can_sign_in/tombstoned, benchmark_sharing.share_candidates, require_approved_members and grant_benchmark; the rest of the note was not re-read."
+  details: "Review round (2026-10-18): grants and suggestions use can_sign_in, so WorkOS-deleted accounts are refused and not suggested; suggestions return the grant's 422 while a generated member awaits approval."
