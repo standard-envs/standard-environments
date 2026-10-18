@@ -38,6 +38,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, BinaryIO, cast
 
+from ge_core.file_digest import sha256_file
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -127,17 +128,8 @@ def _file_version(status: os.stat_result) -> str:
 
 
 def _sha256_file(path: Path) -> str:
-    """`sha256:<hex>` of one file, read in chunks.
-
-    Chunked because bundle payloads are not all small text -- the apex corpus
-    carries 400 MB recordings inside `environment/filesystem/` -- and sha256
-    over chunks is the same number as over the whole buffer.
-    """
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(1024 * 1024):
-            digest.update(chunk)
-    return f"{_ALGO}:{digest.hexdigest()}"
+    """`sha256:<hex>` of one file, streamed by `ge_core.file_digest.sha256_file`."""
+    return f"{_ALGO}:{sha256_file(path)[0]}"
 
 
 class LocalFileStorage:

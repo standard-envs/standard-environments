@@ -104,6 +104,7 @@ from ge_api.services.harbor_dataset_import import (
     _write_all,
 )
 from ge_api.services.task_taxonomy import extract_taxonomy
+from ge_core.file_digest import sha256_file
 from ge_core.harbor.scaffold import SUPPORTED_HARBOR_VERSION
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -316,13 +317,9 @@ def _make_directory(root: Path, target: Path) -> None:
 
 
 def _hash_file(path: Path) -> tuple[str, int]:
-    hasher = hashlib.sha256()
-    size = 0
-    with path.open("rb") as handle:
-        while chunk := handle.read(_CHUNK):
-            hasher.update(chunk)
-            size += len(chunk)
-    return f"sha256:{hasher.hexdigest()}", size
+    """`sha256:<hex>` and size of one file, streamed by `sha256_file`."""
+    hexdigest, size = sha256_file(path)
+    return f"sha256:{hexdigest}", size
 
 
 def _verify_object(target: Path, digest: str, size: int) -> None:
