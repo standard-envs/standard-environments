@@ -21,7 +21,10 @@ from pydantic import BaseModel, Field, SecretStr
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
-from ge_core.models.platform_gateway_providers import PlatformGatewayProvider
+from ge_core.models.platform_gateway_providers import (
+    CACHE_CONTROL_INJECTION_POINTS,
+    PlatformGatewayProvider,
+)
 from ge_core.models.sampling import SamplingValues, gateway_defaults
 from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
 from ge_core.ports.model_gateway import (
@@ -159,6 +162,8 @@ class ByokModelRegistration(BaseModel):
     cache_creation_input_token_cost: float | None = Field(
         default=None, ge=0, allow_inf_nan=False
     )
+    #: LiteLLM marks the request's cache points when the client marked none.
+    cache_markers: bool = False
 
     def payload(self) -> dict[str, Any]:
         params: dict[str, Any] = {
@@ -175,6 +180,10 @@ class ByokModelRegistration(BaseModel):
             params["cache_creation_input_token_cost"] = (
                 self.cache_creation_input_token_cost
             )
+        if self.cache_markers:
+            params["cache_control_injection_points"] = [
+                dict(point) for point in CACHE_CONTROL_INJECTION_POINTS
+            ]
         return {
             "model_name": self.alias,
             "litellm_params": params,

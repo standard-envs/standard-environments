@@ -52,13 +52,17 @@ def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
             else None
         ),
     }
+    litellm_params: dict[str, object] = {
+        "model": f"{_PROVIDER.upstream_model_prefix}/{model.provider_model_id}",
+        "api_base": _PROVIDER.api_base,
+        "api_key": f"os.environ/{_PROVIDER.api_key_env}",
+    }
+    points = _PROVIDER.cache_control_points(model.provider_model_id)
+    if points is not None:
+        litellm_params["cache_control_injection_points"] = points
     return {
         "model_name": alias,
-        "litellm_params": {
-            "model": f"{_PROVIDER.upstream_model_prefix}/{model.provider_model_id}",
-            "api_base": _PROVIDER.api_base,
-            "api_key": f"os.environ/{_PROVIDER.api_key_env}",
-        },
+        "litellm_params": litellm_params,
         "model_info": {
             key: value for key, value in model_info.items() if value is not None
         },

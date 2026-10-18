@@ -483,3 +483,62 @@ async def test_the_sync_cli_mints_its_identity_token_from_the_credentials_file(
             {"credentials_file": "/adc/impersonated.json"},
         )
     ]
+
+
+async def test_a_claude_model_registers_with_cache_markers() -> None:
+    """U1 probe 2026-10-18: CheaperInference Claude wrote the cache on every call
+    and read it only when the request carried markers."""
+    writes: list[httpx.Request] = []
+
+    def provider_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "pricing_version": "sha256:catalog-v1",
+                "pricing_checked_at": "2026-10-18T19:00:00Z",
+                "data": [
+                    {
+                        "id": "claude-haiku-5.5",
+                        "object": "model",
+                        "owned_by": "Anthropic",
+                        "provider": "Anthropic",
+                        "type": "text",
+                        "endpoint": "/v1/chat/completions",
+                        "context_length": 200_000,
+                        "capabilities": {"streaming": True},
+                        "pricing": {
+                            "currency": "USD",
+                            "input_per_million": "0.065000",
+                            "output_per_million": "0.325000",
+                            "cache_read_input_per_million": "0.006501747600",
+                            "cache_write_input_per_million": "0.081271845000",
+                        },
+                    }
+                ],
+            },
+        )
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            writes.append(request)
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        await sync_cheaperinference_catalog(
+            proxy=proxy, api_key="ci-secret", http=provider
+        )
+
+    registration = json.loads(writes[0].read())
+    assert registration["litellm_params"]["cache_control_injection_points"] == [
+        {"location": "message", "role": "system"},
+        {"location": "message", "index": -1},
+    ]

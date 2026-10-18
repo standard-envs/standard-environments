@@ -54,13 +54,17 @@ def _static_registration(
         ).isoformat(),
         "pricing_version": f"static:{verified.verified_on.isoformat()}",
     }
+    litellm_params: dict[str, object] = {
+        "model": f"{prefix}/{model_id}",
+        "api_base": gateway.api_base,
+        "api_key": f"os.environ/{gateway.api_key_env}",
+    }
+    points = gateway.cache_control_points(model_id)
+    if points is not None:
+        litellm_params["cache_control_injection_points"] = points
     return {
         "model_name": alias,
-        "litellm_params": {
-            "model": f"{prefix}/{model_id}",
-            "api_base": gateway.api_base,
-            "api_key": f"os.environ/{gateway.api_key_env}",
-        },
+        "litellm_params": litellm_params,
         "model_info": model_info,
     }
 

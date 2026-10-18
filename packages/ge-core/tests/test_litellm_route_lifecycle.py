@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
@@ -693,6 +694,43 @@ async def test_registering_a_login_model_writes_one_entry_with_its_key(
     assert entry["litellm_params"]["cache_read_input_token_cost"] == 0.00000001
     assert entry["litellm_params"]["cache_creation_input_token_cost"] == 0.00000002
     assert json.loads(calls[2][1]) == {"id": LOGIN_ENTRY}
+
+
+async def test_a_login_entry_that_needs_cache_markers_registers_them(
+    tmp_path: Path,
+) -> None:
+    """A marked login entry carries LiteLLM's injection points; an unmarked one
+    carries none, so the gateway leaves its requests as sent."""
+    bodies: list[dict] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record each write and answer as a gateway with no such entry yet."""
+        if request.url.path == "/model/new":
+            bodies.append(json.loads(request.read()))
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        await lifecycle.register_login_model(
+            replace(_login_registration(), cache_markers=True)
+        )
+        await lifecycle.register_login_model(_login_registration())
+
+    assert bodies[0]["litellm_params"]["cache_control_injection_points"] == [
+        {"location": "message", "role": "system"},
+        {"location": "message", "index": -1},
+    ]
+    assert "cache_control_injection_points" not in bodies[1]["litellm_params"]
 
 
 async def test_own_key_mint_failure_leaves_the_login_entry_alone(

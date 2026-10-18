@@ -254,6 +254,10 @@ class GatewayLoginModel(Base):
     output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    #: Whether the entry carries LiteLLM cache markers (provider row, probe 2026-10-18).
+    cache_markers: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false(), default=False
+    )
     registered_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     #: Set once the entry is deleted from the gateway after its login was revoked.
     removed_at: Mapped[datetime | None] = mapped_column(Timestamp)

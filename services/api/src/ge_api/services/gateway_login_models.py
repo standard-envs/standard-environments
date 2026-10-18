@@ -11,6 +11,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GatewayLoginModel, JobGatewayRoute, UserCredential
+from ge_core.models.platform_gateway_providers import gateway_provider_for_model
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
 
@@ -34,7 +35,14 @@ def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
         "output_cost_per_token": route.output_cost_per_token,
         "cache_read_input_token_cost": route.cache_read_input_token_cost,
         "cache_creation_input_token_cost": route.cache_creation_input_token_cost,
+        "cache_markers": _cache_markers(route.model),
     }
+
+
+def _cache_markers(model: str) -> bool:
+    """Whether the route's provider row says this model needs cache markers."""
+    provider = gateway_provider_for_model(model)
+    return provider.cache_control_points(model.partition("/")[2]) is not None
 
 
 async def ensure_login_model(
@@ -65,6 +73,7 @@ async def ensure_login_model(
         output_cost_per_token=route.output_cost_per_token,
         cache_read_input_token_cost=route.cache_read_input_token_cost,
         cache_creation_input_token_cost=route.cache_creation_input_token_cost,
+        cache_markers=_cache_markers(route.model),
     )
     # Two runs of one login starting together must not both create the entry.
     await session.execute(
@@ -92,12 +101,15 @@ async def ensure_login_model(
     if (
         row is not None
         and row.removed_at is None
-        and any(
-            getattr(row, name) is not None and wanted[name] is None
-            for name in (
-                "cache_read_input_token_cost",
-                "cache_creation_input_token_cost",
+        and (
+            any(
+                getattr(row, name) is not None and wanted[name] is None
+                for name in (
+                    "cache_read_input_token_cost",
+                    "cache_creation_input_token_cost",
+                )
             )
+            or (row.cache_markers and not wanted["cache_markers"])
         )
     ):
         # A gateway update keeps a price the new registration omits; start clean.

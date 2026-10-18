@@ -73,3 +73,34 @@ def test_a_vendor_namespace_openrouter_shares_keeps_its_openrouter_route() -> No
     assert is_platform_gateway_model("deepseek/deepseek-flash")
     assert gateway_provider_for_model("deepseek/deepseek-flash").id == "deepseek"
     assert not PLATFORM_GATEWAY_PROVIDERS["cheaperinference"].shared_with_openrouter
+
+
+@pytest.mark.parametrize(
+    ("model", "marked"),
+    (
+        ("openrouter/anthropic/claude-haiku-5.5", True),
+        ("openrouter/google/gemini-2.5-flash", False),
+        ("openrouter/openai/gpt-6-luna", False),
+        ("cheaperinference/claude-haiku-5.5", True),
+        ("cheaperinference/gemini-3-flash", False),
+        ("cheaperinference/deepseek-v4.1-flash", False),
+        ("deepseek/deepseek-chat", False),
+    ),
+)
+def test_only_models_whose_upstream_needs_markers_get_cache_points(
+    model: str, marked: bool
+) -> None:
+    """U1 probe 2026-10-18: Claude reads the cache only when marked; Gemini on
+    OpenRouter cost more marked, and the others cache on their own."""
+    provider_id, _, provider_model_id = model.partition("/")
+    points = PLATFORM_GATEWAY_PROVIDERS[provider_id].cache_control_points(
+        provider_model_id
+    )
+
+    if marked:
+        assert points == [
+            {"location": "message", "role": "system"},
+            {"location": "message", "index": -1},
+        ]
+    else:
+        assert points is None

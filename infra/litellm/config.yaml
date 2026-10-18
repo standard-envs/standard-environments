@@ -1,4 +1,16 @@
 model_list:
+  # Claude reads OpenRouter's cache only when the request marks it (probe
+  # 2026-10-18); LiteLLM adds markers only when the client sent none.
+  - model_name: openrouter/anthropic/*
+    litellm_params:
+      model: openrouter/anthropic/*
+      api_key: os.environ/OPENROUTER_API_KEY
+      allowed_openai_params: [reasoning_effort]
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -1
   - model_name: openrouter/*
     litellm_params:
       model: openrouter/*
