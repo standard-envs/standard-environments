@@ -81,8 +81,12 @@ Three unrelated symptoms surfaced the same evening and were easy to blame on it:
   provision; it was about 1.0 GB right after. On 2026-10-18 `temporal-server` held
   743 MB (peak 757 MB) and the runner signer 416 MB (peak 653 MB), leaving 365 MB
   free; no OOM kill was logged. The signer's share came from importing the API and
-  reading whole Git bundles; both are removed (signer import 95 MB, archive build
-  91 MB). Re-read both processes' `VmRSS`/`VmHWM` after the next runner build.
+  reading whole Git bundles; PR 1042 removed both. Measured on the VM after its
+  release `b895bd4` was installed: the signer idles at 132 MB (was 416 MB), leaving
+  662 MB free. Run on the VM against two real Git bundles (319 MB),
+  the archive-and-hash step now peaks at 87 MB, the same as its imports alone; the
+  old whole-file reads peaked at 378 MB, and both produced the same archive hash.
+  Re-read `temporal-server` after a day to confirm its own limit holds.
 - **512 history shards on one small node.** The shard count is fixed for the
   cluster's life. If memory or CPU stays high, a fresh cluster with a small count
   is the next lever.
