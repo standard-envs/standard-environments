@@ -688,3 +688,18 @@ def test_recorded_case_build_hosts_are_unique() -> None:
     task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False))
     hosts = task["metadata"]["ge"]["build_network"]["allowed_hosts"]
     assert len(hosts) == len(set(hosts))
+
+
+def test_a_failed_analysis_snapshots_its_target_without_an_oracle() -> None:
+    """A run whose analysis failed (2f4c470b) still gives a case to measure the next
+    analyst on; only a report named with `--report` must exist."""
+    from types import SimpleNamespace
+
+    snapshot = _snapshot_module()
+    failed = SimpleNamespace(analysis_id="2f4c470b", manifest_digest=None)
+    ready = SimpleNamespace(analysis_id="183ea869", manifest_digest="sha256:" + "0" * 64)
+
+    assert snapshot.replayed(failed, required=False) is None
+    assert snapshot.replayed(ready, required=False) is ready
+    with pytest.raises(SystemExit, match="recorded no report"):
+        snapshot.replayed(failed, required=True)

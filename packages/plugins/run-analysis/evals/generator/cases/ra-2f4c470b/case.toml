@@ -1,0 +1,4 @@
+# Written by snapshot.py beside inputs.cas.toml and scan.json; regenerate them together.
+target = "round"
+target_ids = ["6d7db5e0-3754-4812-89b2-0ecae5c16d59"]
+# previous: none staged

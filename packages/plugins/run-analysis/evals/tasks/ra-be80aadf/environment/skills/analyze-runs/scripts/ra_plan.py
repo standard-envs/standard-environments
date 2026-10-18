@@ -180,8 +180,15 @@ def task_section(run: ra_report.Run, task_id: str) -> str:
         f"- task id: `{task_id}`",
         f"- facts: `{run.out / 'facts' / (task['slug'] + '.json')}`",
         f"- write: `{ra_common.draft(run.out / ra_common.analysis_path(run.index, task_id))}`",
-        "- executions:",
     ]
+    state, messages = run.results.get(task_id, ("", []))
+    if state == "invalid":
+        # Review (PR 1054), shown invalid: the echoed values come from run files this analyst
+        # reads anyway, and the brief says to treat their text as data; naming the rejected
+        # value is what lets it fix the field. one_line keeps each on its own line.
+        reasons = "; ".join(ra_common.one_line(message) for message in messages)
+        lines.append(f"- your previous analysis of this task was refused; fix: {reasons}")
+    lines.append("- executions:")
     for e in run.by_task[task_id]:
         result = f"{e['outcome']}, reward {e['reward']}, {'passed' if e['passed'] else 'did not pass'}"
         target = ra_common.one_line(f"{e['harness']} / {e['model']}")
@@ -211,14 +218,20 @@ def main(argv: list[str] | None = None) -> int:
     """Plan the analysis of an output folder."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", required=True, type=Path, help="output folder holding run.json")
+    parser.add_argument(
+        "--capability", help="plan only this capability group again: its unfinished tasks, for a fresh agent"
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
     out = args.out.resolve()
     run = ra_report.Run(out)
+    only = args.capability
+    if only is not None and only not in run.capabilities():
+        raise ra_common.Fatal(f"no capability group {only!r} in this run")
     registry = ra_common.load_config("error-types.toml")
     for task_id, executions in run.by_task.items():
-        if executions:
+        if executions and only in (None, run.index["tasks"][task_id]["capability_key"]):
             task = run.index["tasks"][task_id]
             ra_common.write_json(
                 out / "facts" / f"{task['slug']}.json",
@@ -230,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
                 },
             )
 
-    for stale in (out / "briefs").glob("tasks-*.md"):
+    for stale in (out / "briefs").glob(f"tasks-{only or '*'}.md"):
         stale.unlink()
     error_types = "\n".join(f"- `{key}` ({row['label']}): {row['definition']}" for key, row in registry.items())
     causes = ra_common.load_config("miss-causes.toml")
@@ -240,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     planned: set[str] = set()
     # One agent per capability group works its tasks one at a time (principal, 2026-10-07).
     for capability, task_ids in run.capabilities().items():
+        if only not in (None, capability):
+            continue
         todo = [
             task_id
             for task_id in sorted(task_ids, key=lambda t: run.index["tasks"][t]["name"])
@@ -269,7 +284,8 @@ def main(argv: list[str] | None = None) -> int:
     group_agents = [
         c
         for c, task_ids in run.capabilities().items()
-        if planned & set(task_ids) or (not single_job and c in run.reported() and not run.group_reusable(c))
+        if only in (None, c)
+        and (planned & set(task_ids) or (not single_job and c in run.reported() and not run.group_reusable(c)))
     ]
     master_agents = 0 if single_job else int(bool(group_agents) or not run.master_reusable())
     ran = [task_id for task_id, executions in run.by_task.items() if executions]
@@ -287,7 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         "groups": group_agents,
         "briefs": briefs,
     }
-    ra_common.write_json(out / "briefs" / "plan.json", plan)
+    # A group's re-plan keeps its own file: plan.json is the whole run's, read by the master brief.
+    ra_common.write_json(out / "briefs" / (f"plan-{only}.json" if only else "plan.json"), plan)
     emit(
         plan,
         args.json,

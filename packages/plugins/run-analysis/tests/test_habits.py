@@ -314,3 +314,20 @@ def test_a_master_summary_without_its_json_block_fails_finish_and_is_briefed_aga
 
     assert code == 1 and any(p.startswith("SUMMARY.md: has no fenced json block") for p in problems)
     assert ra_report.write_master_brief(ra_report.Run(out))["brief"]
+
+
+def test_a_partial_run_with_one_valid_analysis_still_needs_two_tasks_for_a_suggestion(analyzed, out, capsys):
+    """Codex (PR 1054): the minimum counts the run's tasks, so one valid analysis of several
+    cannot turn its own habit into run-wide advice when the rest are filed as not analyzed."""
+    _with_habit(out, analyzed, TASK_PASSED_ONCE)
+    for task_id in analyzed["tasks"]:
+        if task_id != TASK_PASSED_ONCE:
+            (out / ra_common.analysis_path(analyzed, task_id)).write_text("no block\n")
+    one = _ids(out)[analyzed["tasks"][TASK_PASSED_ONCE]["name"]]
+
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one]}], "verdicts": []})
+    capsys.readouterr()
+    ra_report.main(["finish", "--out", str(out), "--json", "--partial"])
+    problems = json.loads(capsys.readouterr().out)["problems"]
+
+    assert "SUMMARY.md: suggestion 1: the habits it merges come from fewer than 2 tasks" in problems

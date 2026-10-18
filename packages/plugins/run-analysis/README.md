@@ -38,8 +38,10 @@ Python 3.12 or later, standard library only.
 
 The skill runs the scripts below in order, shows how much was downloaded and how many agents
 it would start, and waits for a yes before starting any.
-It starts one agent per capability group, which analyzes that group's tasks one at a time
-and then writes the group's reports, plus one agent for the master summary.
+It starts one agent per capability group at a time, which analyzes that group's tasks one at
+a time and then writes the group's reports, plus one agent for the master summary. In an app
+job (`--yes`), fresh agents continue with a group's pending or refused tasks until a round
+finishes none.
 
 | Script | What it does | Exit codes |
 |---|---|---|

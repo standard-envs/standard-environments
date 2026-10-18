@@ -28,10 +28,10 @@ MARKER = re.compile(r"<!-- built-from: [0-9a-f]{16} -->")
 WRITE_PATH = re.compile(r"`(/[^`]+\.md)`")
 
 
-def report(step, out, capsys):
+def report(step, out, capsys, *extra):
     """Run one ra_report step and return (exit code, printed JSON)."""
     capsys.readouterr()
-    code = ra_report.main([step, "--out", str(out), "--json"])
+    code = ra_report.main([step, "--out", str(out), "--json", *extra])
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -49,7 +49,14 @@ def write_as_agent(brief_path, names):
     for path in set(written):
         # The master summary ends with its typed block (MASTER-BRIEF.md.tmpl), here with nothing to suggest.
         block = '\n```json\n{"suggestions": [], "verdicts": []}\n```\n' if path.endswith("SUMMARY.md") else ""
-        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n{block}")
+        # It copies the brief's unanalyzed tasks under "Tasks not analyzed", as the brief asks.
+        missing = text.split("## Tasks without a valid analysis\n\n", 1)[-1].split("\n\n", 1)[0]
+        listed = (
+            f"\n## Tasks not analyzed\n\n{missing}\n"
+            if path.endswith("SUMMARY.md") and missing.startswith("- ")
+            else ""
+        )
+        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n{listed}{block}")
 
 
 def write_all_reports(out, capsys):
@@ -147,7 +154,27 @@ def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analy
     ]
     lines = [r for r in rows(out) if r["task_id"] == TASK_FAILED_THEN_PASSED]
     assert [(r["round"], r["outcome"]) for r in lines] == [("1", "failed"), ("2", "scored")]
-    assert {(r["error_type"], r["strengths"], r["improvement"]) for r in lines} == {("", "", "")}
+    # Its failed execution is recorded as a failure of the analysis; the passed one has no type.
+    assert [(r["error_type"], r["strengths"], r["improvement"]) for r in lines] == [
+        ("(not analyzed)", "", ""),
+        ("", "", ""),
+    ]
+
+
+def test_an_app_jobs_partial_check_files_the_report_and_names_each_unanalyzed_task(analyzed, out, capsys):
+    """Principal, Q3 (2026-10-18): an app job's check accepts tasks left pending or invalid,
+    records them as not analyzed, and the master brief names them for SUMMARY.md."""
+    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    (out / path).write_text("no block\n")
+    _, master = write_all_reports(out, capsys)
+    brief = Path(master).read_text()
+
+    strict, _ = report("finish", out, capsys)
+    code, printed = report("finish", out, capsys, "--partial")
+
+    assert strict == 1
+    assert code == 0 and printed["problems"] == [] and printed["unanalyzed"] == [path]
+    assert f"- `{path}`: invalid" in brief and "## Tasks not analyzed" in brief
 
 
 def test_capability_group_brief_numbers_equal_the_csv(analyzed, out, capsys):
@@ -251,6 +278,38 @@ def test_single_job_writes_the_csv_and_no_group_or_master_brief(api, out, capsys
     code, printed = report("finish", out, capsys)
     assert code == 0 and printed["csv_lines"] == 1 and not (out / "briefs").exists()
     assert rows(out)[0]["run_group_id"] == "" and rows(out)[0]["benchmark_id"] == ""
+
+
+def test_a_partial_summary_that_leaves_out_an_unanalyzed_task_is_sent_back(analyzed, out, capsys):
+    """Codex (PR 1054): the report must name each task it could not analyze, so a master
+    summary that drops the section is a SUMMARY.md problem, briefed again like the rest."""
+    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    (out / path).write_text("no block\n")
+    write_all_reports(out, capsys)
+    summary = ra_common.draft(out / "SUMMARY.md")
+    assert "## Tasks not analyzed" in summary.read_text()
+    summary.write_text(summary.read_text().replace("## Tasks not analyzed", "## Notes"))
+
+    code, printed = report("finish", out, capsys, "--partial")
+
+    assert code == 1
+    assert printed["problems"] == [f"SUMMARY.md: does not name {path} under Tasks not analyzed"]
+
+
+def test_a_one_job_partial_report_names_its_missing_analysis_instead_of_linking_it(api, out, capsys):
+    """Review (PR B): a one-job app run with no analysis files under --partial, but its
+    SUMMARY.md names the task as not analyzed rather than linking a file that is absent."""
+    job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
+    assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    path = ra_common.analysis_path(index, TASK_PASSED_ONCE)
+
+    code, printed = report("finish", out, capsys, "--partial")
+
+    summary = (out / "SUMMARY.md").read_text()
+    assert code == 0 and printed["unanalyzed"] == [path]
+    assert "## Tasks not analyzed" in summary and f"- `{path}`: pending" in summary
+    assert summary.split("## The analysis")[1].split("##")[0].strip() == "(none is valid)"
 
 
 def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_levels(analyzed, out, capsys):
@@ -455,3 +514,29 @@ def test_missing_grade_is_counted_separately_from_execution_failure(analyzed, ou
     assert after["scored"] == before["scored"]
     assert after["mean_scored_reward"] == before["mean_scored_reward"]
     assert "| Executions ungraded | 1 |" in run.stats_markdown(tasks)
+
+
+def test_a_partial_summary_must_list_each_unanalyzed_path_as_its_own_bullet(analyzed, out, capsys):
+    """Codex (PR 1054): a longer path that merely contains the missing one does not name it."""
+    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    (out / path).write_text("no block\n")
+    write_all_reports(out, capsys)
+    summary = ra_common.draft(out / "SUMMARY.md")
+    summary.write_text(summary.read_text().replace(f"- `{path}`", f"- `{path}.old`"))
+
+    code, printed = report("finish", out, capsys, "--partial")
+
+    assert code == 1
+    assert printed["problems"] == [f"SUMMARY.md: does not name {path} under Tasks not analyzed"]
+
+
+def test_a_task_without_a_valid_analysis_links_no_analysis_file(analyzed, out, capsys):
+    """Codex (PR 1054): the report UI opens every analysis_path, so an unanalyzed task's rows carry none."""
+    (out / ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
+    write_all_reports(out, capsys)
+
+    report("finish", out, capsys, "--partial")
+
+    name = analyzed["tasks"][TASK_FAILED_THEN_PASSED]["name"]
+    assert {row["analysis_path"] for row in rows(out) if row["task_name"] == name} == {""}
+    assert all(row["analysis_path"] for row in rows(out) if row["task_name"] != name)

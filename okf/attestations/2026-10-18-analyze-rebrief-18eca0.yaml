@@ -1,0 +1,21 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-rebrief"
+  at: "2026-10-18T20:47:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new run-analysis 0.6.0 paragraph against ra_plan.py (--capability, task_section), ra_report.py (finish --partial, unanalyzed, csv error_type), MASTER-BRIEF.md.tmpl, SKILL.md step 4, TASK-BRIEF.md.tmpl, ra_compare.prepare and plugin.toml's check; and the evals case paragraph against snapshot.replayed. Other sections not re-read."
+  details: "Run-analysis 0.6.0: app-job re-brief loop, partial final check (Q3), per-task writing rule, per-source comparison files; snapshot of a failed analysis as a no-oracle case."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/analyze-rebrief"
+  at: "2026-10-18T20:47:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new run-analysis 0.6.0 paragraph against ra_plan.py (--capability, task_section), ra_report.py (finish --partial, unanalyzed, csv error_type), MASTER-BRIEF.md.tmpl, SKILL.md step 4, TASK-BRIEF.md.tmpl, ra_compare.prepare and plugin.toml's check; and the evals case paragraph against snapshot.replayed. Other sections not re-read."
+  details: "Run-analysis 0.6.0: app-job re-brief loop, partial final check (Q3), per-task writing rule, per-source comparison files; snapshot of a failed analysis as a no-oracle case."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/analyze-rebrief"
+  at: "2026-10-18T21:14:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cases and The tasks paragraphs against evals/generator/snapshot.py (replayed, snapshot's required flag, _main) and generate.py's no-oracle path; checked cases/ra-2f4c470b holds case.toml, inputs.cas.toml and scan.json only in git. Other sections not re-read."
+  details: "A failed --analysis snapshots its target as a no-oracle case; ra-2f4c470b added."

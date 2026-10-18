@@ -111,6 +111,16 @@ def same_target(a: AnalysisTargetSpec, b: AnalysisTargetSpec) -> bool:
     return all(getattr(a, name) == getattr(b, name) for name in fields)
 
 
+def replayed(recorded: Analysis | None, *, required: bool) -> Analysis | None:
+    """The recorded analysis the case replays: a named `--report` must hold one, while a
+    failed `--analysis` (2f4c470b) still gives its target as a case with no oracle."""
+    if recorded is None or recorded.manifest_digest is not None:
+        return recorded
+    if required:
+        raise SystemExit(f"analysis {recorded.analysis_id} recorded no report")
+    return None
+
+
 def clear_oracle(out: Path) -> None:
     """Drop an earlier snapshot's recorded report, so the case replays none."""
     (out / REPORT_ARCHIVE).unlink(missing_ok=True)
@@ -156,7 +166,9 @@ async def _write_tar(storage: ObjectStorage, manifest_digest: str, prefix: str, 
     return len(files), total
 
 
-async def snapshot(target: StagingTarget, previous: str | None, report: str | None, out: Path) -> None:
+async def snapshot(
+    target: StagingTarget, previous: str | None, report: str | None, out: Path, *, required: bool = True
+) -> None:
     """Stage *target* (with *previous*'s recommendations), write the case's archives and facts,
     and with *report* the recorded analysis to replay, which must analyze the same target."""
     root = plugins_root()
@@ -184,16 +196,17 @@ async def snapshot(target: StagingTarget, previous: str | None, report: str | No
     generate.write_scan(out, *generate.scan_files(
         (f.relative_to(local).as_posix(), f.stat().st_size, f.open) for f in files),
         input_digest=input_digest(found, target.spec.kind.value, local))  # fmt: skip
-    recorded = await _one(Analysis, Analysis.analysis_id, report) if report else None
-    if recorded is None:
-        clear_oracle(out)
-    if recorded is not None:
+    found_report = await _one(Analysis, Analysis.analysis_id, report) if report else None
+    if found_report is not None:
         async with get_sessionmaker()() as session:
-            theirs = (await staging_target(session, recorded)).spec
+            theirs = (await staging_target(session, found_report)).spec
         if not same_target(theirs, target.spec):
             raise SystemExit(f"analysis {report} analyzes another target; its report cannot be this case's")
-        if recorded.manifest_digest is None:
-            raise SystemExit(f"analysis {report} recorded no report")
+    recorded = replayed(found_report, required=required)
+    if recorded is None:
+        clear_oracle(out)
+    else:
+        assert recorded.manifest_digest is not None
         await _write_tar(services.storage, recorded.manifest_digest, "", out / REPORT_ARCHIVE)
     (out / CASE_FILE).write_text(case_toml(target, recorded), encoding="utf-8")
     print(f"{target.spec.kind.value} previous {target.previous_analysis_id}: {count} files,"
@@ -204,7 +217,7 @@ async def snapshot(target: StagingTarget, previous: str | None, report: str | No
 async def _main(args: argparse.Namespace) -> None:
     """Resolve the target the arguments name, then snapshot it."""
     target = await (group_target(args.group) if args.group else analysis_target(args.analysis))
-    await snapshot(target, args.previous, args.report or args.analysis, args.out)
+    await snapshot(target, args.previous, args.report or args.analysis, args.out, required=args.report is not None)
 
 
 def main() -> None:

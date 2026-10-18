@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -160,6 +161,17 @@ class Run:
             lines.append(f"| {name} | {status} | {per_round or '-'} | {path} |")
         return "\n".join(lines)
 
+    def unanalyzed(self) -> str:
+        """One line per task that ran without a valid analysis, with its state and the check's
+        first reason; a partial report names them as failures of the analysis."""
+        lines = [
+            f"- `{ra_common.analysis_path(self.index, task_id)}`: {state}"
+            + (f" ({ra_common.one_line(messages[0])})" if messages else "")
+            for task_id, (state, messages) in self.results.items()
+            if state != "valid"
+        ]
+        return "\n".join(lines) or "(none)"
+
     def valid_analyses(self, task_ids: list[str]) -> list[str]:
         """Paths of the valid task analyses among a set of tasks."""
         return sorted(
@@ -277,9 +289,9 @@ class Run:
         path = self.out / "SUMMARY.md"
         if not path.is_file():
             return ["no SUMMARY.md yet"]
-        # Only a valid task analysis can record a habit, so only those count toward the minimum.
+        # The minimum counts the run's tasks: a partial run's one valid analysis cannot make a pattern.
         prior = ra_common.prior_run_suggestions(self.out)
-        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), len(self.blocks), prior)
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), len(self.results), prior)
 
     def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
@@ -379,6 +391,7 @@ class Run:
             self.verdict_table(),
             self.habits_table(),
             self.run_prior(),
+            self.unanalyzed(),
             *summaries,
         )
 
@@ -451,6 +464,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "verdicts": run.verdict_table(),
                 "habits": run.habits_table(),
                 "run_prior": run.run_prior(),
+                "unanalyzed": run.unanalyzed(),
                 "summaries": "\n".join(f"- {run.label(c)}: `{run.group_files(c)[1]}`" for c in run.reported()),
             },
         ),
@@ -505,13 +519,17 @@ def csv_text(run: Run) -> str:
                             "capability_label": task["capability_label"],
                             "task_id": task_id,
                             "task_name": task["name"],
-                            "error_type": judged.get("error_type") or "",
+                            # A failed execution of a task with no valid analysis reads "(not analyzed)".
+                            "error_type": run.error_type(e),
                             "failure_mode": judged.get("failure_mode", ""),
                             "strengths": "; ".join(judged.get("strengths", [])),
                             "weaknesses": "; ".join(judged.get("weaknesses", [])),
                             "what_changed": judged.get("what_changed", ""),
                             "improvement": judged.get("improvement", ""),
-                            "analysis_path": ra_common.analysis_path(run.index, task_id),
+                            # Only a valid analysis is a report to open; the rest read "(not analyzed)".
+                            "analysis_path": ra_common.analysis_path(run.index, task_id)
+                            if run.results.get(task_id, ("",))[0] == "valid"
+                            else "",
                             "observations": json.dumps(judged.get("observations", []), ensure_ascii=False),
                         }.items()
                     }
@@ -523,7 +541,8 @@ def write_single_summary(run: Run) -> None:
     """SUMMARY.md for one job: its numbers, the verdicts and where its one analysis is; scripts only."""
     task_ids = [t for t in run.index["tasks"] if run.by_task[t]]
     names = ", ".join(ra_common.one_line(run.index["tasks"][t]["name"]) for t in task_ids)
-    analyses = "\n".join(f"- `{ra_common.analysis_path(run.index, t)}`" for t in task_ids)
+    analyses = "\n".join(f"- `{path}`" for path in run.valid_analyses(task_ids)) or "(none is valid)"
+    missing = run.unanalyzed()
     ra_common.write_text(
         run.out / "SUMMARY.md",
         "\n".join(
@@ -544,13 +563,21 @@ def write_single_summary(run: Run) -> None:
                 "",
                 analyses,
                 "",
+                *(["## Tasks not analyzed", "", missing, ""] if missing != "(none)" else []),
             ]
         ),
     )
 
 
-def finish(run: Run) -> dict[str, Any]:
-    """Write results.csv and list everything still missing from the three report levels."""
+def not_analyzed_paths(summary: str) -> set[str]:
+    """The paths a summary's "## Tasks not analyzed" section lists, one per bullet, up to the next heading."""
+    section = summary.partition("\n## Tasks not analyzed")[2].split("\n## ", 1)[0]
+    return {match.group(1) for match in re.finditer(r"^- `([^`]+)`", section, re.MULTILINE)}
+
+
+def finish(run: Run, partial: bool = False) -> dict[str, Any]:
+    """Write results.csv and list everything still missing from the three report levels; with
+    *partial* (an app job), a task without a valid analysis is a recorded failure, not a problem."""
     ra_check.write_ledger(run.out, run.index, run.results)
     text = csv_text(run)
     ra_common.write_text(run.out / "results.csv", text)
@@ -558,10 +585,11 @@ def finish(run: Run) -> dict[str, Any]:
     ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
     if ra_common.single_task(run.index):
         write_single_summary(run)
+    unanalyzed = [ra_common.analysis_path(run.index, t) for t, (s, _) in run.results.items() if s != "valid"]
     problems = [
         f"{ra_common.analysis_path(run.index, task_id)}: {state}" + (f" ({messages[0]})" if messages else "")
         for task_id, (state, messages) in run.results.items()
-        if state != "valid"
+        if state != "valid" and not partial
     ]
     if not ra_common.single_task(run.index):
         for capability in run.reported():
@@ -573,10 +601,17 @@ def finish(run: Run) -> dict[str, Any]:
             problems.append("SUMMARY.md: missing, or built from older capability-group summaries")
         else:
             problems += [f"SUMMARY.md: {message}" for message in run.run_block_problems()]
+            listed = not_analyzed_paths((run.out / "SUMMARY.md").read_text(encoding="utf-8"))
+            problems += [
+                f"SUMMARY.md: does not name {path} under Tasks not analyzed"
+                for path in unanalyzed
+                if path not in listed
+            ]
     return {
         "csv": str(run.out / "results.csv"),
         "csv_lines": len(list(csv.reader(io.StringIO(text)))) - 1,
         "executions": len(run.index["executions"]),
+        "unanalyzed": unanalyzed,
         "problems": problems,
     }
 
@@ -588,6 +623,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("step", choices=("groups", "master", "finish"))
     parser.add_argument("--out", required=True, type=Path, help="output folder holding run.json")
     parser.add_argument("--capability", help="groups step only: brief this one capability group")
+    parser.add_argument(
+        "--partial",
+        action="store_true",
+        help="finish step only: accept tasks left without a valid analysis, recorded as not analyzed",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -613,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
         payload = write_master_brief(run)
         lines = [payload["brief"] or "no master summary needs writing"]
     else:
-        payload = finish(run)
+        payload = finish(run, partial=args.partial)
         lines = [f"{number}. {problem}" for number, problem in enumerate(payload["problems"], start=1)]
         lines = lines or [f"complete: {payload['csv_lines']} lines in {payload['csv']}"]
     emit(payload, args.json, lines)
