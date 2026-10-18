@@ -3,7 +3,8 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import Link from "next/link";
 import { z } from "zod";
-import { useId, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import { AnalysisReport, readablePaths, useCitations, withoutComments, type OpenedFile } from "@/components/analysis-report";
 import { fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
@@ -46,16 +47,16 @@ function ReportSection({ id, title, aside, children }: { id: string; title: Reac
   </section>;
 }
 
-/** One task's own report: loading, unreadable, or its Markdown with relative links sent to the full report. */
-function TaskReport({ report, reportHref }: { report: UseQueryResult<string>; reportHref: string }) {
+/** One task's own report: loading, unreadable, or its Markdown with citations opened in the report files panel. */
+function TaskReport({ report, path, paths, onOpen }: { report: UseQueryResult<string>; path: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void }) {
+  const citations = useCitations(path, paths, onOpen);
   if (report.isPending) return <p role="status" className="text-faint">Loading the task report…</p>;
   if (report.error) return <p role="alert" className="text-err">The task report could not be read.</p>;
-  const markdown = report.data.replace(/<!--[\s\S]*?-->\s*/g, "").replace(/\]\((?!https?:|\/|#)([^)]+)\)/g, `](${reportHref})`);
-  return <div className="max-h-[min(28rem,55vh)] max-w-[75ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false}>{markdown}</Markdown></div>;
+  return <div className="max-h-[min(28rem,55vh)] max-w-[75ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false} components={citations}>{withoutComments(report.data)}</Markdown></div>;
 }
 
 /** One task's row: its outcome and cause at a glance, its full task report on demand. */
-function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row: Record<string, string>; reportHref: string }) {
+function TaskAnalysis({ analysisId, row, reportHref, paths, onOpen }: { analysisId: string; row: Record<string, string>; reportHref: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void }) {
   const { identity } = useIdentity();
   const [open, setOpen] = useState(false);
   const path = row.analysis_path?.trim();
@@ -76,7 +77,7 @@ function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row
       {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
       {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
       {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
-      {path ? <TaskReport report={report} reportHref={reportHref} /> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
+      {path ? <TaskReport report={report} path={path} paths={paths} onOpen={onOpen} /> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
     </div> : null}
   </li>;
 }
@@ -86,6 +87,18 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const { identity } = useIdentity();
   const [field, setField] = useState("error_type");
   const uid = useId();
+  // The open report file belongs to one analysis; another analysis opens on its summary.
+  const [opened, setOpened] = useState<OpenedFile & { analysisId: string } | null>(null);
+  // The panel reads no file until it is expanded or a citation opens it.
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const panel = useRef<HTMLElement>(null);
+  /** Show *next* in the report files panel and bring the panel into view. */
+  const open = (next: OpenedFile) => {
+    setOpened({ analysisId, ...next });
+    setExpanded(analysisId);
+    panel.current?.scrollIntoView({ block: "start" });
+  };
+  const filesShown = expanded === analysisId;
   const query = useQuery({
     queryKey: ["ge-analysis-results", identity.userId, analysisId],
     queryFn: async ({ signal }) => {
@@ -97,6 +110,9 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
       return { detail, recommendations, summary: files.find((f) => f.path === detail.entryFile)?.content, rows: csvRecords(files.find((f) => f.path === "results.csv")?.content ?? "") };
     },
   });
+  const files = query.data?.detail.files;
+  const paths = useMemo(() => readablePaths(files ?? []), [files]);
+  const proseCitations = useCitations(query.data?.detail.entryFile, paths, open);
   if (query.isPending) return <p role="status">Loading GE Analyze results…</p>;
   if (query.error) return <p role="alert">Could not read GE Analyze results: {query.error.message}</p>;
   const { detail, summary, rows, recommendations } = query.data!;
@@ -105,8 +121,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const recordedPasses = rows.filter((r) => ["true", "false"].includes(r.passed?.toLowerCase())).length;
   const passed = rows.filter((r) => r.passed?.toLowerCase() === "true").length;
   const reportHref = `/benchmarks/analyses/${analysisId}`;
-  // Report-relative links belong to the full report viewer rather than the benchmark route.
-  const prose = summary?.replace(/<!--[\s\S]*?-->\s*/g, "").replace(/\]\((sections\/[^)]+)\)/g, `](${reportHref})`);
+  const prose = summary ? withoutComments(summary) : undefined;
   const topCause = findingCounts(rows, "error_type")[0];
   return <div className="space-y-4">
     <header className="sticky top-0 z-10 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-border-soft bg-bg py-3">
@@ -135,7 +150,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>
         <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {rows.length}</span></>}>
-          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{rows.map((row, index) => <TaskAnalysis key={`${row.trial_id}-${index}`} analysisId={analysisId} row={row} reportHref={reportHref} />)}</ul>
+          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{rows.map((row, index) => <TaskAnalysis key={`${row.trial_id}-${index}`} analysisId={analysisId} row={row} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
         </ReportSection>
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
       {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>
@@ -148,8 +163,14 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           <p className="max-w-[75ch] text-muted">{verdict.evidence}</p>
         </li>)}</ol>
       </ReportSection> : null}
-      {prose ? <ReportSection id={`${uid}-master`} title="Master analysis"><div className="report-prose max-w-[85ch]"><Markdown images={false}>{prose}</Markdown></div></ReportSection> : null}
+      {prose ? <ReportSection id={`${uid}-master`} title="Master analysis"><div className="report-prose max-w-[85ch]"><Markdown images={false} components={proseCitations}>{prose}</Markdown></div></ReportSection> : null}
       <p className="border-t border-border pt-4 text-xs text-muted">Categories are the analyst’s judgment; execution failures and measured usage are in Metrics.</p>
     </article>
+    <section ref={panel} aria-labelledby={`${uid}-files`} className="scroll-mt-24 space-y-3">
+      <h4 id={`${uid}-files`}><button type="button" aria-expanded={filesShown} onClick={() => setExpanded(filesShown ? null : analysisId)} className="text-base font-semibold text-text hover:text-accent">
+        {filesShown ? "▾" : "▸"} Report files <span className="font-normal text-muted">· summary, results table and every section and task report</span>
+      </button></h4>
+      {filesShown ? <AnalysisReport analysisId={analysisId} detail={detail} opened={opened?.analysisId === analysisId ? opened : null} onOpen={open} /> : null}
+    </section>
   </div>;
 }

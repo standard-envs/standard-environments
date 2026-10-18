@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { findingCounts, GEAnalysisResults } from "./ge-analysis-results";
 
 vi.mock("@/data/analyses-client", () => ({
@@ -58,4 +58,71 @@ it("opens a task's own report from its analysis_path row", async () => {
   await user.click(await screen.findByRole("button", { name: /task-b/ }));
   expect(await screen.findByRole("heading", { name: "Task B report" })).toBeInTheDocument();
   expect(vi.mocked(fetchAnalysisFile)).toHaveBeenCalledWith("saved-report", "sections/unclassified/tasks/task-b.md", expect.anything());
+});
+
+/** A report whose summary and task reports cite its other files, as run-analysis writes them. */
+async function citingReport(files: Record<string, string>) {
+  const { fetchAnalysis, fetchAnalysisFile } = await import("@/data/analyses-client");
+  // jsdom has no scrollIntoView; opening a cited file scrolls the panel into view.
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  onTestFinished(() => void delete (Element.prototype as Partial<Element>).scrollIntoView);
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ entryFile: "SUMMARY.md", files: Object.keys(files).map((path) => ({ path })), producer: "run-analysis@0.6.0", createdAt: "2026-10-18T12:00:00Z" } as never);
+  vi.mocked(fetchAnalysisFile).mockImplementation(async (_id, path) => ({ path, content: files[path] }) as never);
+  render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
+  return vi.mocked(fetchAnalysisFile);
+}
+
+const CITED_CSV = "task_name,capability_label,outcome,passed,reward,error_type,analysis_path\ntask-b,unclassified,scored,False,0,infra_error,sections/unclassified/tasks/task-b.md\n";
+
+/** Bug (principal, 2026-10-18): the summary's results.csv link resolved against the benchmark
+ *  page and failed with a UUID error; it now opens the results table in place. */
+it("opens the summary's results.csv link in the report files panel instead of leaving the page", async () => {
+  const user = userEvent.setup();
+  await citingReport({ "SUMMARY.md": "# Master\nLine items are in [results.csv](results.csv).", "results.csv": CITED_CSV });
+  await user.click(await screen.findByRole("button", { name: "results.csv" }));
+  const panel = screen.getByRole("region", { name: /Report files/ });
+  expect(within(panel).getByRole("button", { name: /Report files/ })).toHaveAttribute("aria-expanded", "true");
+  expect(await within(panel).findByRole("table", { name: "Analysis results" })).toHaveTextContent("infra_error");
+  expect(screen.queryByRole("link", { name: "results.csv" })).toBeNull();
+});
+
+/** A task report's relative citation opens the cited section file here, resolved from the task's own path. */
+it("opens a task report's citation of its group analysis in the report files panel", async () => {
+  const user = userEvent.setup();
+  await citingReport({
+    "SUMMARY.md": "# Master", "results.csv": CITED_CSV,
+    "sections/unclassified/tasks/task-b.md": "# Task B report\nSee [the group analysis](../analysis.md).",
+    "sections/unclassified/analysis.md": "# Group analysis\nThe grader timed out on every task.",
+  });
+  await user.click(await screen.findByRole("button", { name: /task-b/ }));
+  await user.click(await screen.findByRole("button", { name: "the group analysis" }));
+  const panel = screen.getByRole("region", { name: /Report files/ });
+  expect(await within(panel).findByRole("heading", { name: "Group analysis" })).toBeInTheDocument();
+});
+
+/** Every selected run mounts a report, so the files panel reads nothing until it is opened. */
+it("keeps the report files panel closed and unread until it is expanded", async () => {
+  const user = userEvent.setup();
+  const read = await citingReport({ "SUMMARY.md": "# Master", "results.csv": CITED_CSV, "sections/unclassified/summary.md": "# Group summary" });
+  await screen.findByRole("heading", { name: "Master" });
+  expect(screen.queryByRole("navigation", { name: "Analysis files" })).toBeNull();
+  const reads = read.mock.calls.length;
+  await user.click(screen.getByRole("button", { name: /Report files/ }));
+  const files = await screen.findByRole("navigation", { name: "Analysis files" });
+  await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
+  expect(within(files).getByRole("button", { name: "Results table" })).toBeInTheDocument();
+});
+
+/** A relative link to a file the report did not keep (a raw trajectory) cannot open
+ *  anywhere, so it is text rather than a link that resolves against this page. */
+it("shows a task report's link to an unretained file as text, not a broken link", async () => {
+  const user = userEvent.setup();
+  await citingReport({
+    "SUMMARY.md": "# Master", "results.csv": CITED_CSV,
+    "sections/unclassified/tasks/task-b.md": "# Task B report\nEvidence: [trajectory](../../../raw/fe60/task-b/agent/trajectory.json).",
+  });
+  await user.click(await screen.findByRole("button", { name: /task-b/ }));
+  expect(await screen.findByText("trajectory")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "trajectory" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "trajectory" })).toBeNull();
 });
