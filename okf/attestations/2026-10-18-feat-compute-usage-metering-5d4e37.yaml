@@ -114,13 +114,15 @@
   details: "Adds the month close, the owner's page and the Cloud Run daily pool check."
 - note: "okf/architectures/task-qa.md"
   by: "claude/feat/compute-usage-metering"
-  at: "2026-10-18T19:25:22Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: each paragraph gained the layer-3 clause (Settings section; billing_export_table setting), checked against settings-sections.ts and the API settings; the rest was not reread."
+  at: "2026-10-18T21:20:23Z"
+  kind: reread
+  status: pass
+  method: "Reread each note's Compute usage metering section, which this layer edits: the Settings clause against settings-sections.ts (compute-usage, owner-only, after People) and the billing_export_table clause against ge_api/settings.py and the close route. The rest of each note was not reread."
+  details: "The section names the owner-only Settings section (task-qa) and the API's billing_export_table setting (dataset-loading-pipeline)."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "claude/feat/compute-usage-metering"
-  at: "2026-10-18T19:25:22Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: each paragraph gained the layer-3 clause (Settings section; billing_export_table setting), checked against settings-sections.ts and the API settings; the rest was not reread."
+  at: "2026-10-18T21:20:23Z"
+  kind: reread
+  status: pass
+  method: "Reread each note's Compute usage metering section, which this layer edits: the Settings clause against settings-sections.ts (compute-usage, owner-only, after People) and the billing_export_table clause against ge_api/settings.py and the close route. The rest of each note was not reread."
+  details: "The section names the owner-only Settings section (task-qa) and the API's billing_export_table setting (dataset-loading-pipeline)."

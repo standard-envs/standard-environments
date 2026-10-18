@@ -31,7 +31,12 @@ from ge_api.db.tables import (
 )
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.pricing import CLOUD_RUN_LANE, LANE_SERVICE
-from ge_core.metering.usage import BILL_DAY, PLATFORM_COMPUTE_ACCOUNT, AmountKind
+from ge_core.metering.usage import (
+    BILL_DAY,
+    IMPORT_LOCK,
+    PLATFORM_COMPUTE_ACCOUNT,
+    AmountKind,
+)
 
 MICROS_PER_CENT = 10_000
 
@@ -42,10 +47,6 @@ class InvoiceTotals(Protocol):
     async def invoice_total(self, month: str) -> tuple[int, int]:
         """The month's gross cost and credits, in micro-dollars."""
         ...
-
-
-#: The lock the billing sync takes per window (`ge_worker.billing_sync`).
-IMPORT_LOCK = "compute_bill_import"
 
 
 class MonthAlreadyClosed(Exception):

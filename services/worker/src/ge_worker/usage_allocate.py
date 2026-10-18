@@ -27,7 +27,6 @@ from ge_api.db.tables import (
     ComputeUsageAttempt,
     ComputeUsageClose,
 )
-from ge_api.services.compute_usage import IMPORT_LOCK
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
@@ -40,6 +39,7 @@ from ge_core.metering.pricing import (
 )
 from ge_core.metering.usage import (
     BILL_DAY,
+    IMPORT_LOCK,
     AmountKind,
     account_for,
     month_of,

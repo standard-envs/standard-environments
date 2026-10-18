@@ -325,7 +325,7 @@ async def test_allocation_waits_for_a_month_close_holding_the_import_lock(
 
     import pytest
 
-    from ge_api.services.compute_usage import IMPORT_LOCK
+    from ge_core.metering.usage import IMPORT_LOCK
 
     await _attempt(sessions, f"ge-{JOB}-agent", 30)
     await _bill(sessions, 42, batch_job_id=f"ge-{JOB}-agent")

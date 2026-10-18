@@ -21,11 +21,10 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import ComputeBillLine, ComputeMonthClose, ComputePrice
-from ge_api.services.compute_usage import IMPORT_LOCK
 from ge_core.adapters.billing_export import ExportLine
 from ge_core.metering.cost_classes import COST_CLASS_VERSION, BillLineFacts, classify
 from ge_core.metering.pricing import learned_price, prices_sku, same_price
-from ge_core.metering.usage import next_month
+from ge_core.metering.usage import IMPORT_LOCK, next_month
 
 logger = logging.getLogger(__name__)
 
