@@ -417,3 +417,27 @@ async def test_an_attached_gpu_is_read_from_the_shape_spelling(session, users):
     attempt = await session.scalar(sa.select(ComputeUsageAttempt))
     assert attempt is not None
     assert (attempt.gpu_type, attempt.gpu_count, attempt.vcpus) == ("T4", 1, Decimal(4))
+
+
+async def test_a_books_failure_never_fails_a_terminal_ack(session, users):
+    """PR 1048 review: a close that raises (an unreadable report time) is logged and
+    rolled back to its savepoint, so the job's ack in that transaction goes on."""
+    job = await _job(session)
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+
+    async def report():
+        """A phase report whose time cannot be read."""
+        return {
+            "phases": {
+                "agent": {
+                    "job_name": f"ge-{job.job_id}-agent",
+                    "running_at": "not a time",
+                }
+            }
+        }
+
+    await close_job_attempts(session, job, RunStatus.SUCCEEDED, report, NOW)
+
+    assert await session.scalar(sa.select(sa.literal(1))) == 1
+    assert await _closes(session, job) == {}

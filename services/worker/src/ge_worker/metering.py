@@ -253,6 +253,24 @@ async def close_job_attempts(
     *,
     final: bool = False,
 ) -> None:
+    """`_close_job_attempts` in a savepoint; a failure is logged and rolled back to it,
+    never raised into the job's terminal ack (the books never fail a job)."""
+    try:
+        async with session.begin_nested():
+            await _close_job_attempts(session, job, status, metadata, now, final=final)
+    except Exception:  # noqa: BLE001 -- the sweep retries what this pass could not close
+        logger.warning("usage close failed for %s", job.job_id, exc_info=True)
+
+
+async def _close_job_attempts(
+    session: AsyncSession,
+    job: JobSubmission,
+    status: RunStatus,
+    metadata: Callable[[], Awaitable[Mapping[str, Any] | None]],
+    now: datetime,
+    *,
+    final: bool = False,
+) -> None:
     """At job terminal, close every attempt of *job* still open (KTD4).
 
     An attempt the runner's phase report names keeps its own times; one it does not

@@ -106,4 +106,4 @@ registration in `build_services` (`packages/ge-core/src/ge_core/adapters/factory
 
 ## Compute usage metering (2026-10-18)
 
-`LaneSpec.meters_compute` marks every shared VM lane as metered, and the registry refuses one whose runner lacks `RunnerLaunchMetering`, so a new lane is recorded in the compute usage books by its row (`compute-usage-metering.md`).
+`LaneSpec.meters_compute` marks every shared VM lane as metered. `test_every_metered_lane_runner_reports_its_launches` fails when a metered lane's runner lacks `RunnerLaunchMetering`; the worker refuses nothing at launch, binding a meter only to a runner that has the port (`compute-usage-metering.md`).
