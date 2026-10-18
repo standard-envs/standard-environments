@@ -1,0 +1,200 @@
+# 2. Web data layer and pages
+
+import { Callout, Steps } from 'nextra/components'
+
+The browser never talks to FastAPI directly. A page calls a hook; the hook calls a `*-client.ts` function; that function fetches `/api/ge/...`, a Next route (the **bridge**) that adds the caller's identity and forwards to the API. The client file is the only place that knows the wire: it validates snake_case JSON with zod and maps it **by hand** to a camelCase type. Modules (`web/src/modules/*`) are a separate, data-blind layer.
+
+<Callout type="info">
+**Evidence.** Vitest, `tsc`, eslint and the Next bridge are real. Wherever the browser needed an API, a **MOCK API** with invented wire JSON answered on `127.0.0.1:8001` (kept outside the repo). Pages, zod schemas and hooks in the screenshots are real code; only the JSON is invented.
+</Callout>
+
+## Step 1: one field, wire to pixels
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as RunsTable page<br/>runs-table.tsx:125
+    participant H as useRuns<br/>runs-hooks.ts:77
+    participant C as fetchRuns and runsPage<br/>runs-client.ts:568 and :453
+    participant X as proxy.ts and route.ts<br/>Next server port 3000
+    participant A as FastAPI<br/>GET /runs returns RunRead
+    P->>H: useRuns(devUserId, query)
+    H->>C: queryFn(signal) calls fetchRuns(query)
+    C->>X: fetch /api/ge/runs?... (api-base.ts:5)
+    Note over X: proxy.ts:7 workosEnabled() false means pass-through<br/>route.ts:48 handle checks loopback (:65), reads cookie ge-dev-user-PORT<br/>forwardDevHeaderRequest (api-transport.ts:240) adds X-Dev-User
+    X->>A: GET localhost:8001/runs?... plus X-Dev-User
+    A-->>X: 200 snake_case page
+    X-->>C: same body, Cache-Control no-store
+    Note over C: runPageWireSchema.parse (:466)<br/>unknown keys stripped, defaults filled<br/>wrong type throws ZodError, never a silent drop
+    C->>C: items.map(runFromWire) (:475) snake to camel, hand written
+    C-->>H: RunPage with camelCase Run items
+    H-->>P: query.data (5 s refetch while a row is active)
+    Note over P: renders run.stage, run.reward, run.lastError<br/>runs-table.tsx:389
+```
+
+*Worked example: the job `stage` field (`acquiring_capacity`, `booting`, `running`, `grading`). Page, hook, client, proxy, bridge, API, and back.*
+
+<Steps>
+
+### Page asks a hook
+
+`RunsTable` calls `useRuns(...)` (`web/src/app/(app)/runs/runs-table.tsx:125`). Pages may import `@/data/*` and `@tanstack/react-query`.
+
+### Hook wraps a fetcher
+
+`useRuns` (`web/src/data/runs-hooks.ts:77`). The viewer id is part of the query key so a role switch cannot show another identity's cache. It refetches every 5 s only while some row is `pending` or `running`.
+
+### Client builds the URL
+
+`fetchRuns` (`runs-client.ts:568`) calls `GET /api/ge/runs?...`. `API_BASE_URL = "/api/ge"` (`lib/api-base.ts:5`) is always the bridge. Filtering, sorting and paging are server-side.
+
+### Bridge attaches identity
+
+`app/api/ge/[...path]/route.ts`, `handle` at `:48`. In dev mode it refuses non-loopback hosts, reads the cookie `ge-dev-user-<port>` (default `dev-contributor`) and sets `X-Dev-User`. With WorkOS on it forwards the session's bearer token. API down gives `502`.
+
+### zod parses, a hand mapper reshapes
+
+`runWireSchema` (`runs-client.ts:167`), then `runFromWire` (`:475`). It renames and reshapes: `best_reward` becomes `reward`, `agents[]` becomes one `" + "`-joined `agent` string.
+
+### Page renders
+
+`runs-table.tsx:389`: `<Chip tone={runStageTone(run)}>{run.stage ?? run.status}</Chip>`; tones come from `runs/stage-tone.ts`, an exhaustive `Record`, so a new stage is a compile error until it gets a tone.
+
+</Steps>
+
+## Step 2: what zod does to your field (RAN)
+
+Real output from a Vitest trace with only `fetch` stubbed:
+
+- an **unknown key** (`shiny_new_field`) is **silently stripped**: neither `shinyNewField` nor `shiny_new_field` appears on the result;
+- a field with `.default(...)` that the API omits becomes the default (`best_reward` omitted gives `reward: null`);
+- a wrong value for a required field throws `ZodError ... path ["items",0,"status"]`, never a partial row;
+- a `404/405/501` on the list route returns `undefined` ("route not deployed"), not an empty list.
+
+So "add a field" always means three edits in the **same** `*-client.ts`: the zod object, the TS interface (`Run`, `:258`), and the mapper `runFromWire`. Miss one and the field vanishes with no error.
+
+## Step 3: the page, against the mock API (MOCK)
+
+![The real /runs page rendered from mock wire JSON: an in-progress card with the acquiring_capacity chip, a succeeded row with reward 0.83 and cost, and a failed row with last_error and a Retry agent button](/media/web-data-layer/runs-page-mock-api.png)
+
+*The "in progress" card is the `/runs/active` row with its stage chip. The failed row shows `last_error` and a "Retry agent" button (from `can_retry_agent`). The second banner, "The run failed for an unrecognized reason.", is the page's fallback for a `failure_reason` it has no copy for (the mock sent an invented `oom`).*
+
+<video controls preload="metadata" style={{ width: '100%' }}>
+  <source src="/media/web-data-layer/runs-page-flow.mp4" type="video/mp4" />
+  <source src="/media/web-data-layer/runs-page-flow.webm" type="video/webm" />
+</video>
+
+*27 s. The chip walks `acquiring_capacity`, `booting`, `running`, `grading` as the page's own 5 s poll hits the mock (the mock advances the stage: that part is staged). Then "ledger" is typed into the search box and the status filter is set to `failed`.*
+
+Requests the browser really sent (one per keystroke, no debounce):
+
+```
+GET /api/ge/runs/active?limit=50&offset=0
+GET /api/ge/runs?sort=submitted_at&order=desc&limit=50&offset=0
+GET /api/ge/runs?q=l&sort=...   ?q=le...   ?q=led...   ?q=ledg...   ?q=ledge...   ?q=ledger...
+GET /api/ge/runs?status=failed&q=ledger&sort=submitted_at&order=desc&limit=50&offset=0
+```
+
+The bridge, against the real Next server:
+
+```
+no cookie                                  -> mock API saw  x-dev-user=dev-contributor
+Cookie: ge-dev-user-3000=dev-admin         -> mock API saw  x-dev-user=dev-admin
+Host: evil.example:3000                    -> 403 "The development identity bridge serves loopback callers only"
+POST /api/ge/jobs (no Origin header)       -> 403 "Request origin is not allowed"
+```
+
+## Step 4: the job-shaped twin
+
+Launching a run uses a different schema for the same concept. `startRun` (`web/src/data/client.ts:676`) does two requests: `GET /tasks/{id}` (proves the id belongs to the API) and `POST /jobs` with a snake_case body. The 202 response goes through `jobWireSchema` (`client.ts:148`, not exported; `job_id` becomes `id`) into `PlatformJob` (`:63`), which lists **13 of the 36** response fields. `usePlatformRun` (`data/hooks.ts:271`) polls every 1 s until terminal.
+
+**Same field, three schemas.** `stage` is declared separately in `client.ts:155`, `runs-client.ts:201` and `run-groups-client.ts:66`; only `sandboxStageSchema` is shared. A new API field on one response model reaches only the web schema you edit for that endpoint.
+
+## Step 5: page or module?
+
+```mermaid
+flowchart TD
+    Q{"What does my change need?"}
+    Q -->|"a new field from the API"| W["1. wire schema (zod) in src/data/*-client.ts<br/>2. camelCase type + mapper in the same file<br/>3. test beside it (*-client.test.ts)"]
+    W --> R{"Who renders it?"}
+    R -->|"a page / component under src/app or src/components<br/>(runs, tasks, benchmarks...)"| PG["Use the hook (runs-hooks.ts, hooks.ts)<br/>Pages MAY import @/data and react-query<br/>Edit the page; test with the page's *.test.tsx"]
+    R -->|"a module under src/modules/*<br/>(grade-panel, criteria-list...)"| MO["Modules get props only (eslint-enforced)<br/>Add the key to ResourceMap (modules/types.ts)<br/>add it to the module's manifest requires<br/>make the HOST supply it (useWorkspace in data/hooks.ts)"]
+    MO --> RX["Module reads data.yourKey<br/>never imports @/data, react-query, next/navigation, next/link"]
+    Q -->|"a button / mutation / navigation"| ACT["Modules: add an ActionMap entry<br/>+ ACTION_CAPABILITY (exhaustive Record)<br/>Pages: call the data function / mutation hook directly"]
+```
+
+*Decision flow for where a UI change goes.*
+
+- **Pages and components** (`src/app/(app)/*`, `src/components/*`) own data fetching. Most list, table and launch UI is here.
+- **Modules** (`src/modules/<id>/{manifest.ts,module.tsx}`: grade-panel, criteria-list, verifier-panel, ...) render one capability from typed props. `ModuleHost` fetches nothing; the page builds a `resources` envelope (`useWorkspace`, called at `tasks/[id]/workbench.tsx:172`) and `actions`.
+- A new value inside a module is a **contract bug**: add the key to `ResourceMap` (`modules/types.ts:69`), to the manifest's `requires`, and have the host supply it. A new mutation needs an `ActionMap` entry plus an `ACTION_CAPABILITY` row.
+
+The rule is enforced, not just documented. Real eslint output for a module that imports the data layer:
+
+```
+src/modules/grade-panel/rogue.tsx
+  1:1  error  '@tanstack/react-query' import is restricted ... Modules do not own queries or mutations. The host fetches; the module receives props
+  2:1  error  '@/data/runs-client' import is restricted ... Modules must not reach the data layer. Declare the resource in ResourceMap and have the host inject it
+  3:1  error  'next/navigation' import is restricted ... Modules do not know what page they are on. Express navigation as a `ui.*` intent in ActionMap
+exit=1
+--- same imports from a page path (src/app/(app)/runs/...) ---  exit=0
+```
+
+(The lint rule also bans `next/link` in modules, slightly wider than `modules/README.md`.)
+
+## Tests that cover the seam
+
+| Seam | File |
+| --- | --- |
+| wire to camel, filters, 404 = undeployed, parse failures | `web/src/data/runs-client.test.ts` ("maps the wire row to camel case" is a full `toEqual`) |
+| `startRun` to `POST /jobs` and `PlatformJob` | `web/src/data/client.test.ts` ("platform jobs") |
+| launch and poll hook | `web/src/data/hooks.test.tsx` `describe("usePlatformRun")` |
+| page renders hook data | `web/src/app/(app)/runs/runs-surface.test.tsx` |
+| bridge | `web/src/app/api/ge/[...path]/route.test.ts`, `web/src/lib/api-transport.test.ts` |
+| module host contract | `web/src/modules/host.test.tsx`, `registry.test.ts` |
+
+Run them from `web/` (Vitest 5.0.2):
+
+```sh
+pnpm vitest run src/data/runs-client.test.ts "src/app/api/ge/[...path]/route.test.ts"
+# -> Test Files 2 passed (2), Tests 51 passed (51)
+pnpm vitest run src/data/runs-client.test.ts "src/app/(app)/runs/runs-surface.test.tsx" src/app/api/ge src/lib/api-transport.test.ts src/modules/host.test.tsx
+# -> Test Files 5 passed (5), Tests 169 passed (169)
+```
+
+Windows caveats: quote paths containing `(app)` and `[...path]`; `client.test.ts` has one environmental failure (CRLF in a fixture, "shared real task bundle"); `hooks.test.tsx` has 10 failures in `useWorkspace with a live trial`, not isolated, so do not blame your change without re-running elsewhere.
+
+## Conventions
+
+1. Unknown fields are dropped silently. If your field does not show up, you missed the schema, the interface or the mapper.
+2. Defaults encode API-version tolerance; a required field with no default hard-fails the whole page. Choose on purpose. Enums the server grows (`sandboxStageSchema`) are deliberately open.
+3. Test fixtures are wire-shaped: every new `Run` key needs an expectation in the full `toEqual`. Page tests build `Run` objects directly, so an optional `?` field avoids touching them; a required one breaks `tsc` there.
+4. List routes distinguish "not deployed" (404/405/501, `undefined`) from "empty".
+5. Two vocabularies: `status` (five job statuses) and `stage` (finer sandbox stage); the chip shows `stage ?? status`.
+6. Identity is a cookie, never a browser header; mutating bridge calls need a matching `Origin`.
+7. `web/AGENTS.md`: "This is NOT the Next.js you know." `proxy.ts` is Next 16's replacement for `middleware.ts`; read `node_modules/next/dist/docs/` before touching routing.
+8. `client.ts` still carries fixture-backed reads and an in-memory store; only `startRun`, `fetchJob`, `fetchActiveJob`, `cancelRun`, `retryAgentRun` are HTTP.
+
+## Where to start reading
+
+1. `web/src/modules/README.md`, then `web/eslint.config.mjs:21-47`.
+2. `web/src/lib/api-base.ts` and `web/src/app/api/ge/[...path]/route.ts` (`handle`, `:48-70`).
+3. `web/src/data/runs-client.ts` from the top to `runFromWire` (`:1-534`): the template every client follows.
+4. `web/src/data/runs-hooks.ts`.
+5. `runs/runs-surface.tsx`, then `runs-table.tsx` (`:125`, `:389`), then `stage-tone.ts`.
+6. `web/src/data/client.ts` `:56-163` and `:593-736`, then `data/hooks.ts:271`.
+7. `runs-client.test.ts` `:1-170` and `runs-surface.test.tsx` `:1-165`: the two test styles.
+8. `modules/types.ts`, one small module (`grade-panel`), and `tasks/[id]/workbench.tsx:172,448`.
+
+## Try it
+
+**A. No edits (about a minute).**
+
+```sh
+cd web
+pnpm vitest run src/data/runs-client.test.ts "src/app/api/ge/[...path]/route.test.ts"     # expect 2 files, 51 tests passed
+printf 'import { fetchRuns } from "@/data/runs-client";\nexport default function R(){return null}\n' \
+  | pnpm exec eslint --stdin --stdin-filename src/modules/grade-panel/rogue.tsx            # expect 1 error "Modules must not reach the data layer" + 1 unused-var warning, exit 1
+```
+
+**B. Add a field end to end** (local edit you discard with `git restore`; predicted from the code, not run). In `runs-client.ts` add `shiny_new_field: z.string().nullable().default(null)` to `runWireSchema`, `readonly shinyNewField?: string | null;` to `Run`, and `shinyNewField: wire.shiny_new_field,` to `runFromWire`. Run `pnpm vitest run src/data/runs-client.test.ts`: "maps the wire row to camel case" should now **fail** with `+ "shinyNewField": null`. Add that to the expectation and it passes. Then `pnpm type-check`. To display it, render `run.shinyNewField` beside the stage chip in `runs-table.tsx` and assert it in `runs-surface.test.tsx` the way the stage test does.

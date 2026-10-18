@@ -1,0 +1,19 @@
+flowchart TD
+    start(["POST /jobs"]) --> id{"identity?<br/>deps.py:288"}
+    id -- "none / unknown dev user" --> c401["401"]
+    id -- ok --> prof{"OIDC account has no first+last name?<br/>deps.py:311"}
+    prof -- yes --> c403a["403"]
+    prof -- no --> body{"body valid?<br/>JobSubmitRequest<br/>extra=forbid"}
+    body -- no --> c422["422"]
+    body -- yes --> subj{"task runnable_to(principal)?<br/>or caller's own draft?"}
+    subj -- no --> c404a["404 no task / no draft"]
+    subj -- "draft moved" --> c409a["409 draft changed"]
+    subj -- yes --> chain{"gateway / lane / sandbox /<br/>harness versions / continuation<br/>routers/jobs.py:297-357"}
+    chain -- "JobSubmissionRefused" --> c409b["409"]
+    chain -- "skill overlay or credential missing" --> c404b["404"]
+    chain -- "credential not yours" --> c403b["403"]
+    chain -- ok --> sub{"submit_task_job<br/>services/jobs.py:3000"}
+    sub -- "refusal inside (no archive_digest,<br/>bad credential, bad launch option,<br/>active job with other intent...)" --> c409c["409"]
+    sub -- "SpendRefused (enforce_ceiling)" --> c402["402"]
+    sub -- "active job, same intent" --> c202r["202 same job_id (replay)"]
+    sub -- ok --> c202["202 new pending row"]

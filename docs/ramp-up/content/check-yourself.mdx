@@ -1,0 +1,195 @@
+# Check yourself
+
+Twelve questions on the concepts the tour leans on. This is a self-check: no live quiz was run, so cover the answer, pick an option, then click to reveal. File paths are relative to the repo root; the Python answers come from reading the code (the private `harbor` fork could not be installed), the web answers from code plus the `runs-client` tests that were re-run.
+
+## 1. Who commits? (API request path)
+
+A handler in `services/api` writes a `JobSubmission` row and then discovers the caller is not allowed and raises `HTTPException(403)`. What is in the database afterwards?
+
+- A. The row, because the handler already called `flush()` and a flush is durable.
+- B. The row, because every handler must `commit()` itself and this one never reached it.
+- C. Nothing from this request; the exception rolls the whole request transaction back.
+- D. The row, but marked failed, because FastAPI rewrites the status on error.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: C.** `get_session` (`services/api/src/ge_api/deps.py:83-98`) yields one session per request, calls `commit()` only after the handler returns (`:95`), and on any `Exception` calls `rollback()` and re-raises (`:96-98`). Handlers never commit. B is the habit from other codebases; A confuses flush with commit. The consequence you can use: raising an `HTTPException` (or a domain refusal that the router turns into one) undoes every write in the request, so you do not write "cleanup" code before refusing.
+
+</details>
+
+## 2. Where does a new refusal become an HTTP code?
+
+You add a rule to the job-submission service: "this task has no runnable lane". Where do you turn it into a status code?
+
+- A. In the service: raise `HTTPException(409)` so the response is right wherever it is called from.
+- B. In the service: raise a plain domain exception; add an `except` branch in the `create_job` router.
+- C. In a global exception handler in `main.py`, keyed on the exception's name.
+- D. In the web client, by reading the error text.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** Services raise plain exceptions (`JobSubmissionRefused` at `services/api/src/ge_api/routers/jobs.py:298-357` is what the service side raises). The router owns the translation in its `except` ladder: `SpendRefused` -> 402 (`jobs.py:412`), `JobSubmissionRefused` -> 409 (`:416`), `CredentialForbidden` -> 403, and so on. Services are also called from the worker and CLI, where an `HTTPException` makes no sense (A). Because the ladder is per-route, the OpenAPI document does not list the 402/409 codes (it lists 202 and 422 for `createJob`), so the web cannot learn them from the schema and reads `detail` from the error body.
+
+</details>
+
+## 3. 403 or 404?
+
+User A asks for `GET /jobs/{id}` where the job belongs to user B and is not shared with A. What status does the API return, and what repo rule follows if you add a rule like this?
+
+- A. 403, because A is authenticated but not authorized.
+- B. 404, and the rule must be stated in the OKF note for that page or API, naming the lanes it affects.
+- C. 404, and nothing else is needed; it is an implementation detail.
+- D. 200 with an empty body, so A cannot tell a job exists.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** The check at `services/api/src/ge_api/routers/jobs.py:117-130` raises `404 "no job {id}"` unless the viewer owns the job or it is shared and evidence-allowed. The system hides rather than forbids, so existence does not leak. `CLAUDE.md` OKF rule 3 says a rule that hides, refuses or relabels a result a user expects to see must be stated in the note for the page or API that enforces it, naming the lanes. Choosing C skips an actual review requirement; A would reveal that the id exists.
+
+</details>
+
+## 4. Adding a field to the request and to the response
+
+You add one field to the job-submit request body and one to the job-read response. Which statement is true?
+
+- A. Both models reject or ignore unknown fields the same way, so nothing special is needed.
+- B. The request model forbids unknown fields, so a new request field must be optional with a default (old web bundles will not send it); the response model is lenient, so adding a response field cannot break old web code.
+- C. Both models forbid unknown fields, so you must ship API and web in lockstep.
+- D. The request is lenient and the response is strict.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** `JobSubmitRequest` (`services/api/src/ge_api/schemas.py:701`) has `model_config = ConfigDict(extra="forbid")` (`:714`); `JobSubmissionRead` (`:1654`) sets none, so Pydantic's default (ignore extras) applies. A new required request field would make every client that has not deployed yet get a 422. The web side has its own mirror of this problem, see question 9.
+
+</details>
+
+## 5. Which phase is this job in?
+
+A `job_submissions` row has `status = RUNNING`, `external_ref` set, `terminal_status` set (Harbor has finished), and `cancel_requested_at` set. What does the workflow do next?
+
+- A. Poll, because the status is RUNNING and there is an `external_ref`.
+- B. Terminalize, because Harbor has already finished.
+- C. Cancel, because cancellation outranks Harbor's terminal proof, which outranks running.
+- D. Done, because there is a terminal status of some kind.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: C.** `services/worker/src/ge_worker/phases.py:17-31` (`phase_of`) is the workflow's whole state machine, derived from the row alone: missing row or terminal `status` -> DONE; then `cancel_requested_at` -> CANCEL; then `terminal_status` -> TERMINALIZE; then RUNNING -> POLL (or LAUNCH without an `external_ref`). D is tempting but `terminal_status` is a different column from `status` and only the latter makes the row DONE. The point to carry: Temporal is a durable pacemaker; the truth is the row, which is why a crashed worker can resume by recomputing the phase.
+
+</details>
+
+## 6. Two workers, one waiting job
+
+Two worker processes call `claim` at the same instant and there is exactly one admissible waiting job. What happens?
+
+- A. Both launch it; the second launch is rejected by Harbor.
+- B. The second blocks until the first commits, then sees the row is taken and tries again.
+- C. One gets the row; the other's query skips it and returns `None` for this tick, without waiting.
+- D. The workflow, not the database, decides who wins, through a Temporal signal.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: C.** `services/worker/src/ge_worker/store.py:205` (`claim`) selects the oldest available row `.with_for_update(skip_locked=True)` (`:246`); the comment above it says why: with SKIP LOCKED another worker mid-claim means take the next row, "not wait. Without it, N workers serialize on the queue head". Admission (counting running rows against the caps) is done by the dispatcher/`admit` pass, not by the per-job workflow (`services/worker/src/ge_worker/service.py:5270` and `services/api/src/ge_api/services/jobs.py:2608` for the advisory-lock pattern on submission), and the claim commits `running` before any launch. B is the plain `FOR UPDATE` behaviour that this code deliberately avoids.
+
+</details>
+
+## 7. Changing Temporal workflow code
+
+Production has jobs mid-flight. You reorder the activities inside a workflow, or add a new activity call to it. What do you need?
+
+- A. Nothing; Temporal restarts workflows on the new code.
+- B. Gate the new behaviour behind `workflow.patched("<id>")`, so histories recorded under the old code still replay.
+- C. Bump the task queue name so old workers drain.
+- D. Delete the running workflows first.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** Workflow code must be deterministic across replay; a history recorded by old code that replays against new code with a different command sequence fails. The repo's idiom is `workflow.patched(...)`: for example `services/worker/src/ge_worker/workflows/job_workflow.py:112` (`"runner-preparation-single-look-v1"`) and `services/worker/src/ge_worker/workflows/dispatcher.py:46-54` (`"plugin-run-pass"`, `"task-qa-pass"`, with `continue_as_new` for runs begun before the patch when not replaying). A is the misconception: only a *new* execution takes new code freely, an in-flight one replays old history through your edit.
+
+</details>
+
+## 8. "Zero model calls" needs proof
+
+An agent attempt finished. Harbor's result shows `n_input_tokens = 0`, `n_output_tokens = 0`, but `n_cache_tokens` is missing (`None`), and the gateway request count is unknown. How is the attempt classified?
+
+- A. `agent_no_model_calls`: two zeros are enough.
+- B. No verdict from this check; unknown proves nothing, so the attempt is not marked as a no-model-calls failure.
+- C. Failed, because missing data is an error.
+- D. Scored, because it exited cleanly.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** `packages/ge-core/src/ge_core/harbor/attempt_outcome.py:82-132` (`classify_agent_phase`): if the gateway's own request count is known, it decides (`:119`: >0 means no verdict, 0 concludes `agent_no_model_calls`); otherwise every usage counter must be present and numeric (`:125-128` returns `None` on any missing counter) and all must be zero (`:130`). Concluding a failure from absent data would blame an agent for a telemetry gap and, because the outcome is decided once at ingest and stored, it would stick. Note this is the *trial outcome* axis; the job's Harbor `status` is a separate axis (only `_demote_failed_attempts` makes a job follow its trials).
+
+</details>
+
+## 9. A forged outcome in Harbor's output
+
+A `result.json` arriving from a Harbor run contains `"_ge_attempt_outcome": "failed"` in the trial payload. A user could produce this from inside a task container. What does ingest do with it?
+
+- A. Honours it, since it is the same key the platform writes.
+- B. Strips every raw `_ge_*` key before anything else reads the payload; the platform recomputes its own marks from attested evidence.
+- C. Rejects the whole job as corrupt.
+- D. Stores it, but only displays it to admins.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** `attempt_outcome.py:33-34` documents it: "Payload keys the platform writes; raw copies arriving from Harbor are stripped". Ingest calls `strip_reserved_fields` on incoming payloads (`services/api/src/ge_api/services/results.py:527`, `:937`, `:1556`), and the stored `harbor_payload` is "the closed projection rebuilt" by the platform (`results.py:2362-2366`: "All raw `_ge_*` fields are candidate data, never platform authority"). The replay-policy identity (`_ge_evidence_job_hmac_sha256`) is added back only after stripping (`results.py:1169-1172`). This is the forgery guard behind the "authority" levels that decide whether criterion sidecar files are trusted at all.
+
+</details>
+
+## 10. A new field on a web page: how many edits?
+
+The API now returns `run.budget_note` on the runs list. You add `budget_note` to the page's component and it renders `undefined`, with no error in the console, no failing type check on the wire parse. Most likely cause?
+
+- A. React Query cached the old response.
+- B. You updated the TypeScript `Run` interface but not the zod wire schema, so zod stripped the unknown key; and the hand-written mapper `runFromWire` never copies it.
+- C. The API omitted the field because the web did not request it.
+- D. The Next.js bridge removes unknown JSON keys.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** A new field needs three edits in `web/src/data/runs-client.ts`: the zod object (`runWireSchema`, `:167`), the `Run` interface (`:258`), and the snake-to-camel mapper (`runFromWire`, `:475`). `z.object` silently drops keys it does not declare, and the mapper builds `Run` field by field, so a missed edit makes the field vanish with no error. The bridge (D) forwards the body untouched. The CHECK stage re-ran the `runs-client` tests (51 pass across the data client and bridge route); the test `maps the wire row to camel case` (`runs-client.test.ts:124`) is where you add your assertion.
+
+</details>
+
+## 11. Where does a web module get its data?
+
+A module under `web/src/modules/` needs a list the host does not currently provide. What do you do?
+
+- A. Import the fetch hook from `@/data` in the module, since the hooks already exist.
+- B. Declare the resource in `ResourceMap`, add it to the module's `requires`, and have the host fetch and inject it; a new write goes into `ActionMap`, which forces a permission decision in `ACTION_CAPABILITY`.
+- C. Call `fetch("/api/ge/...")` directly inside the module.
+- D. Put the data in a global store the module reads.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** Modules receive typed props and never fetch. ESLint enforces it: `web/eslint.config.mjs:22-32` restricts `@/data`, `@/data/*` and the client/hooks files under `src/modules/**` with "Modules must not reach the data layer. Declare the resource in ResourceMap and have the host inject it". `ACTION_CAPABILITY` (`web/src/modules/types.ts:202`) is an exhaustive `Record<ActionKey, ...>`, so a new action without a permission decision is a type error. Needing data inside a module is a contract gap that is fixed in the host, not worked around (C and D bypass the contract; A fails lint).
+
+</details>
+
+## 12. Pushing to the repo the first time, and the second
+
+You change one Python file under `services/api/src` and open a branch. Which statement is right?
+
+- A. CI runs the tests on the PR, so the local gate is optional.
+- B. The first push runs the pre-push gate (path-driven; an API source change runs the whole API suite) and, because it is not Markdown-only, needs a headless-review receipt first; a later small review-round fix runs only the tests it touches plus ruff, mypy, `tsc` and eslint on changed files, and pushes with `--no-verify`.
+- C. Every push re-runs the full gate, so run it before each one.
+- D. A reviewer's finding that looks wrong should be left unresolved and noted in the PR.
+
+<details>
+<summary>Show the answer</summary>
+
+**Answer: B.** `CLAUDE.md` "Git and pull requests": rule 9 (GitHub Actions runs no tests; the pre-push gate is the test record), rule 6 (an independent headless review on the first push of a non-Markdown branch, enforced by the hook looking for a reviewed commit), rule 11 (the gate runs once, on the first push; small fixes run touched tests plus linters and push with `--no-verify`). The hook is `.githooks/pre-push`, which delegates to a path classifier (`:68`, `:110-112`). D is wrong by rule 8: an invalid finding is answered with the evidence, gets a note at the flagged code, and is resolved, and nothing is parked. Windows note from the CHECK stage: the full gate needs macOS, Linux or WSL (`make`, `uv`, `mise`, `flock` are missing on plain Windows).
+
+</details>

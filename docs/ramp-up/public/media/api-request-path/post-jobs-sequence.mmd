@@ -1,0 +1,31 @@
+sequenceDiagram
+    participant C as Client (web bridge / curl)
+    participant A as FastAPI app<br/>main.py create_app :537
+    participant D as deps.py<br/>CurrentUser :345, DbSession :368
+    participant R as routers/jobs.py<br/>create_job :242
+    participant S as services/jobs.py<br/>submit_task_job :3000
+    participant P as Postgres<br/>job_submissions :263
+
+    C->>A: POST /jobs {task_id, agents, ...}
+    A->>D: get_current_user (deps.py:288)
+    D-->>C: 401 no valid identity on request
+    A->>A: validate JobSubmitRequest (schemas.py:701)
+    A-->>C: 422 type, loc, msg only (main.py:306)
+    A->>R: create_job(principal, session, services, body, ...)
+    R->>P: SELECT task WHERE runnable_to(principal)
+    R-->>C: 404 no task / no draft
+    Note over R: draft path: 409 if revision moved
+    R->>R: gateway, overlay, credential preflight,<br/>harness versions, resolve_sandbox, lane checks
+    R-->>C: 404 overlay/credential, 403 not your credential,<br/>409 any JobSubmissionRefused
+    R->>S: submit_task_job(session, subject, ...)
+    S->>P: advisory lock + look for an ACTIVE job (same user+task)
+    S-->>R: active job found: return it (replay) or 409 incompatible
+    S->>S: enforce_ceiling(meter) (SpendRefused)
+    S-->>C: 402 over the spend ceiling
+    S->>P: INSERT job_submissions status=pending + child rows, flush
+    S-->>R: JobSubmission
+    R->>R: _read(job) -> JobSubmissionRead (schemas.py:1654)
+    R-->>D: return
+    D->>P: session.commit() (deps.py:95)
+    R-->>C: 202 JobSubmissionRead
+    Note over P: nothing launched. The worker finds the row later.

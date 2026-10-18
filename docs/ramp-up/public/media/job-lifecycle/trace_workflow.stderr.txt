@@ -1,0 +1,37 @@
+Completing activity as failed ({'activity_id': '5', 'activity_type': 'job_launch', 'attempt': 1, 'namespace': 'default', 'task_queue': 'ge-demo', 'workflow_id': 'job-990037a8-c1c9-44a5-935c-62b5606cbca0', 'workflow_run_id': '888f226b-cfac-457a-8cfc-619e9d0e00c0', 'workflow_type': 'JobWorkflow'})
+Traceback (most recent call last):
+  File "C:\Users\Froredion\Documents\GitHub\general-environments\.venv\Lib\site-packages\temporalio\worker\_activity.py", line 351, in _handle_start_activity_task
+    result = await self._execute_activity(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        start, running_activity, task_token, data_converter
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "C:\Users\Froredion\Documents\GitHub\general-environments\.venv\Lib\site-packages\temporalio\worker\_activity.py", line 681, in _execute_activity
+    return await impl.execute_activity(input)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Froredion\Documents\GitHub\general-environments\.venv\Lib\site-packages\temporalio\worker\_activity.py", line 890, in execute_activity
+    return await input.fn(*input.args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Froredion\Documents\GitHub\loop-engineering\erick-docs\runs\20261018-113751\artifacts\media\job-lifecycle\trace_workflow.py", line 120, in launch
+    raise RuntimeError("worker died inside runner.submit (simulated)")
+RuntimeError: worker died inside runner.submit (simulated)
+launch failed; recovering 990037a8-c1c9-44a5-935c-62b5606cbca0 ({'attempt': 1, 'namespace': 'default', 'run_id': '888f226b-cfac-457a-8cfc-619e9d0e00c0', 'task_queue': 'ge-demo', 'workflow_id': 'job-990037a8-c1c9-44a5-935c-62b5606cbca0', 'workflow_type': 'JobWorkflow'})
+Completing activity as failed ({'activity_id': '8', 'activity_type': 'job_poll', 'attempt': 1, 'namespace': 'default', 'task_queue': 'ge-demo', 'workflow_id': 'job-14ad5c75-66c0-4228-be49-c07f86758137', 'workflow_run_id': 'fabccb64-bb44-4111-9f5a-23b2f8c9a116', 'workflow_type': 'JobWorkflow'})
+Traceback (most recent call last):
+  File "C:\Users\Froredion\Documents\GitHub\general-environments\.venv\Lib\site-packages\temporalio\worker\_activity.py", line 351, in _handle_start_activity_task
+    result = await self._execute_activity(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        start, running_activity, task_token, data_converter
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "C:\Users\Froredion\Documents\GitHub\general-environments\.venv\Lib\site-packages\temporalio\worker\_activity.py", line 681, in _execute_activity
+    return await impl.execute_activity(input)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Froredion\Documents\GitHub\general-environments\.venv\Lib\site-packages\temporalio\worker\_activity.py", line 890, in execute_activity
+    return await input.fn(*input.args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Froredion\Documents\GitHub\loop-engineering\erick-docs\runs\20261018-113751\artifacts\media\job-lifecycle\trace_workflow.py", line 150, in poll
+    raise RuntimeError("worker process lost mid-poll (simulated)")
+RuntimeError: worker process lost mid-poll (simulated)

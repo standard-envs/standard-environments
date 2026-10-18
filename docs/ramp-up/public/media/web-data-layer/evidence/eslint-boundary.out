@@ -1,0 +1,16 @@
+import { useQuery } from "@tanstack/react-query";
+import { fetchRuns } from "@/data/runs-c
+C:\Users\Froredion\Documents\GitHub\general-environments\web\src\modules\grade-panel\rogue.tsx
+  1:1   error    '@tanstack/react-query' import is restricted from being used by a pattern. Modules do not own queries or mutations. The host fetches; the module receives props                                         no-restricted-imports
+  1:10  warning  'useQuery' is defined but never used                                                                                                                                                                    @typescript-eslint/no-unused-vars
+  2:1   error    '@/data/runs-client' import is restricted from being used by a pattern. Modules must not reach the data layer. Declare the resource in ResourceMap and have the host inject it (src/modules/README.md)  no-restricted-imports
+  2:10  warning  'fetchRuns' is defined but never used                                                                                                                                                                   @typescript-eslint/no-unused-vars
+  3:1   error    'next/navigation' import is restricted from being used by a pattern. Modules do not know what page they are on. Express navigation as a `ui.*` intent in ActionMap and let the host route it            no-restricted-imports
+  3:10  warning  'useRouter' is defined but never used                                                                                                                                                                   @typescript-eslint/no-unused-vars
+
+✖ 6 problems (3 errors, 3 warnings)
+
+exit=1
+
+--- same imports from a page path (allowed) ---
+exit=0

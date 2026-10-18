@@ -1,0 +1,21 @@
+$ curl -si http://localhost:3000/api/ge/runs/active   # no cookie -> default identity
+HTTP/1.1 200 OK
+cache-control: no-store
+server-timing: upstream;dur=4.10
+
+$ curl -si -H "Cookie: ge-dev-user-3000=dev-admin" http://localhost:3000/api/ge/runs
+HTTP/1.1 200 OK
+
+$ curl -si -H "Host: evil.example:3000" http://localhost:3000/api/ge/runs   # non-loopback caller
+HTTP/1.1 403 Forbidden
+{"detail":"The development identity bridge serves loopback callers only"}
+
+$ curl -si -X POST http://localhost:3000/api/ge/jobs -d {}   # mutating call, no Origin header
+HTTP/1.1 403 Forbidden
+{"detail":"Request origin is not allowed"}
+
+--- what the (mock) API process saw ---
+[mock-api] GET /runs/active  x-dev-user=dev-contributor
+[mock-api] GET /health  x-dev-user=dev-contributor
+[mock-api] GET /runs/active  x-dev-user=dev-contributor
+[mock-api] GET /runs?limit=1  x-dev-user=dev-admin

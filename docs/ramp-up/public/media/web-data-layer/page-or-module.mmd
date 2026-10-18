@@ -1,0 +1,8 @@
+flowchart TD
+    Q{"What does my change need?"}
+    Q -->|"a new field from the API"| W["1. wire schema (zod) in src/data/*-client.ts<br/>2. camelCase type + mapper in the same file<br/>3. test beside it (*-client.test.ts)"]
+    W --> R{"Who renders it?"}
+    R -->|"a page / component under src/app or src/components<br/>(runs, tasks, benchmarks...)"| PG["Use the hook (runs-hooks.ts, hooks.ts)<br/>Pages MAY import @/data and react-query<br/>Edit the page; test with the page's *.test.tsx"]
+    R -->|"a module under src/modules/*<br/>(grade-panel, criteria-list...)"| MO["Modules get props only (eslint-enforced)<br/>Add the key to ResourceMap (modules/types.ts)<br/>add it to the module's manifest requires<br/>make the HOST supply it (useWorkspace in data/hooks.ts)"]
+    MO --> RX["Module reads data.yourKey<br/>never imports @/data, react-query, next/navigation, next/link"]
+    Q -->|"a button / mutation / navigation"| ACT["Modules: add an ActionMap entry<br/>+ ACTION_CAPABILITY (exhaustive Record)<br/>Pages: call the data function / mutation hook directly"]

@@ -1,0 +1,16 @@
+flowchart TD
+    T["1. db/tables/jobs.py<br/>add Mapped column on JobSubmission :263"]
+    M["2. migrations/versions/YYYYMMDD_name.py<br/>revision, down_revision = current head,<br/>upgrade() + downgrade()"]
+    H["3. db/schema_revision.py<br/>ALEMBIC_HEAD = new revision id"]
+    Q["4. schemas.py<br/>JobSubmitRequest :701 (input)<br/>JobSubmissionRead :1654 (output)"]
+    S["5. services/jobs.py submit_task_job :3000<br/>new keyword arg, write it on JobSubmission(...)"]
+    RT["6. routers/jobs.py<br/>create_job :242 passes body.field<br/>_read :134 copies job.field"]
+    O["7. services/api/openapi.json<br/>python services/api/scripts/export_openapi.py"]
+    TS["8. tests<br/>test_jobs_api.py + migration tests"]
+    W["9. web/src/data/client.ts<br/>jobWireSchema :148 + startRun :676<br/>(hand-written zod, not generated)"]
+    K["10. okf/ notes the diff touches,<br/>attested with ge-okf attest"]
+    X["Also if the field should show in run lists:<br/>RunRead schemas.py:3872 + services/runs.py run_read :414"]
+    T --> M --> H --> Q --> S --> RT --> O --> TS --> W --> K
+    RT -.-> X
+    classDef gate fill:#fde8e8,stroke:#c0392b;
+    class M,H,O gate

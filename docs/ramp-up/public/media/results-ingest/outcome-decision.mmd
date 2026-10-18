@@ -1,0 +1,15 @@
+flowchart TD
+    T[("trial result.json + sidecars<br/>read from disk")]
+    T --> A{"classify_agent_record<br/>step_failures<br/>agent_phase<br/>verifier_phase<br/>grader_attestation<br/>(first non-None wins, results.py:1670)"}
+    A -- "AttemptFailure" --> F["harbor_payload._ge_attempt_outcome = failed<br/>_ge_attempt_failure = phase, code, message, retryable<br/>rewards rewritten to errored / agent_failed<br/>criterion rows deleted"]
+    A -- "None" --> S{"classify_score_reason<br/>every detail = score 0, criteria [],<br/>note says 'judge not invoked'?"}
+    S -- "yes" --> NA["harbor_payload._ge_score_reason = no_answer<br/>(still a scored 0)"]
+    S -- "no" --> OK["rewards scored from verifier_result.rewards<br/>criterion rows from reward-details.json"]
+    F --> Q
+    NA --> Q
+    OK --> Q
+    Q{"run-group outcome CASE<br/>run_groups.py:2064-2100<br/>first match wins"}
+    Q -- "_ge_attempt_outcome = failed" --> O1(["failed"])
+    Q -- "exception_type set OR any errored reward row" --> O2(["void"])
+    Q -- "any scored reward row" --> O3(["scored<br/>(no_answer is a subset)"])
+    Q -- "otherwise" --> O4(["unscored"])

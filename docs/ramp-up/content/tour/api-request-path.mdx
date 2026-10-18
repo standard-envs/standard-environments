@@ -1,0 +1,209 @@
+# 1. API request path and schema
+
+import { Callout, Steps } from 'nextra/components'
+
+`POST /jobs` is the front door. It checks who you are and whether you may run that task, applies a list of refusals, writes **one durable `job_submissions` row** with `status=pending`, and answers `202` before anything runs. Everything a newcomer edits first (a column, a request field, a response field) lives on this path, so this page is also the "add one field to a job" recipe.
+
+<Callout type="info">
+**Evidence.** The Python API could not start normally here. The real `create_app()`, `create_job` and `submit_task_job` were run against a local Postgres through a throwaway placeholder for the missing `harbor` modules (kept outside the repo). Alembic ran for real with no placeholder. Anything marked **read** was not triggered.
+</Callout>
+
+## Step 1: the call path
+
+```mermaid
+sequenceDiagram
+    participant C as Client (web bridge / curl)
+    participant A as FastAPI app<br/>main.py create_app :537
+    participant D as deps.py<br/>CurrentUser :345, DbSession :368
+    participant R as routers/jobs.py<br/>create_job :242
+    participant S as services/jobs.py<br/>submit_task_job :3000
+    participant P as Postgres<br/>job_submissions :263
+
+    C->>A: POST /jobs {task_id, agents, ...}
+    A->>D: get_current_user (deps.py:288)
+    D-->>C: 401 no valid identity on request
+    A->>A: validate JobSubmitRequest (schemas.py:701)
+    A-->>C: 422 type, loc, msg only (main.py:306)
+    A->>R: create_job(principal, session, services, body, ...)
+    R->>P: SELECT task WHERE runnable_to(principal)
+    R-->>C: 404 no task / no draft
+    Note over R: draft path: 409 if revision moved
+    R->>R: gateway, overlay, credential preflight,<br/>harness versions, resolve_sandbox, lane checks
+    R-->>C: 404 overlay/credential, 403 not your credential,<br/>409 any JobSubmissionRefused
+    R->>S: submit_task_job(session, subject, ...)
+    S->>P: advisory lock + look for an ACTIVE job (same user+task)
+    S-->>R: active job found: return it (replay) or 409 incompatible
+    S->>S: enforce_ceiling(meter) (SpendRefused)
+    S-->>C: 402 over the spend ceiling
+    S->>P: INSERT job_submissions status=pending + child rows, flush
+    S-->>R: JobSubmission
+    R->>R: _read(job) -> JobSubmissionRead (schemas.py:1654)
+    R-->>D: return
+    D->>P: session.commit() (deps.py:95)
+    R-->>C: 202 JobSubmissionRead
+    Note over P: nothing launched. The worker finds the row later.
+```
+
+*Call path from client to Postgres, with the status code at each exit. Source: `services/api/src/ge_api/routers/jobs.py:242 create_job`.*
+
+<Steps>
+
+### Identity and session
+
+`deps.py:288 get_current_user` returns a `Principal` or **401**. On the default dev backend a missing `X-Dev-User` header means `dev-contributor`. `DbSession` (`deps.py:368`) commits after the handler returns and rolls back on any exception, so **handlers never call `commit()`** and every `HTTPException` undoes the writes.
+
+### Body validation
+
+`schemas.py:701 JobSubmitRequest` has `extra="forbid"` and a model validator: exactly one of `task_id` or (`draft_id` + `expected_revision_id`), `targets` XOR `agents`/`models`. Failures are **422** with only `type/loc/msg` (the offending input is deliberately not echoed).
+
+### `create_job` and `submit_task_job`
+
+`create_job` resolves the task (`runnable_to(principal)`; someone else's private task is a **404**, not a 403), then one `try` translates domain errors to **409**. It calls `services/jobs.py:3000 submit_task_job`, which checks `task.archive_digest`, estimates cost, takes an advisory lock per user+task, replays an identical active job, enforces the spend ceiling (**402**), and finally `session.add(JobSubmission(status=PENDING, ...))` plus `flush()`.
+
+### The row
+
+`db/tables/jobs.py:263 JobSubmission`. A real result of the happy path against the local DB: `kind=harbor_run status=pending environment=docker max_attempts=3 orchestration=temporal workflow_run_id=NULL`. That last `NULL` is exactly what the worker's dispatcher scans for.
+
+</Steps>
+
+## Step 2: what the route really returns (RAN)
+
+![Terminal capture of the real POST /jobs 202 body (36 fields), the job_submissions row written, replay returning the same job_id, and the 409/404/402 cases](/media/api-request-path/term-happy.png)
+
+*Captured output of the happy path, laid out in a terminal-styled page. It shows the full 36-field 202 body, the row, an identical resubmit returning the **same** `job_id` (not an error), a 409 for a different intent, a 404 for a non-owner, and a 402 with zero rows left behind (rollback).*
+
+## Step 3: which refusal do you get?
+
+```mermaid
+flowchart TD
+    start(["POST /jobs"]) --> id{"identity?<br/>deps.py:288"}
+    id -- "none / unknown dev user" --> c401["401"]
+    id -- ok --> prof{"OIDC account has no first+last name?<br/>deps.py:311"}
+    prof -- yes --> c403a["403"]
+    prof -- no --> body{"body valid?<br/>JobSubmitRequest<br/>extra=forbid"}
+    body -- no --> c422["422"]
+    body -- yes --> subj{"task runnable_to(principal)?<br/>or caller's own draft?"}
+    subj -- no --> c404a["404 no task / no draft"]
+    subj -- "draft moved" --> c409a["409 draft changed"]
+    subj -- yes --> chain{"gateway / lane / sandbox /<br/>harness versions / continuation<br/>routers/jobs.py:297-357"}
+    chain -- "JobSubmissionRefused" --> c409b["409"]
+    chain -- "skill overlay or credential missing" --> c404b["404"]
+    chain -- "credential not yours" --> c403b["403"]
+    chain -- ok --> sub{"submit_task_job<br/>services/jobs.py:3000"}
+    sub -- "refusal inside (no archive_digest,<br/>bad credential, bad launch option,<br/>active job with other intent...)" --> c409c["409"]
+    sub -- "SpendRefused (enforce_ceiling)" --> c402["402"]
+    sub -- "active job, same intent" --> c202r["202 same job_id (replay)"]
+    sub -- ok --> c202["202 new pending row"]
+```
+
+*Order of checks decides the code you see. Example: a bogus `credential_id` on a task with no `archive_digest` gives the archive 409 first, because that check fires before the credential lookup.*
+
+![Terminal capture of 16 requests and their real replies: 401, 422 x6, 404 x5, 409 x3, 202](/media/api-request-path/term-refusals.png)
+
+*The 16 requests and their actual replies.*
+
+| Code | When | Evidence |
+| --- | --- | --- |
+| 202 | accepted, or an identical replay of an active job (same `job_id`) | run |
+| 401 | no or unknown identity (`X-Dev-User: nobody-here`) | run |
+| 402 | `SpendRefused`: estimate over the per-job ceiling (`estimated $1.50 exceeds the per-job ceiling of $0.01`) | run |
+| 403 | OIDC account missing first and last name; credential belonging to another user | read |
+| 404 | `no task <id>` (absent **or not visible to you**), no draft, no skill overlay, no credential | run |
+| 409 | any `JobSubmissionRefused`: gateway not configured, lane not allowed, no `archive_digest`, incompatible active job, bad launch option, draft moved | run (gateway, lane, archive, incompatible intent) |
+| 422 | body fails `JobSubmitRequest` | run |
+| 503 / 500 | task store unreachable / unhandled | read |
+
+Gotchas: `openapi.json` documents only 202 and 422 for `createJob`, so generated clients cannot see the others. The module docstring at `routers/jobs.py:12` ("Two status codes carry all the refusals") is stale; trust the `except` ladder at `:408-444`. A repeat submit with the same intent is not an error; to change intent you must cancel the active job.
+
+## Step 4: add one field to a job
+
+```mermaid
+flowchart TD
+    T["1. db/tables/jobs.py<br/>add Mapped column on JobSubmission :263"]
+    M["2. migrations/versions/YYYYMMDD_name.py<br/>revision, down_revision = current head,<br/>upgrade() + downgrade()"]
+    H["3. db/schema_revision.py<br/>ALEMBIC_HEAD = new revision id"]
+    Q["4. schemas.py<br/>JobSubmitRequest :701 (input)<br/>JobSubmissionRead :1654 (output)"]
+    S["5. services/jobs.py submit_task_job :3000<br/>new keyword arg, write it on JobSubmission(...)"]
+    RT["6. routers/jobs.py<br/>create_job :242 passes body.field<br/>_read :134 copies job.field"]
+    O["7. services/api/openapi.json<br/>python services/api/scripts/export_openapi.py"]
+    TS["8. tests<br/>test_jobs_api.py + migration tests"]
+    W["9. web/src/data/client.ts<br/>jobWireSchema :148 + startRun :676<br/>(hand-written zod, not generated)"]
+    K["10. okf/ notes the diff touches,<br/>attested with ge-okf attest"]
+    X["Also if the field should show in run lists:<br/>RunRead schemas.py:3872 + services/runs.py run_read :414"]
+    T --> M --> H --> Q --> S --> RT --> O --> TS --> W --> K
+    RT -.-> X
+    classDef gate fill:#fde8e8,stroke:#c0392b;
+    class M,H,O gate
+```
+
+*The ordered file list. Red nodes are the three contract gates that fail if you forget them.*
+
+Pick the variant first:
+
+| You want | Touch |
+| --- | --- |
+| A value only the **worker** needs | table + migration + `ALEMBIC_HEAD` + `submit_task_job` (+ worker). Skip schemas and `openapi.json`. |
+| Something the **caller sends** | add to `JobSubmitRequest` (optional with a default, since `extra="forbid"` and old clients exist) → `create_job` passes `body.x` → `submit_task_job(x=...)` → row. |
+| Something the **caller reads** | column → `JobSubmissionRead` (`schemas.py:1654`) → `_read` (`routers/jobs.py:134`). |
+| Also shown in the **runs list** | also `RunRead` (`schemas.py:3872`) and `services/runs.py run_read` (`:414`). CLAUDE.md Code rule 8 (parity). |
+
+Details that bite:
+
+- Give a `NOT NULL` column a `server_default` so existing rows migrate without a backfill.
+- If the field is part of the job's *intent*, add it to `_incompatible_active_fields` (`services/jobs.py:2672`), otherwise a replay with a different value silently returns the old job.
+- `ALEMBIC_HEAD` in `db/schema_revision.py:3` must equal your new revision: the worker refuses to start against a database whose revision differs, and `test_runtime_schema_revision_is_the_single_alembic_head` fails until you do.
+- Re-export the contract with `python services/api/scripts/export_openapi.py` and commit `services/api/openapi.json`. Editing a route **docstring** also changes that file.
+- Precedent to copy: commit `58856c675` ("155: add stage-aware run recovery") for `failure_retryable`; the simplest column-only migration is `migrations/versions/20261012_job_graded_in_place.py`.
+- The web side is hand-written zod, not generated from `openapi.json`: see [the next page](/tour/web-data-layer).
+
+## Step 5: write and verify the migration (RAN, local DB only)
+
+A scratch revision `c0ffee000001` (adds nullable `job_submissions.rampup_note TEXT`, on top of `b7e1a6c93f20`) was applied through a copy of `alembic.ini` outside the repo; the repo's `env.py` ran unmodified. The recording is a **replay of captured output** (timing is synthetic).
+
+<Cast src="/media/api-request-path/migration-roundtrip.cast" rows={30} />
+
+*Press play. Watch for: `heads` moves to the scratch revision; `ALEMBIC_HEAD` is now stale; `--sql` previews the DDL inside `BEGIN; ... COMMIT;`; the worker's schema gate says `REFUSES TO START -> database schema mismatch: code=b7e1a6c93f20 database=c0ffee000001`; `alembic check` reports `remove_column` until the ORM has the column; `downgrade -1` removes it.*
+
+![Terminal capture of the scratch Alembic round trip](/media/api-request-path/term-migration.png)
+
+*The same session as a still, for reading at your own pace.*
+
+The migration suite, run for real on a private DB: `test_exactly_one_alembic_head`, `test_runtime_schema_revision_is_the_single_alembic_head`, `test_schema_matches_models`, `test_migration_round_trips` (downgrade to base, upgrade to head), `test_no_downgrade_commits_part_way`: **5 passed in 16.45s**.
+
+Workflow for a real migration: edit the ORM; write the migration by hand or `alembic revision --autogenerate -m ...` and **read** the result (autogenerate can miss server defaults, enums and `postgresql_where` indexes); `upgrade head`; `downgrade -1`; `upgrade head`; `alembic check`; bump `ALEMBIC_HEAD`; `make contracts-schema`. Downgrades must stay in one transaction (no `autocommit_block`).
+
+<Callout type="warning">
+`ApiSettings.required_database_url()` has no default, so Alembic uses whatever `GE_API_DATABASE_URL` or `.env` says. In a real checkout with a `.env`, check the URL before any Alembic command, and use your own `ge_test_<ticket>` database.
+</Callout>
+
+## Conventions
+
+- The request model is strict (`extra="forbid"`), the response model is lenient; adding a response field never breaks old web code, adding a required request field breaks every client.
+- **202 means "row exists", not "running".**
+- Domain errors are plain exceptions translated in the router: raise `JobSubmissionRefused` (409) from services, never `HTTPException`.
+- Visibility hides rather than forbids: another user's private task or job is a 404. If you add a rule like this, say so in the OKF note (CLAUDE.md OKF rule 3).
+- A task created on the dev backend defaults to `benchmark` visibility (runnable by everyone).
+
+## Where to start reading
+
+1. `services/api/src/ge_api/routers/jobs.py` (`:236-446 create_job`, `:134 _read`): the whole route and error ladder.
+2. `schemas.py:701-787` and `:1654-1710`: the wire contract.
+3. `deps.py:83-98, 288-302, 345-370`: identity, session, aliases.
+4. `services/jobs.py:3000-3692`, focusing on `:3191`, `:3429-3485`, `:3569-3659`.
+5. `db/tables/jobs.py:263-420`; then `migrations/env.py`, `alembic.ini`, `20261012_job_graded_in_place.py`.
+6. `tests/test_migrations.py:45-90, 3070-3125` and `tests/test_jobs_api.py:663`; fixtures in `ge_api/testing.py:405-460`.
+
+## Try it
+
+Needs the repo venv and a local Postgres you own.
+
+```sh
+cd services/api
+export GE_API_DATABASE_URL=postgresql+asyncpg://ge:ge@127.0.0.1:5432/ge_test_<ticket>   # local only
+python -m alembic -c alembic.ini upgrade head
+python -m alembic -c alembic.ini current        # -> b7e1a6c93f20 (head)
+python -m alembic -c alembic.ini heads          # one line
+python -m alembic -c alembic.ini check          # -> No new upgrade operations detected.
+```
+
+You should see the outputs in the comments (the `alembic check` run also prints a harmless SQLAlchemy "Computed default" UserWarning first). Then, on a branch: add `rampup_note: Mapped[str | None]` to `JobSubmission`, write the migration, bump `ALEMBIC_HEAD`, add `rampup_note: str | None = None` to `JobSubmissionRead` and copy it in `_read`. `export_openapi.py` should then add a `rampup_note` property (`anyOf string/null`) under `JobSubmissionRead`, and `alembic check` should print `No new upgrade operations detected.`

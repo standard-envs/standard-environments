@@ -1,0 +1,93 @@
+$ gate_dryrun.py services/api/src/ge_api/routers/jobs.py web/src/data/runs-client.ts
+PR paths:
+   services/api/src/ge_api/routers/jobs.py
+   web/src/data/runs-client.ts
+test_kind per path: {'services/api/src/ge_api/routers/jobs.py': None, 'web/src/data/runs-client.ts': None}
+contract_targets  : ['contracts-okf', 'contracts-temp', 'contracts-openapi', 'contracts-schema']
+production_gate   : 'contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web' | affected static checks
+touched_surfaces  : python_roots=['services/api/tests'] web=True unknown=[]
+test_label        : ''
+--- execute_gate (commands printed, not run) ---
+pre-push: running affected static checks (make contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web)
+  RUN: make contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web
+pre-push: testing PR surfaces: services/api/tests, web
+  RUN: uv run python scripts/suite_lock.py -- uv run pytest -c pyproject.toml services/api/tests -q -n auto --dist loadfile
+  RUN: pnpm --dir web exec vitest run
+
+$ gate_dryrun.py services/api/src/ge_api/routers/jobs.py web/src/data/runs-client.ts services/api/tests/test_jobs_api.py web/src/data/runs-client.test.ts
+PR paths:
+   services/api/src/ge_api/routers/jobs.py
+   web/src/data/runs-client.ts
+   services/api/tests/test_jobs_api.py
+   web/src/data/runs-client.test.ts
+test_kind per path: {'services/api/src/ge_api/routers/jobs.py': None, 'web/src/data/runs-client.ts': None, 'services/api/tests/test_jobs_api.py': 'python', 'web/src/data/runs-client.test.ts': 'web'}
+contract_targets  : ['contracts-okf', 'contracts-temp', 'contracts-openapi', 'contracts-schema']
+production_gate   : 'contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web' | affected static checks
+touched_surfaces  : python_roots=['services/api/tests'] web=True unknown=[]
+test_label        : '1 touched Python test files + 1 touched web test files'
+--- execute_gate (commands printed, not run) ---
+pre-push: running affected static checks (make contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web)
+  RUN: make contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web
+pre-push: testing PR surfaces: services/api/tests, web
+pre-push: running 1 touched Python test files + 1 touched web test files
+  RUN: uv run python scripts/suite_lock.py -- uv run pytest -c pyproject.toml services/api/tests -q -n auto --dist loadfile
+  RUN: pnpm --dir web exec vitest run
+
+$ gate_dryrun.py services/api/src/ge_api/routers/jobs.py
+PR paths:
+   services/api/src/ge_api/routers/jobs.py
+test_kind per path: {'services/api/src/ge_api/routers/jobs.py': None}
+contract_targets  : ['contracts-okf', 'contracts-temp', 'contracts-openapi', 'contracts-schema']
+production_gate   : 'contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py' | affected static checks
+touched_surfaces  : python_roots=['services/api/tests'] web=False unknown=[]
+test_label        : ''
+--- execute_gate (commands printed, not run) ---
+pre-push: running affected static checks (make contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py)
+  RUN: make contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py
+pre-push: testing PR surfaces: services/api/tests
+  RUN: uv run python scripts/suite_lock.py -- uv run pytest -c pyproject.toml services/api/tests -q -n auto --dist loadfile
+
+$ gate_dryrun.py web/src/app/(app)/runs/page.tsx
+PR paths:
+   web/src/app/(app)/runs/page.tsx
+test_kind per path: {'web/src/app/(app)/runs/page.tsx': None}
+contract_targets  : ['contracts-okf', 'contracts-temp']
+production_gate   : 'contracts-okf contracts-temp lint-web' | affected static checks
+touched_surfaces  : python_roots=[] web=True unknown=[]
+test_label        : ''
+--- execute_gate (commands printed, not run) ---
+pre-push: running affected static checks (make contracts-okf contracts-temp lint-web)
+  RUN: make contracts-okf contracts-temp lint-web
+pre-push: testing PR surfaces: web
+  RUN: pnpm --dir web exec vitest run
+
+$ gate_dryrun.py okf/architectures/run-submission.md
+PR paths:
+   okf/architectures/run-submission.md
+test_kind per path: {'okf/architectures/run-submission.md': None}
+contract_targets  : ['contracts-okf', 'contracts-temp']
+production_gate   : 'contracts-okf contracts-temp' | affected static checks
+touched_surfaces  : python_roots=[] web=False unknown=[]
+test_label        : ''
+--- execute_gate (commands printed, not run) ---
+pre-push: running affected static checks (make contracts-okf contracts-temp)
+  RUN: make contracts-okf contracts-temp
+
+$ gate_dryrun.py services/api/src/ge_api/routers/jobs.py services/api/migrations/versions/x.py Dockerfile.foo infra/foo.sh
+PR paths:
+   services/api/src/ge_api/routers/jobs.py
+   services/api/migrations/versions/x.py
+   Dockerfile.foo
+   infra/foo.sh
+test_kind per path: {'services/api/src/ge_api/routers/jobs.py': None, 'services/api/migrations/versions/x.py': None, 'Dockerfile.foo': None, 'infra/foo.sh': None}
+contract_targets  : ['contracts-okf', 'contracts-temp', 'contracts-policy', 'contracts-openapi', 'contracts-schema']
+production_gate   : 'contracts-okf contracts-temp contracts-policy contracts-openapi contracts-schema lint-py type-py' | affected static checks
+touched_surfaces  : python_roots=['services/api/tests', 'packages/ge-core/tests/test_storage_removal_guard.py', 'packages/ge-core/tests', 'cli/tests'] web=False unknown=['Dockerfile.foo']
+test_label        : ''
+--- execute_gate (commands printed, not run) ---
+pre-push: running affected static checks (make contracts-okf contracts-temp contracts-policy contracts-openapi contracts-schema lint-py type-py)
+  RUN: make contracts-okf contracts-temp contracts-policy contracts-openapi contracts-schema lint-py type-py
+pre-push: no test surface for ['Dockerfile.foo']
+pre-push: testing PR surfaces: services/api/tests, packages/ge-core/tests/test_storage_removal_guard.py, packages/ge-core/tests, cli/tests
+  RUN: uv run python scripts/suite_lock.py -- uv run pytest -c pyproject.toml services/api/tests packages/ge-core/tests cli/tests -q -n auto --dist loadfile
+

@@ -1,0 +1,49 @@
+$ git diff --stat origin/main
+ services/api/src/ge_api/routers/jobs.py | 1 +
+ web/src/data/runs-client.ts             | 1 +
+ 2 files changed, 2 insertions(+)
+
+$ OKF impact okf/ --policy okf/coverage-policy.json --base origin/main
+
+OKF Impact Check
+Base: origin/main
+Changed paths: 2
+Unmapped paths: 0
+services/api/src/ge_api/routers/jobs.py requires: okf/architectures/run-submission.md
+web/src/data/runs-client.ts requires: okf/architectures/run-outcome-classification.md, 
+okf/runbooks/workos-auth-foundation.md
+FAILED
+[exit 1]
+
+$ OKF attest okf/architectures/run-submission.md --by claude/rampup-demo --name rampup-demo --method Read the create_job passage against routers/jobs.py; the demo edit is a comment, so no sentence changed. Rest of the note not re-read. --details Demo only: a comment added to jobs.py.
+Recorded 1 reread record(s) in okf\attestations\2026-10-18-rampup-demo-2de924.yaml
+[exit 0]
+
+$ OKF attest okf/architectures/run-outcome-classification.md --by claude/rampup-demo --name rampup-demo --dependency-only --method searched the body for runs-client and startRun; no passage names the file. Not read otherwise.
+Recorded 1 dependency-only record(s) in okf\attestations\2026-10-18-rampup-demo-2de924.yaml
+[exit 0]
+
+$ cat okf/attestations/2026-10-18-rampup-demo-*.yaml
+- note: "okf/architectures/run-submission.md"
+  by: "claude/rampup-demo"
+  at: "2026-10-18T04:11:24Z"
+  kind: reread
+  status: pass
+  method: "Read the create_job passage against routers/jobs.py; the demo edit is a comment, so no sentence changed. Rest of the note not re-read."
+  details: "Demo only: a comment added to jobs.py."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/rampup-demo"
+  at: "2026-10-18T04:11:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for runs-client and startRun; no passage names the file. Not read otherwise."
+
+$ OKF impact okf/ --policy okf/coverage-policy.json --base origin/main
+
+OKF Impact Check
+Base: origin/main
+Changed paths: 3
+Unmapped paths: 0
+PASSED
+[exit 0]
+

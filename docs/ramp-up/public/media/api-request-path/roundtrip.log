@@ -1,0 +1,58 @@
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c scratch/alembic.ini heads
+c0ffee000001 (head)
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c scratch/alembic.ini current
+b7e1a6c93f20
+
+$ grep ALEMBIC_HEAD C:/Users/Froredion/Documents/GitHub/general-environments/services/api/src/ge_api/db/schema_revision.py
+ALEMBIC_HEAD = "b7e1a6c93f20"
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c scratch/alembic.ini upgrade b7e1a6c93f20:c0ffee000001 --sql
+INFO  [alembic.runtime.migration] Generating static SQL
+BEGIN;
+
+INFO  [alembic.runtime.migration] Running upgrade b7e1a6c93f20 -> c0ffee000001, scratch: job_submissions.rampup_note
+-- Running upgrade b7e1a6c93f20 -> c0ffee000001
+
+ALTER TABLE job_submissions ADD COLUMN rampup_note TEXT;
+
+UPDATE alembic_version SET version_num='c0ffee000001' WHERE alembic_version.version_num = 'b7e1a6c93f20';
+
+COMMIT;
+
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe colcheck.py
+alembic_version = b7e1a6c93f20
+job_submissions.rampup_note -> NO SUCH COLUMN
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c scratch/alembic.ini upgrade head
+INFO  [alembic.runtime.migration] Running upgrade b7e1a6c93f20 -> c0ffee000001, scratch: job_submissions.rampup_note
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe colcheck.py
+alembic_version = c0ffee000001
+job_submissions.rampup_note -> [('rampup_note', 'text', 'YES')]
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c scratch/alembic.ini heads
+c0ffee000001 (head)
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe gatecheck.py
+gate: REFUSES TO START -> database schema mismatch: code=b7e1a6c93f20 database=c0ffee000001
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c scratch/alembic.ini check
+INFO  [alembic.autogenerate.compare.tables] Detected removed column 'job_submissions.rampup_note'
+ERROR [alembic.util.messaging] New upgrade operations detected: [('remove_column', None, 'job_submissions', Column('rampup_note', TEXT(), table=<job_submissions>))]
+FAILED: New upgrade operations detected: [('remove_column', None, 'job_submissions', Column('rampup_note', TEXT(), table=<job_submissions>))]
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c scratch/alembic.ini downgrade -1
+INFO  [alembic.runtime.migration] Running downgrade c0ffee000001 -> b7e1a6c93f20, scratch: job_submissions.rampup_note
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe colcheck.py
+alembic_version = b7e1a6c93f20
+job_submissions.rampup_note -> NO SUCH COLUMN
+
+$ (cd C:/Users/Froredion/Documents/GitHub/general-environments/services/api && /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe -m alembic -c alembic.ini check)
+No new upgrade operations detected.
+
+$ /c/Users/Froredion/Documents/GitHub/general-environments/.venv/Scripts/python.exe gatecheck.py
+gate: OK (code ALEMBIC_HEAD=b7e1a6c93f20 == database)

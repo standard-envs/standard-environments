@@ -1,0 +1,86 @@
+
+ RUN  v5.0.2 C:/Users/Froredion/Documents/GitHub/general-environments/web
+
+ ✓ src/lib/verifier.test.ts > deriveVerdict — real reward artifacts > reads the passing codex run 7ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — real reward artifacts > reads the partially-scoring claude-code run on the same task 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — real reward artifacts > recomputes each dimension from its own criteria and finds agreement 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — real reward artifacts > keeps the judge's literal answer beside the numeric score 2ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — real reward artifacts > carries judge reasoning through, which is the actionable half 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — real reward artifacts > records the judge's provenance 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — degenerate inputs > survives a void trial with no artifacts at all 2ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — degenerate inputs > reports a score with no details rather than inventing criteria 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — degenerate inputs > never counts the `reward` aggregate as a dimension 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — degenerate inputs > flags a reported score that disagrees with its own criteria 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — degenerate inputs > weights criteria rather than averaging them flat 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — degenerate inputs > falls back to the slug when a criterion has no description 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — degenerate inputs > does not divide by zero on a dimension with no criteria 0ms
+ ✓ src/lib/verifier.test.ts > presentGate — authoritative server row > copies the server outcome even when numeric columns suggest otherwise 2ms
+ ✓ src/lib/verifier.test.ts > presentGate — authoritative server row > does not claim an unestablished quality check failed 0ms
+ ✓ src/lib/verifier.test.ts > presentGate — authoritative server row > never cites a missing oracle score for nop_positive 0ms
+ ✓ src/lib/verifier.test.ts > presentGate — authoritative server row > distinguishes a missing row from an explicit not_run row 0ms
+ ✓ src/lib/verifier.test.ts > presentGate — authoritative server row > renders a void reward as absent evidence, never zero 1ms
+ ✓ src/lib/verifier.test.ts > presentGate — authoritative server row > fails closed when a newer server sends an unknown outcome 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — a verifier that never judged > names the zero as not judged and keeps the verifier's note 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — a verifier that never judged > trusts the structured score reason over the note text 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — a verifier that never judged > does not call a programmatic total not-judged 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — a verifier that never judged > scopes no_answer to the zero, criteria-less dimension it came from 9ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — task-specific reward-details.json (419) > does not throw and reports foreignDetails instead of dimensions 2ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — task-specific reward-details.json (419) > does not treat a scored entry with non-array criteria or a numeric note as a dimension (Codex P2, PR 415) 2ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — task-specific reward-details.json (419) > does not treat a scored entry whose judge fields are not strings as a dimension (Codex P2, PR 415 r3) 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — task-specific reward-details.json (419) > does not treat a scored entry whose criterion name is not a string as a dimension (Codex P2, PR 415 r4) 0ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — task-specific reward-details.json (419) > folds RewardKit's list-form dimension (retries) into one dimension with pooled criteria (Codex P2, PR 415 r5) 1ms
+ ✓ src/lib/verifier.test.ts > deriveVerdict — task-specific reward-details.json (419) > still treats the platform's own {dim: {score}} shape as dimensions 0ms
+ ✓ src/lib/verifier.test.ts > draws the verdict from stored criteria when the grader wrote no rewardkit file 1ms
+ ✓ src/lib/verifier.test.ts > has no details when no stored criterion binds to a scored dimension 0ms
+ ✓ src/lib/verifier.test.ts > keeps every stored criterion of one dimension, in order, each with its own text 1ms
+ ✓ src/lib/verifier.test.ts > reports an errored criterion as a note, never as a failed criterion 0ms
+ ✓ src/lib/verifier.test.ts > mergeRewardDetails > retains indexed reasoning and missing criteria in a partial report 0ms
+ ✓ src/lib/verifier.test.ts > retains judged criteria beside a native criterion error 0ms
+ ✓ src/lib/verifier.test.ts > keeps a scored criterion with a blank error "" 0ms
+ ✓ src/lib/verifier.test.ts > keeps a scored criterion with a blank error "   " 0ms
+ ✓ src/lib/verifier.test.ts > keeps a scored criterion with a blank error "\n\t" 0ms
+ ✓ src/modules/verifier-panel/module.test.tsx > renders reported dimensions without inventing an aggregate or criteria 68ms
+ ✓ src/modules/verifier-panel/module.test.tsx > calls a trial scored without details graded, and says only what is missing 13ms
+ ✓ src/modules/verifier-panel/module.test.tsx > never calls a trial the verifier did not judge partly measured 11ms
+ ✓ src/modules/verifier-panel/module.test.tsx > reports no score when nothing was scored 5ms
+ ✓ src/modules/verifier-panel/module.test.tsx > shows a reward-only mean score independently of the aggregate 9ms
+ ✓ src/modules/verifier-panel/module.test.tsx > keeps reward-only dimensions beside partial criteria without duplicating detailed scores 14ms
+ ✓ src/modules/verifier-panel/module.test.tsx > shows the task's declared automated grading method 8ms
+ ✓ src/modules/verifier-panel/module.test.tsx > shows the task's declared llm_judge grading method 7ms
+ ✓ src/modules/verifier-panel/module.test.tsx > shows the task's declared hybrid grading method 10ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > treats a scalar reward of 0 as scored without requiring criterion details or a gate 14ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > treats a scalar reward of 0.12 as scored without requiring criterion details or a gate 9ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > treats a scalar reward of 1 as scored without requiring criterion details or a gate 8ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > does not describe absent results as scalar-only grades 7ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > shows the real aggregate for a passing run 18ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > labels a legacy-note no-answer attempt as not graded 8ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > labels a structured no-answer attempt as not graded 6ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > preserves mixed grades with score reason null 14ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > preserves mixed grades with score reason no_answer 5ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > keeps a fractional dimension score distinct from a zero aggregate 32ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > keeps a void trial's dash despite legacy-note no-answer evidence 8ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > keeps a void trial's dash despite structured no-answer evidence 5ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the headline score > renders a void trial as a dash, never a zero 4ms
+ ✓ src/modules/verifier-panel/module.test.tsx > criteria > lists every real criterion with its judged answer 20ms
+ ✓ src/modules/verifier-panel/module.test.tsx > criteria > expands a failing criterion by default and collapses passing ones 12ms
+ ✓ src/modules/verifier-panel/module.test.tsx > criteria > reveals a passing criterion's reasoning on click 187ms
+ ✓ src/modules/verifier-panel/module.test.tsx > criteria > warns when a reported score disagrees with its own criteria 8ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the gate ladder > renders real nop and oracle rungs as passing 14ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the gate ladder > prints a dash for a rung that never ran, not a zero 13ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the gate ladder > surfaces the harness code behind a voided gate run 14ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the gate ladder > names ge/nop-positive as the blocker it is 10ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the gate ladder > offers the gate run exactly while nothing has run 93ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the gate ladder > shows no gate button once the gate has run 33ms
+ ✓ src/modules/verifier-panel/module.test.tsx > the gate ladder > can be hidden when the gate is shown elsewhere on screen 9ms
+ ✓ src/modules/verifier-panel/module.test.tsx > task-specific reward details (419) > renders without crashing and shows the fallback text instead of dimensions 7ms
+ ✓ src/modules/verifier-panel/module.test.tsx > task-specific reward details (419) > counts task-specific details as measured evidence, not an awaited grade (Codex P2, PR 415 r4) 6ms
+ ✓ src/modules/verifier-panel/module.test.tsx > shows evidence read failures without claiming explanations were not recorded 9ms
+ ✓ src/modules/verifier-panel/module.test.tsx > shows retained evidence validation warning only when invalid=true 14ms
+ ✓ src/modules/verifier-panel/module.test.tsx > shows retained evidence validation warning only when invalid=false 14ms
+ ✓ src/modules/verifier-panel/module.test.tsx > preserves a recorded dimension whose name collides with a criterion ID 11ms
+
+ Test Files  2 passed (2)
+      Tests  77 passed (77)
+   Start at  12:10:54
+   Duration  27.13s (environment 79%, setup 13%, import 5%, tests 2%, transform 1%)
+
