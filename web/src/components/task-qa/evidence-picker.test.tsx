@@ -9,7 +9,8 @@ vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
 vi.mock("@/data/analyses-client", () => ({ fetchAnalyses: vi.fn(async () => []) }));
-vi.mock("@/data/task-qa-client", () => ({
+vi.mock("@/data/task-qa-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/task-qa-client")>(),
   qaRequest: vi.fn(async (path: string) =>
     path.endsWith("/evidence-choices")
       ? {
@@ -25,6 +26,8 @@ vi.mock("@/data/task-qa-client", () => ({
         }
       : path.includes("/task-runs") ? { items: [], next_offset: null } : []),
 }));
+
+vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
 
 /** An empty preset cannot replace saved evidence, and the user can leave it. */
 it("blocks an empty group selection and lets the user recover to task-only evidence", async () => {

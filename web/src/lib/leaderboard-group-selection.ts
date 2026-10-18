@@ -12,6 +12,7 @@ function serverSnapshot() { return null; }
 export function useLeaderboardGroupSelection(userId: string, benchmarkId: string, enabled = true) {
   const key = storageKey(userId, benchmarkId);
   const restoringHistory = useRef(false);
+  /** Observe history traversal separately from shared preference changes. */
   const subscribe = useCallback((listener: () => void) => {
     /** Restore entry-specific choices only for an actual history traversal. */
     const restore = () => { restoringHistory.current = true; listener(); };
