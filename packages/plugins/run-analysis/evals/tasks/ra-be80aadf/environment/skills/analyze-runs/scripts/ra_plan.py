@@ -183,7 +183,9 @@ def task_section(run: ra_report.Run, task_id: str) -> str:
     ]
     state, messages = run.results.get(task_id, ("", []))
     if state == "invalid":
-        # The messages echo what the last agent wrote from untrusted files: one line each.
+        # Review (PR 1054), shown invalid: the echoed values come from run files this analyst
+        # reads anyway, and the brief says to treat their text as data; naming the rejected
+        # value is what lets it fix the field. one_line keeps each on its own line.
         reasons = "; ".join(ra_common.one_line(message) for message in messages)
         lines.append(f"- your previous analysis of this task was refused; fix: {reasons}")
     lines.append("- executions:")
