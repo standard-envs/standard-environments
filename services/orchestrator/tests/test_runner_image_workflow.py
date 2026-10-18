@@ -59,9 +59,11 @@ async def test_concurrent_launches_join_one_run_and_waiter_cancel_is_local(
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     key = Ed25519PrivateKey.generate()
-    monkeypatch.setattr(
-        "ge_api.services.temporal_control.public_key", lambda: key.public_key()
-    )
+    for target in (
+        "ge_api.services.temporal_control.public_key",
+        "ge_api.temporal_client.public_key",
+    ):
+        monkeypatch.setattr(target, lambda: key.public_key())
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"runner-test-{uuid4()}"
         receipt_queue = f"{queue}-receipts"

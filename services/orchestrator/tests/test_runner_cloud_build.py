@@ -1,5 +1,6 @@
 """Controller storage fences and guest token bootstrap obey production protocols."""
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -198,6 +199,26 @@ async def test_storage_intent_and_cleanup_are_generation_fenced(tmp_path):
         await client.delete_source("source", "1")
     assert "source" in client.bucket.objects
     assert client.bucket.calls[-1] == ("delete", "source", 1)
+
+
+async def test_upload_source_streams_its_digest(tmp_path, monkeypatch):
+    """The upload digest is read in chunks, never as one whole-file read."""
+    client = object.__new__(GoogleCloudBuild)
+    client.bucket = Bucket()
+    archive = tmp_path / "source.tar.gz"
+    archive.write_bytes(b"authorized")
+    original = Path.read_bytes
+
+    def read_bytes(self):
+        """Refuse a whole read of the source archive."""
+        if self == archive:
+            raise AssertionError("source archive read whole into memory")
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    assert await client.upload_source("source", archive) == "1"
+    digest = hashlib.sha256(b"authorized").hexdigest()
+    assert client.bucket.objects["source"]["metadata"] == {"sha256": digest}
 
 
 @pytest.mark.parametrize("status", [200, 302, 401, 429, 500])

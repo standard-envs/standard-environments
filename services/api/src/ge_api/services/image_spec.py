@@ -67,6 +67,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ge_core.file_digest import sha256_file
 from ge_core.models.catalog import McpSourceKind
 
 #: Bumped when the *meaning* of the preimage changes -- a field added, removed,
@@ -95,11 +96,6 @@ _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 #: Dockerfile's `apt-get install` line, so anything that is not a package name
 #: is either a mistake or an injection, and neither should reach a shell.
 _PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+._-]*$")
-
-#: Read size for per-file hashing, matching `bundles._HASH_CHUNK_BYTES`. An MCP
-#: component can carry seed data; sha256 over chunks is the same number as
-#: sha256 over the whole buffer, so this is purely a memory bound.
-_HASH_CHUNK_BYTES = 1024 * 1024
 
 #: Names a component tree never contributes to its own content digest, because
 #: they are artifacts of working on it rather than part of it. A `__pycache__`
@@ -172,13 +168,10 @@ def directory_digest(root: Path) -> str:
 
     outer = hashlib.sha256()
     for path in files:
-        inner = hashlib.sha256()
-        with path.open("rb") as handle:
-            while chunk := handle.read(_HASH_CHUNK_BYTES):
-                inner.update(chunk)
+        inner = sha256_file(path)[0]
         mode = "x" if path.stat().st_mode & 0o111 else "-"
         relative = path.relative_to(root).as_posix()
-        outer.update(f"{relative}\0{mode}\0{inner.hexdigest()}\n".encode())
+        outer.update(f"{relative}\0{mode}\0{inner}\n".encode())
     return f"sha256:{outer.hexdigest()}"
 
 

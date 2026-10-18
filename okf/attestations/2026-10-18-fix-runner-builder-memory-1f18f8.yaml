@@ -1,0 +1,84 @@
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:42Z"
+  kind: reread
+  status: pass
+  method: "Read the signer paragraph and the outage note's memory item against runner_main.py, runner_image_activities.py, ge_api/temporal_client.py, ge_core/file_digest.py and runner_build_executor.source_archive. Figures: free/ps/VmHWM on ge-dev-temporal (2026-10-18) and local import and archive peaks measured with ru_maxrss. Other sections were not reread."
+  details: "The signer imports none of the API services (Temporal helpers moved to the leaf module ge_api.temporal_client); its source archive streams bundles and hashes in chunks; measured memory before and after."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:42Z"
+  kind: reread
+  status: pass
+  method: "Read the signer paragraph and the outage note's memory item against runner_main.py, runner_image_activities.py, ge_api/temporal_client.py, ge_core/file_digest.py and runner_build_executor.source_archive. Figures: free/ps/VmHWM on ge-dev-temporal (2026-10-18) and local import and archive peaks measured with ru_maxrss. Other sections were not reread."
+  details: "The signer imports none of the API services (Temporal helpers moved to the leaf module ge_api.temporal_client); its source archive streams bundles and hashes in chunks; measured memory before and after."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:15:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: these notes source files whose imports moved (connect_temporal and the runner-publication client to ge_api.temporal_client; the chunked file hash to ge_core.file_digest). Searched them for connect_temporal, temporal_control, _file_sha256 and the signer; behavior, queues, trust and digests are unchanged. Full notes were not reread."
+  details: "Code moved, not changed: Temporal connection and runner-publication receipts now live in ge_api.temporal_client; three private chunked hashers became ge_core.file_digest.sha256_file."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-runner-builder-memory"
+  at: "2026-10-18T15:39:04Z"
+  kind: reread
+  status: pass
+  method: "Read the shared connection-helper sentence against ge_api/temporal_client.py and its three importers (orchestrator main, worker main, runner_main). The rest of the note was not reread."
+  details: "The shared Temporal connection helper is now ge_api.temporal_client.connect_temporal (moved from ge_api.services.temporal_control)."

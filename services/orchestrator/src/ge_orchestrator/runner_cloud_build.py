@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 from contextlib import suppress
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 
 from ge_core.config import RunnerCloudBuildSettings
+from ge_core.file_digest import sha256_file
 from ge_core.gcp_batch.credentials import worker_credentials
 
 
@@ -138,7 +138,7 @@ class GoogleCloudBuild:
 
     async def upload_source(self, name: str, archive: Path) -> str:
         """Never overwrite an accepted build's exact source generation."""
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        digest, _ = await asyncio.to_thread(sha256_file, archive)
 
         def execute() -> str:
             """A retried upload reuses only byte-identical controller-generated

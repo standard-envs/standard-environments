@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from ge_core.file_digest import sha256_file
+
 if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
 
@@ -49,7 +51,6 @@ def digest_bytes(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-_HASH_CHUNK = 1024 * 1024
 #: Largest encoded layer manifest any reader or writer accepts (32 MiB).
 MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
 #: Upper bound on the encoded bytes one entry adds beyond its quoted path
@@ -61,17 +62,6 @@ def manifest_entry_bytes(relative: str) -> int:
     """The manifest bytes one entry at `relative` is charged: its path as `_encode`
     writes it (JSON-escaped, quoted) plus the per-entry overhead bound."""
     return len(json.dumps(relative)) + _MANIFEST_ENTRY_OVERHEAD
-
-
-def _stream_digest(path: Path) -> tuple[str, int]:
-    """Content digest and size without holding the file in memory."""
-    hasher = hashlib.sha256()
-    size = 0
-    with path.open("rb") as handle:
-        while chunk := handle.read(_HASH_CHUNK):
-            hasher.update(chunk)
-            size += len(chunk)
-    return f"sha256:{hasher.hexdigest()}", size
 
 
 #: Prefix of the bytes an internal symlink's entry digests, beside its link text.
@@ -194,7 +184,8 @@ def tree_entries(
             continue
         if not stat.S_ISREG(mode):
             raise LayerManifestError(f"tree entry is not a regular file: {relative!r}")
-        digest, size = _stream_digest(path)
+        hexdigest, size = sha256_file(path)
+        digest = f"sha256:{hexdigest}"
         entries.append(
             LayerEntry(
                 path=relative,

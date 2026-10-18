@@ -8,7 +8,7 @@ import signal
 
 from temporalio.worker import Worker
 
-from ge_api.services.temporal_control import connect_temporal
+from ge_api.temporal_client import connect_temporal
 from ge_core.config import get_settings
 
 from .dataset_activities import DatasetActivities

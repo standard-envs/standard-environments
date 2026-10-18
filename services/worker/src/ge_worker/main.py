@@ -36,11 +36,9 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
-from ge_api.services.temporal_control import (
-    TemporalDatasetWorkflowClient,
-    connect_temporal,
-)
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings, get_api_settings
+from ge_api.temporal_client import connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue

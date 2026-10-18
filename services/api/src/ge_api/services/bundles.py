@@ -81,6 +81,7 @@ from ge_core.bundle import (
     STEP_COMPOSE_FILES,
     step_compose_files,
 )
+from ge_core.file_digest import sha256_file
 from ge_core.harbor.compose_networks import (
     egress_controlled_phases,
     validate_compose_networks,
@@ -177,22 +178,6 @@ def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
     return files
 
 
-#: Read size for per-file hashing. Bundle payloads are not all small text --
-#: the apex-agents corpus carries 400 MB meeting recordings inside
-#: `environment/filesystem/` -- so files are hashed in chunks rather than read
-#: whole. sha256 over chunks is the same number as sha256 over the buffer, so
-#: this is purely a memory bound.
-_HASH_CHUNK_BYTES = 1024 * 1024
-
-
-def _file_sha256(path: Path) -> str:
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(_HASH_CHUNK_BYTES):
-            hasher.update(chunk)
-    return hasher.hexdigest()
-
-
 def _outer_digest(root: TaskPath, file_digest: Callable[[Any, str], str]) -> str:
     """The manifest-of-per-file-hashes construction, per-file source pluggable.
 
@@ -228,7 +213,7 @@ def harbor_content_digest(
     def file_digest(path: Path, relative: str) -> str:
         captured = None if captured_files is None else captured_files.get(relative)
         return (
-            _file_sha256(path)
+            sha256_file(path)[0]
             if captured is None
             else hashlib.sha256(captured).hexdigest()
         )

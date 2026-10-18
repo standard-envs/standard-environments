@@ -17,7 +17,7 @@ from google.auth.transport.requests import Request
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from ge_api.services.temporal_control import dataset_workflow_client
+from ge_api.temporal_client import RunnerPublicationClient
 from ge_core.config import get_settings
 from ge_core.runner_contract import repo_root
 from ge_core.runner_images import (
@@ -77,7 +77,7 @@ class RunnerImageActivities:
     def __init__(self) -> None:
         """Serialize this worker's builds without occupying database connections."""
         self._lock = asyncio.Lock()
-        self._publications = dataset_workflow_client(get_settings().temporal)
+        self._publications = RunnerPublicationClient(get_settings().temporal)
 
     async def _inspect(
         self,

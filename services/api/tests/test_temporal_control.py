@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from ge_api.services import temporal_control
+from ge_api import temporal_client
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
@@ -56,7 +56,7 @@ async def test_concurrent_first_use_shares_one_temporal_connection(
         await release.wait()
         return Connected()
 
-    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    monkeypatch.setattr(temporal_client.Client, "connect", connect)
     control = TemporalDatasetWorkflowClient(TemporalSettings())
 
     first = asyncio.create_task(control._client())  # noqa: SLF001
@@ -82,7 +82,7 @@ async def test_first_use_refuses_a_non_temporal_listener(monkeypatch) -> None:
         assert kwargs["lazy"] is True
         return AcceptedConnection()
 
-    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    monkeypatch.setattr(temporal_client.Client, "connect", connect)
     control = TemporalDatasetWorkflowClient(TemporalSettings())
 
     try:
@@ -116,7 +116,7 @@ async def test_concurrent_failed_health_check_is_shared_and_retryable(
         assert kwargs["lazy"] is True
         return AcceptedConnection()
 
-    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    monkeypatch.setattr(temporal_client.Client, "connect", connect)
     control = TemporalDatasetWorkflowClient(TemporalSettings())
 
     callers = [
@@ -286,7 +286,7 @@ async def test_a_client_presents_its_certificate_when_tls_is_configured(
         seen.update(kwargs, endpoint=endpoint)
         return SimpleNamespace()
 
-    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    monkeypatch.setattr(temporal_client.Client, "connect", connect)
     settings = TemporalSettings(
         endpoint="ge-temporal:7233",
         namespace="ge-dev",
@@ -296,7 +296,7 @@ async def test_a_client_presents_its_certificate_when_tls_is_configured(
         tls_server_name="ge-temporal",
     )
 
-    await temporal_control.connect_temporal(settings)
+    await temporal_client.connect_temporal(settings)
 
     tls = seen["tls"]
     assert seen["endpoint"] == "ge-temporal:7233" and seen["namespace"] == "ge-dev"
@@ -311,8 +311,8 @@ async def test_a_client_without_tls_settings_connects_in_plaintext(monkeypatch) 
         seen.update(kwargs)
         return SimpleNamespace()
 
-    monkeypatch.setattr(temporal_control.Client, "connect", connect)
-    await temporal_control.connect_temporal(TemporalSettings(), lazy=True)
+    monkeypatch.setattr(temporal_client.Client, "connect", connect)
+    await temporal_client.connect_temporal(TemporalSettings(), lazy=True)
     assert seen["tls"] is False and seen["lazy"] is True
 
 
@@ -332,7 +332,7 @@ async def test_an_unreachable_temporal_is_a_dispatch_failure_and_a_fail_open_pro
     async def connect(*_args, **_kwargs):
         raise RuntimeError("Failed client connect: Server connection error")
 
-    monkeypatch.setattr(temporal_control.Client, "connect", connect)
+    monkeypatch.setattr(temporal_client.Client, "connect", connect)
     control = TemporalDatasetWorkflowClient(TemporalSettings())
 
     with pytest.raises(PipelineWorkflowDispatchFailed):
