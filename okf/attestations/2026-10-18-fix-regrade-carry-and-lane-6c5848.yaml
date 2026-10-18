@@ -1,0 +1,98 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:44Z"
+  kind: reread
+  status: pass
+  method: "Read the edited regrade passages against regrade_policy.harbor_regrade_refusal, jobs.retry_grading_job, source_output_tree, regrade_lane_refusal, _shipped_trial_digest, _shipped_trial_dir and Harbor's regrade.carried_verdict_units at 04f3745a."
+  details: "A regrade no longer refuses a trial whose shared steps kept no container state record: Harbor keeps those steps' recorded verdicts (harbor-patches #37); retry-grading takes an optional lane, admitted as a fresh run's, and either lane grades either lane's run (source_output_tree)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:44Z"
+  kind: reread
+  status: pass
+  method: "Read the edited regrade passages against regrade_policy.harbor_regrade_refusal, jobs.retry_grading_job, source_output_tree, regrade_lane_refusal, _shipped_trial_digest, _shipped_trial_dir and Harbor's regrade.carried_verdict_units at 04f3745a."
+  details: "A regrade no longer refuses a trial whose shared steps kept no container state record: Harbor keeps those steps' recorded verdicts (harbor-patches #37); retry-grading takes an optional lane, admitted as a fresh run's, and either lane grades either lane's run (source_output_tree)."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:44Z"
+  kind: reread
+  status: pass
+  method: "Read the edited regrade passages against regrade_policy.harbor_regrade_refusal, jobs.retry_grading_job, source_output_tree, regrade_lane_refusal, _shipped_trial_digest, _shipped_trial_dir and Harbor's regrade.carried_verdict_units at 04f3745a."
+  details: "A regrade no longer refuses a trial whose shared steps kept no container state record: Harbor keeps those steps' recorded verdicts (harbor-patches #37); retry-grading takes an optional lane, admitted as a fresh run's, and either lane grades either lane's run (source_output_tree)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:44Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock, which name 04f3745a."
+  details: "Pin moves from 739a29aa to 04f3745a, harbor-patches#37 (patch shared-step-regrade)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:44Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock, which name 04f3745a."
+  details: "Pin moves from 739a29aa to 04f3745a, harbor-patches#37 (patch shared-step-regrade)."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:44Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock, which name 04f3745a."
+  details: "Pin moves from 739a29aa to 04f3745a, harbor-patches#37 (patch shared-step-regrade)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-regrade-carry-and-lane"
+  at: "2026-10-18T22:34:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, retry-grading, grading retry, container state, carried, harbor-patches and 739a29aa. dataset-loading-pipeline's trial_subtree and task.toml eligibility sentences and run-outcome-classification's split Batch regrade sentence still hold; the other hits are attestation rows. Bodies were not otherwise re-read."
+  details: "Attestation only: named through run-submission.md, trials.py, test_jobs_api.py, uv.lock or trial-stream.ts; no body statement changes."
