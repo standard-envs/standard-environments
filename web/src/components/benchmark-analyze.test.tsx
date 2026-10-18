@@ -47,13 +47,15 @@ vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOri
 vi.mock("@/data/analyses-client", async (importOriginal) => ({
   analyzedTarget: (await importOriginal<typeof import("@/data/analyses-client")>()).analyzedTarget,
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
-  fetchAnalysis: vi.fn(async () => ({ files: [{ path: "metrics.json" }] })),
+  // A ready analysis always names its entry file (`AnalysisDetail.entryFile`).
+  fetchAnalysis: vi.fn(async () => ({ entryFile: "SUMMARY.md", files: [{ path: "SUMMARY.md" }, { path: "metrics.json" }] })),
   fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
   launchAnalysis: vi.fn(async (target) => ({ status: "queued", analysisId: target.groupId })),
   launchComparison: vi.fn(async () => ({ analysisId: "33333333-3333-4333-8333-333333333333", status: "queued" })),
   previewAnalysisDeletion: vi.fn(),
   deleteAnalysis: vi.fn(),
-  fetchAnalysisFile: vi.fn(async (id) => ({ content: JSON.stringify({
+  // The API returns each file with its path (`taskFileFromWire`), whatever file is asked for.
+  fetchAnalysisFile: vi.fn(async (id, path) => ({ path, content: JSON.stringify({
     schema: 1, extractor_version: 1, scope: "benchmark executions; excludes analyst usage",
     executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? 0.5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: { weaknesses: ["Missed edge case"] } }],
   }) })),
@@ -231,7 +233,7 @@ it("carries the earlier recommendations into each follow-up analysis", async () 
 });
 
 it("does not compare older reports using live metrics as a substitute", async () => {
-  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ files: [] } as never).mockResolvedValueOnce({ files: [] } as never);
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ entryFile: "SUMMARY.md", files: [] } as never).mockResolvedValueOnce({ entryFile: "SUMMARY.md", files: [] } as never);
   const user = userEvent.setup();
   mount();
   await screen.findAllByText(/indexed/);
@@ -256,7 +258,7 @@ it("does not apply a report's recommendations back to its source run", async () 
   mount();
   await screen.findByText(/1 matched tasks/);
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ groupId: FIRST, files: [] } as never);
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({ groupId: FIRST, entryFile: "SUMMARY.md", files: [] } as never);
   await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
@@ -880,7 +882,8 @@ it.each([true, false])("reads Analysis status without live snapshots; saved repo
   await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
   if (savedExists) await waitFor(() => expect(screen.getAllByRole("button", { name: "Use recommendations" })).toHaveLength(9));
   else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report yet/)).toHaveLength(9));
-  expect(fetchAnalysisFile).not.toHaveBeenCalled();
+  // Each shown report reads its own summary; no saved metrics and no report-files panel load.
+  expect(vi.mocked(fetchAnalysisFile).mock.calls.map(([, path]) => path)).toEqual(savedExists ? Array(9).fill("SUMMARY.md") : []);
   expect(fetchRunObservability).not.toHaveBeenCalled();
   expect(loadRunTraces).not.toHaveBeenCalled();
 });

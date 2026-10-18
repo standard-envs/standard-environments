@@ -229,7 +229,11 @@ key-figures band, then Patterns, Task analyses (one row per `results.csv` row, o
 that task's own report from its `analysis_path`), Recommendations and the master
 analysis under ruled headings; its tables have pale-blue header rows and striped rows,
 and fenced code keeps the dark editor surface. The full report page uses the same
-sheet. Metrics cards and charts are `.paper` too: white in both themes, inside a mat
+sheet. Below the sheet, a collapsed "Report files" panel holds the full report page's own
+file tree and viewer (`AnalysisReport` in `analysis-report.tsx`, shared by both); it reads
+no file until it is expanded, and a link in the master analysis or a task report to a
+retained report file (`results.csv`, a section or a task) opens that file there instead
+of navigating (`useCitations`, resolved from the citing file's own path). Metrics cards and charts are `.paper` too: white in both themes, inside a mat
 one step lighter than the page. Chart series take the pastel `--chart-1..7` palette
 (aqua, teal, light green, rose, peach, violet, amber), chosen to stay distinct under
 deuteranopia; green and red still mark pass and fail. A pick holds until GE Analyze is
