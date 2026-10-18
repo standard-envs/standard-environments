@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-18T20:13:10Z"
+  kind: reread
+  status: pass
+  method: "Read settings and runtime/storage sections against the CLI registry, conversation adapter, checkpoint staging, and four-row viewport; checked focused tests and local browser/provider evidence. Unchanged evidence and proposal flows were not revalidated end to end."
+  details: "All three plugins accept the catalog AGY harness; Task QA restricts native tools, retains masked SQLite resume state and delta usage; plugin history scrolls after four summaries."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-18T20:15:01Z"
+  kind: reread
+  status: pass
+  method: "Read changed settings and runtime/storage sections against the registry, adapter, checkpoint staging and four-row viewport; inspected local provider and browser evidence, including native missing-state fallback and the new refusal guard. Unchanged proposal flows were not revalidated end to end."
+  details: "AGY supported by all three plugins with restricted Task QA tools, masked SQLite checkpoints, same-thread resume and delta usage; history scrolls after four summaries."

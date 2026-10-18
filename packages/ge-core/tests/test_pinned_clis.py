@@ -438,6 +438,7 @@ def test_only_rows_with_run_instructions_run_plugins() -> None:
     """Only shipped adapters with run instructions may run a plugin."""
     assert [row.name for row in PINNED_CLIS if row.run is not None] == [
         "codex",
+        "agy",
         "claude-code",
     ]
 

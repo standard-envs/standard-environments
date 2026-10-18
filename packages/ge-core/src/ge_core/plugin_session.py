@@ -36,10 +36,10 @@ from ge_core.plugin_exec import (
     CredentialKind,
     _clear_cut,
     _converter,
-    _mask_stream,
     _masked,
     credential_command,
     credential_material,
+    mask_native,
     plugin_home,
     sandboxed,
 )
@@ -146,11 +146,10 @@ def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]
         for source in home.glob(pattern):
             if not plain_file(home, source):
                 continue
-            with (
-                source.open(encoding="utf-8", errors="replace") as stream,
-                tempfile.TemporaryFile(mode="w+", encoding="utf-8", dir=home) as masked,
-            ):
-                _mask_stream(stream, masked, material)
+            with tempfile.TemporaryFile(
+                mode="w+", encoding="utf-8", dir=home
+            ) as masked:
+                mask_native(source, masked, material)
                 masked.flush()
                 masked.seek(0)
                 digest = hashlib.sha256()
@@ -194,19 +193,20 @@ def _stage_checkpoint(
     assert row is not None and row.run is not None
     kept.mkdir(mode=0o700)
     artifacts: list[dict[str, Any]] = []
-    convert = _converter(row.run, model, scratch)
-    for pattern in row.run.traces:
+    convert = (
+        _converter(row.run, model, scratch, home=home)
+        if row.run.event_trace
+        else _converter(row.run, model, scratch)
+    )
+    for pattern in (*row.run.traces, *row.run.checkpoint_traces):
         for source in home.glob(pattern):
             if not plain_file(home, source):
                 continue
             relative = source.relative_to(home)
             target = kept / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            with (
-                source.open(encoding="utf-8", errors="replace") as source_file,
-                target.open("w") as target_file,
-            ):
-                _mask_stream(source_file, target_file, material)
+            with target.open("w") as target_file:
+                mask_native(source, target_file, material)
             artifacts.append(
                 {
                     "path": str(relative),
@@ -217,7 +217,13 @@ def _stage_checkpoint(
                 }
             )
             native = artifacts[-1]
-            if convert:
+            eligible = (
+                row.run.harbor_source is None or source.name == row.run.harbor_source
+            )
+            if pattern in row.run.checkpoint_traces:
+                native["encoding"] = "agy-sqlite-v1"
+                native["atif_status"] = "unavailable"
+            elif convert and eligible:
                 info = target.stat()
                 try:
                     atif = convert(target, (info.st_dev, info.st_ino))
@@ -241,6 +247,8 @@ def _stage_checkpoint(
                         )
                     finally:
                         shutil.rmtree(atif.parent)
+            else:
+                native["atif_status"] = "unavailable"
     return artifacts
 
 
@@ -591,7 +599,7 @@ async def run_session(
             },
         )
 
-    harness = CONVERSATION_HARNESSES[order.cli](
+    harness = CONVERSATION_HARNESSES[row.name](
         _session_command(order, credential, row, home, binary, launcher),
         tool,
         cwd=str(home),
@@ -616,7 +624,11 @@ async def run_session(
 
     try:
         await _restore_checkpoint(
-            storage, order.checkpoint_digest, home, scratch, row.run.traces
+            storage,
+            order.checkpoint_digest,
+            home,
+            scratch,
+            (*row.run.traces, *row.run.checkpoint_traces),
         )
         thread = await harness.open(
             thread_id=order.thread_id,

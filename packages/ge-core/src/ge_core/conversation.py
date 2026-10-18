@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import suppress
 from typing import Any
 
+from ge_core.agy_conversation import AgyConversation
 from ge_core.claude_conversation import ClaudeConversation
 from ge_core.conversation_harness import (
     ConversationFactory,
@@ -281,17 +282,19 @@ class CodexConversation:
 CONVERSATION_HARNESSES: dict[str, ConversationFactory] = {
     "codex": CodexConversation,
     "claude-code": ClaudeConversation,
+    "agy": AgyConversation,
 }
 
 
 def conversation_clis() -> tuple[str, ...]:
     """Offer only installed protocol adapters with native trace conversion."""
-    from ge_core.pinned_clis import PINNED_CLIS
+    from ge_core.pinned_clis import pinned_cli, plugin_harnesses
 
     return tuple(
-        row.name
-        for row in PINNED_CLIS
-        if row.name in CONVERSATION_HARNESSES
+        harness
+        for harness in plugin_harnesses()
+        if (row := pinned_cli(harness)) is not None
+        and row.name in CONVERSATION_HARNESSES
         and row.run is not None
         and row.run.session_argv
         and row.run.harbor_agent

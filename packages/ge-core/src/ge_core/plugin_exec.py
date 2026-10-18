@@ -23,6 +23,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from ge_core.agy_usage import agy_usage
 from ge_core.bundle import skill_reference_parts
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
@@ -169,15 +170,22 @@ def _event_lines(events: Path) -> Iterable[str]:
 
 
 def parse_usage(events: Path) -> dict[str, int] | None:
-    """Sum terminal Codex or Claude token counts, excluding streamed duplicates.
+    """Sum terminal token counts, excluding streamed duplicates and cumulative repeats.
     Return None for absent usage or a total that overflows the column."""
     totals: dict[str, int] = {}
+    cumulative: dict[str, int] = {}
     for line in _event_lines(events):
         try:
             event = json.loads(line)
         except ValueError:
             continue  # banners and warnings are plain text
         if not isinstance(event, dict):
+            continue
+        if event.get("event") == "result":
+            result = event.get("result")
+            native = result.get("usage", {}) if isinstance(result, dict) else {}
+            if isinstance(native, dict):
+                cumulative = agy_usage(native)
             continue
         usage = event.get("usage")
         if event.get("type") not in ("turn.completed", "result") or not isinstance(
@@ -189,6 +197,8 @@ def parse_usage(events: Path) -> dict[str, int] | None:
         for key, value in usage.items():
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 totals[key] = totals.get(key, 0) + value
+    for key, value in cumulative.items():
+        totals[key] = totals.get(key, 0) + value
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
     return totals or None
@@ -210,6 +220,11 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
             text = item.get("text")
         elif event.get("type") == "result":
             text = claude_result_text(event)
+        elif event.get("event") == "result":
+            result = event.get("result")
+            if not isinstance(result, dict):
+                continue
+            text = result.get("error") or result.get("response")
         elif event.get("type") == "error":
             text = event.get("message")
         elif event.get("type") == "turn.failed":
@@ -422,6 +437,17 @@ def _masked(text: str, material: Sequence[str]) -> str:
     return text
 
 
+def mask_native(source: Path, target: IO[str], material: Sequence[str]) -> None:
+    """Keep text traces masked and encode supported SQLite state without corruption."""
+    if source.suffix == ".db":
+        from ge_core.agy_checkpoint import masked_database
+
+        masked_database(source, target, lambda text: _masked(text, material))
+    else:
+        with source.open(encoding="utf-8", errors="replace") as stream:
+            _mask_stream(stream, target, material)
+
+
 #: How much of a trace is read at a time, and the longest line masked whole.
 TRACE_CHUNK = 1024 * 1024
 TRACE_HOLD = 16 * 1024 * 1024
@@ -525,6 +551,10 @@ def harbor_trajectory(
     place: str,
     model: str,
     scratch: Path,
+    source_name: str | None = None,
+    filename: str | None = None,
+    events: Path | None = None,
+    stream_name: str | None = None,
 ) -> Path | None:
     """The ATIF trajectory Harbor's own *agent* writes from one trace file, linked into
     a fresh logs folder at *place*; None when it writes none. The caller removes a
@@ -533,14 +563,18 @@ def harbor_trajectory(
     from harbor.models.agent.context import AgentContext
     from harbor.models.agent.name import AgentName
 
+    if source_name and path.name != source_name:
+        return None
     logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
     try:
-        linked = logs / place / path.name
+        linked = logs / place / (filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
         os.link(path, linked, follow_symlinks=False)
         info = linked.lstat()
         if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
             raise ValueError("not the file that was checked")
+        if events is not None and stream_name and plain_file(events.parent, events):
+            shutil.copyfile(events, logs / stream_name)
         made = AgentFactory.get_agent_class(AgentName(agent))(
             logs_dir=logs, model_name=model
         )
@@ -564,6 +598,7 @@ async def store_traces(
     material: Sequence[str],
     store: TraceStore,
     convert: Callable[[Path, tuple[int, int]], Path | None] | None = None,
+    conversion_source: str | None = None,
 ) -> int:
     """Keep every trace file of a run, masked in bounded pieces, whole and uncapped, and
     each HOME trace's *convert*ed trajectory beside it; how many objects were kept."""
@@ -599,12 +634,19 @@ async def store_traces(
                 # object cut short (logged below); the job's account may only create,
                 # by the principal's choice, so it cannot delete it.
                 with store.open_write(trace_name(analysis_id, name)) as target:
-                    _mask_stream(source, target, material)
+                    if path.suffix == ".db":
+                        mask_native(path, target, material)
+                    else:
+                        _mask_stream(source, target, material)
             kept += 1
         except Exception as exc:
             logger.warning("trace %s not kept: %s", name, type(exc).__name__)
             continue
-        if convert is not None and name.startswith("home/"):
+        if (
+            convert is not None
+            and name.startswith("home/")
+            and (conversion_source is None or path.name == conversion_source)
+        ):
             kept += _keep_trajectory(
                 analysis_id, name, path, identity, material, store, convert
             )
@@ -773,7 +815,12 @@ def sandboxed(
 
 
 def _converter(
-    run: PluginRun, model: str, scratch: Path
+    run: PluginRun,
+    model: str,
+    scratch: Path,
+    *,
+    home: Path | None = None,
+    events: Path | None = None,
 ) -> Callable[[Path, tuple[int, int]], Path | None] | None:
     """Harbor's converter for *run*'s traces, from its row; None when it names none."""
     if run.harbor_agent is None:
@@ -784,6 +831,11 @@ def _converter(
         place=run.harbor_logs,
         model=model,
         scratch=scratch,
+        source_name=run.harbor_source,
+        filename=run.harbor_filename,
+        events=events
+        or (home / run.event_trace if home is not None and run.event_trace else None),
+        stream_name=run.harbor_stream,
     )
 
 
@@ -1005,7 +1057,10 @@ async def run_plugin(
                         globs=row.run.traces,
                         material=material,
                         store=traces,
-                        convert=_converter(row.run, order.model, logs.parent),
+                        convert=_converter(
+                            row.run, order.model, logs.parent, events=stdout_path
+                        ),
+                        conversion_source=row.run.harbor_source,
                     )
                 except Exception as exc:
                     # Lost traces cost the trace; never the run's result.

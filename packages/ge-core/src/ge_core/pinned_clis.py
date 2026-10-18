@@ -108,6 +108,11 @@ class PluginRun:
     harbor_agent: str | None = None
     harbor_logs: str = ""
     session_argv: tuple[str, ...] = ()
+    checkpoint_traces: tuple[str, ...] = ()
+    harbor_source: str | None = None
+    harbor_filename: str | None = None
+    event_trace: str | None = None
+    harbor_stream: str | None = None
 
     def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
         """The argv after the binary, effort flags dropped when no effort is picked."""
@@ -195,11 +200,20 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         if value is not None and re.fullmatch(r"[A-Z_][A-Z0-9_]*", str(value)) is None:
             raise ValueError(f"{cli}: run.{field_name} must be an environment name")
     traces = tuple(str(glob) for glob in raw.get("traces") or ())
-    for glob in traces:
+    checkpoints = tuple(str(glob) for glob in raw.get("checkpoint_traces") or ())
+    event_trace = raw.get("event_trace")
+    for glob in (*traces, *checkpoints, *([str(event_trace)] if event_trace else [])):
         parts = PurePosixPath(glob)
         if not glob or parts.is_absolute() or ".." in parts.parts:
             raise ValueError(f"{cli}: run.traces must stay inside HOME")
     agent = raw.get("harbor_agent")
+    for field_name in ("harbor_source", "harbor_filename", "harbor_stream"):
+        if (value := raw.get(field_name)) is not None and (
+            not isinstance(value, str)
+            or Path(value).name != value
+            or value in ("", ".", "..")
+        ):
+            raise ValueError(f"{cli}: run.{field_name} must be a plain file name")
     logs = PurePosixPath(str(raw.get("harbor_logs", "")))
     if logs.is_absolute() or ".." in logs.parts:
         raise ValueError(f"{cli}: run.harbor_logs must stay inside the agent's logs")
@@ -213,6 +227,11 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         harbor_agent=None if agent is None else str(agent),
         harbor_logs="" if str(logs) == "." else str(logs),
         session_argv=tuple(str(part) for part in raw.get("session_argv", ())),
+        checkpoint_traces=checkpoints,
+        harbor_source=raw.get("harbor_source"),
+        harbor_filename=raw.get("harbor_filename"),
+        event_trace=event_trace,
+        harbor_stream=raw.get("harbor_stream"),
     )
 
 
@@ -262,8 +281,25 @@ PINNED_CLIS: tuple[PinnedCli, ...] = load_rows()
 
 
 def pinned_cli(name: str) -> PinnedCli | None:
-    """The row for command `name`, or None when it is not pinned."""
-    return next((row for row in PINNED_CLIS if row.name == name), None)
+    """Resolve a native command or its catalog harness to the same pinned row."""
+    if found := next((row for row in PINNED_CLIS if row.name == name), None):
+        return found
+    from ge_core.cli_listing import listing_row
+
+    listing = listing_row(name)
+    command = (listing.name or listing.provider_id) if listing else name
+    return next((row for row in PINNED_CLIS if row.name == command), None)
+
+
+def plugin_harnesses() -> tuple[str, ...]:
+    """Offer catalog harness identities backed by installed plugin instructions."""
+    from ge_core.cli_listing import LISTING_ROWS
+
+    return tuple(
+        harness
+        for harness in LISTING_ROWS
+        if (row := pinned_cli(harness)) is not None and row.run is not None
+    )
 
 
 def current_platform() -> str:
@@ -447,6 +483,8 @@ def sweep_homes(root: Path, *, older_than: float = STALE_HOME_SECONDS) -> None:
 
 def plugin_binary(name: str, *, conversational: bool = False) -> Path | None:
     """Use pinned conversation binaries; one-shot runs prefer the base image."""
+    if row := pinned_cli(name):
+        name = row.name
     if not conversational and (installed := shutil.which(name)):
         return Path(installed)
     pinned = CONVERSATION_CLI_DIR / name
