@@ -508,6 +508,19 @@ it("keeps a row ticked on one page selected after paging to the next", async () 
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, "row:page-two-row"]));
 });
 
+/** Rows ticked on pages not loaded yet still count against the Metrics cap. */
+it("counts selections on unloaded leaderboard pages in the cap header", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : { ...groupPage, total: 51, limit: 50 });
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  const elsewhere = Array.from({ length: 7 }, (_, index) => `row:sha256:page-two-${index}`);
+  window.history.replaceState(null, "", `/?view=analyze&${[XHIGH_ROW, ...elsewhere].map((id) => `compare=${encodeURIComponent(id)}`).join("&")}`);
+  mount("custom");
+  const low = await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" });
+  expect(screen.getByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Model rows" })).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
+  expect(low).toBeDisabled();
+});
+
 it("keeps refreshed selections unresolved until every leaderboard page confirms a row is absent", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   let first: typeof groupPage = { ...groupPage, total: 51, limit: 50 };
@@ -645,6 +658,9 @@ it("bounds aggregate Metrics selections", async () => {
   expect(screen.getByRole("checkbox", { name: /selected-8/ })).toBeDisabled();
   expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
   expect(screen.getByRole("checkbox", { name: /selected-9/ }).parentElement).toHaveAttribute("title", CAP_TITLE);
+  expect(screen.getByRole("checkbox", { name: /selected-9/ })).toHaveAccessibleDescription(CAP_TITLE);
+  // Eight picked plus the batch's two others overshoots by two, so one removal cannot pick them all.
+  expect(screen.getByRole("checkbox", { name: /Select all 10 rounds/ }).parentElement).toHaveAttribute("title", "Metrics compares up to 8 at a time. Clear 2 to pick these.");
   expect(screen.getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
   expect(within(screen.getByRole("region", { name: "Runs" })).getByRole("checkbox", { name: /selected-9/ })).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Runs" }).querySelector("thead")).toHaveClass("sticky", "top-0");
@@ -663,6 +679,7 @@ it("explains the Metrics cap on custom model rows and lifts it in GE Analyze", a
   const ninth = await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · effort-8" });
   expect(ninth).toBeDisabled();
   expect(ninth.parentElement).toHaveAttribute("title", CAP_TITLE);
+  expect(ninth).toHaveAccessibleDescription(CAP_TITLE);
   const region = screen.getByRole("region", { name: "Model rows" });
   expect(within(region).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
   expect(region.querySelector("thead")).toHaveClass("sticky", "top-0");
@@ -670,6 +687,7 @@ it("explains the Metrics cap on custom model rows and lifts it in GE Analyze", a
   await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
   expect(ninth).toBeEnabled();
   expect(ninth.parentElement).not.toHaveAttribute("title");
+  expect(ninth).not.toHaveAccessibleDescription();
   expect(within(region).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent(/^Select$/);
 });
 

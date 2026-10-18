@@ -12,3 +12,17 @@
   status: pass
   method: "Read the edited sentences against SelectHeader, Capped, RunSelector and ModelRowSelector in benchmark-analyze.tsx and FourRowScroll; the rest of each note was not re-read."
   details: "Analyze pickers: Select header shows the count against the eight-item Metrics cap, capped boxes explain it on hover, and both pickers show four rows and scroll."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-cap-hint-four-rows"
+  at: "2026-10-18T19:23:03Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against Capped, selectionCount, RunSelector and ModelRowSelector in benchmark-analyze.tsx; the rest of each note was not re-read."
+  details: "Cap hint now counts custom rows ticked on unloaded leaderboard pages, says how many selections to clear, and is exposed to screen readers."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-cap-hint-four-rows"
+  at: "2026-10-18T19:23:03Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against Capped, selectionCount, RunSelector and ModelRowSelector in benchmark-analyze.tsx; the rest of each note was not re-read."
+  details: "Cap hint now counts custom rows ticked on unloaded leaderboard pages, says how many selections to clear, and is exposed to screen readers."

@@ -3,7 +3,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
@@ -243,9 +243,11 @@ function SelectHeader({ selectedCount, limit }: { selectedCount: number; limit?:
   return <th className="pr-3">Select{limit === undefined ? null : <span className="ml-1 text-xs font-normal text-muted" title={`Metrics compares up to ${limit} at a time`}>{selectedCount}/{limit}</span>}</th>;
 }
 
-/** Hold a selection checkbox, saying why when the Metrics cap has disabled it. */
-function Capped({ capped, limit, children }: { capped: boolean; limit?: number; children: ReactNode }) {
-  return <span title={capped ? `Metrics compares up to ${limit} at a time. Clear one to pick this.` : undefined}>{children}</span>;
+/** Hold a selection checkbox that *over* extra picks would push past the Metrics cap, saying how many to clear. */
+function Capped({ over, limit, many = false, children }: { over: number; limit?: number; many?: boolean; children: (describedBy?: string) => ReactNode }) {
+  const id = useId();
+  const hint = limit !== undefined && over > 0 ? `Metrics compares up to ${limit} at a time. Clear ${over === 1 ? "one" : over} to pick ${many ? "these" : "this"}.` : undefined;
+  return <span title={hint}>{children(hint ? id : undefined)}{hint ? <span id={id} className="sr-only">{hint}</span> : null}</span>;
 }
 
 /** Render run selection and baseline controls without owning their URL state. */
@@ -266,9 +268,9 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
   }
   /** Keep individual round selection and baseline controls available inside each batch. */
   function roundRow(c: Candidate) {
-    const capped = !selected.includes(c.id) && limit !== undefined && selectedCount >= limit;
+    const over = !selected.includes(c.id) && limit !== undefined ? selectedCount + 1 - limit : 0;
     return <tr key={c.id} className="border-t border-border-soft">
-        <td><Capped capped={capped} limit={limit}><input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} checked={selected.includes(c.id)} disabled={capped} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></Capped></td>
+        <td><Capped over={over} limit={limit}>{(describedBy) => <input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} aria-describedby={describedBy} checked={selected.includes(c.id)} disabled={over > 0} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} />}</Capped></td>
         <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.tasks.join("; ") || c.label} (${c.id})`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
         <td className="min-w-52 max-w-sm py-3 pr-4">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td><td className="max-w-xl py-3"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td><td className="whitespace-nowrap px-2">{c.completion}</td>
         <td className="whitespace-nowrap px-2"><time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td><td>{selected.includes(c.id) && c.target ? <AnalyzeControl target={c.target} launchable={c.launchable} /> : "Select to view"}</td>
@@ -282,10 +284,10 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
       const first = batch[0], ids = batch.map((c) => c.id);
       const count = ids.filter((id) => selected.includes(id)).length;
       const union = [...new Set([...selected, ...ids])];
-      const capped = count < ids.length && limit !== undefined && union.length > limit;
+      const over = count < ids.length && limit !== undefined ? union.length - limit : 0;
       return <tr key={first.groupingKey} className="border-t border-border-soft"><td colSpan={7} className="py-3">
         <div className="flex items-start gap-4">
-          <Capped capped={capped} limit={limit}><input type="checkbox" aria-label={`Select all ${batch.length} rounds of ${first.label}`} aria-checked={count > 0 && count < ids.length ? "mixed" : count === ids.length} ref={(node) => { if (node) node.indeterminate = count > 0 && count < ids.length; }} checked={count === ids.length} disabled={capped} onChange={(event) => select(event.target.checked ? union : selected.filter((id) => !ids.includes(id)))} /></Capped>
+          <Capped over={over} limit={limit} many>{(describedBy) => <input type="checkbox" aria-label={`Select all ${batch.length} rounds of ${first.label}`} aria-describedby={describedBy} aria-checked={count > 0 && count < ids.length ? "mixed" : count === ids.length} ref={(node) => { if (node) node.indeterminate = count > 0 && count < ids.length; }} checked={count === ids.length} disabled={over > 0} onChange={(event) => select(event.target.checked ? union : selected.filter((id) => !ids.includes(id)))} />}</Capped>
           <div className="min-w-0 flex-1"><div>{first.configurationLabel}</div><div className="text-xs text-muted">{first.tasks.slice(0, 2).join("; ")}{first.tasks.length > 2 ? ` · +${first.tasks.length - 2} tasks` : ""}</div>
             <details className="mt-2"><summary className="cursor-pointer">{batch.length} rounds</summary><p className="py-2 text-xs text-muted">{count} selected{baseline && ids.includes(baseline) ? ` · Baseline: ${new Date(batch.find((c) => c.id === baseline)!.date).toLocaleString()}` : ""}</p><table className="w-full text-left text-sm"><tbody>{batch.map(roundRow)}</tbody></table></details>
           </div>
@@ -313,9 +315,9 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
   /** Selection and baseline controls shared by a row and each of its runs. */
   function controls(c: Candidate, name: string) {
     const checked = selected.includes(c.id);
-    const capped = !checked && limit !== undefined && selectedCount >= limit;
+    const over = !checked && limit !== undefined ? selectedCount + 1 - limit : 0;
     return <>
-      <td className="py-2 pr-3"><Capped capped={capped} limit={limit}><input type="checkbox" aria-label={`Select ${name}`} checked={checked} disabled={capped} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></Capped></td>
+      <td className="py-2 pr-3"><Capped over={over} limit={limit}>{(describedBy) => <input type="checkbox" aria-label={`Select ${name}`} aria-describedby={describedBy} checked={checked} disabled={over > 0} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} />}</Capped></td>
       <td className="py-2 pr-3"><input type="radio" name="analysis-baseline" aria-label={`Baseline ${name}`} checked={baseline === c.id} disabled={!checked} onChange={() => select(selected, c.id)} /></td>
     </>;
   }
@@ -605,6 +607,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const page = group.query.data;
   const allPagesLoaded = page && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
+  // Rows ticked on pages not loaded yet still count toward the Metrics cap.
+  const selectionCount = unresolvedSelection ? selected.length : available.length;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
   const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
   const chosen = (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
@@ -776,10 +780,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
-    {custom ? <ModelRowSelector launchable={new Set(available.filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
+    {custom ? <ModelRowSelector launchable={new Set(available.filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
       : null}
     {custom && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
-    {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
+    {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
     {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
     {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /> : null}
   </section>;
