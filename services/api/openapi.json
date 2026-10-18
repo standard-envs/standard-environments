@@ -1261,6 +1261,14 @@
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
           },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          },
           "unpacked_bytes": {
             "anyOf": [
               {
@@ -1507,6 +1515,14 @@
           },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
           },
           "unpacked_bytes": {
             "anyOf": [
@@ -10384,6 +10400,18 @@
             ],
             "title": "Env"
           },
+          "environment": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
           "judge_credential_id": {
             "anyOf": [
               {
@@ -14157,6 +14185,14 @@
               }
             ],
             "title": "Round Id"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
           }
         },
         "title": "PluginRunLaunch",
