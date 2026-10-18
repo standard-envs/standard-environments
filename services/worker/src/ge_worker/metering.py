@@ -229,12 +229,9 @@ JOB_OUTCOMES = {
     RunStatus.FAILED: AttemptOutcome.FAILED,
 }
 
-#: A phase record's own terminal state (the lane's spelling), ahead of the job's.
-PHASE_OUTCOMES = {
-    "SUCCEEDED": AttemptOutcome.COMPLETED,
-    "CANCELLED": AttemptOutcome.CANCELLED,
-    "FAILED": AttemptOutcome.FAILED,
-}
+#: A phase the lane reports SUCCEEDED completed, whatever the job did later; any other
+#: phase state takes the job's outcome and reason, so a platform failure stays ours.
+PHASE_SUCCEEDED = "SUCCEEDED"
 
 
 async def close_job_attempts(
@@ -286,7 +283,11 @@ async def close_job_attempts(
             approximations = ("launch_to_terminal", *unavailable)
         else:
             running_at, ended_at = None, now
-        reported = PHASE_OUTCOMES.get(str(record.get("state"))) if record else None
+        reported = (
+            AttemptOutcome.COMPLETED
+            if record and record.get("state") == PHASE_SUCCEEDED
+            else None
+        )
         ending = (
             AttemptOutcome.NEVER_STARTED if running_at is None else reported or outcome
         )

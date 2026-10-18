@@ -241,6 +241,35 @@ async def test_a_phase_keeps_its_own_reported_outcome_when_the_job_fails(
     assert (agent.outcome, agent.payer) == (AttemptOutcome.COMPLETED, Payer.USER)
 
 
+async def test_a_phase_the_platform_cancelled_keeps_the_jobs_platform_failure(
+    session, users
+):
+    """Security review: a phase Batch reports CANCELLED because a platform fault failed
+    the job closes as that failure, the platform's, never as a user cancel."""
+    job = await _job(session)
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "grader"))
+
+    async def report():
+        """The runner's phase report: the grader was cancelled while the job failed."""
+        return {
+            "phases": {
+                "grader": {
+                    "job_name": f"projects/p/locations/r/jobs/ge-{job.job_id}-grader",
+                    "state": "CANCELLED",
+                    "running_at": NOW.isoformat(),
+                },
+            }
+        }
+
+    job.failure_reason = "runner_image_stale"
+    await close_job_attempts(
+        session, job, RunStatus.FAILED, report, NOW + timedelta(minutes=9)
+    )
+    grader = (await _closes(session, job))[f"ge-{job.job_id}-grader"]
+    assert (grader.outcome, grader.payer) == (AttemptOutcome.FAILED, Payer.PLATFORM)
+
+
 async def test_a_user_cancel_closes_as_cancelled_and_is_the_users(session, users):
     """A job the user cancels mid-agent pays for the minutes it ran."""
     job = await _job(session)
