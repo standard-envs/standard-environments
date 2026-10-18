@@ -53,3 +53,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because dataset-loading-pipeline.md, which it depends on, gained a paragraph; nothing it states changed in layer 1; not reread."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:28:56Z"
+  kind: reread
+  status: pass
+  method: "Read the runner-state section and the new paragraph against GcpBatchRunner._write_handle (_phase_endings into meter.ended) and the launch path (meter.launched before _create_job); test_gcp_batch_metering.py passes. The rest of the note was not reread."
+  details: "Runner state is a row: the runner reports each attempt and phase ending to the compute usage meter, failing open."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "claude/feat/compute-usage-metering"
+  at: "2026-10-18T19:28:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only: lanes.py gained LaneSpec.meters_compute and METERED_LANES, which this retired lane's note names nothing about; searched the note for meter, usage and queue_scope; the rest was not reread."
