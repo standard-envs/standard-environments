@@ -335,12 +335,13 @@ export function NumberCell({ number }: { number: UsageNumber }) {
   );
 }
 
-/** How many of a row's attempts are unpriced, running or awaiting the export. */
+/** How many of a row's attempts are unpriced, running, awaiting the export or unmatched. */
 function Missing({ totals }: { totals: UsageTotals }) {
   const parts = [
     totals.unpriced ? `${totals.unpriced} unpriced` : null,
     totals.running ? `${totals.running} running` : null,
     totals.pendingExport ? `${totals.pendingExport} pending export` : null,
+    totals.unmatched ? `${totals.unmatched} unmatched` : null,
   ].filter(Boolean);
   return parts.length ? <span className="text-[10.5px] text-warn">{parts.join(" · ")}</span> : null;
 }

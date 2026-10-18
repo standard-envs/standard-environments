@@ -35,6 +35,7 @@ const totals = (estimate: number, billed: number, allocated: number, extra = {})
   running: 0,
   unpriced: 0,
   pending_export: 0,
+  unmatched: 0,
   ...extra,
 });
 const LINES = {
@@ -184,6 +185,18 @@ describe("ComputeUsage", () => {
     expect(screen.getByText("Markup 2.0× (from 2026-08-01)")).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "2026-09 · Open" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "2026-08 · Closed" })).toBeInTheDocument();
+  });
+
+  it("counts a person's unmatched bills beside the sum, so a $0.00 is never read as known", async () => {
+    serve({
+      ...base(),
+      "GET /months/2026-09/users": () =>
+        response([{ ...totals(400, 0, 410, { unmatched: 2 }), user_id: "user_amy" }]),
+    });
+    mount();
+
+    const amy = (await screen.findByRole("button", { name: /^Amy/ })).closest("tr")!;
+    expect(within(amy).getByText("2 unmatched")).toBeInTheDocument();
   });
 
   it("names the admin as a person with their role, and platform jobs as the platform", async () => {

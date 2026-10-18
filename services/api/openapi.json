@@ -5003,6 +5003,10 @@
             "title": "Running",
             "type": "integer"
           },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          },
           "unpriced": {
             "title": "Unpriced",
             "type": "integer"
@@ -5019,6 +5023,7 @@
           "running",
           "unpriced",
           "pending_export",
+          "unmatched",
           "feature"
         ],
         "title": "ComputeFeatureRead",
@@ -5475,6 +5480,10 @@
             "title": "Running",
             "type": "integer"
           },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          },
           "unpriced": {
             "title": "Unpriced",
             "type": "integer"
@@ -5490,7 +5499,8 @@
           "allocated_at_markup_cents",
           "running",
           "unpriced",
-          "pending_export"
+          "pending_export",
+          "unmatched"
         ],
         "title": "ComputeTotalsRead",
         "type": "object"
@@ -5555,6 +5565,10 @@
             "title": "Running",
             "type": "integer"
           },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          },
           "unpriced": {
             "title": "Unpriced",
             "type": "integer"
@@ -5575,6 +5589,7 @@
           "running",
           "unpriced",
           "pending_export",
+          "unmatched",
           "user_id"
         ],
         "title": "ComputeUserMonthRead",

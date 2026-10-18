@@ -96,6 +96,7 @@ def _totals(totals: Totals, markup: Markup | None) -> ComputeTotalsRead:
         running=totals.running,
         unpriced=totals.unpriced,
         pending_export=totals.pending_export,
+        unmatched=totals.unmatched,
     )
 
 

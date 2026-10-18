@@ -4205,6 +4205,7 @@ class ComputeTotalsRead(BaseModel):
     running: int
     unpriced: int
     pending_export: int
+    unmatched: int
 
 
 class ComputeUserMonthRead(ComputeTotalsRead):

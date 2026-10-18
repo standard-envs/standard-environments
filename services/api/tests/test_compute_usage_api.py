@@ -412,6 +412,25 @@ def test_a_real_zero_sorts_above_a_missing_number() -> None:
         assert _SORTS[sort](priced) > _SORTS[sort](missing)
 
 
+def test_a_group_counts_its_unmatched_attempts_beside_its_sums() -> None:
+    """PR 1053 review: an attempt whose bill never matched adds 0 to the billed sum, so
+    the group counts it, and the page never shows that 0 as a known amount."""
+    from types import SimpleNamespace
+
+    from ge_api.services.compute_usage import Number, NumberState, Totals
+
+    view = SimpleNamespace(
+        close=object(),
+        estimate=Number(40, NumberState.VALUE),
+        billed=Number(None, NumberState.UNMATCHED),
+        allocated=Number(45, NumberState.VALUE),
+    )
+    totals = Totals()
+    totals.add(view)  # type: ignore[arg-type]
+
+    assert (totals.billed_cents, totals.unmatched) == (0, 1)
+
+
 def test_a_negative_billed_adjustment_sorts_above_a_missing_number() -> None:
     """PR 1053 review: a restatement can leave an attempt billed below zero, and that
     known amount still ranks above one with no billed number."""

@@ -153,7 +153,8 @@ then under the import lock, which every `usage-allocate` write also takes, write
 close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the
 cent-rounding residual, and the differences. Settings → Compute usage reads the same
-routes: months, lines with always-on by service, per-user totals at the markup, the
+routes: months, lines with always-on by service, per-user totals at the markup
+(each sum beside how many attempts are running, unpriced, pending or unmatched), the
 gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where

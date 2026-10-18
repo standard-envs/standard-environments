@@ -456,6 +456,7 @@ class Totals:
     running: int = 0
     unpriced: int = 0
     pending_export: int = 0
+    unmatched: int = 0
 
     def add(self, view: AttemptView) -> None:
         """Count *view* in."""
@@ -466,6 +467,10 @@ class Totals:
         self.running += view.close is None
         self.unpriced += view.estimate.state is NumberState.UNPRICED
         self.pending_export += NumberState.PENDING_EXPORT in (
+            view.billed.state,
+            view.allocated.state,
+        )
+        self.unmatched += NumberState.UNMATCHED in (
             view.billed.state,
             view.allocated.state,
         )

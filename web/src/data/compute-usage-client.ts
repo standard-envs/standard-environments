@@ -36,6 +36,7 @@ const totalsWireShape = {
   running: z.number().int(),
   unpriced: z.number().int(),
   pending_export: z.number().int(),
+  unmatched: z.number().int(),
 };
 const totalsWireSchema = z.object(totalsWireShape);
 
@@ -161,6 +162,7 @@ export interface UsageTotals {
   readonly running: number;
   readonly unpriced: number;
   readonly pendingExport: number;
+  readonly unmatched: number;
 }
 
 export interface UsageMonthSummary {
@@ -317,6 +319,7 @@ function totals(wire: z.infer<typeof totalsWireSchema>): UsageTotals {
     running: wire.running,
     unpriced: wire.unpriced,
     pendingExport: wire.pending_export,
+    unmatched: wire.unmatched,
   };
 }
 
