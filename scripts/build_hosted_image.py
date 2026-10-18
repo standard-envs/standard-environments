@@ -318,6 +318,8 @@ def drop_older_local_copies(tag: str, displaced: str | None = None) -> None:
         if ref != tag
     ]
     # A same-tag rebuild leaves the image it displaced untagged, outside the listing.
+    # Beast builds on buildx's `default` docker driver, whose --push also moves the
+    # local tag (each pushed release left a local copy), so the tag names the new image.
     if displaced is not None and displaced != local_image_id(tag):
         older.append(displaced)
     if older:
