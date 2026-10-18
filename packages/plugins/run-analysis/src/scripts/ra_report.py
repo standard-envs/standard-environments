@@ -575,6 +575,7 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
     ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
     if ra_common.single_task(run.index):
         write_single_summary(run)
+    unanalyzed = [ra_common.analysis_path(run.index, t) for t, (s, _) in run.results.items() if s != "valid"]
     problems = [
         f"{ra_common.analysis_path(run.index, task_id)}: {state}" + (f" ({messages[0]})" if messages else "")
         for task_id, (state, messages) in run.results.items()
@@ -590,11 +591,17 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
             problems.append("SUMMARY.md: missing, or built from older capability-group summaries")
         else:
             problems += [f"SUMMARY.md: {message}" for message in run.run_block_problems()]
+            _, section, listed = (run.out / "SUMMARY.md").read_text(encoding="utf-8").partition("## Tasks not analyzed")
+            problems += [
+                f"SUMMARY.md: does not name {path} under Tasks not analyzed"
+                for path in unanalyzed
+                if not section or path not in listed
+            ]
     return {
         "csv": str(run.out / "results.csv"),
         "csv_lines": len(list(csv.reader(io.StringIO(text)))) - 1,
         "executions": len(run.index["executions"]),
-        "unanalyzed": [ra_common.analysis_path(run.index, t) for t, (s, _) in run.results.items() if s != "valid"],
+        "unanalyzed": unanalyzed,
         "problems": problems,
     }
 

@@ -49,7 +49,14 @@ def write_as_agent(brief_path, names):
     for path in set(written):
         # The master summary ends with its typed block (MASTER-BRIEF.md.tmpl), here with nothing to suggest.
         block = '\n```json\n{"suggestions": [], "verdicts": []}\n```\n' if path.endswith("SUMMARY.md") else ""
-        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n{block}")
+        # It copies the brief's unanalyzed tasks under "Tasks not analyzed", as the brief asks.
+        missing = text.split("## Tasks without a valid analysis\n\n", 1)[-1].split("\n\n", 1)[0]
+        listed = (
+            f"\n## Tasks not analyzed\n\n{missing}\n"
+            if path.endswith("SUMMARY.md") and missing.startswith("- ")
+            else ""
+        )
+        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n{listed}{block}")
 
 
 def write_all_reports(out, capsys):
@@ -271,6 +278,22 @@ def test_single_job_writes_the_csv_and_no_group_or_master_brief(api, out, capsys
     code, printed = report("finish", out, capsys)
     assert code == 0 and printed["csv_lines"] == 1 and not (out / "briefs").exists()
     assert rows(out)[0]["run_group_id"] == "" and rows(out)[0]["benchmark_id"] == ""
+
+
+def test_a_partial_summary_that_leaves_out_an_unanalyzed_task_is_sent_back(analyzed, out, capsys):
+    """Codex (PR 1054): the report must name each task it could not analyze, so a master
+    summary that drops the section is a SUMMARY.md problem, briefed again like the rest."""
+    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    (out / path).write_text("no block\n")
+    write_all_reports(out, capsys)
+    summary = ra_common.draft(out / "SUMMARY.md")
+    assert "## Tasks not analyzed" in summary.read_text()
+    summary.write_text(summary.read_text().replace("## Tasks not analyzed", "## Notes"))
+
+    code, printed = report("finish", out, capsys, "--partial")
+
+    assert code == 1
+    assert printed["problems"] == [f"SUMMARY.md: does not name {path} under Tasks not analyzed"]
 
 
 def test_a_one_job_partial_report_names_its_missing_analysis_instead_of_linking_it(api, out, capsys):
