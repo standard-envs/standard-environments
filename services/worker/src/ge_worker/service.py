@@ -271,7 +271,11 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
-from ge_worker.metering import JobUsageMeter, close_job_attempts
+from ge_worker.metering import (
+    JobUsageMeter,
+    close_job_attempts,
+    close_terminal_attempts,
+)
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.run_group_concurrency import (
@@ -5280,7 +5284,13 @@ class JobService:
         return await sync_billing(self._sessionmaker, export, now=datetime.now(UTC))
 
     async def allocate_compute_usage(self) -> int:
-        """One `usage-allocate` pass: estimates, billed matches and the daily split."""
+        """One `usage-allocate` pass: close finished jobs' open attempts, then
+        estimates, billed matches and the daily split."""
+        async with self._sessionmaker() as session:
+            await close_terminal_attempts(
+                session, self._phase_report, datetime.now(UTC)
+            )
+            await session.commit()
         return await allocate_usage(self._sessionmaker, now=datetime.now(UTC))
 
     async def refresh_credentials(self) -> int:

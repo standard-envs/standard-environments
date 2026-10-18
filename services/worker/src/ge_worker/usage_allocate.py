@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
@@ -36,10 +35,14 @@ from ge_core.metering.pricing import (
     PriceRow,
     estimate,
 )
-from ge_core.metering.usage import AmountKind, account_for, month_of, next_month
+from ge_core.metering.usage import (
+    BILL_DAY,
+    AmountKind,
+    account_for,
+    month_of,
+    next_month,
+)
 
-#: The billing export's day: `usage_date` is the America/Los_Angeles date (U5 query).
-BILL_DAY = ZoneInfo("America/Los_Angeles")
 #: The bill service each metered lane's machines are billed under.
 LANE_SERVICE = {CLOUD_RUN_LANE: "Cloud Run"}
 DEFAULT_SERVICE = "Compute Engine"

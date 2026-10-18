@@ -14,6 +14,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
+from ge_core.metering.usage import BILL_DAY
+
 API = "https://bigquery.googleapis.com/bigquery/v2"
 SCOPES = ("https://www.googleapis.com/auth/bigquery.readonly",)
 #: Connect and read seconds per request; a slow query is polled, not waited on.
@@ -25,7 +27,7 @@ QUERY_WAIT_MS = 60_000
 #: ingestion-day based, a day wide on each side, so a row exported at midnight is kept.
 QUERY = """
 SELECT
-  FORMAT_DATE('%Y-%m-%d', DATE(usage_start_time, 'America/Los_Angeles')) AS usage_date,
+  FORMAT_DATE('%Y-%m-%d', DATE(usage_start_time, '{zone}')) AS usage_date,
   invoice.month AS invoice_month,
   service.description AS service,
   sku.description AS sku,
@@ -131,7 +133,7 @@ class BillingExport:
     ) -> AsyncIterator[list[ExportLine]]:
         """Each import key with rows exported in (*since*, *until*], page by page."""
         body = {
-            "query": QUERY.format(table=self._table),
+            "query": QUERY.format(table=self._table, zone=BILL_DAY.key),
             "useLegacySql": False,
             "parameterMode": "NAMED",
             "queryParameters": [

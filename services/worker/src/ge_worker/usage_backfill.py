@@ -27,9 +27,9 @@ from ge_core.metering.payer import AttemptOutcome
 from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.shapes import machine_shape
 from ge_core.metering.usage import UsageSource
-from ge_core.ports.runner import RunStatus
 from ge_worker.billing_sync import BILLING_START
 from ge_worker.metering import (
+    JOB_OUTCOMES,
     Launch,
     feature_of,
     plugin_run_attempt_key,
@@ -40,11 +40,6 @@ from ge_worker.metering import (
 
 logger = logging.getLogger(__name__)
 
-_JOB_OUTCOMES = {
-    RunStatus.SUCCEEDED: AttemptOutcome.COMPLETED,
-    RunStatus.CANCELLED: AttemptOutcome.CANCELLED,
-    RunStatus.FAILED: AttemptOutcome.FAILED,
-}
 _ANALYSIS_OUTCOMES = {
     AnalysisStatus.READY: AttemptOutcome.COMPLETED,
     AnalysisStatus.CANCELLED: AttemptOutcome.CANCELLED,
@@ -67,10 +62,31 @@ def _region(external_job_name: str) -> str | None:
     return parts[parts.index("locations") + 1] if "locations" in parts[:-1] else None
 
 
-async def _record(session: AsyncSession, launch: Launch, **close: object) -> None:
+async def _record(
+    session: AsyncSession,
+    launch: Launch,
+    *,
+    running_at: datetime | None,
+    ended_at: datetime,
+    outcome: AttemptOutcome,
+    failure_reason: str | None = None,
+    machine_type: str | None = None,
+    execution_name: str | None = None,
+    approximations: tuple[str, ...] = (),
+) -> None:
     """Write one rebuilt attempt and its close; both skip a key already held."""
     await record_launch(session, launch)
-    await record_close(session, launch.attempt_key, **close)  # type: ignore[arg-type]
+    await record_close(
+        session,
+        launch.attempt_key,
+        running_at=running_at,
+        ended_at=ended_at,
+        outcome=outcome,
+        failure_reason=failure_reason,
+        machine_type=machine_type,
+        execution_name=execution_name,
+        approximations=approximations,
+    )
 
 
 async def backfill_jobs(session: AsyncSession, since: datetime, now: datetime) -> int:
@@ -97,7 +113,7 @@ async def backfill_jobs(session: AsyncSession, since: datetime, now: datetime) -
         memory = shape.memory_mib if shape else job.sandbox_memory_mib
         started = phase.created_at or phase.scheduled_at or job.submitted_at
         ended = phase.ended_at or job.finished_at or now
-        job_outcome = _JOB_OUTCOMES.get(job.status, AttemptOutcome.FAILED)
+        job_outcome = JOB_OUTCOMES.get(job.status, AttemptOutcome.FAILED)
         if phase.running_at is None:
             outcome = AttemptOutcome.NEVER_STARTED
         elif phase.state == "SUCCEEDED":
