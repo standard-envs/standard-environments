@@ -18,6 +18,7 @@ const FIRST = "11111111-1111-4111-8111-111111111111";
 const XHIGH_ROW = "row:sha256:53109caf75f526c9ea3ae9d26f9cb9abf38a040f99a454907d5f7c29e396d337";
 const LOW_ROW = "row:sha256:ad55d4efe660b640bb26265318a837946d24e3a3eeb1eb11bf3602372bf5a608";
 const SECOND = "22222222-2222-4222-8222-222222222222";
+const CAP_TITLE = "Metrics compares up to 8 at a time. Clear one to pick this.";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
 vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}</> }));
@@ -508,6 +509,19 @@ it("keeps a row ticked on one page selected after paging to the next", async () 
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, "row:page-two-row"]));
 });
 
+/** Rows ticked on pages not loaded yet still count against the Metrics cap. */
+it("counts selections on unloaded leaderboard pages in the cap header", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : { ...groupPage, total: 51, limit: 50 });
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  const elsewhere = Array.from({ length: 7 }, (_, index) => `row:sha256:page-two-${index}`);
+  window.history.replaceState(null, "", `/?view=analyze&${[XHIGH_ROW, ...elsewhere].map((id) => `compare=${encodeURIComponent(id)}`).join("&")}`);
+  mount("custom");
+  const low = await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" });
+  expect(screen.getByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Model rows" })).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
+  expect(low).toBeDisabled();
+});
+
 it("keeps refreshed selections unresolved until every leaderboard page confirms a row is absent", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   let first: typeof groupPage = { ...groupPage, total: 51, limit: 50 };
@@ -767,6 +781,39 @@ it("bounds aggregate Metrics selections", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: /selected-8/ })).toBeDisabled();
   expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
+  expect(screen.getByRole("checkbox", { name: /selected-9/ }).parentElement).toHaveAttribute("title", CAP_TITLE);
+  expect(screen.getByRole("checkbox", { name: /selected-9/ })).toHaveAccessibleDescription(CAP_TITLE);
+  // Eight picked plus the batch's two others overshoots by two, so one removal cannot pick them all.
+  expect(screen.getByRole("checkbox", { name: /Select all 10 rounds/ }).parentElement).toHaveAttribute("title", "Metrics compares up to 8 at a time. Clear 2 to pick these.");
+  expect(screen.getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
+  expect(within(screen.getByRole("region", { name: "Runs" })).getByRole("checkbox", { name: /selected-9/ })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Runs" }).querySelector("thead")).toHaveClass("sticky", "top-0");
+});
+
+/** A custom benchmark's model rows show the same cap and scroll inside a four-row viewport. */
+it("explains the Metrics cap on custom model rows, and GE Analyze has no selection to cap", async () => {
+  const [base] = groupPage.items;
+  const items = Array.from({ length: 9 }, (_, index) => ({ ...base, configuration_id: `sha256:cap-${index}`,
+    configuration: { ...base.configuration, reasoning_effort: `effort-${index}` } }));
+  const page = { ...groupPage, items, total: items.length };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", `/?view=analyze&${items.slice(0, 8).map((item) => `compare=row:${item.configuration_id}`).join("&")}`);
+  mount("custom");
+  const ninth = await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · effort-8" });
+  expect(ninth).toBeDisabled();
+  expect(ninth.parentElement).toHaveAttribute("title", CAP_TITLE);
+  expect(ninth).toHaveAccessibleDescription(CAP_TITLE);
+  const region = screen.getByRole("region", { name: "Model rows" });
+  expect(within(region).getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
+  expect(region.querySelector("thead")).toHaveClass("sticky", "top-0");
+  expect(screen.queryByText(/Compare up to 8/)).not.toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  // Each GE Analyze row launches and views its own analysis, so there is nothing to tick or cap.
+  const rows = await screen.findByRole("region", { name: "Model rows" });
+  expect(within(rows).queryByRole("columnheader", { name: /^Select/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /^Select / })).toBeNull();
+  expect(rows.querySelector("thead")).toHaveClass("sticky", "top-0");
 });
 
 /** Analysis status does not load unused live snapshots, even for an oversized shared selection. */

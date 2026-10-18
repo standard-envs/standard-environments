@@ -683,6 +683,11 @@ trajectory through the shared native projector; a step trajectory is read as rec
 
 The Metrics workspace caps selection at eight runs for both benchmark kinds; oversized
 URL selections show a refusal before any metric requests and retain the selection.
+The picker's Select header shows the count against the cap (for example `8/8`),
+including custom rows ticked on leaderboard pages not loaded yet. A box the cap disables
+says on hover, and to screen readers, how many selections to clear (a whole batch of
+rounds may need more than one). GE Analyze has no cap, so neither appears there; on a custom benchmark its rows have no selection at all.
+Both pickers (public rounds and custom model rows) show four rows and scroll the rest under a pinned header.
 The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
 `run_group` or `round`. It returns authorized indexed trials, task names, job settings,
 lineage and current compact trace projections together. Public round readers receive

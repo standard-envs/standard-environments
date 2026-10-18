@@ -26,3 +26,17 @@
   status: pass
   method: "Re-read both edited paragraphs after the review fixes against rowCandidates (rowsPerRun target rule) and the Task QA handoff in benchmark-analyze.tsx; other sections not re-read."
   details: "Whole-run rows target run_group, other rows jobs; viewing a row keeps the Task QA handoff on the selection."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T19:32:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged custom-benchmark Analyze paragraph and the Metrics-cap and model-row paragraphs after merging #1046 (71e3e8d14), against the merged benchmark-analyze.tsx; other sections not re-read."
+  details: "Merged #1046's four-row scroll and cap hint with per-row GE Analyze; GE Analyze rows have no selection."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-row-actions"
+  at: "2026-10-18T19:32:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged custom-benchmark Analyze paragraph and the Metrics-cap and model-row paragraphs after merging #1046 (71e3e8d14), against the merged benchmark-analyze.tsx; other sections not re-read."
+  details: "Merged #1046's four-row scroll and cap hint with per-row GE Analyze; GE Analyze rows have no selection."
