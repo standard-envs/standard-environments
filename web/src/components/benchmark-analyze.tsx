@@ -110,6 +110,8 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
     return { row, comparison: { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion } };
   });
   const names = rows.map(({ comparison }) => configurationName(comparison));
+  // Runs are counted across the whole group only when this page holds every row; otherwise no row claims a whole run.
+  const wholeGroup = page.offset === 0 && page.items.length >= page.total;
   const rowsPerRun = new Map<string, number>();
   for (const { row } of rows) for (const id of new Set(row.evidence.map((item) => item.group_id))) rowsPerRun.set(id, (rowsPerRun.get(id) ?? 0) + 1);
   // Rows are keyed by provider too, so a name two rows share gains the provider that tells them apart.
@@ -122,7 +124,7 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
       if (evidence) evidence.push(item); else runs.set(item.group_id, [item]);
     }
     // A row that is a whole run targets it, so its earlier reports show; any other row analyzes the jobs behind its attempts.
-    const only = runs.size === 1 && rowsPerRun.get([...runs.keys()][0]) === 1 ? [...runs.keys()][0] : undefined;
+    const only = wholeGroup && runs.size === 1 && rowsPerRun.get([...runs.keys()][0]) === 1 ? [...runs.keys()][0] : undefined;
     const target: AnalysisTarget = only ? { kind: "run_group", groupId: only } : { kind: "jobs", jobIds: [...new Set(row.evidence.map((item) => item.job_id))] };
     // A run that launched several targets pools into several rows, so its id is scoped to the row.
     const children = [...runs].map(([groupId, evidence]): Candidate => ({
@@ -627,9 +629,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
   const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
-  // View analysis shows that one row; until then GE Analyze shows the rows Metrics selected, which Task QA reads.
-  const viewedRow = analyzeRows ? flat.filter((c) => c.id === viewed).map(withOwner) : [];
-  const chosen = viewedRow.length ? viewedRow
+  // Custom GE Analyze shows only the row whose View analysis was clicked; the selection stays Metrics' and Task QA's.
+  const chosen = analyzeRows ? flat.filter((c) => c.id === viewed).map(withOwner)
     : (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
   useEffect(() => {
     // Remove unavailable saved selections together with their baseline configuration.
@@ -650,19 +651,22 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     replaceAnalyzeUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection]);
-  const reports = useQueries({ queries: chosen.map((c) => ({
+  /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
+  const reportQuery = (c: Candidate) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace, pickedFor(picked, c.id), c.trialIds?.join(",")],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", pickedFor(picked, c.id)),
     staleTime: c.trialIds ? Infinity : undefined,
     // A new pick keeps this run's current report on screen until the picked one loads.
     placeholderData: <T,>(previous: T | undefined, previousQuery?: { queryKey: QueryKey }) => sameRun(previousQuery?.queryKey, ["analyze-metrics", identity.userId, c.target ?? c.id, workspace]) ? previous : undefined,
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
-  })) });
-  // A viewed row's reports are not the selection's, so Task QA keeps the selection's last handoff meanwhile.
-  const handoff = custom && !unresolvedSelection && !viewedRow.length && group.query.data && group.effectiveGroupId ? JSON.stringify({
+  });
+  const reports = useQueries({ queries: chosen.map(reportQuery) });
+  const selectionReports = useQueries({ queries: (analyzeRows ? available : []).map(reportQuery) });
+  const handoffReports = analyzeRows ? selectionReports : reports;
+  const handoff = custom && !unresolvedSelection && group.query.data && group.effectiveGroupId ? JSON.stringify({
     group_id: group.effectiveGroupId, partition_id: group.query.data.partition_id ?? null,
     revision: group.query.data.revision, candidate_ids: available.map((c) => c.id), baseline_id: baseline ?? "",
-    analysis_ids: reports.flatMap((result) => result.data?.ready ? [result.data.ready.analysisId] : []),
+    analysis_ids: handoffReports.flatMap((result) => result.data?.ready ? [result.data.ready.analysisId] : []),
   }) : null;
   const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
   useEffect(() => {
@@ -775,7 +779,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     refetchInterval: (q) => q.state.data?.status === "queued" ? 5000 : false,
   });
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
-    <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => setWorkspace(key)} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
+    <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => { setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">

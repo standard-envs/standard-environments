@@ -626,6 +626,42 @@ it("keeps the selection's Task QA handoff while a row's report is viewed", async
   expect(xhigh.evidence[0].group_id).not.toBe(low.evidence[0].group_id);
 });
 
+it("shows no report below the GE Analyze table until a row's View analysis is clicked, whatever Metrics selected", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await screen.findAllByText("Analyze control");
+  expect(screen.queryByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeNull();
+  expect(screen.queryByText(/No completed GE Analyze report yet/)).toBeNull();
+});
+
+it("closes a viewed report when the workspace tab changes", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
+  const heading = await screen.findByRole("heading", { name: /gpt-6-luna · codex@0\.162\.1/ });
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await screen.findAllByText("Analyze control");
+  expect(screen.queryByRole("heading", { name: heading.textContent! })).toBeNull();
+});
+
+it("lets no row claim a whole run when the group spans more than one leaderboard page", async () => {
+  const page = { ...groupPage, total: groupPage.items.length + 50, limit: 50 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const targets = (await screen.findAllByText("Analyze control")).map((control) => JSON.parse(control.getAttribute("data-target")!));
+  expect(targets.length).toBeGreaterThan(0);
+  for (const target of targets) expect(target.kind).toBe("jobs");
+});
+
 it("shows the analysis picked on a row below the table and keeps the pick in the URL", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
