@@ -1,0 +1,167 @@
+# RFC: Scaling the control plane
+
+| | |
+|---|---|
+| Author | Erickson Talaue |
+| Status | Draft, for discussion |
+| Date | 2026-10-18 |
+| Affects | ADR-0011 (main VM hosting) |
+
+## Summary
+
+Everything users touch runs on one VM. The one stateful server we run ourselves, Temporal, took every run down for about nine hours on Oct 7. Trials already scale out on GCP Batch, so the risk is not page traffic: it is a large benchmark launch, and any single machine failing.
+
+I propose we measure first, move Temporal to a managed service, fix the code that assumes one API process, and move the API and web to Cloud Run. Three decisions are needed, listed at the end.
+
+## What's new
+
+Checked against the standard system-design fundamentals, today's design leaves eight of them unaddressed. The first would break as soon as a second API process runs; the second needs checking on any host that cuts connections.
+
+| Fundamental | What we had not considered | Where it lands in this RFC |
+|---|---|---|
+| Rate limiting | No request limit per user or API key. Every limit that exists lives in one process's memory, so N copies give each user N times the limit: uploads and target reads in flight (`services/api/src/ge_api/deps.py:483,547`), upload-session opens an hour (`services/upload_sessions.py:104`), harness source, upload and file slots (`routers/harnesses.py:45-66`), credential validation and listing slots (`routers/settings.py:144-156`), leaderboard reads (`leaderboard_admission.py:10-11`) and graded-run batches (`routers/runs.py:63-66`) | Code changes, first row |
+| Long-lived connections | Each live trial viewer holds a server-sent-event stream of its own: a remote trial's stream reads the bucket every 1.5 s, and a trial whose files are on this host is watched with `awatch` (`services/api/src/ge_api/routers/trials.py:336,497`), so load grows with viewers, not trials. The viewer already reconnects with backoff and resumes from `Last-Event-ID` (`web/src/data/trial-stream.ts`, `web/src/data/hooks.ts`), but nothing has tested that against a host that cuts connections, such as Cloud Run at 60 minutes | Code changes, second row |
+| Capacity estimation | No numbers for runs a day, trials per run, writes per second or storage growth, so every threshold is a guess | Measurements |
+| Disaster recovery | Backups exist, but there is no target for data loss or recovery time, no restore drill, and no stance on a us-east1 outage | Decision 3; a phase 1 drill |
+| Caching | Only per-process caches. Nothing says what Cloudflare caches at the edge | Phase 1 check |
+| Consistency | Read replicas lag behind the primary, and nothing says which pages may show stale data | Phase 3 replicas; open questions |
+| Query performance | Query Insights is on with application tags (`infra/control-plane/modules/cloud-sql/main.tf:92-97`), but nobody reviews what it captures and nothing alerts on slow queries | Phase 1, slow-query review and alert |
+| Failure testing | A load test is planned, but nothing tests past the limit, and no drill stops the VM, Temporal or an outside service (WorkOS, model providers, GCS) | Phase 1, on staging |
+
+## Where we are
+
+```mermaid
+flowchart TB
+  CF[Cloudflare tunnel] --> web
+  subgraph VM["ge-dev-main: e2-standard-2, us-east1-b"]
+    web[web: Next.js] --> api[api: one uvicorn process]
+    worker[worker: shared, control, imports queues]
+    sync[identity sync loop]
+  end
+  api --> SQL[(Cloud SQL Postgres 18, ZONAL)]
+  worker --> SQL
+  sync --> SQL
+  worker --> T[Temporal: one e2-small VM]
+  T --> SQL
+  worker --> B[GCP Batch: machines per run]
+  worker --> R[Cloud Run: model gateway, jobs]
+```
+
+- **One copy of everything on the request path.** `ge-dev-main` runs web, a single `uvicorn` process, the worker and the identity sync (`infra/main-vm/compose.yaml`).
+- **Temporal is one e2-small (2 GB)** with 512 history shards, storing its data in the app's Cloud SQL instance. On Oct 7 it stopped answering for about nine hours, and a user noticed before anything alerted (`okf/runbooks/temporal-host-outage-2026-10-07.md`).
+- **Postgres 18 on Cloud SQL, `ZONAL`, 2 vCPU / 8 GB.** Backups and 7-day point-in-time recovery are on; there is no standby.
+- **Every release restarts API and web in place** (`compose pull`, then `compose up -d` in `infra/main-vm/ge-release.sh`), so requests likely fail for a few seconds on each merge.
+- **Terraform defines one alert**, Cloud SQL connections above 300. Nothing in it watches uptime, CPU or Temporal.
+- **No staging.** Every merge to `main` deploys straight to production.
+
+## Measurements
+
+Read-only, filled in before this goes out. Machine and database figures come from Cloud Monitoring. Run and trial figures come from read-only SQL on `run_groups`, `job_submissions` and `trials`. Status writes do not: the worker overwrites `job_submissions.status`, so peak writes come from Cloud SQL's rows-updated metric (`postgresql/tuples_processed_count`, updates) in Cloud Monitoring, and failed requests during a release from the API and Cloudflare logs; no custom metric carries them today.
+
+| Metric | Value | Window |
+|---|---|---|
+| `ge-dev-main` CPU, p95 | _TBD_ | 7 days |
+| `ge-dev-main` memory used | _TBD_ | 7 days |
+| Temporal VM CPU and memory, p95 | _TBD_ | 7 days |
+| Cloud SQL CPU p95 / peak connections | _TBD_ | 7 days |
+| Failed requests during one release | _TBD_ | one merge |
+| Largest run so far, in trials | _TBD_ | all time |
+| Runs a day and trials per run, at peak | _TBD_ | 30 days |
+| Status writes per second, at peak | _TBD_ | 7 days |
+| Growth a month: Cloud SQL storage, run files in GCS | _TBD_ | 3 months |
+
+## Proposal
+
+1. Design for a large benchmark launch, not page views.
+2. Buy stateful services instead of running them, and keep our own code stateless.
+3. Keep one Postgres primary: scale it up, and add a pooler or replicas only when measurements call for them.
+4. No change starts without the metric that justifies it.
+
+| Layer | Today | Proposed |
+|---|---|---|
+| Edge | Cloudflare tunnel to one VM | Cloudflare in front of Cloud Run |
+| Web and API | Containers on `ge-dev-main` | Cloud Run services; API keeps at least 2 instances warm with CPU always on, and a maximum instance count that keeps database connections under the alert |
+| Workers | One process on `ge-dev-main` | Small instance group: N workers on `shared` and `imports`, one on `control` with a standby |
+| Identity sync | Shell loop in a container | Cloud Run job on Cloud Scheduler, like `catalog_sync` |
+| Orchestration | Self-hosted Temporal on an e2-small, which also hosts `ge-runner-image-builder.service` (`okf/runbooks/temporal-server.md`) | Temporal Cloud, or self-hosted on a larger VM (decision 1). Either way the runner-image builder keeps a dedicated host and service account, never the general worker group: it can mint the signing controller's tokens (`infra/runner-builder/README.md`, `okf/architectures/security-threat-model.md:427`). Losing it stalls new runner images (`okf/runbooks/temporal-host-outage-2026-10-07.md`) |
+| Database | `ZONAL`, shared with Temporal's `temporal` and `temporal_visibility` databases (`okf/runbooks/temporal-server.md:42-46`) | `REGIONAL`, pooler in front; app only if Temporal Cloud is chosen, otherwise a separate Cloud SQL instance for Temporal |
+| Trials | GCP Batch per run | No change; request quota ahead of large runs |
+
+Why Cloud Run rather than an instance group: we already run the model gateway on it, and it gives us two zones, health-checked rolling releases, rollback and autoscaling. With an instance group we would build the load balancer, tunnel connectors and rolling-release logic ourselves.
+
+```mermaid
+flowchart TB
+  CF[Cloudflare] --> web[Cloud Run: web]
+  web --> api[Cloud Run: API, 2+ instances]
+  api --> PG[(Cloud SQL Postgres, REGIONAL, behind a pooler)]
+  api --> TC[Temporal Cloud]
+  W[Workers: instance group] --> TC
+  W --> PG
+  W --> B[GCP Batch: machines per run]
+  S[Cloud Scheduler] --> J[Cloud Run job: identity sync]
+  J --> PG
+```
+
+## Code changes before a second API copy
+
+| Blocker | Today | Change |
+|---|---|---|
+| Per-user limits | Every admission gate listed under Rate limiting lives in process memory; `services/api/src/ge_api/deps.py:480` already notes this | Move the per-user counters to Postgres; otherwise N copies give each user N times every limit |
+| Process-wide pools | The 8-thread bundle reader pool (`services/bundle_stream.py:40`) and the per-process semaphores beside the per-user ones bound one process, not one user. The web bridge admits six uploads per web process so two readers stay free (`web/src/lib/api-transport.ts:157-162`), which several web replicas would overrun | Keep per process and size them for the instance count; enforce the upload reserve at the API, or send uploads straight to GCS, before the web scales out |
+| Live trial stream | Server-sent events: one open connection per viewer, polling the bucket every 1.5 s for remote trials; the viewer reconnects and resumes from its cursor | Verify the existing reconnect when Cloud Run ends a stream at its 60-minute request limit; size Cloud Run concurrency for open streams |
+| Release step | Restarts containers in place | Replaced by Cloud Run revisions |
+| Identity sync | One loop per VM | The scheduled job above |
+| Database connections | One worker's pool can reach 210 (`services/worker/src/ge_worker/main.py:237-241`) and each API process 15 (`services/api/src/ge_api/settings.py:91-92`); the alert fires above 300, and 210 + 7 × 15 = 315 | In phase 2, an instance cap and API pool size whose total with the worker stays under 300 with headroom for other clients (at 15 per process, five instances reach 285); the pooler in phase 3 |
+| Service-to-service auth | The web bridge sends the user's WorkOS token in `Authorization` (`web/src/lib/api-transport.ts:137`), and the API is not public (ADR-0011) | The bridge fetches a Cloud Run identity token and sends it in `X-Serverless-Authorization`, as `packages/ge-core/src/ge_core/adapters/litellm_proxy.py:648` does, with `run.invoker` granted to the web service |
+| Request size | Bundles may be 256 MiB and skill overlays 64 MiB (`packages/ge-core/src/ge_core/bundle.py:59,394`), and uvicorn serves HTTP/1 | Cloud Run caps HTTP/1 requests at 32 MiB, and uploads pass through the web service's `/api/ge` bridge before the API (`web/src/lib/api-transport.ts:137`), so serve both web and API over end-to-end HTTP/2 (h2c), or send these uploads straight to GCS |
+
+Already safe for several copies: sessions are sealed cookies (WorkOS AuthKit), the share-permission cache already invalidates across processes through `pg_notify`, the worker's control queue is held by one process through an advisory lock, and the containers keep no state on the host.
+
+## Plan
+
+| Phase | Work | Starts |
+|---|---|---|
+| 1 | Uptime, CPU, memory, Temporal and slow-query alerts; a review of what Query Insights has captured; the measurements above | Now |
+| 1 | Shared per-user limits; Temporal Cloud or a larger VM (decision 1), after draining outstanding runner preparations, since a job's `runner_image_run_id` belongs to the server that started it (`infra/runner-builder/README.md:155-161`) | Now |
+| 1 | Staging environment from the same Terraform, with failure drills: stop the VM, Temporal and an outside service | Now |
+| 1 | One restore drill from backup; confirm Cloudflare caches static assets | Now |
+| 2 | API and web on Cloud Run with an instance cap and API pools sized to stay under 300 connections, service-to-service auth and the request-size fix; identity sync as a scheduled job | After phase 1, or sooner if CPU p95 passes 70% |
+| 3 | Workers on their own group; `REGIONAL` database and pooler, in session mode or with the control lease (`ge_worker/control_lease.py`, a session advisory lock) and the share-invalidation `LISTEN` connection (`task_share_invalidation.py`) kept direct | Run volume, or an uptime commitment |
+| 3 | Read replicas for leaderboards and analytics, once we decide which pages may show stale data | Cloud SQL CPU p95 above 70% |
+
+The thresholds are starting values; phase 1's measurements will set them.
+
+## Decisions needed
+
+1. **Temporal:** Temporal Cloud, or keep self-hosting on a larger VM?
+2. **API and web hosting:** Cloud Run, which amends ADR-0011's "rejected for now", or an instance group that keeps the bucket release?
+3. **Targets:** an uptime goal (none while invite-only, 99.5% or 99.9%), how much data we can afford to lose and how fast we must recover, and a monthly budget ceiling.
+
+### Answers so far (2026-10-18)
+
+From the owner, with 30 days of the GCP billing export ($581 net, about $25 a day in the last week):
+
+1. **Temporal:** leaning Temporal Cloud if it is cheap enough. The self-hosted VM cost $10.91 in those 30 days; Temporal Cloud is $50 per million actions plus active storage ([pricing](https://temporal.io/pricing)), and our action volume is not measured yet. The runner-image builder's memory fix (`.notes/plans/2026-10-18-runner-builder-memory-plan.md`) targets the likely cause of the Oct 7 outage, so measure actions before switching.
+2. **API and web hosting:** open. Cloud Run is not a cost driver: $28.79 in 30 days, $24 of it the two LiteLLM services' one always-warm instance each.
+3. **Targets:** no data loss, and backups must actually restore. The budget is about $700 a month and rising; GCP Batch VMs (about $141) and Cloud SQL ($127) lead it, then Artifact Registry storage ($75), Cloud NAT ($45) and GCS egress ($46). The uptime goal is still open.
+
+## Not proposed
+
+Kubernetes, splitting into microservices, multi-region, sharding Postgres, or a message bus beside Temporal. None of them fixes a problem we have measured.
+
+## Open questions
+
+Raised in review and not yet designed; each needs an answer before its phase starts:
+
+- **Every Temporal workflow, not only runner preparations, needs a cutover.** Dataset publications start their workflow once and are never recreated in a new namespace (`services/api/src/ge_api/services/dataset_pipelines.py:301-368`).
+- **Beast's dataset orchestrator is missing from both topologies.** It alone polls dataset publish, image builds, catalog sync and the registry probe, on its own queue (`okf/runbooks/main-vm.md:517`, `services/orchestrator/src/ge_orchestrator/main.py:45-55`).
+- **Task QA calls the API directly**, with only `X-QA-Capability` (`packages/ge-core/src/ge_core/plugin_session.py:75-90`), so a private API also needs `run.invoker` and an identity token for the plugin-run job.
+- **A self-hosted Temporal on a larger VM is still one zonal server.** Either Temporal Cloud is required for the uptime goal, or orchestration downtime is an accepted part of decision 3.
+- **A per-identity request rate limit is still absent.** Moving the existing gates to Postgres does not add one; the rate-limiting row either gains one at the edge or API, or records the gap as accepted.
+- **The connection cap must hold during deploys.** A revision-level maximum of five can briefly run ten instances (210 + 10 × 15 = 360), so the cap belongs on the service with margin ([Cloud Run maximum instances](https://docs.cloud.google.com/run/docs/configuring/max-instances-limits)).
+
+Also open:
+
+- How should Cloudflare reach Cloud Run: public ingress restricted to Cloudflare, or the tunnel to an internal load balancer? The tunnel's `cloudflared` runs only on `ge-dev-main` today (`infra/main-vm/startup.sh:166-179`), so that option needs redundant connectors before the VM goes.
+- Do we accept a full us-east1 outage as a risk for now?
+- Once replicas exist, which pages can show slightly stale data?
