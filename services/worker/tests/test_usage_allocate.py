@@ -314,3 +314,27 @@ def test_shares_sum_to_the_pool_with_remainders_to_the_largest() -> None:
     assert split_cents(100, [Decimal(1)] * 3) == [34, 33, 33]
     assert sum(split_cents(101, [Decimal(2), Decimal(3), Decimal(5)])) == 101
     assert split_cents(7, []) == []
+
+
+async def test_allocation_waits_for_a_month_close_holding_the_import_lock(
+    sessions, isolated_engine
+) -> None:
+    """PR 1053 review: a close sums the month under the import lock, so the allocator
+    takes it too and never writes a split between the close's read and its row."""
+    import asyncio
+
+    import pytest
+
+    from ge_api.services.compute_usage import IMPORT_LOCK
+
+    await _attempt(sessions, f"ge-{JOB}-agent", 30)
+    await _bill(sessions, 42, batch_job_id=f"ge-{JOB}-agent")
+    async with isolated_engine.connect() as holder:
+        await holder.execute(
+            sa.select(sa.func.pg_advisory_lock(sa.func.hashtext(IMPORT_LOCK)))
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(allocate_usage(sessions, now=NOW), timeout=1)
+        await holder.execute(
+            sa.select(sa.func.pg_advisory_unlock(sa.func.hashtext(IMPORT_LOCK)))
+        )

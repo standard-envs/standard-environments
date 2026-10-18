@@ -147,12 +147,14 @@ no money and sets no threshold.
 
 ## The month close and the owner's page
 
-`POST /admin/compute-usage/months/{month}/close` (owner only) reads Google's invoice
-total live, then under the import lock writes one close row with the user, platform,
+`POST /admin/compute-usage/months/{month}/close` (owner only) refuses a closed month
+before reading anything, reads Google's invoice total live (a failed read answers 502),
+then under the import lock, which every `usage-allocate` write also takes, writes one
+close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the
 cent-rounding residual, and the differences. Settings → Compute usage reads the same
 routes: months, lines with always-on by service, per-user totals at the markup, the
-gap (margin at the markup less always-on, per cost basis), accuracy by lane, Cloud
+gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane, Cloud
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
 a missing number names its state instead of $0.00.
 

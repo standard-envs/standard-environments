@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     ComputeUsageAttempt,
     ComputeUsageClose,
 )
+from ge_api.services.compute_usage import IMPORT_LOCK
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import Payer
 from ge_core.metering.pricing import (
@@ -380,6 +381,13 @@ async def _latest_split(
     return sorted(rows.tuples())
 
 
+async def _lock_books(session: AsyncSession) -> None:
+    """Take the import lock a month close holds while it sums the month."""
+    await session.execute(
+        sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(IMPORT_LOCK)))
+    )
+
+
 async def allocate_usage(
     sessions: async_sessionmaker[AsyncSession], *, now: datetime
 ) -> int:
@@ -387,8 +395,10 @@ async def allocate_usage(
     split, each in its own transaction; the rows and runs written."""
     written = 0
     async with sessions() as session, session.begin():
+        await _lock_books(session)
         written += await write_estimates(session)
     async with sessions() as session, session.begin():
+        await _lock_books(session)
         written += await write_billed(session)
     async with sessions() as session:
         closed = await _closed_months(session)
@@ -405,6 +415,7 @@ async def allocate_usage(
         ]
     for service, day in days:
         async with sessions() as session, session.begin():
+            await _lock_books(session)
             written += int(await allocate_day(session, service, day, now=now))
     return written
 
