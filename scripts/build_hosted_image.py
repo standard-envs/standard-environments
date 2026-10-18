@@ -296,14 +296,18 @@ def drop_older_local_copies(tag: str) -> None:
         capture_output=True,
         text=True,
     )
+    if listed.returncode != 0:
+        return
     # An untagged copy (pulled by digest) lists as `repo:<none>` and goes by its ID.
-    rows = [line.split() for line in listed.stdout.splitlines() if line.strip()]
+    rows = [
+        parts for parts in map(str.split, listed.stdout.splitlines()) if len(parts) == 2
+    ]
     older = [
         image_id if ref.endswith(":<none>") else ref
         for ref, image_id in rows
         if ref != tag
     ]
-    if listed.returncode == 0 and older:
+    if older:
         subprocess.run(
             ["docker", "image", "rm", *older], capture_output=True, text=True
         )

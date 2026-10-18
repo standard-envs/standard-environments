@@ -727,3 +727,36 @@ def test_a_local_build_keeps_every_copy(monkeypatch) -> None:
 
     assert mod.main(["web", "--no-push"]) == 0
     assert calls == []
+
+
+def test_a_stray_listing_line_never_costs_the_pushed_record(
+    monkeypatch, capsys
+) -> None:
+    """PR 1050 review: a line that is not `ref id` is skipped, so Deploy still reads the
+    JSON record of an image that is already pushed."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "web",
+        mod.HostedImage("web", mod.IMAGES["web"].dockerfile, lambda _context: None),
+    )
+    monkeypatch.setattr(
+        mod.subprocess, "call", _pushing_build(mod, "sha256:" + "9" * 64)
+    )
+    calls = _local_store(
+        monkeypatch,
+        mod,
+        f"WARNING: daemon is low on space\n{BEAST_WEB}:sha-old 727516c0324b\n",
+    )
+
+    status = mod.main(
+        ["web", "--registry", BEAST_WEB.rsplit("/", 1)[0], "--image-version", "sha-new"]
+        + ["--json"]
+    )
+
+    assert status == 0
+    assert calls[1] == ["docker", "image", "rm", f"{BEAST_WEB}:sha-old"]
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["ref"] == (
+        f"{BEAST_WEB}@sha256:{'9' * 64}"
+    )
