@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { zeroRuntimeAliases } from "./zero-runtime-aliases.mjs";
+
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const apiProxy = process.env.GE_API_PROXY_URL?.replace(/\/$/, "");
 
@@ -14,6 +16,12 @@ const nextConfig: NextConfig = {
   // that package-owned source remains resolvable in production builds.
   turbopack: {
     root: path.resolve(webRoot, ".."),
+    resolveAlias: Object.fromEntries(Object.entries(zeroRuntimeAliases).map(([specifier, entry]) => [specifier, `./${path.relative(webRoot, entry)}`])),
+  },
+  /** Keep shared query builders on the same Zero runtime when webpack is selected. */
+  webpack(config) {
+    config.resolve.alias = { ...config.resolve.alias, ...Object.fromEntries(Object.entries(zeroRuntimeAliases).map(([specifier, entry]) => [`${specifier}$`, entry])) };
+    return config;
   },
   // Isolated dev servers sit outside the API's narrow CORS allowlist.
   // This opt-in proxy keeps live reads same-origin.
