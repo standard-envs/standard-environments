@@ -139,3 +139,22 @@ async def test_failure_in_a_released_savepoint_waits_for_the_outer_commit(
     await session.rollback()
 
     assert _failure_lines(caplog) == []
+
+
+async def test_a_rolled_back_savepoint_keeps_the_outer_failure(session, users, caplog):
+    """Rolling back a later savepoint drops its own changes, not the outer failure."""
+    failed = await _running_job(session, users)
+    other = await _running_job(session, users)
+    caplog.set_level(logging.WARNING, logger="ge_api.db.session")
+    caplog.clear()
+
+    failed.status = RunStatus.FAILED
+    await session.flush()
+    savepoint = await session.begin_nested()
+    other.status = RunStatus.FAILED
+    await session.flush()
+    await savepoint.rollback()
+    await session.commit()
+
+    lines = [record.getMessage() for record in _failure_lines(caplog)]
+    assert [line.split()[2] for line in lines] == [f"job_id={failed.job_id}"]

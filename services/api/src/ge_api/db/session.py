@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import ApiSettings, get_api_settings
@@ -80,7 +80,9 @@ def _note_job_failures(session: Session, _context: Any) -> None:
             continue
         if row not in session.new and not inspect(row).attrs.status.history.added:
             continue
-        session.info.setdefault(_FAILED_KEY, {})[row.job_id] = (
+        # Keyed by the innermost transaction: a savepoint rollback drops only its own.
+        owner = session.get_nested_transaction() or session.get_transaction()
+        session.info.setdefault(_FAILED_KEY, {}).setdefault(owner, {})[row.job_id] = (
             f"job failed job_id={row.job_id} kind={row.kind} lane={row.environment} "
             f"reason={row.failure_reason or 'none'} retryable={row.failure_retryable} "
             f"stage={row.failure_stage or 'none'}"
@@ -90,17 +92,32 @@ def _note_job_failures(session: Session, _context: Any) -> None:
 @event.listens_for(Session, "after_rollback")
 def _forget_job_changes(session: Session) -> None:
     session.info.pop(_WAKE_KEY, None)
-    session.info.pop(_FAILED_KEY, None)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _forget_job_failures(session: Session, previous: SessionTransaction) -> None:
+    """A rolled-back savepoint drops its own lines; the outermost rollback drops all."""
+    pending = session.info.get(_FAILED_KEY)
+    if pending is not None:
+        pending.pop(previous, None)
+    if previous.parent is None:
+        session.info.pop(_FAILED_KEY, None)
 
 
 @event.listens_for(Session, "after_commit")
 def _log_job_failures(session: Session) -> None:
     """The production job-failure alert counts these lines (infra/control-plane/dev)."""
-    # A released savepoint also fires after_commit; wait for the outermost commit.
-    if session.get_nested_transaction() is not None:
+    pending = session.info.get(_FAILED_KEY)
+    if not pending:
         return
-    for line in session.info.pop(_FAILED_KEY, {}).values():
-        logger.warning("%s", line)
+    # A released savepoint also fires after_commit: its lines join its parent's.
+    nested = session.get_nested_transaction()
+    if nested is not None:
+        pending.setdefault(nested.parent, {}).update(pending.pop(nested, {}))
+        return
+    for lines in session.info.pop(_FAILED_KEY).values():
+        for line in lines.values():
+            logger.warning("%s", line)
 
 
 @event.listens_for(Session, "after_commit")
