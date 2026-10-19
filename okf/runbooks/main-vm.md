@@ -375,9 +375,12 @@ When `main` moves mid-chain:
   the last successful release, or the newest attempted one (a failed release may already
   have moved the VM), already contains is skipped instead of rolling back
   (`deploy_decide.py superseded`). A rollback is a dispatch and is never skipped.
-- A migration waiting on approval refuses once another merge moves `main`. Releases
-  then wait, since the newest migration run failed; the next merge's Migrate, or a
-  dispatch once `main` is quiet, migrates again and asks for approval again.
+- A Migrate run whose commit `main` has moved past still migrates when no migration
+  landed since (`infra/main-vm/require-migration-head.sh` compares the versions tree and
+  schema revision); GitHub queued runs 15-30 minutes on 2026-10-19 while merges landed,
+  and the exact-tip rule refused every one. A newer migration refuses it; releases then
+  wait, since the newest migration run failed, until that commit's own Migrate, or a
+  dispatch, migrates again and asks for approval again.
 
 Deploy reuses the merge's `sha-<commit>` digest when the registry says it exists, builds
 when it answers "not found", and stops on any other registry error rather than overwrite
