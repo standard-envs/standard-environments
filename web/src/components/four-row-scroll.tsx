@@ -2,10 +2,14 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type UIEventHandler } from "react";
 
-/** A row's height plus the gap its list puts before it; table rows have no gap. */
-function listedHeight(row: HTMLElement, index: number): number {
-  const gap = index > 0 && row.parentElement ? Number.parseFloat(getComputedStyle(row.parentElement).rowGap) || 0 : 0;
-  return row.getBoundingClientRect().height + gap;
+/** The gap a row's list puts before it; the first row and table rows have none. */
+export function rowGapBefore(row: HTMLElement, index: number): number {
+  return index > 0 && row.parentElement ? Number.parseFloat(getComputedStyle(row.parentElement).rowGap) || 0 : 0;
+}
+
+/** A row's height plus the gap before it, the default a list's viewport measures. */
+export function listedHeight(row: HTMLElement, index: number): number {
+  return row.getBoundingClientRect().height + rowGapBefore(row, index);
 }
 
 /** Bound a table or list viewport to its header and first four rows, including wrapped content. */
