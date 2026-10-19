@@ -1,0 +1,33 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/chore-harbor-pin-grok-session"
+  at: "2026-10-19T20:58:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Changing the pin section against the two pyproject pin lines and uv.lock's five harbor-patches entries, now 64ad4ce5; added that move to its history. Other sections not re-read."
+  details: "Pin moves to 64ad4ce5 (harbor-patches#41, grok-build session id per step)."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/chore-harbor-pin-grok-session"
+  at: "2026-10-19T20:58:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The only lock change is the harbor and harbor-rewardkit git revision (c56dab51 -> 64ad4ce5); no package version moved. Searched both notes for harbor-patches and c56dab51: neither names the Harbor revision. Not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/chore-harbor-pin-grok-session"
+  at: "2026-10-19T20:58:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The only lock change is the harbor and harbor-rewardkit git revision (c56dab51 -> 64ad4ce5); no package version moved. Searched both notes for harbor-patches and c56dab51: neither names the Harbor revision. Not otherwise re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/chore-harbor-pin-grok-session"
+  at: "2026-10-19T21:04:37Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Harbor 0.24 pin' paragraph and its What moved list, and harness-library.md's preview-pin sentence, against the pyproject pin lines (64ad4ce5); searched okf for c56dab51 and found no other current-pin claim. Other sections not re-read."
+  details: "Both notes name 64ad4ce5 as the current pin; the matrix lists harbor-patches#41."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/chore-harbor-pin-grok-session"
+  at: "2026-10-19T21:04:37Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Harbor 0.24 pin' paragraph and its What moved list, and harness-library.md's preview-pin sentence, against the pyproject pin lines (64ad4ce5); searched okf for c56dab51 and found no other current-pin claim. Other sections not re-read."
+  details: "Both notes name 64ad4ce5 as the current pin; the matrix lists harbor-patches#41."
