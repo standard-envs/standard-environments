@@ -34,6 +34,9 @@ Postgres when the task digest, archive digest and projector version match. The A
 still evaluates current caller permissions and mutable workspace gates on every read.
 A cold workspace read can prepare and store content from the original bundle.
 
+The schema guard permits the prepared task `document` and trial `metadata` JSON
+columns; readers validate whole documents and query relational revision fields.
+
 Completed trajectory playback stores scrubbed metadata separately from ordered ATIF
 steps. A normal step fits one chunk; larger steps use ordered fragments, each no more
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete

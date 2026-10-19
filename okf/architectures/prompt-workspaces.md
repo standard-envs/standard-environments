@@ -67,6 +67,9 @@ the file returns to repository bytes. This invalidates prepared Task QA snapshot
 across the workspace, including saves outside the selected skills. Retried draft
 application uses the revision saved in its receipt and does not advance it again.
 
+The revision migration test seeds existing workspaces through tables reflected at
+the old revision, so later ORM defaults cannot prevent the backfill assertion.
+
 ## What is listed
 
 `ge.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are

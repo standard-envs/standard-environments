@@ -12,7 +12,6 @@ def test_task_listing_migration_recovers_an_interrupted_index(
     database_url: str,
 ) -> None:
     """A failed concurrent build cannot strand the catalog-index migration."""
-    from ge_api.db.tables import Task, User
     from ge_core.ports.identity import Role
 
     with temporary_migrated_database(database_url, purpose="catalogindex") as url:
@@ -23,17 +22,21 @@ def test_task_listing_migration_recovers_an_interrupted_index(
         )
         try:
             with engine.connect() as connection:
+                schema = sa.MetaData()
+                users = sa.Table("users", schema, autoload_with=connection)
+                tasks = sa.Table("tasks", schema, autoload_with=connection)
                 connection.execute(
-                    sa.insert(User).values(user_id="index-test", role=Role.ADMIN)
+                    sa.insert(users).values(user_id="index-test", role=Role.ADMIN)
                 )
                 connection.execute(
-                    sa.insert(Task),
+                    sa.insert(tasks),
                     [
                         {
                             "org": "index-test",
                             "name": f"task-{index}",
                             "version": 1,
                             "digest": f"sha256:{index:064x}",
+                            "state": "draft",
                             "title": "Index test",
                             "contributor_id": "index-test",
                         }

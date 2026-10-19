@@ -4,10 +4,8 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 from alembic import command
-from sqlalchemy.orm import Session
 from test_migrations import _alembic_config
 
-from ge_api.db.tables import CustomBenchmark, User
 from ge_api.testing import temporary_migrated_database
 from ge_core.ports.identity import Role
 
@@ -20,19 +18,23 @@ def test_workspace_content_revision_backfills_existing_workspaces(database_url):
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         workspace_id = uuid4()
         try:
-            with Session(engine) as db:
-                user = User(user_id=str(uuid4()), role=Role.ADMIN)
-                db.add(user)
-                db.flush()
-                benchmark = CustomBenchmark(
-                    owner_id=user.user_id,
-                    name="Existing workspace",
-                    domain_keys=[],
-                    capability_keys=[],
-                    taxonomy_version="1",
+            with engine.begin() as db:
+                schema = sa.MetaData()
+                users = sa.Table("users", schema, autoload_with=db)
+                benchmarks = sa.Table("custom_benchmarks", schema, autoload_with=db)
+                user_id = str(uuid4())
+                db.execute(sa.insert(users).values(user_id=user_id, role=Role.ADMIN))
+                benchmark_id = db.scalar(
+                    sa.insert(benchmarks)
+                    .values(
+                        owner_id=user_id,
+                        name="Existing workspace",
+                        domain_keys=[],
+                        capability_keys=[],
+                        taxonomy_version="1",
+                    )
+                    .returning(benchmarks.c.benchmark_id)
                 )
-                db.add(benchmark)
-                db.flush()
                 db.execute(
                     sa.text(
                         "INSERT INTO prompt_workspaces (workspace_id, benchmark_id) "
@@ -40,10 +42,9 @@ def test_workspace_content_revision_backfills_existing_workspaces(database_url):
                     ),
                     {
                         "workspace_id": workspace_id,
-                        "benchmark_id": benchmark.benchmark_id,
+                        "benchmark_id": benchmark_id,
                     },
                 )
-                db.commit()
             command.upgrade(config, "head")
             with engine.connect() as connection:
                 assert (

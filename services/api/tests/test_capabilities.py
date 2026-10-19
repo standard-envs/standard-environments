@@ -149,6 +149,25 @@ def statuses(core: Settings) -> list[LaneStatus]:
     ]
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_zero_sync_is_optional_until_explicitly_enabled(enabled: bool) -> None:
+    """Optional sync reports its default refusal and an explicitly enabled pilot."""
+    by_name = {
+        item.name: item
+        for item in capabilities.switch_capabilities(
+            hosted("gcpbatch"), ApiSettings(zero_enabled=enabled)
+        )
+    }
+    item = by_name["GE_API_ZERO_ENABLED"]
+    assert item.state == ("on" if enabled else "off_by_design")
+    assert item.reason == (
+        None
+        if enabled
+        else "optional prepared-read synchronization; REST remains available "
+        "without activation"
+    )
+
+
 def test_a_lane_the_prod_allowlist_excludes_is_off_by_design() -> None:
     """Docker is off by design on the VM; the retired AWS lane is no row at all."""
     core = hosted("gcpbatch")
