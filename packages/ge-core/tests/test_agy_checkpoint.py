@@ -11,27 +11,15 @@ from unittest.mock import Mock
 
 import pytest
 
-from ge_core.agy_checkpoint import mask_payload, masked_database, restore_database
+from ge_core.agy_checkpoint import (
+    NATIVE_SCHEMA,
+    mask_payload,
+    masked_database,
+    restore_database,
+)
 from ge_core.plugin_exec import _masked
 from ge_core.plugin_session import _stage_checkpoint
 
-# Measured from an isolated AGY 1.4.2 conversation, without retaining its contents.
-NATIVE_SCHEMA = """
-CREATE TABLE battle_mode_infos (idx integer, data blob, PRIMARY KEY (idx));
-CREATE TABLE executor_metadata (idx integer, data blob, PRIMARY KEY (idx));
-CREATE TABLE gen_metadata (idx integer, data blob,
-    size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
-CREATE TABLE parent_references (idx integer, data blob, PRIMARY KEY (idx));
-CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0,
-    status integer NOT NULL DEFAULT 0,
-    has_subtrajectory numeric NOT NULL DEFAULT false, metadata blob,
-    error_details blob, permissions blob, task_details blob, render_info blob,
-    step_payload blob, step_format integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
-CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text,
-    trajectory_type integer, source integer, PRIMARY KEY (trajectory_id));
-CREATE TABLE trajectory_metadata_blob (id text DEFAULT "main", data blob,
-    PRIMARY KEY (id));
-"""
 SECRET = "synthetic-private-credential-12345"
 DELETED_SECRET = "synthetic-deleted-credential-67890"
 

@@ -1,4 +1,4 @@
-"""Native SQLite checkpoints with protobuf text masked before encoding."""
+"""Native SQLite checkpoints rebuilt with trusted schema and masked protobuf text."""
 
 from __future__ import annotations
 
@@ -17,6 +17,23 @@ from typing import IO
 FORMAT = "agy-sqlite-v1"
 _CHUNK_SIZE = 48 * 1024
 _STRING_SPECIAL = re.compile(r'["\\\x00-\x1f]')
+# Measured from an isolated AGY 1.4.2 conversation, without retaining its contents.
+NATIVE_SCHEMA = """
+CREATE TABLE battle_mode_infos (idx integer, data blob, PRIMARY KEY (idx));
+CREATE TABLE executor_metadata (idx integer, data blob, PRIMARY KEY (idx));
+CREATE TABLE gen_metadata (idx integer, data blob,
+    size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
+CREATE TABLE parent_references (idx integer, data blob, PRIMARY KEY (idx));
+CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0,
+    status integer NOT NULL DEFAULT 0,
+    has_subtrajectory numeric NOT NULL DEFAULT false, metadata blob,
+    error_details blob, permissions blob, task_details blob, render_info blob,
+    step_payload blob, step_format integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
+CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text,
+    trajectory_type integer, source integer, PRIMARY KEY (trajectory_id));
+CREATE TABLE trajectory_metadata_blob (id text DEFAULT "main", data blob,
+    PRIMARY KEY (id));
+"""
 SCHEMA = {
     "trajectory_meta": ("trajectory_id", "cascade_id", "trajectory_type", "source"),
     "steps": (
@@ -203,7 +220,7 @@ def _snapshot(
                 _link_checked(
                     parent, source.name + suffix, Path(str(linked) + suffix), expected
                 )
-        snapshot_path = Path(temporary) / "masked.db"
+        snapshot_path = Path(temporary) / "native.db"
         with (
             closing(
                 sqlite3.connect(f"{linked.as_uri()}?mode=ro", uri=True)
@@ -242,32 +259,37 @@ def masked_database(
     identity: tuple[int, int] | None = None,
     directory: Path | None = None,
 ) -> None:
-    """Snapshot checked WAL state in private scratch, then mask logical values."""
+    """Stream masked rows into measured native tables without copying source schema."""
     with _snapshot(source, identity, directory) as (snapshot, snapshot_path):
         _validate(snapshot)
-        for table, columns in SCHEMA.items():
-            for row in snapshot.execute(f'SELECT rowid, * FROM "{table}"'):
-                values = [
-                    mask_payload(value, mask)
-                    if isinstance(value, bytes)
-                    else mask(value)
-                    if isinstance(value, str)
-                    else value
-                    for value in row[1:]
-                ]
-                # Protobuf sizes describe the masked bytes.
-                if table == "gen_metadata":
-                    data = values[columns.index("data")]
-                    if data is not None:
-                        values[columns.index("size")] = len(data)
-                assignments = ",".join(f'"{column}"=?' for column in columns)
-                snapshot.execute(
-                    f'UPDATE "{table}" SET {assignments} WHERE rowid=?',
-                    [*values, row[0]],
-                )
-        snapshot.commit()
-        snapshot.execute("VACUUM")
-        _write_envelope(snapshot_path, target)
+        retained_path = snapshot_path.with_name("retained.db")
+        with closing(sqlite3.connect(retained_path)) as retained:
+            retained.execute("PRAGMA temp_store=FILE")
+            retained.executescript(NATIVE_SCHEMA)
+            for table, columns in SCHEMA.items():
+                names = ",".join(f'"{column}"' for column in columns)
+                placeholders = ",".join("?" for _ in range(len(columns) + 1))
+                for row in snapshot.execute(f'SELECT rowid, {names} FROM "{table}"'):
+                    values = [
+                        mask_payload(value, mask)
+                        if isinstance(value, bytes)
+                        else mask(value)
+                        if isinstance(value, str)
+                        else value
+                        for value in row[1:]
+                    ]
+                    # Protobuf sizes describe the masked bytes.
+                    if table == "gen_metadata":
+                        data = values[columns.index("data")]
+                        if data is not None:
+                            values[columns.index("size")] = len(data)
+                    retained.execute(
+                        f'INSERT INTO "{table}" (rowid,{names}) '
+                        f"VALUES ({placeholders})",
+                        [row[0], *values],
+                    )
+            retained.commit()
+        _write_envelope(retained_path, target)
 
 
 class _EnvelopeReader:

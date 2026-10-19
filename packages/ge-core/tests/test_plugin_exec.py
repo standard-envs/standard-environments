@@ -1807,6 +1807,61 @@ async def test_a_run_cancelled_midway_through_conversion_leaves_no_harbor_folder
     assert list((tmp_path / "work").glob("harbor-*")) == []
 
 
+@pytest.mark.parametrize("event_source", ["explicit", "home", "absent"])
+def test_conversion_forwards_run_metadata_and_resolves_event_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event_source: str
+) -> None:
+    """Both conversion adapters preserve the row as one configuration and resolve only
+    the per-call event source, with an explicit stream taking precedence over HOME."""
+    from ge_core import plugin_exec
+    from ge_core.pinned_clis import PluginRun, pinned_cli
+
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None
+    run = dataclasses.replace(
+        row.run,
+        harbor_logs="custom/logs",
+        harbor_source="native.jsonl",
+        harbor_filename="renamed.jsonl",
+        event_trace="custom/events.jsonl",
+        harbor_stream="auxiliary.jsonl",
+    )
+    assert run.event_trace is not None
+    home = tmp_path / "home" if event_source != "absent" else None
+    events = tmp_path / "stdout.jsonl" if event_source == "explicit" else None
+    expected_events = events or (home / run.event_trace if home else None)
+    source, identity = tmp_path / "native.jsonl", (1, 2)
+    converted = plugin_exec.Converted(tmp_path / "trajectory.json", 18, 3, 2)
+    calls = []
+
+    def convert(
+        path: Path,
+        found_identity: tuple[int, int],
+        *,
+        run: PluginRun,
+        model: str,
+        scratch: Path,
+        events: Path | None,
+    ) -> plugin_exec.Converted:
+        """Record the metadata and per-call context delivered for conversion."""
+        calls.append((path, found_identity, run, model, scratch, events))
+        return converted
+
+    monkeypatch.setattr(plugin_exec, "harbor_conversion", convert)
+    for factory in (plugin_exec._conversion, plugin_exec._converter):
+        conversion = factory(run, "gemini-4-argon", tmp_path, home=home, events=events)
+        assert conversion is not None
+        result = conversion(source, identity)
+        assert result is (
+            converted if factory is plugin_exec._conversion else converted.trajectory
+        )
+    assert (
+        calls
+        == [(source, identity, run, "gemini-4-argon", tmp_path, expected_events)] * 2
+    )
+    assert all(call[2] is run for call in calls)
+
+
 @pytest.mark.parametrize("home_stream", [False, True])
 @pytest.mark.parametrize("session_count", [1, 2])
 async def test_agy_conversion_selects_transcripts_and_maps_native_usage(

@@ -44,6 +44,7 @@ covers:
   - "packages/ge-core/tests/test_agy_checkpoint.py"
   - "packages/ge-core/tests/test_agy_checkpoint_security.py"
   - "packages/ge-core/tests/test_agy_checkpoint_streaming.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_schema.py"
   - "packages/ge-core/tests/test_agy_checkpoint_freshness.py"
   - "packages/ge-core/tests/test_agy_conversation.py"
   - "packages/ge-core/tests/test_agy_trace_responsiveness.py"
@@ -418,8 +419,10 @@ already-checked file identity. SQLite opens only the private aliases, and change
 or incomplete journal sets fail before retention. Scratch must share the source
 filesystem and remain outside the child sandbox. The parent checks the measured
 table and column schema, masks protobuf
-text while rebuilding wire lengths, and vacuums obsolete pages. The snapshot stays
-on disk and masking iterates rows; envelope encoding and restore use bounded chunks
+text while rebuilding wire lengths, and inserts rows into a fresh database using
+the trusted measured schema. Source defaults, constraints, comments, custom indexes
+and obsolete pages are never copied; original rowids and measured primary indexes
+are preserved. The snapshot stays on disk and masking iterates rows; envelope encoding and restore use bounded chunks
 instead of whole-database serialization. Memory still scales with individual values
 being masked and SQLite caches. If credential
 material remains in bytes whose text/message type cannot be established, masking
@@ -434,6 +437,8 @@ after schema and integrity checks, before invoking `--conversation`.
 Nullable metadata blobs retain NULL and their stored size. Unknown schemas fail checkpoint publication.
 Native transcript and stream JSONL remain
 separate artifacts; Harbor converts the transcript with its retained usage stream.
+Harbor conversion receives the pinned run configuration as one value for agent,
+source filtering, log placement, filename and auxiliary stream mapping.
 Each matching main or subagent trace is converted separately through Harbor;
 GE does not copy Harbor converters or use Harbor to execute chat turns. Checkpoint masking, conversion,
 hashing and cleanup run off the event loop; cancellation drains the staging worker

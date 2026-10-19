@@ -541,34 +541,36 @@ def harbor_conversion(
     path: Path,
     identity: tuple[int, int],
     *,
-    agent: str,
-    place: str,
+    run: PluginRun,
     model: str,
     scratch: Path,
-    source_name: str | None = None,
-    filename: str | None = None,
     events: Path | None = None,
-    stream_name: str | None = None,
 ) -> Converted | None:
-    """What Harbor's agent reads from a selected trace; None for another source name.
+    """What Harbor's agent reads from a selected trace; None when its row selects none.
     The caller removes a returned trajectory's folder; any other is gone here."""
     from harbor.agents.factory import AgentFactory
     from harbor.models.agent.context import AgentContext
     from harbor.models.agent.name import AgentName
 
-    if source_name and path.name != source_name:
+    if run.harbor_agent is None or (
+        run.harbor_source and path.name != run.harbor_source
+    ):
         return None
     logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
     usage_source = None
     try:
-        linked = logs / place / (filename or path.name)
+        linked = logs / run.harbor_logs / (run.harbor_filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
         linked.write_bytes(atif_bytes(path, identity))
-        if events is not None and stream_name and plain_file(events.parent, events):
+        if (
+            events is not None
+            and run.harbor_stream
+            and plain_file(events.parent, events)
+        ):
             stream_info = events.stat()
             usage_source = (stream_info.st_dev, stream_info.st_ino)
-            (logs / stream_name).write_bytes(atif_bytes(events, usage_source))
-        made = AgentFactory.get_agent_class(AgentName(agent))(
+            (logs / run.harbor_stream).write_bytes(atif_bytes(events, usage_source))
+        made = AgentFactory.get_agent_class(AgentName(run.harbor_agent))(
             logs_dir=logs, model_name=model
         )
         context = AgentContext()
@@ -600,7 +602,11 @@ def harbor_trajectory(
     """The ATIF trajectory `harbor_conversion` makes of one trace file; None when Harbor
     writes none. The caller removes a returned one's folder."""
     converted = harbor_conversion(
-        path, identity, agent=agent, place=place, model=model, scratch=scratch
+        path,
+        identity,
+        run=PluginRun(skills_dir="", argv=(), harbor_agent=agent, harbor_logs=place),
+        model=model,
+        scratch=scratch,
     )
     return converted.trajectory if converted is not None else None
 
@@ -926,15 +932,11 @@ def _conversion(
         return None
     return functools.partial(
         harbor_conversion,
-        agent=run.harbor_agent,
-        place=run.harbor_logs,
+        run=run,
         model=model,
         scratch=scratch,
-        source_name=run.harbor_source,
-        filename=run.harbor_filename,
         events=events
         or (home / run.event_trace if home is not None and run.event_trace else None),
-        stream_name=run.harbor_stream,
     )
 
 

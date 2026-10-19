@@ -11,7 +11,7 @@ import pytest
 
 from ge_core import plugin_atif, plugin_exec, plugin_session
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
-from ge_core.pinned_clis import pinned_cli
+from ge_core.pinned_clis import PluginRun, pinned_cli
 
 
 @pytest.mark.parametrize(
@@ -108,12 +108,16 @@ def test_conversion_rejects_large_sources_before_entering_harbor(
         plugin_exec.harbor_conversion(
             source,
             (info.st_dev, info.st_ino),
-            agent="codex",
-            place="sessions/run",
+            run=PluginRun(
+                skills_dir="",
+                argv=(),
+                harbor_agent="codex",
+                harbor_logs="sessions/run",
+                harbor_stream="stream.jsonl" if auxiliary else None,
+            ),
             model="gpt-6-luna",
             scratch=tmp_path,
             events=events if auxiliary else None,
-            stream_name="stream.jsonl" if auxiliary else None,
         )
     assert not list(tmp_path.glob("harbor-*"))
 

@@ -61,3 +61,17 @@
   status: pass
   method: "Read broker task completion and focused lifecycle/subprocess regressions against the AGY transport section; checked native conversation fixtures use measured schema and native rows."
   details: "Completed broker tasks release request path bookkeeping on success, cancellation and failure while preserving eight-request concurrency and active-path deduplication."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-19T01:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read Harbor conversion and all call sites against pinned run metadata, source filtering and retained auxiliary stream behavior; inspected forwarding regressions and 165-test owning suite output."
+  details: "Harbor conversion receives the existing PluginRun object instead of loose related options; the public trajectory wrapper retains its existing arguments."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-19T01:37:09Z"
+  kind: reread
+  status: pass
+  method: "Read fresh-schema SQLite retention, measured DDL and rowid-preserving inserts against the storage section; inspected six pre-fix schema leaks and passing checkpoint suites. Also verified conversion metadata forwarding."
+  details: "Checkpoints rebuild masked rows into trusted tables and generated primary indexes, discarding all source schema text and obsolete pages while preserving streamed encoding and rowids. Harbor conversion uses the existing pinned run configuration."
