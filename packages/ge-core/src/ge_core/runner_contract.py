@@ -175,9 +175,8 @@ def _commit_from_git(root: Path) -> str:
     return commit
 
 
-@lru_cache(maxsize=16)
 def source_commit(root: Path) -> str:
-    """The commit at `root`, resolved once per process from the repository files.
+    """The commit at `root`, read now from the repository files.
     Git runs only if they cannot be read; its failure raises with the real cause."""
     try:
         read = _commit_from_git_dir(root)
@@ -489,7 +488,6 @@ def _recipe_sources(root: Path) -> str:
     )
 
 
-@lru_cache(maxsize=1)
 def recipe_ingredient() -> str:
     """Bind runner Docker instructions and executable build source to its epoch."""
     root = repo_root()
@@ -561,14 +559,28 @@ def describe_export_failure(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-@lru_cache(maxsize=1)
 def _requirements_ingredient() -> str:
-    """Cache successful exports only; failed exports remain retryable."""
-    from ge_core.runner_code import export_requirements, requirements_digest
-
+    """This checkout's lock export digest; raises when the export fails."""
     root = repo_root()
     if root is None:
         raise FileNotFoundError("runner source checkout is unavailable")
+    try:
+        lock = hashlib.sha256((root / "uv.lock").read_bytes()).hexdigest()
+    except OSError:
+        return _export_digest(root)
+    return _lock_export_digest(root, lock)
+
+
+@lru_cache(maxsize=16)
+def _lock_export_digest(root: Path, lock: str) -> str:
+    """One export per lock: the same `uv.lock` bytes always export the same pins."""
+    return _export_digest(root)
+
+
+def _export_digest(root: Path) -> str:
+    """Run the lock export at `root` and digest it."""
+    from ge_core.runner_code import export_requirements, requirements_digest
+
     return requirements_digest(export_requirements(root))
 
 
@@ -625,13 +637,68 @@ def image_contract_digest(labels: Mapping[str, object]) -> str | None:
     )
 
 
-def worker_runner_contract_digest() -> str | None:
-    """`GE_RUNNER_CONTRACT` if a deploy set it, else this process's digest."""
+#: A pull during the read re-reads the pair; a checkout still moving after this many
+#: reads is left unpinned and the request held, as for an unreadable contract.
+_SNAPSHOT_READS = 3
+
+
+class _ContractUnavailable(Exception):
+    """The checkout's contract could not be read, so no pair is kept."""
+
+    def __init__(self, commit: str) -> None:
+        """Keep the commit that was read, so callers still learn it."""
+        super().__init__(commit)
+        self.commit = commit
+
+
+@lru_cache(maxsize=1)
+def _checkout_snapshot(root: Path) -> tuple[str, str]:
+    """`root`'s commit and runner contract read in one pass and kept for the process,
+    so a later pull cannot pair one commit with another commit's toolchain."""
+    commit = source_commit(root)
+    for _ in range(_SNAPSHOT_READS):
+        contract = runner_contract_digest()
+        moved = source_commit(root)
+        if moved == commit:
+            break
+        commit = moved
+    else:
+        raise _ContractUnavailable(commit)
+    if contract is None:
+        raise _ContractUnavailable(commit)
+    return commit, contract
+
+
+def checkout_snapshot(root: Path) -> tuple[str, str | None]:
+    """This process's commit and the contract read with it, from one call; the
+    contract is `None` while it cannot be read, and nothing is kept until it can."""
+    try:
+        return _checkout_snapshot(root)
+    except _ContractUnavailable as exc:
+        return exc.commit, None
+
+
+def pinned_contract() -> str | None:
+    """`GE_RUNNER_CONTRACT` if a deploy set it, else hosted metadata's contract."""
     env = os.environ.get(_CONTRACT_ENV, "").strip()
     if env:
         return env
     metadata = hosted_metadata()
-    return metadata["contract"] if metadata else runner_contract_digest()
+    return metadata["contract"] if metadata else None
+
+
+def worker_runner_contract_digest() -> str | None:
+    """A deploy's pinned contract, else this process's checkout snapshot."""
+    pinned = pinned_contract()
+    if pinned:
+        return pinned
+    root = repo_root()
+    if root is None:
+        return runner_contract_digest()
+    try:
+        return checkout_snapshot(root)[1]
+    except CheckoutSourceUnavailable:
+        return runner_contract_digest()
 
 
 def contract_mismatch_reason(
@@ -680,5 +747,7 @@ __all__ = [
     "describe_export_failure",
     "requirements_ingredient",
     "runner_contract_digest",
+    "checkout_snapshot",
+    "pinned_contract",
     "worker_runner_contract_digest",
 ]

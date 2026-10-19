@@ -27,4 +27,12 @@ def isolated_data_dir(
     monkeypatch.setenv("GE_DATA_DIR", str(tmp_path_factory.mktemp("ge-data")))
 
 
-__all__ = ["LIVE_MARKERS", "isolated_data_dir"]
+@pytest.fixture(autouse=True)
+def fresh_runner_snapshot() -> None:
+    """Each test reads the runner commit and contract it set up itself."""
+    from ge_core.runner_contract import _checkout_snapshot
+
+    _checkout_snapshot.cache_clear()
+
+
+__all__ = ["LIVE_MARKERS", "fresh_runner_snapshot", "isolated_data_dir"]

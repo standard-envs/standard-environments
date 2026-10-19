@@ -42,7 +42,6 @@ async def test_reverted_build_source_refuses_its_previously_signed_image(
 
     def expected_contract():
         """The automatic preparation layer adds this recipe to the shared formula."""
-        runner_contract.recipe_ingredient.cache_clear()
         digest = runner_contract.runner_contract_digest()
         assert digest is not None
         assert (
@@ -58,44 +57,41 @@ async def test_reverted_build_source_refuses_its_previously_signed_image(
         )
         return digest
 
-    try:
-        clean_contract = expected_contract()
-        source.write_text(original + "\nALTERED_IMAGE_BUILD = True\n")
-        altered_contract = expected_contract()
-        key = Ed25519PrivateKey.generate()
-        for target in (
-            "ge_api.services.temporal_control.public_key",
-            "ge_api.temporal_client.public_key",
-        ):
-            monkeypatch.setattr(target, key.public_key)
-        request = RunnerImageRequest(
-            "gcpbatch",
-            "registry.test/ge/runner",
-            altered_contract,
-            "d" * 40,
-            publication_authority(key.public_key()),
-        )
-        digest = request.repository + "@sha256:" + "e" * 64
-        receipt = asdict(sign_publication(request, digest, key))
-        handle = SimpleNamespace(query=AsyncMock(return_value=receipt))
-        client = TemporalDatasetWorkflowClient(
-            TemporalSettings(),
-            client=SimpleNamespace(get_workflow_handle=lambda _: handle),
-        )
-        assert await client.trusted_runner_publication(
-            request.provider,
-            request.repository,
-            altered_contract,
-            digest,
-        )
-        source.write_text(original)
-        reverted_contract = expected_contract()
-        assert reverted_contract == clean_contract
-        assert not await client.trusted_runner_publication(
-            request.provider,
-            request.repository,
-            reverted_contract,
-            digest,
-        )
-    finally:
-        runner_contract.recipe_ingredient.cache_clear()
+    clean_contract = expected_contract()
+    source.write_text(original + "\nALTERED_IMAGE_BUILD = True\n")
+    altered_contract = expected_contract()
+    key = Ed25519PrivateKey.generate()
+    for target in (
+        "ge_api.services.temporal_control.public_key",
+        "ge_api.temporal_client.public_key",
+    ):
+        monkeypatch.setattr(target, key.public_key)
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        altered_contract,
+        "d" * 40,
+        publication_authority(key.public_key()),
+    )
+    digest = request.repository + "@sha256:" + "e" * 64
+    receipt = asdict(sign_publication(request, digest, key))
+    handle = SimpleNamespace(query=AsyncMock(return_value=receipt))
+    client = TemporalDatasetWorkflowClient(
+        TemporalSettings(),
+        client=SimpleNamespace(get_workflow_handle=lambda _: handle),
+    )
+    assert await client.trusted_runner_publication(
+        request.provider,
+        request.repository,
+        altered_contract,
+        digest,
+    )
+    source.write_text(original)
+    reverted_contract = expected_contract()
+    assert reverted_contract == clean_contract
+    assert not await client.trusted_runner_publication(
+        request.provider,
+        request.repository,
+        reverted_contract,
+        digest,
+    )

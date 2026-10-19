@@ -39,9 +39,7 @@ def recipe_tree(tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
     monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
-    runner_contract.recipe_ingredient.cache_clear()
     yield tmp_path
-    runner_contract.recipe_ingredient.cache_clear()
 
 
 @pytest.mark.parametrize(
@@ -62,11 +60,9 @@ def test_executable_build_source_changes_and_revert_have_distinct_epochs(
     source = recipe_tree / path
     original = source.read_text()
     source.write_text(original + "\nRAISE_BUILD_AUTHORITY = True\n")
-    runner_contract.recipe_ingredient.cache_clear()
     malicious = runner_contract.recipe_ingredient()
     assert malicious != before
     source.write_text(original)
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() == before
 
 
@@ -79,7 +75,6 @@ def test_unrelated_job_code_and_python_comments_keep_recipe_epoch(recipe_tree):
     script.write_text(
         "# operator documentation\n" + script.read_text() + "\n# explanation\n"
     )
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() == before
 
 
@@ -90,7 +85,6 @@ def test_catalog_only_dockerfile_changes_keep_recipe_epoch(recipe_tree):
     dockerfile.write_text(
         dockerfile.read_text().replace("RUN echo catalog", "RUN echo changed-catalog")
     )
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() == before
 
 
@@ -100,10 +94,8 @@ def test_new_local_import_is_bound_to_recipe_epoch(recipe_tree):
     script.write_text(script.read_text() + "\nimport ge_core.new_helper\n")
     helper = recipe_tree / "packages/ge-core/src/ge_core/new_helper.py"
     helper.write_text("VALUE = 'clean'\n")
-    runner_contract.recipe_ingredient.cache_clear()
     before = runner_contract.recipe_ingredient()
     helper.write_text("VALUE = 'changed'\n")
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
 
 
@@ -121,7 +113,6 @@ def test_backend_configuration_changes_epoch_without_runtime_requirement_changes
     before = runner_contract.recipe_ingredient()
     manifest = recipe_tree / "packages/ge-core/pyproject.toml"
     manifest.write_text('[project]\nname="ge-core"\nversion="0.1"\n' + configuration)
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
 
 
@@ -138,7 +129,6 @@ def test_dynamic_local_imports_refuse_instead_of_reusing_an_epoch(recipe_tree, l
     """Unbounded source discovery cannot omit an executable from the recipe epoch."""
     script = recipe_tree / "scripts/build_batch_runner_image.py"
     script.write_text(script.read_text() + loader)
-    runner_contract.recipe_ingredient.cache_clear()
     with pytest.raises(ValueError, match="dynamic source loader"):
         runner_contract.recipe_ingredient()
 
@@ -152,7 +142,6 @@ def test_local_backend_path_refuses_before_executing_selected_code(recipe_tree):
             'build-backend="hatchling.build"\nbackend-path=["backend"]',
         )
     )
-    runner_contract.recipe_ingredient.cache_clear()
     with pytest.raises(ValueError, match="unsupported local build backend"):
         runner_contract.recipe_ingredient()
 
@@ -166,7 +155,6 @@ def test_unrelated_catalog_backend_keeps_selected_ge_core_epoch(recipe_tree):
         '[project]\nname="catalog-only"\nversion="0.1"\n'
         '[build-system]\nbuild-backend="unrelated.backend"\n'
     )
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() == before
 
 
@@ -189,10 +177,8 @@ def test_selected_workspace_dependency_hook_is_bound_to_epoch(recipe_tree):
     )
     hook = project / "hatch_build.py"
     hook.write_text("HOOK = 'reviewed'\n")
-    runner_contract.recipe_ingredient.cache_clear()
     before = runner_contract.recipe_ingredient()
     hook.write_text("HOOK = 'changed'\n")
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
 
 
@@ -208,7 +194,6 @@ def test_build_environment_overrides_refuse_untracked_loader_paths(
         path.read_text()
         + '\n[tool.uv.extra-build-variables.hatchling]\nLD_PRELOAD="local.so"\n'
     )
-    runner_contract.recipe_ingredient.cache_clear()
     with pytest.raises(ValueError, match="build environment overrides"):
         runner_contract.recipe_ingredient()
 
@@ -226,13 +211,11 @@ def test_build_docstring_and_comment_only_edits_keep_recipe_epoch(recipe_tree, s
     """Documentation changes preserve the reviewed executable source epoch."""
     script = recipe_tree / "scripts/build_batch_runner_image.py"
     script.write_text(source + script.read_text())
-    runner_contract.recipe_ingredient.cache_clear()
     before = runner_contract.recipe_ingredient()
     script.write_text(
         script.read_text().replace("guidance", "updated guidance")
         + "\n# More guidance\n"
     )
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() == before
 
 
@@ -240,10 +223,8 @@ def test_executable_string_edits_change_recipe_epoch(recipe_tree):
     """Strings outside leading docstring positions retain executable identity."""
     script = recipe_tree / "scripts/build_batch_runner_image.py"
     script.write_text(script.read_text() + "\nBUILD_COMMAND = 'reviewed'\n")
-    runner_contract.recipe_ingredient.cache_clear()
     before = runner_contract.recipe_ingredient()
     script.write_text(script.read_text().replace("'reviewed'", "'changed'"))
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
 
 
@@ -254,7 +235,6 @@ def test_backend_artifact_hash_changes_invalidate_recipe(recipe_tree):
     lock.write_text("hatchling==1.32.0 --hash=sha256:" + "a" * 64 + "\n")
     before = runner_contract.recipe_ingredient()
     lock.write_text("hatchling==1.32.0 --hash=sha256:" + "b" * 64 + "\n")
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
 
 
@@ -350,7 +330,6 @@ def test_untracked_controller_environment_keeps_recipe_epoch(recipe_tree):
     (recipe_tree / ".venv").mkdir()
     (recipe_tree / ".venv/pyvenv.cfg").write_text("home = local-controller\n")
     runner_contract.validate_recipe_configuration(recipe_tree)
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() == before
 
 
@@ -360,7 +339,6 @@ def test_managed_environment_policy_changes_recipe_epoch(recipe_tree, monkeypatc
     monkeypatch.setattr(
         runner_contract, "MANAGED_UV_PROJECT_ENVIRONMENT", "/workspace/changed-env"
     )
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before
 
 
@@ -377,5 +355,4 @@ def test_managed_interpreter_policy_changes_recipe_epoch(
     """Interpreter identity and download refusal are shared executable recipe inputs."""
     before = runner_contract.recipe_ingredient()
     monkeypatch.setattr(runner_contract, "MANAGED_UV_PYTHON_ARGUMENTS", arguments)
-    runner_contract.recipe_ingredient.cache_clear()
     assert runner_contract.recipe_ingredient() != before

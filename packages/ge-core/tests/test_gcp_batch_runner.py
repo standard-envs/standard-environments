@@ -4965,10 +4965,13 @@ async def test_provenance_probes_run_off_the_event_loop(
     import threading
 
     from ge_core import build_info
+    from ge_core.runner_contract import worker_runner_contract_digest
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
+    # As the worker does at startup (`warm_runner_code`), before any launch.
+    worker_runner_contract_digest()
     main_thread = threading.get_ident()
     off_loop_calls: list[int] = []
 

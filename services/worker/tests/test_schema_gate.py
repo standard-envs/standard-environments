@@ -281,11 +281,14 @@ async def test_a_worker_serving_a_batch_lane_builds_its_wheels_before_claiming(
 
     built: list[str] = []
     monkeypatch.setattr(main, "process_wheels", lambda: built.append("built"))
+    monkeypatch.setattr(
+        main, "worker_runner_contract_digest", lambda: built.append("contract")
+    )
 
     await main.warm_runner_code({"docker": object()})
     assert built == []
     await main.warm_runner_code({"docker": object(), "gcpbatch": object()})
-    assert built == ["built"]
+    assert built == ["built", "contract"]
 
 
 async def test_a_worker_that_cannot_build_its_wheels_still_starts(
@@ -298,6 +301,7 @@ async def test_a_worker_that_cannot_build_its_wheels_still_starts(
         raise CodeBundleUnavailable("this worker is not running from a checkout")
 
     monkeypatch.setattr(main, "process_wheels", unavailable)
+    monkeypatch.setattr(main, "worker_runner_contract_digest", lambda: "c" * 16)
     with caplog.at_level("ERROR"):
         await main.warm_runner_code({"gcpbatch": object()})
     assert "runner_code_unavailable" in caplog.text

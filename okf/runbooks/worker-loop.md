@@ -756,6 +756,10 @@ The worker and VM therefore always agree on the manifest. The image contract
 requirements, bootstrap bytes and the batch-runner Dockerfile recipe. The image
 records them as `ge.harbor.commit`, `ge.requirements`, `ge.bootstrap` and
 `ge.recipe`. Code-only changes ship per job without rebuilding the image.
+A checkout worker reads its commit and this contract together once, at startup
+beside `process_wheels` (`warm_runner_code`), and every build request sends that
+pair; a pull while it runs moves neither until restart, so the build's
+verify-contract step never gets one commit with another's toolchain.
 Readiness reports a missing or incompatible image as automatically preparable;
 launches wait for the verified publication before consuming capacity, as described
 below. Registry inspection failure does not request a build.

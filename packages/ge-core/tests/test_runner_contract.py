@@ -33,23 +33,20 @@ def test_failed_requirement_export_recovers_in_the_same_process(tmp_path, monkey
 
     from ge_core import runner_code
 
-    runner_contract._requirements_ingredient.cache_clear()
     monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
     export = Mock(
         side_effect=[
             subprocess.CalledProcessError(1, ["uv", "export"]),
             "anyio==4.12.0\n",
+            "anyio==4.12.0\n",
         ]
     )
     monkeypatch.setattr(runner_code, "export_requirements", export)
-    try:
-        assert requirements_ingredient() is None
-        expected = runner_code.requirements_digest("anyio==4.12.0\n")
-        assert requirements_ingredient() == expected
-        assert requirements_ingredient() == expected
-        assert export.call_count == 2
-    finally:
-        runner_contract._requirements_ingredient.cache_clear()
+    assert requirements_ingredient() is None
+    expected = runner_code.requirements_digest("anyio==4.12.0\n")
+    assert requirements_ingredient() == expected
+    assert requirements_ingredient() == expected
+    assert export.call_count == 3
 
 
 def _labels(**overrides: str) -> dict[str, str]:
