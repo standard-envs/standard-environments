@@ -42,7 +42,8 @@ def test_source_process_abort_uses_configuration_hold(monkeypatch, tmp_path):
     request = runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
     assert request.source_commit == "a" * 40
     assert request.contract == "b" * 16
-    assert calls == 2
+    # The failed read, then the commit read before and after the contract.
+    assert calls == 3
 
 
 @pytest.mark.parametrize("source_missing", [False, True])

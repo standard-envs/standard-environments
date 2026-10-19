@@ -208,10 +208,8 @@ def test_build_request_keeps_the_commit_its_contract_was_read_with(
 def test_build_request_reads_commit_and_contract_in_one_call(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A contract that becomes readable after a pull is never sent with the commit
-    read before it, because one call returns both."""
-    from ge_core.runner_publications import RunnerPublicationConfigurationError
-
+    """A contract that becomes readable after a pull is sent with the post-pull
+    commit, because one call returns both."""
     monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
     monkeypatch.delenv("GE_RUNNER_CONTRACT", raising=False)
     monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
@@ -243,12 +241,36 @@ def test_build_request_reads_commit_and_contract_in_one_call(
         raising=False,
     )
 
-    with pytest.raises(RunnerPublicationConfigurationError):
-        build_request("gcpbatch", "registry.test/ge/runner:old")
     request = build_request("gcpbatch", "registry.test/ge/runner:old")
 
     assert request.source_commit == _git(repo, "rev-parse", "HEAD")
     assert request.contract == "6" * 16
+
+
+def test_snapshot_rereads_a_contract_when_a_pull_lands_during_the_read(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pull while the contract is being read moves the commit too, never one half."""
+    monkeypatch.setattr(runner_contract, "repo_root", lambda cwd=None: repo)
+    reads = {"count": 0}
+
+    def contract_with_a_pull_midway() -> str:
+        """The first read is interrupted by a pull; the second sees the new tree."""
+        reads["count"] += 1
+        if reads["count"] == 1:
+            (repo / "a.txt").write_text("pulled")
+            _git(repo, "commit", "-qam", "two")
+            return "7" * 16
+        return "8" * 16
+
+    monkeypatch.setattr(
+        runner_contract, "runner_contract_digest", contract_with_a_pull_midway
+    )
+
+    assert runner_contract.checkout_snapshot(repo) == (
+        _git(repo, "rev-parse", "HEAD"),
+        "8" * 16,
+    )
 
 
 def test_hosted_metadata_still_wins_over_the_checkout(

@@ -637,6 +637,11 @@ def image_contract_digest(labels: Mapping[str, object]) -> str | None:
     )
 
 
+#: A pull during the read re-reads the pair; a checkout still moving after this many
+#: reads is left unpinned and the request held, as for an unreadable contract.
+_SNAPSHOT_READS = 3
+
+
 class _ContractUnavailable(Exception):
     """The checkout's contract could not be read, so no pair is kept."""
 
@@ -651,7 +656,14 @@ def _checkout_snapshot(root: Path) -> tuple[str, str]:
     """`root`'s commit and runner contract read in one pass and kept for the process,
     so a later pull cannot pair one commit with another commit's toolchain."""
     commit = source_commit(root)
-    contract = runner_contract_digest()
+    for _ in range(_SNAPSHOT_READS):
+        contract = runner_contract_digest()
+        moved = source_commit(root)
+        if moved == commit:
+            break
+        commit = moved
+    else:
+        raise _ContractUnavailable(commit)
     if contract is None:
         raise _ContractUnavailable(commit)
     return commit, contract
