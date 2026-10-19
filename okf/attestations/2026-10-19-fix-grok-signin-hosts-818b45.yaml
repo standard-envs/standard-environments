@@ -1,0 +1,21 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-grok-signin-hosts"
+  at: "2026-10-19T18:43:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: test_local_harbor_setup_egress now reads REVIEWED_HOSTS instead of HARNESS_RELEASES. Searched the body for sign-in hosts, release row and egress; the source-build paragraph's 'admitted sign-in hosts' still holds. The rest was not read."
+  details: "Grok sign-in hosts (2026-10-19): no text change; the reviewed hosts moved from release rows to REVIEWED_HOSTS."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/fix-grok-signin-hosts"
+  at: "2026-10-19T18:43:20Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against harness_hosts.REVIEWED_HOSTS, _offered_harness_hosts and run_hosts, and harness_releases.HarnessRelease (no host fields); test_harness_host_coverage green, including the new CLI-provider test, red for grok before."
+  details: "Grok sign-in hosts (2026-10-19): reviewed setup and sign-in hosts move from release rows to REVIEWED_HOSTS, which needs no release feed; grok-build gains cli-chat-proxy.grok.com, auth.x.ai and storage.googleapis.com, so xai/ launches on on-demand tasks are no longer refused."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-grok-signin-hosts"
+  at: "2026-10-19T18:43:20Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs against harness_hosts.REVIEWED_HOSTS, _offered_harness_hosts and run_hosts, and harness_releases.HarnessRelease (no host fields); test_harness_host_coverage green, including the new CLI-provider test, red for grok before."
+  details: "Grok sign-in hosts (2026-10-19): reviewed setup and sign-in hosts move from release rows to REVIEWED_HOSTS, which needs no release feed; grok-build gains cli-chat-proxy.grok.com, auth.x.ai and storage.googleapis.com, so xai/ launches on on-demand tasks are no longer refused."
