@@ -52,3 +52,27 @@ it("answers 503 when the API errors", async () => {
   expect(response.status).toBe(503);
   expect(await response.json()).toEqual({ status: "degraded" });
 });
+
+it("shares one API call between concurrent probes", async () => {
+  let answer!: (response: Response) => void;
+  const fetch = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  vi.stubGlobal("fetch", fetch);
+
+  const probes = Promise.all([GET(), GET(), GET()]);
+  await Promise.resolve();
+  answer(Response.json({ status: "ok" }));
+  const responses = await probes;
+
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(responses.map((response) => response.status)).toEqual([200, 200, 200]);
+});
+
+it("asks the API again once the shared call has finished", async () => {
+  const fetch = apiAnswers(Response.json({ status: "ok" }));
+  fetch.mockImplementation(async () => Response.json({ status: "ok" }));
+
+  await GET();
+  await GET();
+
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
