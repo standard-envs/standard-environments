@@ -63,10 +63,7 @@ def grok_session_expiry(blob: str) -> datetime | None:
 
 def grok_trial_session(blob: str) -> str:
     """The session a trial gets: the same file without its refresh token, so only the
-    platform rotates it (refresh tokens are single-use, measured 2026-10-18)."""
-    try:
-        parsed, scope, entry = grok_session_entry(blob)
-    except GrokSessionInvalid:
-        return blob
+    platform rotates it (single-use, measured 2026-10-18); raises if unparseable."""
+    _, scope, entry = grok_session_entry(blob)
     trial = {name: value for name, value in entry.items() if name != "refresh_token"}
     return json.dumps({scope: trial}, indent=2) + "\n"

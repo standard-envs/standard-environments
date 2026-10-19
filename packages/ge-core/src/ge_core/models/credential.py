@@ -915,8 +915,12 @@ def env_for(
         case (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION):
             # grok-build reads a `grok login` session file (harbor-patches #39);
             # the trial's copy has no refresh token, so only the platform rotates it.
+            try:
+                trial = grok_trial_session(secret)
+            except GrokSessionInvalid:
+                raise CredentialNotMaterialisable(provider, kind) from None
             return CredentialMaterial(
-                env={"GROK_AUTH_JSON": grok_trial_session(secret)},
+                env={"GROK_AUTH_JSON": trial},
                 unset=frozenset({"GROK_AUTH_JSON_PATH", "XAI_API_KEY"}),
                 source=source,
             )

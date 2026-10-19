@@ -26,6 +26,7 @@ from ge_core.credentials.oauth_refresh import (
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     CredentialKind,
+    CredentialNotMaterialisable,
     CredentialProvider,
     CredentialShapeRejected,
     env_for,
@@ -179,3 +180,26 @@ def test_a_naive_expiry_reads_as_utc() -> None:
     sweep cannot compare with its own clock."""
     expiry = grok_session_expiry(_session(expires_at="2026-10-19T05:02:20"))
     assert expiry == datetime(2026, 10, 19, 5, 2, 20, tzinfo=UTC)
+
+
+def test_a_malformed_session_is_never_handed_to_a_trial_whole() -> None:
+    """A stored blob that no longer parses is refused, not passed on with its refresh
+    token for the trial to spend."""
+    broken = json.dumps({"a": {"refresh_token": "rt"}, "b": {}})
+    with pytest.raises(GrokSessionInvalid):
+        grok_trial_session(broken)
+    with pytest.raises(CredentialNotMaterialisable):
+        env_for(CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION, broken)
+
+
+async def test_a_refresh_without_a_replacement_token_is_refused() -> None:
+    """The old token is spent once xAI answers, so keeping it would only fail later."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"access_token": "eyJ.new.sig", "expires_in": 21600}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(OAuthRefreshRefused, match="replacement refresh token"):
+            await refresh_grok_session(_session(), http=http)

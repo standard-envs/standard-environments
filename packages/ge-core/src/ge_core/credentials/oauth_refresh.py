@@ -206,9 +206,11 @@ async def refresh_grok_session(
         if isinstance(lifetime, int) and not isinstance(lifetime, bool)
         else jwt_expiry(body["access_token"])
     )
-    entry = dict(entry, key=body["access_token"])
-    if isinstance(body.get("refresh_token"), str) and body["refresh_token"]:
-        entry["refresh_token"] = body["refresh_token"]
+    rotated = body.get("refresh_token")
+    if not isinstance(rotated, str) or not rotated:
+        # The exchange spent the old single-use token; keeping it only fails later.
+        raise OAuthRefreshRefused("xAI returned no replacement refresh token")
+    entry = dict(entry, key=body["access_token"], refresh_token=rotated)
     if expires_at is not None:
         entry["expires_at"] = expires_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     parsed[scope] = entry
