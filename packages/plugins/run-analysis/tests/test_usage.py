@@ -76,10 +76,13 @@ def test_a_run_setup_suggestion_needs_no_habits_but_must_cite_a_number(analyzed,
     """A change to how the run is configured rests on the usage table, so it cites a number from it; it
     is published for the whole run, with no tasks or habits."""
     vague = {"where": "run_setup", "change": "Lower the reasoning effort.", "expect": "Cost drops."}
-    _reports(out, capsys, {"suggestions": [vague], "verdicts": []})
-    code, problems = _finish(out, capsys)
-    assert code == 1
-    assert "SUMMARY.md: suggestion 1: a run_setup change cites the cost, token or time number it rests on" in problems
+    for change in (vague["change"], "Use gpt-5 instead."):
+        _reports(out, capsys, {"suggestions": [{**vague, "change": change}], "verdicts": []})
+        code, problems = _finish(out, capsys)
+        assert code == 1
+        assert (
+            "SUMMARY.md: suggestion 1: a run_setup change cites the cost, token or time number it rests on" in problems
+        )
 
     cited = {**vague, "change": "Run at medium effort: 64% of output tokens were thinking at $4.13 per execution."}
     _reports(out, capsys, {"suggestions": [cited], "verdicts": []})
