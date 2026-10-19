@@ -122,7 +122,6 @@ export function EvidencePicker({
     });
   }
   // React writes `open` only when the prop changes; native summary toggles survive rerenders.
-  // The disclosure regression covers both query completion and parent updates.
   return (
     <details open={initiallyOpen} className="border-b border-border-soft p-4 text-sm">
       <summary>
