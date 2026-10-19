@@ -8,22 +8,33 @@ from typing import Any
 
 import httpx
 
-from ge_core.harbor.harness_releases import CatalogRelease, HarnessRelease
+from ge_core.harbor.harness_releases import (
+    MAX_VERSION_CHARS,
+    CatalogRelease,
+    HarnessRelease,
+)
 
 __all__ = ["fetch_channel_pointer", "stable_channel_releases"]
 
+#: A longer pointer names no admissible version: the longest one plus its newline.
+_MAX_POINTER_BYTES = MAX_VERSION_CHARS + 2
+
 
 async def fetch_channel_pointer(package: str, *, http: httpx.AsyncClient) -> object:
-    """The pointer at URL *package*: its text and its `Last-Modified` header."""
+    """The pointer at URL *package*: its text and its `Last-Modified` header, read no
+    further than the longest admissible version."""
+    body = bytearray()
     try:
-        response = await http.get(package)
-        response.raise_for_status()
+        async with http.stream("GET", package) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > _MAX_POINTER_BYTES:
+                    raise ValueError(f"{package} names no admissible release")
+            modified = response.headers.get("last-modified")
     except httpx.HTTPError:
         raise ValueError(f"{package} is unavailable") from None
-    return {
-        "text": response.text,
-        "last_modified": response.headers.get("last-modified"),
-    }
+    return {"text": body.decode("utf-8", "replace"), "last_modified": modified}
 
 
 def stable_channel_releases(

@@ -12,6 +12,7 @@ from types import MappingProxyType
 from typing import Any
 
 __all__ = [
+    "MAX_VERSION_CHARS",
     "HARNESS_RELEASES",
     "CatalogRelease",
     "HarnessRelease",
@@ -26,7 +27,9 @@ __all__ = [
 ]
 
 #: Installers splice the version into shell unquoted; never trust a shape alone.
-_SAFE_VERSION = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+#: The longest version any row admits; installers splice it into shell.
+MAX_VERSION_CHARS = 64
+_SAFE_VERSION = re.compile(rf"[A-Za-z0-9._+-]{{1,{MAX_VERSION_CHARS}}}")
 _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 

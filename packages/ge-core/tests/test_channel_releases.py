@@ -67,3 +67,27 @@ def test_only_a_channel_pointer_keeps_releases_it_no_longer_names():
         ReleaseSource.GITHUB: True,
         ReleaseSource.CHANNEL: False,
     }
+
+
+async def test_an_endless_pointer_stops_at_the_longest_admissible_version():
+    """A pointer longer than any admissible version is refused mid-download."""
+    sent = 0
+
+    class Endless(httpx.AsyncByteStream):
+        """A body that never ends, counting the chunks the client pulled."""
+
+        async def __aiter__(self):
+            nonlocal sent
+            while sent < 10_000:
+                sent += 1
+                yield b"9" * 1024
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200, stream=Endless(), headers={"last-modified": LAST_MODIFIED}
+        )
+    )
+    async with httpx.AsyncClient(transport=transport) as http:
+        with pytest.raises(ValueError):
+            await fetch_channel_pointer(GROK.package, http=http)
+    assert sent < 10
