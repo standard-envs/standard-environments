@@ -27,6 +27,7 @@ import {
   selfHostedCatalogFresh,
   agentOffersByokModel,
   agentForCredential,
+  credentialChoicesCap,
   byokRouteLabel,
   PLATFORM_KEY_PROVIDER,
   platformProviderLabel,
@@ -508,14 +509,15 @@ function routeCredentials(
   if (!credentials || !agent.credentialProvider) return [];
   // A usable credential the roster left off its capped choices has no
   // credential-scoped catalog yet, so it is not selectable (Devin, PR 379 r5).
-  const offered = agent.credentialChoices?.length
-    ? new Set(agent.credentialChoices.map((choice) => choice.credentialId))
-    : undefined;
+  const offered = new Set(
+    (agent.credentialChoices ?? []).map((choice) => choice.credentialId),
+  );
   return credentials.filter(
     (credential) =>
-      credential.provider === agent.credentialProvider &&
-      agent.credentialKinds.includes(credential.kind) &&
-      (!credential.usable || !offered || offered.has(credential.id)),
+      offered.has(credential.id) ||
+      (credential.provider === agent.credentialProvider &&
+        agent.credentialKinds.includes(credential.kind) &&
+        (!credential.usable || !credentialChoicesCap(agent, credential.provider))),
   );
 }
 
@@ -524,8 +526,11 @@ function credentialSupportsAgent(
   agent: AgentRosterEntry,
 ): boolean {
   return (
-    credential.provider === agent.credentialProvider &&
-    agent.credentialKinds.includes(credential.kind)
+    (credential.provider === agent.credentialProvider &&
+      agent.credentialKinds.includes(credential.kind)) ||
+    Boolean(
+      agent.credentialChoices?.some((choice) => choice.credentialId === credential.id),
+    )
   );
 }
 
@@ -577,12 +582,18 @@ function targetForCredential(
     target.providerModelId,
     target.gateway,
   );
+  // A model picked under another provider's choice never carries across providers.
+  const fromProvider = agentForCredential(
+    agent,
+    target.gateway ? undefined : target.credentialId,
+  ).credentialProvider;
   agent = agentForCredential(agent, credential.id);
   const catalogMatchesCredential =
     credential.id === agent.satisfyingCredentialId ||
     agent.credentialProvider === "openrouter";
   const keepCurrentModel =
     catalogMatchesCredential &&
+    fromProvider === agent.credentialProvider &&
     (agentOffersNativeModel(agent, target.providerModelId) ||
       (agent.credentialProvider === "openrouter" && !leavingGateway));
   const providerModelId = keepCurrentModel
@@ -1205,7 +1216,8 @@ export function AgentSelector({
           const offersNativeRoute =
             Boolean(agent.satisfyingCredentialId) ||
             (agent.credentialChoices?.length ?? 0) > 0;
-          const routeChoices = routeCredentials(agent, credentials);
+          // The roster row, not the picked view: the route list spans every provider.
+          const routeChoices = routeCredentials(rosterAgent, credentials);
           const byokRoutes = (agent.modelRoutes ?? []).filter(
             (route) => route.fundingRoute === "byo_api_key" && route.credentialId,
           );
@@ -1588,7 +1600,8 @@ export function AgentSelector({
                                 : item;
                             }
                             if (chosen) {
-                              return targetForCredential(agent, item, chosen);
+                              // The roster row: the picked view has no other choice to switch to.
+                              return targetForCredential(rosterAgent, item, chosen);
                             }
                             return targetFor(
                               agent,

@@ -207,11 +207,15 @@ default, the roster no longer hides the native path. Each item carries:
 
 - `credential_choices`: the offered runnable credentials for the agent's
   provider and kinds, at most `MAX_CREDENTIAL_CHOICES` (the rest are counted in
-  `credential_choice_overflow`, never enumerated) — `credential_id`, `kind`,
-  `source`, `label`, `preferred`, and the
+  `credential_choice_overflow`, never enumerated) — `credential_id`, `provider`,
+  `kind`, `source`, `label`, `preferred`, and the
   `model_catalog` that credential path derives (the provider's live row outranks
   the credential-path settings list). Lists repeated across items compact through
-  `shared_models` like every other catalog.
+  `shared_models` like every other catalog. A choice's `provider` can differ
+  from the item's `credential_provider`: grok-build's primary route is the
+  caller's OpenRouter key, and an xAI sign-in arrives only as a choice. The
+  launcher lists such a choice beside the primary route's credentials, and
+  picking it switches the target's provider, kinds and model list to that choice.
 - `credential_choice_required`: true when no choice is preferred. The agent is
   `available`, `satisfying_credential_id` is null, the agent-level `model_catalog`
   stays empty (nothing is selected for the caller), and the launcher refuses to

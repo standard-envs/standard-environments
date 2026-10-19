@@ -306,12 +306,16 @@
             "title": "Preferred",
             "type": "boolean"
           },
+          "provider": {
+            "$ref": "#/components/schemas/CredentialProvider"
+          },
           "source": {
             "$ref": "#/components/schemas/CredentialSource"
           }
         },
         "required": [
           "credential_id",
+          "provider",
           "kind",
           "source",
           "label",

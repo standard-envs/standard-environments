@@ -596,6 +596,7 @@ async def list_agent_roster(
         credential_choices = [
             AgentCredentialChoiceRead(
                 credential_id=credential.credential_id,
+                provider=credential.provider,
                 kind=credential.kind,
                 source=credential_source_for(credential.kind),
                 label=credential.label,

@@ -646,6 +646,10 @@ and a launch keeps at least five hours of token, the agent-phase ceiling.
 The model list comes from the chat proxy's `GET /v1/models` (`GrokModelsCatalog`,
 listing kind `models_api`, shared with claude-code): grok-4.7, grok-4.7-build-fast,
 grok-4.6 and grok-4.5 on 2026-10-19, each with its own reasoning efforts, which the
-launcher passes as `reasoning_effort`. Not covered yet: an `XAI_API_KEY` credential
+launcher passes as `reasoning_effort`. A caller who also holds an OpenRouter key sees
+grok-build's primary route as OpenRouter (it runs `openrouter/` models too); the xAI
+sign-in is then a credential choice whose `provider` is `xai`, listed in the Credential /
+route dropdown beside the OpenRouter key (fixed 2026-10-19 after the first upload showed
+no xAI entry). Not covered yet: an `XAI_API_KEY` credential
 kind, a grok judge, a pinned grok release (xAI publishes no release feed), and a
 mid-run refresh hook.
