@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 import ge_api.main as main_module
 import ge_api.services.capabilities as capabilities
@@ -147,6 +148,53 @@ def statuses(core: Settings) -> list[LaneStatus]:
         LaneStatus(lane, [r] if (r := core.runner.lane_refusal(lane.provider)) else [])
         for lane in EXECUTION_LANES
     ]
+
+
+@pytest.mark.parametrize("enabled", [None, False, True])
+def test_zero_sync_is_optional_until_explicitly_enabled(
+    enabled: bool | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Optional sync reports its default refusal and an explicitly enabled pilot."""
+    monkeypatch.delenv("GE_API_ZERO_ENABLED", raising=False)
+    key = SecretStr("s" * 32)
+    api = (
+        ApiSettings(zero_signing_secret=key)
+        if enabled is None
+        else ApiSettings(zero_enabled=enabled, zero_signing_secret=key)
+    )
+    assert api.zero_enabled is bool(enabled)
+    by_name = {
+        item.name: item
+        for item in capabilities.switch_capabilities(hosted("gcpbatch"), api)
+    }
+    item = by_name["GE_API_ZERO_ENABLED"]
+    assert item.state == ("on" if enabled else "off_by_design")
+    assert item.reason == (
+        None
+        if enabled
+        else "optional prepared-read synchronization; REST remains available "
+        "without activation"
+    )
+
+
+@pytest.mark.parametrize("secret", [None, "s" * 31, "é" * 15])
+def test_enabled_zero_sync_reports_an_unusable_signing_key(secret: str | None) -> None:
+    """An enabled pilot cannot report ready when its token signer refuses the key."""
+    api = ApiSettings(
+        zero_enabled=True,
+        zero_signing_secret=SecretStr(secret) if secret is not None else None,
+    )
+    by_name = {
+        item.name: item
+        for item in capabilities.switch_capabilities(hosted("gcpbatch"), api)
+    }
+    item = by_name["GE_API_ZERO_ENABLED"]
+    assert item.state == "off"
+    assert item.reason == (
+        "replicated reads are not enabled"
+        if secret is None
+        else "replicated read signing key is not configured"
+    )
 
 
 def test_a_lane_the_prod_allowlist_excludes_is_off_by_design() -> None:

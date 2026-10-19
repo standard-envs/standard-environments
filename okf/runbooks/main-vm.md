@@ -81,6 +81,11 @@ Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
 
 ## Optional Zero pilot
 
+The deployment registry treats Zero as optional and default-off. Its template sample
+is commented out; a pilot reports on when explicitly enabled with a usable signing key.
+The static report also applies the token route's signing-key gate and reports its
+refusal when the key is absent or too short; it does not prove replica health.
+
 `zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes only the shared Zero schema/query sources and resolves them from the web dependencies. An absent URL leaves browser sync off.
 
 ## Developer access

@@ -2924,6 +2924,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("skill_refinements", "context"),
         ("skill_refinements", "feedback"),
         ("skill_refinements", "target"),
+        # Task content is derived and read as a document; SQL uses relational identity.
+        ("task_display_projections", "document"),
         # QA retains whole request, event, proposal and native-usage documents.
         # Status, lease, ownership and ordering remain relational; SQL reads no JSON.
         ("task_qa_events", "payload"),
@@ -2936,6 +2938,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("task_qa_turns", "context"),
         ("task_qa_turns", "evidence"),
         ("task_qa_turns", "usage"),
+        # Playback metadata is read whole; authorization and revisions stay relational.
+        ("trial_display_projections", "metadata"),
         ("user_cli_models", "requested"),
         ("user_cli_models", "versions"),
     ], f"unexpected jsonb in category B: {offenders}"

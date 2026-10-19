@@ -202,6 +202,14 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "api",
+        "zero_enabled",
+        "prepared-read synchronization",
+        SwitchIntent.OFF,
+        reason="optional prepared-read synchronization; REST remains available "
+        "without activation",
+    ),
+    DeploymentSwitch(
+        "api",
         "database_echo",
         "SQL echo",
         SwitchIntent.OFF,
