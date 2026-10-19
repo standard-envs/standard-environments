@@ -900,7 +900,8 @@ grade (`complete_grade`: a scored primary `reward` and no errored dimension) for
 every slot it still serves, so an incomplete Batch grader keeps its group out now
 that the stamp does not (2026-10-19). Trials carry no slot, so the check counts a
 job's graded trials against its current slots: a retried slot's superseded trial
-does not bar the group. A finished group with a failed run is in no cohort, on any lane:
+does not bar the group, even when that source job failed. A finished group
+that leaves any current slot without a complete grade is in no cohort, on any lane:
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
 finish with a graded result.", and the runs table shows that sentence in
 the cohort box as plain text, not as an error (2026-10-07).
