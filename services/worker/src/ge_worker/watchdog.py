@@ -67,11 +67,16 @@ class LoopWatchdog:
             silent = time.monotonic() - self._stamp
             if silent <= self._limit:
                 continue
+            # Exit even if the stalled loop holds the logging lock or stderr is full.
+            fallback = threading.Timer(self._interval, self._exit, (STALLED_EXIT_CODE,))
+            fallback.daemon = True
+            fallback.start()
+            faulthandler.dump_traceback(file=self._stream, all_threads=True)
+            self._stream.flush()
             logger.critical(
                 "worker stalled: event loop silent for %.0fs; exiting for restart",
                 silent,
             )
-            faulthandler.dump_traceback(file=self._stream, all_threads=True)
-            self._stream.flush()
             self._exit(STALLED_EXIT_CODE)
+            fallback.cancel()
             return

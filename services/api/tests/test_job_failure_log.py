@@ -35,6 +35,7 @@ async def _running_job(session, users, **columns) -> JobSubmission:
 
 
 async def test_committed_failure_logs_one_line(session, users, caplog):
+    """A committed move to failed logs one WARNING line naming the job and reason."""
     job = await _running_job(session, users)
     caplog.set_level(logging.WARNING, logger="ge_api.db.session")
 
@@ -53,6 +54,7 @@ async def test_committed_failure_logs_one_line(session, users, caplog):
 
 
 async def test_rolled_back_failure_logs_nothing(session, users, caplog):
+    """A failure rolled back before commit never logs, even on a later commit."""
     job = await _running_job(session, users)
     caplog.set_level(logging.WARNING, logger="ge_api.db.session")
 
@@ -65,6 +67,7 @@ async def test_rolled_back_failure_logs_nothing(session, users, caplog):
 
 
 async def test_already_failed_job_logs_nothing_on_other_changes(session, users, caplog):
+    """Editing an already-failed job logs nothing more."""
     job = await _running_job(session, users)
     job.status = RunStatus.FAILED
     await session.commit()
@@ -78,6 +81,7 @@ async def test_already_failed_job_logs_nothing_on_other_changes(session, users, 
 
 
 async def test_two_failures_in_one_commit_log_two_lines(session, users, caplog):
+    """Each job failed in one transaction gets its own line."""
     first = await _running_job(session, users)
     second = await _running_job(session, users)
     caplog.set_level(logging.WARNING, logger="ge_api.db.session")
@@ -91,6 +95,7 @@ async def test_two_failures_in_one_commit_log_two_lines(session, users, caplog):
 
 
 async def test_failure_without_reason_names_its_kind(session, users, caplog):
+    """A kind that records no reason logs `reason=none` with its kind."""
     job = await _running_job(session, users, kind="image_build")
     caplog.set_level(logging.WARNING, logger="ge_api.db.session")
 

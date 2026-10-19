@@ -6,6 +6,7 @@ import asyncio
 import logging
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -35,6 +36,7 @@ def _watchdog(tmp_path: Path) -> tuple[LoopWatchdog, Exits]:
 
 
 async def test_a_running_loop_never_exits(tmp_path) -> None:
+    """A loop that keeps turning past several limits is never ended."""
     watchdog, exits = _watchdog(tmp_path)
     watchdog.start()
     try:
@@ -48,6 +50,7 @@ async def test_a_running_loop_never_exits(tmp_path) -> None:
 async def test_a_blocked_loop_dumps_stacks_logs_and_exits_once(
     tmp_path, caplog
 ) -> None:
+    """A loop blocked past the limit gets a CRITICAL line, a stack dump and exit 70."""
     watchdog, exits = _watchdog(tmp_path)
     caplog.set_level(logging.CRITICAL, logger=watchdog_module.logger.name)
     watchdog_module.logger.disabled = False
@@ -67,6 +70,7 @@ async def test_a_blocked_loop_dumps_stacks_logs_and_exits_once(
 
 
 async def test_a_stopped_watchdog_never_exits(tmp_path) -> None:
+    """Once stopped, a later stall goes unnoticed."""
     watchdog, exits = _watchdog(tmp_path)
     watchdog.start()
     await asyncio.sleep(0)
@@ -75,6 +79,34 @@ async def test_a_stopped_watchdog_never_exits(tmp_path) -> None:
     time.sleep(LIMIT * 4)
 
     assert exits.calls == []
+
+
+async def test_a_blocked_log_handler_cannot_stop_the_exit(tmp_path) -> None:
+    """The stall exits even when the CRITICAL line blocks, as a full log pipe would."""
+    watchdog, exits = _watchdog(tmp_path)
+    released = threading.Event()
+
+    class Stuck(logging.Handler):
+        """Holds every record until the test releases it."""
+
+        def emit(self, record: logging.LogRecord) -> None:
+            released.wait()
+
+    stuck = Stuck()
+    watchdog_module.logger.addHandler(stuck)
+    watchdog_module.logger.disabled = False
+    watchdog.start()
+    try:
+        await asyncio.sleep(0)
+        time.sleep(LIMIT * 4)
+        [(code, stacks)] = exits.calls
+    finally:
+        released.set()
+        watchdog_module.logger.removeHandler(stuck)
+        watchdog.stop()
+
+    assert code == 70
+    assert "test_a_blocked_log_handler_cannot_stop_the_exit" in stacks
 
 
 def test_a_real_blocked_process_exits_70_with_its_stack() -> None:

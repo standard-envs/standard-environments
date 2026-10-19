@@ -3,6 +3,7 @@ import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
 
+/** 200 `{status: "ok"}` when the API reports ready, else 503 `{status: "degraded"}`. */
 export async function GET() {
   const { upstream } = authConfiguration();
   let ready = false;

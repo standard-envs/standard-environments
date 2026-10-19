@@ -16,6 +16,7 @@ def _error_lines(stderr: str) -> list[str]:
 
 
 def test_api_logger_error_renders_with_level_token(tmp_path):
+    """An API logger's ERROR reaches stderr with the level as its third token."""
     completed = subprocess.run(
         [
             sys.executable,
@@ -34,6 +35,7 @@ def test_api_logger_error_renders_with_level_token(tmp_path):
 
 
 def test_failed_identity_sync_pass_logs_an_error_line(tmp_path):
+    """A failed identity-sync pass logs one ERROR line and exits 1."""
     env = {**os.environ, "GE_IDENTITY__WORKOS_CLIENT_ID": "not-a-client-id"}
     completed = subprocess.run(
         [sys.executable, str(SCRIPT)],
