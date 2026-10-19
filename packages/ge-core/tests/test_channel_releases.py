@@ -21,6 +21,7 @@ def _pointer(body: str = "1.0.62", headers: dict | None = None) -> httpx.MockTra
     """Serve the pointer URL only, as x.ai does."""
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """The pointer's body and headers; any other URL fails the test."""
         assert str(request.url) == "https://x.ai/cli/stable"
         return httpx.Response(
             200,
