@@ -979,9 +979,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
             routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            # The base URL is a named provider (harbor-patches#38), so Codex compacts
+            # locally; the built-in OpenAI one sends a compaction item gateways reject.
             gateway_evidence=(
                 'env["OPENAI_BASE_URL"] = openai_base_url',
-                'config["openai_base_url"] = openai_base_url',
+                'config["model_provider"] = _GATEWAY_PROVIDER',
+                '"base_url": openai_base_url,',
                 'model = self.model_name.split("/", 1)[-1]',
             ),
             # Codex's own compaction key, written to config.toml by Harbor; Codex caps
