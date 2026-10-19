@@ -96,8 +96,8 @@ def test_importing_the_worker_does_not_load_a_dotenv_into_the_process() -> None:
     """litellm in DEV mode runs load_dotenv() at import, and from a worktree the
     file it finds is the parent checkout's .env — which flipped every later
     Settings() to GCS and leaked a real API key into the suite's environment.
-    Config is the only reader of .env; the import must not mutate os.environ
-    beyond litellm's own namespaced knobs."""
+    Config is the only reader of .env; the import may add only litellm's own knobs and
+    the GRPC_VERBOSITY default ge_core.grpc_logging sets on purpose (#585)."""
     import subprocess
     import sys
 
@@ -106,7 +106,7 @@ def test_importing_the_worker_does_not_load_a_dotenv_into_the_process() -> None:
         "pre = set(os.environ)\n"
         "import ge_worker.service\n"
         "added = set(os.environ) - pre\n"
-        "own = ('LITELLM', 'TIKTOKEN')\n"
+        "own = ('LITELLM', 'TIKTOKEN', 'GRPC_VERBOSITY')\n"
         "bad = [k for k in added if not k.startswith(own)]\n"
         "print('\\n'.join(sorted(bad)))\n"
     )
