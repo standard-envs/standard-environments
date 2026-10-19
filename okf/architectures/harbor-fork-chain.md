@@ -146,7 +146,10 @@ To change the pin:
    `grok login` session named by `GROK_AUTH_JSON_PATH`, staged in a fresh root-owned directory and
    removed after every step), and the 2026-10-19 move to `c56dab51`, harbor-patches#40, patch
    `compose-cp-absolute-host-paths` (`docker compose cp` gets absolute host paths, so a relative
-   trial directory no longer fails every copy and falls back to engine cp or tar).)
+   trial directory no longer fails every copy and falls back to engine cp or tar), and the
+   2026-10-19 move to `64ad4ce5`, harbor-patches#41, patch `grok-session-per-step` (grok-build runs
+   each step of a multi-step task under its own `--session-id`; reusing one failed every step after
+   the first with "Session ID … is already in use").)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
