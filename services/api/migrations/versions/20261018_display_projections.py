@@ -3,7 +3,7 @@
 from alembic import op
 
 revision = "a9e6c023d710"
-down_revision = "e689f6cb0dec"
+down_revision = "a4c2f90b1d37"
 branch_labels = None
 depends_on = None
 

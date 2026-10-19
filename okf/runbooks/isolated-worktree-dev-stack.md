@@ -107,6 +107,12 @@ and no error. Start the isolated API with:
 GE_API_CORS_ORIGINS='["http://localhost:3020","http://127.0.0.1:3020"]'
 ```
 
+Start that web with `GE_API_INTERNAL_URL=http://localhost:<api port>` and
+`GE_WEB_ORIGIN=http://localhost:<web port>`. The `/api/ge` bridge
+(`web/src/lib/auth-config.ts`) defaults to `http://localhost:8001`, so a worktree web
+without it reads from the main checkout's API and its database, with no error
+(learned 2026-10-18, when an isolated check first rendered shared-database rows).
+
 Open the web at `localhost`, not `127.0.0.1`: Next 16 blocks its own dev
 chunks from an origin it was not started on, which also leaves the page
 unhydrated. The `/__ge_api` rewrite in `next.config.ts` would make reads

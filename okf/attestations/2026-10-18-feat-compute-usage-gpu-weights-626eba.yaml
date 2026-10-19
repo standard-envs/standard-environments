@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-compute-usage-gpu-weights"
+  at: "2026-10-18T23:42:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (schema head line). Searched each for allocation and usage_allocate: temporal-orchestration's usage-allocate Schedule paragraph and worker-loop's books-write paragraph still match; the schedule, entry points and books writes are unchanged. Rest of each note not read."
+  details: "This PR changes how usage-allocate splits a day (per part) and adds compute_usage_amounts.part; no schedule, lane or Task QA behaviour moves."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-compute-usage-gpu-weights"
+  at: "2026-10-18T23:42:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (schema head line). Searched each for allocation and usage_allocate: temporal-orchestration's usage-allocate Schedule paragraph and worker-loop's books-write paragraph still match; the schedule, entry points and books writes are unchanged. Rest of each note not read."
+  details: "This PR changes how usage-allocate splits a day (per part) and adds compute_usage_amounts.part; no schedule, lane or Task QA behaviour moves."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-compute-usage-gpu-weights"
+  at: "2026-10-18T23:42:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (schema head line). Searched each for allocation and usage_allocate: temporal-orchestration's usage-allocate Schedule paragraph and worker-loop's books-write paragraph still match; the schedule, entry points and books writes are unchanged. Rest of each note not read."
+  details: "This PR changes how usage-allocate splits a day (per part) and adds compute_usage_amounts.part; no schedule, lane or Task QA behaviour moves."

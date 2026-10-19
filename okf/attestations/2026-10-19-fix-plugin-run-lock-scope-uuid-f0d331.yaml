@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-plugin-run-lock-scope-uuid"
+  at: "2026-10-19T00:03:31Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for lock, launch, plugin run and queued-launch passages (lines 205, 371, 471-572, 691) and read them; none describes _active_launch's advisory-lock scope string. The diff only converts the round, group or refinement UUID to text before an existing concatenation, so the scope string is byte-identical. The rest of the note was not re-read."
+  details: "Type-only fix at plugin_runs.py:569 (mypy); no behaviour the note states changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-plugin-run-lock-scope-uuid"
+  at: "2026-10-19T00:05:22Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis-target paragraph (lines 1138-1148) against this PR's openapi.json diff: the exporter adds the trial_ids arrays the analysis and plugin-run launch and read schemas already serve on main, which the paragraph already describes (a jobs target narrowed by trial_ids, returned on reads). The rest of the note was not re-read."
+  details: "openapi.json regenerated with export_openapi.py; no API behaviour changed."

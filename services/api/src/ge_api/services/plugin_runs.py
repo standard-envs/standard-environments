@@ -559,11 +559,11 @@ async def _active_launch(
     clicks cannot both start one; a second click returns it."""
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches; the admin limits use with the launch switch.
+    target = spec.refinement_id or spec.round_id or spec.group_id
     named = (
-        spec.refinement_id
-        or spec.round_id
-        or spec.group_id
-        or ",".join(sorted(map(str, spec.analysis_ids or spec.job_ids)))
+        str(target)
+        if target
+        else ",".join(sorted(map(str, spec.analysis_ids or spec.job_ids)))
     )
     if spec.trial_ids:
         named += ":" + ",".join(map(str, spec.trial_ids))

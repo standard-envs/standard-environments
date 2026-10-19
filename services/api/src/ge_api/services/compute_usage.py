@@ -30,7 +30,13 @@ from ge_api.db.tables import (
     ComputeUsageClose,
 )
 from ge_core.metering.cost_classes import CostClass
-from ge_core.metering.pricing import CLOUD_RUN_LANE, LANE_SERVICE
+from ge_core.metering.pricing import (
+    CLOUD_RUN_LANE,
+    LANE_SERVICE,
+    OTHER_PART,
+    is_gpu_part,
+    part_of,
+)
 from ge_core.metering.usage import (
     BILL_DAY,
     IMPORT_LOCK,
@@ -282,6 +288,14 @@ class Number:
     state: NumberState
 
 
+@dataclass(slots=True)
+class PartCents:
+    """What one part (`pricing.part_of`) of an attempt billed and was allocated."""
+
+    billed: int | None = None
+    allocated: int | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class AttemptView:
     """One attempt as the drill-down shows it."""
@@ -291,6 +305,8 @@ class AttemptView:
     estimate: Number
     billed: Number
     allocated: Number
+    #: Its billed and allocated cents by part (`pricing.part_of`).
+    parts: dict[str, PartCents] = field(default_factory=dict)
 
     @property
     def outcome(self) -> str:
@@ -370,14 +386,20 @@ async def attempt_views(
     estimates: dict[UUID, int] = {}
     billed: dict[UUID, int] = {}
     allocated: dict[UUID, int] = {}
+    parts: dict[UUID, dict[str, PartCents]] = {}
     latest = _latest_runs()
     amounts = await session.execute(
         sa.select(
             ComputeUsageAmount.attempt_id,
             ComputeUsageAmount.kind,
             ComputeUsageAmount.cents,
-            ComputeUsageAmount.allocation_run_id,
-        ).where(
+            ComputeUsageAmount.part,
+            ComputeBillLine.sku,
+        )
+        .outerjoin(
+            ComputeBillLine, ComputeBillLine.line_id == ComputeUsageAmount.bill_line_id
+        )
+        .where(
             ComputeUsageAmount.attempt_id.in_(ids),
             sa.or_(
                 ComputeUsageAmount.kind != AmountKind.ALLOCATED,
@@ -387,18 +409,34 @@ async def attempt_views(
             ),
         )
     )
-    for attempt_id, kind, cents, _ in amounts.tuples():
+    for attempt_id, kind, cents, part, sku in amounts.tuples():
         if kind is AmountKind.ESTIMATE:
             estimates[attempt_id] = cents
-        elif kind is AmountKind.ALLOCATED:
+            continue
+        # An allocated row from before parts has none and reads as `other`: no attempt
+        # had recorded a GPU when parts shipped (production, 2026-10-18), so none holds
+        # GPU dollars, and an open month's next allocation pass rewrites it with parts.
+        name = part or (part_of(sku) if sku else OTHER_PART)
+        cell = parts.setdefault(attempt_id, {}).setdefault(name, PartCents())
+        if kind is AmountKind.ALLOCATED:
             allocated[attempt_id] = allocated.get(attempt_id, 0) + cents
+            cell.allocated = (cell.allocated or 0) + cents
         else:
             billed[attempt_id] = billed.get(attempt_id, 0) + cents
+            cell.billed = (cell.billed or 0) + cents
     newest_day = await session.scalar(
         sa.select(sa.func.max(ComputeBillLine.usage_date))
     )
     return [
-        _view(attempt, close, estimates, billed, allocated, newest_day)
+        _view(
+            attempt,
+            close,
+            estimates,
+            billed,
+            allocated,
+            newest_day,
+            parts.get(attempt.attempt_id, {}),
+        )
         for attempt, close in rows
     ]
 
@@ -436,6 +474,7 @@ def _view(
     billed: dict[UUID, int],
     allocated: dict[UUID, int],
     newest_day: date | None,
+    parts: dict[str, PartCents],
 ) -> AttemptView:
     """The attempt's three numbers, each a value or the state saying why not."""
     key = attempt.attempt_id
@@ -464,6 +503,7 @@ def _view(
         if per_run
         else Number(None, NumberState.NOT_BILLED_PER_RUN),
         number(allocated, waiting),
+        parts,
     )
 
 
@@ -479,10 +519,16 @@ class Totals:
     unpriced: int = 0
     pending_export: int = 0
     unmatched: int = 0
+    gpu_billed_cents: int = 0
+    gpu_allocated_cents: int = 0
 
     def add(self, view: AttemptView) -> None:
         """Count *view* in."""
         self.attempts += 1
+        for part, cents in view.parts.items():
+            if is_gpu_part(part):
+                self.gpu_billed_cents += cents.billed or 0
+                self.gpu_allocated_cents += cents.allocated or 0
         self.estimate_cents += view.estimate.cents or 0
         self.billed_cents += view.billed.cents or 0
         self.allocated_cents += view.allocated.cents or 0

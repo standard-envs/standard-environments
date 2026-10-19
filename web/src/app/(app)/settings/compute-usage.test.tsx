@@ -36,6 +36,8 @@ const totals = (estimate: number, billed: number, allocated: number, extra = {})
   unpriced: 0,
   pending_export: 0,
   unmatched: 0,
+  gpu_billed_cents: 0,
+  gpu_allocated_cents: 0,
   ...extra,
 });
 const LINES = {
@@ -98,6 +100,7 @@ const attempt = (key: string, overrides = {}) => ({
   estimate: number(40),
   billed: number(42),
   allocated: number(45),
+  parts: [],
   ...overrides,
 });
 
@@ -270,6 +273,45 @@ describe("ComputeUsage", () => {
     const unmetered = within(days).getByText("2026-09-15").closest("tr")!;
     expect(within(unmetered).getByText("$0.09")).toBeInTheDocument();
     expect(within(unmetered).getByText("no metered execution")).toBeInTheDocument();
+  });
+
+  it("shows an attempt's GPU dollars as GPU, and a person's GPU share", async () => {
+    url.search = new URLSearchParams("section=compute-usage&month=2026-09&user=user_amy");
+    serve(
+      base({
+        "GET /months/2026-09/users": () =>
+          response([{ ...totals(400, 90, 80, { gpu_billed_cents: 60, gpu_allocated_cents: 55 }), user_id: "user_amy" }]),
+        "GET /months/2026-09/users/user_amy/features": () =>
+          response([{ ...totals(400, 90, 80), feature: "harbor_run" }]),
+        "GET /months/2026-09/users/user_amy/attempts": () =>
+          response({
+            attempts: [
+              attempt("ge-g-agent", {
+                billed: number(90),
+                allocated: number(80),
+                parts: [
+                  { part: "cpu", billed_cents: 30, allocated_cents: 25 },
+                  { part: "gpu:Nvidia L4 GPU", billed_cents: 60, allocated_cents: 55 },
+                ],
+              }),
+            ],
+            page: 1,
+            page_size: 50,
+            total: 1,
+            sort: "started",
+          }),
+      }),
+    );
+    mount();
+
+    const attempts = await screen.findByRole("table", { name: "Attempts" });
+    const row = (await within(attempts).findByText("ge-g-agent")).closest("tr")!;
+    expect(within(row).getByText("GPU · Nvidia L4 $0.60 · CPU $0.30")).toBeInTheDocument();
+    expect(within(row).getByText("GPU · Nvidia L4 $0.55 · CPU $0.25")).toBeInTheDocument();
+    const people = await screen.findByRole("table", { name: "Users" });
+    const amy = (await within(people).findByRole("button", { name: /^Amy/ })).closest("tr")!;
+    expect(within(amy).getByText("GPU $0.60")).toBeInTheDocument();
+    expect(within(amy).getByText("GPU $0.55")).toBeInTheDocument();
   });
 
   it("drills from a user to features to attempts, keeping the month and user in the URL", async () => {
