@@ -58,7 +58,11 @@ function TaskReport({ report, path, paths, onOpen, what = "task report" }: { rep
 /** The results rows grouped by task in first-seen order, so each task shows once with all its executions. */
 function byTask(rows: Record<string, string>[]) {
   const tasks = new Map<string, Record<string, string>[]>();
-  for (const row of rows) tasks.set(row.task_name, [...(tasks.get(row.task_name) ?? []), row]);
+  for (const row of rows) {
+    const executions = tasks.get(row.task_name);
+    if (executions) executions.push(row);
+    else tasks.set(row.task_name, [row]);
+  }
   return [...tasks.values()];
 }
 
@@ -192,7 +196,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>
         <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {tasks.length} tasks · {rows.length} executions</span></>}>
-          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={executions[0].task_name} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
+          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={`${analysisId}-${executions[0].task_name}`} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
         </ReportSection>
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
       {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>
@@ -207,7 +211,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
       </ReportSection> : null}
       {prose ? <ReportSection id={`${uid}-master`} title="Master analysis"><div className="report-prose max-w-[85ch]"><Markdown images={false} components={proseCitations}>{prose}</Markdown></div></ReportSection> : null}
       {groups.length ? <ReportSection id={`${uid}-groups`} title={<>Capability group analysis{groups.length > 1 ? <span className="font-normal text-muted"> · {groups.length}</span> : null}</>}>
-        <ul className="report-rows overflow-hidden rounded-lg border border-border">{groups.map((path) => <GroupAnalysis key={path} analysisId={analysisId} path={path} initiallyOpen={groups.length === 1} paths={paths} onOpen={open} />)}</ul>
+        <ul className="report-rows overflow-hidden rounded-lg border border-border">{groups.map((path) => <GroupAnalysis key={`${analysisId}-${path}`} analysisId={analysisId} path={path} initiallyOpen={groups.length === 1} paths={paths} onOpen={open} />)}</ul>
       </ReportSection> : null}
       <p className="border-t border-border pt-4 text-xs text-muted">Categories are the analyst’s judgment; execution failures and measured usage are in Metrics.</p>
     </article>

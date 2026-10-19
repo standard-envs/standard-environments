@@ -148,3 +148,24 @@ it("lists each task once with its executions and shows the capability group anal
   expect(within(panel).queryByRole("heading", { name: "Master" })).toBeNull();
   expect(read.mock.calls.filter(([, path]) => path === "SUMMARY.md")).toHaveLength(1);
 });
+
+/** PR 1102 review: a report's groups and tasks open fresh when another analysis is picked in place. */
+it("opens a newly picked report's only group even after the previous report's group was collapsed", async () => {
+  const user = userEvent.setup();
+  const files = { "SUMMARY.md": "# Master", "results.csv": CITED_CSV, "sections/unclassified/analysis.md": "# Group analysis" };
+  const { fetchAnalysis } = await import("@/data/analyses-client");
+  vi.mocked(fetchAnalysis).mockResolvedValue({ entryFile: "SUMMARY.md", files: Object.keys(files).map((path) => ({ path })), producer: "run-analysis@0.6.0", createdAt: "2026-10-18T12:00:00Z" } as never);
+  onTestFinished(() => void vi.mocked(fetchAnalysis).mockReset());
+  await citingReport(files);
+  const client = new QueryClient();
+  cleanup();
+  const { rerender } = render(<QueryClientProvider client={client}><GEAnalysisResults analysisId="second-report" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: /Unclassified/ });
+  // Picking back an analysis already read renders it at once, with no loading state between.
+  rerender(<QueryClientProvider client={client}><GEAnalysisResults analysisId="first-report" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: /Unclassified/ });
+  await user.click(await screen.findByRole("button", { name: /Unclassified/ }));
+  expect(screen.getByRole("button", { name: /Unclassified/ })).toHaveAttribute("aria-expanded", "false");
+  rerender(<QueryClientProvider client={client}><GEAnalysisResults analysisId="second-report" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole("button", { name: /Unclassified/ })).toHaveAttribute("aria-expanded", "true"));
+});
