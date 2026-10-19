@@ -77,6 +77,7 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
               saved.current = next;
               if (!mounted.current) cache(next);
               void queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
+              void queryClient.invalidateQueries({ queryKey: ["task-qa", devUserId] });
             } catch (error) {
               setFailure(error instanceof Error ? error.message : String(error));
             }
@@ -86,7 +87,7 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
         }
       })();
     },
-    [benchmarkId, cache, queryClient],
+    [benchmarkId, cache, devUserId, queryClient],
   );
   return { save, failure };
 }
@@ -164,7 +165,7 @@ function BenchmarkPromptsWorkspace({
     const fresh = listing.data;
     const listed = openablePaths(fresh);
     const tasks = new Set(fresh.tasks.map((task) => task.taskId));
-    const reseed = !touched && fresh.view.saved ? fresh.view : null;
+    const reseed = !touched ? fresh.view : null;
     setPruned(true);
     if (reseed) setBaseline(viewKey(fresh.view));
     setOpen(

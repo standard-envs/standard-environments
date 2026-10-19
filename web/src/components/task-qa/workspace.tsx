@@ -3,12 +3,15 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { qaRequest, qaContextRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
+import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { useQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { useIdentity } from "@/lib/identity";
 import { Conversation } from "./conversation";
 import { conversationOptions } from "./conversation-title";
 import type { TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
+import { emptyFilter, executionContext, filterExecutions, type EvidenceChoices } from "./group-picker";
+import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 
 const emptyContext: QaContext = {
   task_ids: [],
@@ -41,8 +44,10 @@ export function TaskQaWorkspace({
     }
   });
   const [error, setError] = useState<string | null>(null);
+  const [contextNotice, setContextNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
+  const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
   const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
   const client = useQueryClient();
   const scope = benchmarkId ?? "my-tasks";
@@ -73,6 +78,7 @@ export function TaskQaWorkspace({
   /** Remember a conversation ID, without storing its private content in local storage. */
   function select(id: string | null) {
     setSessionId(id);
+    setContextNotice("");
     const key = `ge.task-qa:${identity.userId}:${scope}`;
     try {
       if (id) localStorage.setItem(key, id);
@@ -86,12 +92,35 @@ export function TaskQaWorkspace({
   async function create() {
     setCreating(true);
     setError(null);
+    setContextNotice("");
     try {
+      let notice = "";
+      let context = analyze.selected ? analyze.data! : { ...emptyContext,
+        task_ids: taskIds.length || !benchmarkId ? taskIds : availableTasks.map((task) => task.id) };
+      if (benchmarkId && !analyze.selected) {
+        const catalog = await fetchLeaderboardGroupsSummary(benchmarkId);
+        const activeGroupId = navigation.groupId ?? catalog.groups[0]?.group_id;
+        if (activeGroupId) {
+          const choices = await qaRequest<EvidenceChoices>(`/benchmarks/${benchmarkId}/evidence-choices`);
+          const group = choices.groups.find((item) => item.id === activeGroupId);
+          if (!group || group.unavailable) throw new Error("The active group is unavailable. Choose an available group before starting a conversation.");
+          const filter = { ...emptyFilter, comparison_id: activeGroupId };
+          const executions = filterExecutions(choices, filter);
+          if (executions.length) {
+            context = executionContext(context, executions, filter, choices.max_selected_runs, choices.max_selected_execution_identities);
+            if (!context.group_ids.length) throw new Error("The active group exceeds Task QA's evidence limits. Narrow the selection in Analyze before starting a conversation.");
+          }
+        }
+        if (!context.task_ids.length && !context.group_ids.length) {
+          notice = "No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.";
+        }
+      }
       const row = await qaRequest<QaSession>("/sessions", "POST", {
         benchmark_id: benchmarkId ?? null,
-        context: qaContextRequest(analyze.data ?? { ...emptyContext, task_ids: taskIds }),
+        context: qaContextRequest(context),
       });
       select(row.session_id);
+      setContextNotice(notice);
       await client.invalidateQueries({ queryKey: historyKey });
     } catch (cause) {
       setError(String(cause));
@@ -195,6 +224,7 @@ export function TaskQaWorkspace({
               {error ?? history.error?.message}
             </p>
           ) : null}
+          {contextNotice ? <p role="status" className="shrink-0 p-3 text-sm text-muted">{contextNotice}</p> : null}
           {sessionId ? (
             <Conversation
               key={`${identity.userId}:${sessionId}`}

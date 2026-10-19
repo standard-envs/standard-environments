@@ -538,6 +538,21 @@ async def list_prompts(
     templates = [_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)]
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
+    tasks = [
+        await _task_read(session, storage, folder, task_id, f"{org}/{name}", drafts)
+        for folder, task_id, org, name in await _task_rows(session, base)
+    ]
+    view = await read_view(session, principal, benchmark_id)
+    if not view.saved:
+        view.open_paths = initial_prompt_paths(
+            [
+                file.path
+                for skill in skills
+                for file in skill.files
+                if not file.changed_upstream
+            ],
+            [task.path for task in tasks],
+        )
     return PromptListingRead(
         picked=repo.picked,
         pull_request=_pull_link(workspace),
@@ -555,25 +570,43 @@ async def list_prompts(
             for path, edit in sorted(edits.items())
             if path not in listed
         ],
-        tasks=[
-            await _task_read(session, storage, folder, task_id, f"{org}/{name}", drafts)
-            for folder, task_id, org, name in await _task_rows(session, base)
-        ],
-        view=await read_view(session, principal, benchmark_id),
+        tasks=tasks,
+        view=view,
     )
+
+
+def initial_prompt_paths(
+    skill_paths: Sequence[str], instruction_paths: Sequence[str]
+) -> list[str]:
+    """Start with enabled skill entrypoints, or task instructions without skills."""
+    return [
+        path for path in skill_paths if path.rsplit("/", 1)[-1] == SKILL_FILE
+    ] or list(instruction_paths)
 
 
 async def read_view(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> PromptViewRead:
     """The caller's remembered ticks here; empty and unsaved without a row."""
-    row = await session.get(PromptWorkspaceView, (principal.user_id, benchmark_id))
+    row = await session.get(
+        PromptWorkspaceView, (principal.user_id, benchmark_id), populate_existing=True
+    )
     if row is None:
         return PromptViewRead()
     return PromptViewRead(
         open_paths=list(row.open_paths),
         selected_task_ids=list(row.selected_task_ids),
         saved=True,
+    )
+
+
+async def lock_view(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> None:
+    """Serialize Prompts saves with QA's partial view updates."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"prompt-view:{principal.user_id}:{benchmark_id}"},
     )
 
 
@@ -585,6 +618,7 @@ async def save_view(
 ) -> PromptViewRead:
     """Replace the caller's ticks on a benchmark they can read; never shared."""
     await load_base(session, principal, benchmark_id)
+    await lock_view(session, principal, benchmark_id)
     values = {
         "user_id": principal.user_id,
         "benchmark_id": benchmark_id,

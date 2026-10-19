@@ -253,7 +253,18 @@ async def start_session(
     storage: Storage,
 ) -> dict[str, Any]:
     """Start a conversation without launching compute until its first message."""
+    from ge_api.services.task_qa_proposals import prompt_context
+
     row = await create_session(db, principal, body)
+    row.context = await prompt_context(
+        db,
+        storage,
+        principal,
+        github,
+        row,
+        row.context,
+        save=bool(row.context.get("editable_paths")),
+    )
     await _validate_editable_paths(db, storage, principal, github, row, row.context)
     await db.commit()
     return _session(row)
@@ -261,11 +272,45 @@ async def start_session(
 
 @router.get("/sessions/{session_id}")
 async def read_session(
-    session_id: UUID, principal: CurrentUser, db: DbSession
+    session_id: UUID,
+    principal: CurrentUser,
+    db: DbSession,
+    github: OptionalGithub,
+    storage: Storage,
 ) -> dict[str, Any]:
     """Restore a conversation after navigation, reconnect or runtime shutdown."""
-    # The short read lock keeps the restored answers and SSE cursor consistent.
-    row = await session_for(db, principal, session_id, lock=True)
+    from ge_api.services.task_qa_proposals import prompt_context
+
+    row = await owned_session(db, principal, session_id)
+    projected_revision = row.context_revision
+    prompt_selection_error = None
+    projected = None
+    try:
+        projected = await prompt_context(
+            db, storage, principal, github, row, row.context
+        )
+    except WORKSPACE_FAILURES as exc:
+        prompt_selection_error = str(workspace_error(exc).detail)
+    except HTTPException as exc:
+        prompt_selection_error = str(exc.detail)
+    # Remote prompt IO runs unlocked; history and its cursor use the latest row.
+    refreshed = await db.get(
+        TaskQaSession, session_id, with_for_update=True, populate_existing=True
+    )
+    if refreshed is None:
+        raise HTTPException(404, "Task QA conversation not found")
+    row = await session_for(db, principal, session_id)
+    context = row.context
+    if (
+        projected is not None
+        and projected.get("prompt_selection") is not None
+        and row.context_revision == projected_revision
+    ):
+        context = {
+            **context,
+            "editable_paths": projected["editable_paths"],
+            "prompt_selection": projected["prompt_selection"],
+        }
     turns = await db.scalars(
         sa.select(TaskQaTurn)
         .where(TaskQaTurn.session_id == session_id)
@@ -279,6 +324,8 @@ async def read_session(
     errors = await failed_turn_errors(db, session_id)
     return {
         **_session(row),
+        "context": context,
+        "prompt_selection_error": prompt_selection_error,
         "turns": [_turn(turn, errors.get(turn.turn_id)) for turn in turns],
         "proposals": [
             _proposal(proposal)
@@ -304,6 +351,7 @@ async def update_context(
         freeze_analyze_context,
         retain_analyze_snapshot,
     )
+    from ge_api.services.task_qa_proposals import prompt_context
 
     row = await owned_session(db, principal, session_id)
     await validate_execution_capacity(
@@ -328,6 +376,9 @@ async def update_context(
         raise HTTPException(409, "Wait for the active turn before changing evidence")
     context = await authorize_context(db, principal, row.benchmark_id, requested)
     await validate_execution_capacity(db, context, principal)
+    context = await prompt_context(
+        db, storage, principal, github, row, context, save=True
+    )
     await _validate_editable_paths(db, storage, principal, github, row, context)
     row.context, row.context_revision = context, row.context_revision + 1
     await append_event(
@@ -338,10 +389,18 @@ async def update_context(
 
 @router.post("/sessions/{session_id}/messages")
 async def send_message(
-    session_id: UUID, body: QaMessage, principal: Admin, db: DbSession
+    session_id: UUID,
+    body: QaMessage,
+    principal: Admin,
+    db: DbSession,
+    github: OptionalGithub,
+    storage: Storage,
 ) -> dict[str, Any]:
     """Queue an idempotent turn for the deployment's durable dispatcher."""
+    from ge_api.services.task_qa_proposals import prompt_context
+
     row = await session_for(db, principal, session_id, lock=True)
+    row.context = await prompt_context(db, storage, principal, github, row, row.context)
     return _turn(await submit_message(db, principal, row, body))
 
 
@@ -448,12 +507,16 @@ async def stream(
 
 @router.get("/sessions/{session_id}/export")
 async def export(
-    session_id: UUID, principal: CurrentUser, db: DbSession
+    session_id: UUID,
+    principal: CurrentUser,
+    db: DbSession,
+    github: OptionalGithub,
+    storage: Storage,
 ) -> dict[str, Any]:
     """Export provenance and feedback without enrolling any conversation in training."""
     return {
         "schema": "ge.task-qa.export.v1",
-        "conversation": await read_session(session_id, principal, db),
+        "conversation": await read_session(session_id, principal, db, github, storage),
     }
 
 

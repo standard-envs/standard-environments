@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as qa from "@/data/task-qa-client";
@@ -89,6 +89,23 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+/** Pending history cannot present a numeric prompt permission count as saved state. */
+it.each([{ paths: [] }, { paths: ["review/SKILL.md"] }])("waits for saved prompt permissions before showing their count ($paths)", async ({ paths }) => {
+  row = { ...row, context: { ...context, editable_paths: paths } };
+  let finish!: (session: QaSession) => void;
+  const pending = new Promise<QaSession>((resolve) => { finish = resolve; });
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path === "/sessions/session" ? pending : previous(path, ...args));
+  mount();
+  const summary = screen.getByRole("region", { name: "Attached evidence" });
+  try {
+    expect(within(summary).getByText("Loading saved prompt selection…")).toBeInTheDocument();
+    expect(within(summary).queryByText(/files allow prompt proposals/)).not.toBeInTheDocument();
+  } finally { await act(async () => { finish(row); }); }
+  await waitFor(() => expect(within(summary).getByText(`Saved sources for future messages · ${paths.length} files allow prompt proposals`)).toBeInTheDocument());
 });
 
 /** Hiding selection preserves local choices while the chat keeps the saved evidence scope. */
@@ -198,4 +215,87 @@ it.each(["selectors", "composer"])("preserves usable focus when resizing with fo
   expect(focused === "selectors"
     ? screen.getByRole("button", { name: "Edit selection" })
     : input).toHaveFocus();
+});
+
+/** The rail width stays bounded and preserves chat drafts while selectors are hidden. */
+it("resizes selectors with the keyboard and retains their width across hide and show", async () => {
+  observeLayoutWidth();
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  act(() => resizeLayout([{ contentRect: { width: 1000 } } as ResizeObserverEntry], {} as ResizeObserver));
+  const divider = screen.getByRole("separator", { name: "Selection panel width" });
+  const panel = document.getElementById(divider.getAttribute("aria-controls")!)!;
+  expect(divider).toHaveAttribute("aria-orientation", "vertical");
+  expect(divider).toHaveAttribute("aria-valuenow", "304");
+  fireEvent.keyDown(divider, { key: "ArrowRight" });
+  expect(panel).toHaveStyle({ flexBasis: "328px" });
+  fireEvent.keyDown(divider, { key: "Home" });
+  fireEvent.keyDown(divider, { key: "ArrowLeft" });
+  expect(divider).toHaveAttribute("aria-valuenow", "240");
+  fireEvent.keyDown(divider, { key: "End" });
+  fireEvent.keyDown(divider, { key: "ArrowRight" });
+  expect(divider).toHaveAttribute("aria-valuenow", "512");
+  const user = userEvent.setup();
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep my question");
+  await user.click(screen.getByRole("button", { name: "Hide selectors" }));
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Edit selection" }));
+  expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "512");
+  expect(input).toHaveValue("Keep my question");
+  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
+});
+
+/** Resizing the workspace reserves chat width and removes the desktop divider on compact panels. */
+it("clamps the rail to available space and returns divider focus when compact", async () => {
+  observeLayoutWidth();
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  act(() => resizeLayout([{ contentRect: { width: 1000 } } as ResizeObserverEntry], {} as ResizeObserver));
+  const divider = screen.getByRole("separator", { name: "Selection panel width" });
+  fireEvent.keyDown(divider, { key: "End" });
+  act(() => resizeLayout([{ contentRect: { width: 800 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(divider).toHaveAttribute("aria-valuemax", "428");
+  expect(divider).toHaveAttribute("aria-valuenow", "428");
+  act(() => divider.focus());
+  act(() => resizeLayout([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Edit selection" })).toHaveFocus();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Edit selection" }));
+  expect(screen.getByRole("complementary", { name: "Task QA controls" })).toBeVisible();
+  expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+});
+
+/** Captured pointer drags adjust only the rail until release or cancellation. */
+it("drags selectors with pointer capture and stops on release or cancellation", async () => {
+  /** Preserve the pointer identity and coordinates used by captured browser drags. */
+  class TestPointerEvent extends MouseEvent {
+    pointerId: number;
+    /** Initialize each event with a stable pointer identity. */
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 1;
+    }
+  }
+  vi.stubGlobal("PointerEvent", TestPointerEvent);
+  observeLayoutWidth();
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  act(() => resizeLayout([{ contentRect: { width: 1000 } } as ResizeObserverEntry], {} as ResizeObserver));
+  const divider = screen.getByRole("separator", { name: "Selection panel width" });
+  divider.setPointerCapture = vi.fn();
+  divider.releasePointerCapture = vi.fn();
+  fireEvent.pointerDown(divider, { button: 0, clientX: 304 });
+  fireEvent.pointerMove(divider, { clientX: 420 });
+  expect(divider).toHaveAttribute("aria-valuenow", "420");
+  expect(divider.setPointerCapture).toHaveBeenCalledWith(1);
+  fireEvent.pointerUp(divider);
+  fireEvent.pointerMove(divider, { clientX: 500 });
+  expect(divider).toHaveAttribute("aria-valuenow", "420");
+  fireEvent.pointerDown(divider, { button: 0, clientX: 420 });
+  fireEvent.pointerMove(divider, { clientX: 100 });
+  expect(divider).toHaveAttribute("aria-valuenow", "240");
+  fireEvent.pointerCancel(divider);
+  fireEvent.pointerMove(divider, { clientX: 500 });
+  expect(divider).toHaveAttribute("aria-valuenow", "240");
 });

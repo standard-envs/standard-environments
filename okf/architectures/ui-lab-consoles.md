@@ -482,8 +482,11 @@ benchmarks have no corresponding repository-details panel or Task QA tab.
 Admins open Task QA from a tab after Prompts on private benchmarks. The inline
 workspace stays mounted when switching tabs, and opening it loads member choices.
 My Tasks keeps the floating, resizable panel.
-Task evidence, terminal runs, saved analyses and editable prompts require explicit
-selection; closing the panel leaves an active turn running. Proposals show exact
+New benchmark chats inherit the active group's evidence or an explicit Analyze
+handoff and the saved Prompts file scope; later evidence changes require Apply.
+Refine skills uses the same chat for discussion, with separate Prepare proposal,
+Launch and reviewed draft application actions. Closing the panel leaves an active
+turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages
 have no entry point. History offers older conversation pages. Published task
 citations open the inspector; executed task-file citations open a read-only view

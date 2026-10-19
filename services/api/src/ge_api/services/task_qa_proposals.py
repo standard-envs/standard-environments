@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DraftRevision, RepoBenchmark, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -86,6 +87,62 @@ async def editable_prompts(
                     }
                 )
     return items
+
+
+async def prompt_context(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+    *,
+    save: bool = False,
+) -> dict[str, Any]:
+    """Apply shared Prompts choices and reject edits based on an older selection."""
+    benchmark_id = await repository_benchmark(db, row)
+    if benchmark_id is None:
+        return context
+    if save:
+        await workspace.lock_view(db, principal, benchmark_id)
+    available = await editable_prompts(db, storage, principal, github, row, context)
+    eligible = {item["path"] for item in available}
+    view = await workspace.read_view(db, principal, benchmark_id)
+    selected = (
+        [path for path in view.open_paths if path in eligible]
+        if view.saved
+        else workspace.initial_prompt_paths(
+            [item["path"] for item in available if item["kind"] == "skill"],
+            [
+                item["path"]
+                for item in available
+                if item.get("relative_path") == workspace.INSTRUCTION_FILE
+            ],
+        )
+    )
+    paths = context.get("editable_paths", [])
+    baseline = context.get("prompt_selection")
+    if save and (baseline is None or paths != baseline):
+        if baseline is not None and set(baseline) != set(selected):
+            raise HTTPException(
+                409, "Prompt selection changed in Prompts; reload before editing"
+            )
+        if not set(paths).issubset(eligible):
+            raise HTTPException(
+                422, "One or more selected files are not executable prompt text"
+            )
+        await workspace.save_view(
+            db,
+            principal,
+            benchmark_id,
+            PromptViewWrite(
+                open_paths=[path for path in view.open_paths if path not in eligible]
+                + paths,
+                selected_task_ids=view.selected_task_ids,
+            ),
+        )
+        selected = list(paths)
+    return {**context, "editable_paths": selected, "prompt_selection": selected}
 
 
 async def prompt_bytes(

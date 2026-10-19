@@ -59,10 +59,18 @@ let row: qa.QaSession;
 let queryClient: QueryClient;
 let notify: Parameters<typeof qa.qaStream>[2];
 
+/** Match the preparation endpoint before history adds evaluation and activation details. */
+function preparedRevision(objective: string) {
+  return { refinement_id: "prepared", objective, status: "prepared", target: {
+    key: "prompts", benchmark_id: "benchmark", request: { prompt_workspace: true }, paths: ["review/SKILL.md"],
+  }, candidate: {}, feedback: [], proposal_id: null, execution_status: null, error: null,
+  discussion: { turn_ids: ["discussed"], omitted_turns: 0, omitted_bytes: 0 } };
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 /** Render real assistant-ui primitives against retained server state. */
-function mount(benchmarkId?: string) {
+function mount(benchmarkId?: string, availableTasks = [{ id: "unrunnable", title: "Broken runtime task" }]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -71,7 +79,7 @@ function mount(benchmarkId?: string) {
     <QueryClientProvider client={client}>
       <TaskQa
         benchmarkId={benchmarkId}
-        availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
+        availableTasks={availableTasks}
       />
     </QueryClientProvider>,
   );
@@ -385,7 +393,7 @@ it("uses one composer for questions and refinement objectives", async () => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], default_paths: ["review/SKILL.md"], label: "Prompts" }];
     if (path.includes("/refinements/refresh")) return [];
-    if (path.endsWith("/refinements")) return { refinement_id: "prepared" };
+    if (path.endsWith("/refinements")) return preparedRevision("Check evidence before proposing changes");
     return previous(path, ...args);
   });
   const user = userEvent.setup();
@@ -398,8 +406,8 @@ it("uses one composer for questions and refinement objectives", async () => {
   expect(screen.getByRole("complementary", { name: "Task QA controls" })).toBeVisible();
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
   expect(input).toHaveValue("Check evidence before proposing changes");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
     expect.objectContaining({ objective: "Check evidence before proposing changes", parent_id: null })));
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
@@ -423,9 +431,9 @@ it("restores the shared composer after a rejected refinement preparation", async
   await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
   const input = screen.getByRole("textbox", { name: "Message Task QA" });
   await user.type(input, "Review evidence first");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
-  await screen.findByText("Error: Current draft changed; retry");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
+  expect((await screen.findByText("Error: Current draft changed; retry")).closest("footer")).not.toBeNull();
   await waitFor(() => expect(input).toHaveValue("Review evidence first"));
   await user.selectOptions(screen.getByLabelText("Message action"), "question");
   expect(input).toHaveValue("Review evidence first");
@@ -442,7 +450,7 @@ it("locks the composer action while preparing a refinement", async () => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
     if (path.includes("/refinements/refresh")) return [];
-    if (path.endsWith("/refinements")) { await pending; return { refinement_id: "prepared" }; }
+    if (path.endsWith("/refinements")) { await pending; return preparedRevision("Review evidence first"); }
     return previous(path, ...args);
   });
   const user = userEvent.setup();
@@ -450,13 +458,113 @@ it("locks the composer action while preparing a refinement", async () => {
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
   await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Review evidence first");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
   await screen.findByText("Preparing refinement…");
   expect(screen.getByLabelText("Message action")).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeDisabled();
   await act(async () => { finish(); });
   await waitFor(() => expect(screen.getByLabelText("Message action")).toBeEnabled());
+});
+
+/** Refinement is a normal dialogue even when no editable proposal target is selected yet. */
+it("sends refinement discussion through QA while retaining the user's exact words", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/refinement-targets") || path.includes("/refinements/refresh")) return [];
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Let's discuss a smaller correction");
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/messages", "POST",
+    expect.objectContaining({ message: "Let's discuss a smaller correction", intent: "refine" })));
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/refinements"))).toBe(false);
+});
+
+/** The returned proposal is reviewable immediately even if the older history collection is still pending. */
+it("shows a prepared proposal in chat before history refresh and keeps its objective", async () => {
+  row = { ...row, turns: [] };
+  let finishHistory!: () => void;
+  const history = new Promise<never[]>((resolve) => { finishHistory = () => resolve([]); });
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return history;
+    if (path.endsWith("/refinements")) return preparedRevision("Keep explicit evidence checks");
+    if (path.endsWith("/launch")) return { ...preparedRevision("Keep explicit evidence checks"), status: "queued", execution_status: "queued" };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep explicit evidence checks");
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+  try {
+    await user.click(prepare);
+    const proposal = await screen.findByRole("region", { name: "Current proposal" });
+    expect(proposal).toHaveTextContent("Keep explicit evidence checks");
+    expect(proposal).toHaveTextContent("1 discussion turn");
+    expect(screen.getAllByRole("heading", { name: "Keep explicit evidence checks" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Launch refinement" })).toBeVisible();
+    expect(proposal).toHaveFocus();
+    expect(input).toHaveValue("Keep explicit evidence checks");
+    expect(screen.getByLabelText("Message action")).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Hide selectors" }));
+    expect(proposal).toBeVisible();
+    expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/launch"))).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Launch refinement" }));
+    await waitFor(() => expect(proposal).toHaveTextContent("execution queued"));
+    expect(screen.queryByRole("button", { name: "Launch refinement" })).not.toBeInTheDocument();
+  } finally { await act(async () => { finishHistory(); }); }
+});
+
+/** Completed dialogue supplies the objective when the composer has been cleared by Send. */
+it("prepares the latest discussed correction after a two-turn refinement conversation", async () => {
+  row = { ...row, turns: [] };
+  let messageCount = 0;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/messages")) {
+      const turn = { ...row.turns[0], turn_id: `discussion-${++messageCount}`, message: (body as { message: string }).message,
+        answer: messageCount === 1 ? "I can narrow the scope." : "I will keep the evidence checks.", status: "completed",
+        context_revision: 1, usage: {}, evidence: [], feedback: null };
+      row = { ...row, turns: [...row.turns, turn], cursor: row.cursor + 1 };
+      return turn;
+    }
+    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Make the wording more direct{Enter}");
+  await screen.findByText("I can narrow the scope.");
+  await user.type(input, "Keep explicit evidence checks{Enter}");
+  await screen.findByText("I will keep the evidence checks.");
+  expect(input).toHaveValue("");
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+  await user.click(prepare);
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective: "Keep explicit evidence checks" })));
+  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/messages"))).toHaveLength(2);
+  expect(await screen.findByRole("region", { name: "Current proposal" })).toBeVisible();
 });
 
 it("sends an open question without selected evidence", async () => {
@@ -825,6 +933,75 @@ it("seeds a fresh conversation with exact Analyze rows and baseline without send
   expect(created.context.trial_ids).toEqual(preview.trial_ids);
   expect(created.context).not.toHaveProperty("analyze_snapshot");
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
+});
+
+/** New benchmark chats inherit the shared active group's exact evidence instead of every run. */
+it("starts benchmark conversations from the active group without an Analyze handoff", async () => {
+  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
+  const inventory = { groups: [
+    { id: "active", name: "Current group", unavailable: false, choices: [0] },
+    { id: "other", name: "Other group", unavailable: false, choices: [1] },
+  ], executions: ["active", "other"].map((id) => ({ run_id: `${id}-run`, job_id: `${id}-job`, task_id: `${id}-task`,
+    task_name: `${id} task`, trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-19" })) };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path === "/sessions" && method === "POST") {
+      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ group_ids: ["active-run"], task_ids: ["active-task"], selected_jobs: { "active-run": ["active-job"] },
+      trial_ids: ["active-trial"], evidence_filter: expect.objectContaining({ comparison_id: "active" }) }),
+  })));
+});
+
+/** Limits refuse creation visibly rather than silently replacing current evidence with an empty scope. */
+it("refuses an over-budget active group before creating a conversation", async () => {
+  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return { max_selected_runs: 1, groups: [
+      { id: "active", name: "Large group", unavailable: false, choices: [0, 1] },
+    ], executions: ["one", "two"].map((id) => ({ run_id: id, job_id: id, trial_id: id, task_id: id })) };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("active group exceeds");
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+});
+
+/** Benchmarks without eligible runs still start with their current tasks and explain truly empty evidence. */
+it.each([true, false])("starts from benchmark tasks without runs (tasks available: %s)", async (hasTasks) => {
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return { groups: [{ id: "comparison", name: "Empty group", unavailable: false, choices: [] }], executions: [] };
+    if (path === "/sessions" && method === "POST") {
+      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark", hasTasks ? [{ id: "benchmark-task", title: "Current task" }] : []);
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ task_ids: hasTasks ? ["benchmark-task"] : [] }),
+  })));
+  if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
 });
 
 it("preserves an existing conversation until Update from Analyze explicitly applies the new selection", async () => {

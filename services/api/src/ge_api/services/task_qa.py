@@ -80,6 +80,8 @@ def selected_context(context: dict[str, Any]) -> dict[str, Any]:
     selected = {name: context.get(name, default) for name, default in defaults.items()}
     if context.get("analyze_snapshot") is not None:
         selected["analyze_snapshot"] = context["analyze_snapshot"]
+    if context.get("intent") in {"question", "refine"}:
+        selected["intent"] = context["intent"]
     return selected
 
 
@@ -664,6 +666,7 @@ async def submit_message(
         if (
             existing.message != request.message
             or existing.context_revision != request.context_revision
+            or existing.context.get("intent", "question") != request.intent
         ):
             raise HTTPException(
                 409, "This message ID was already used for different content"
@@ -691,7 +694,7 @@ async def submit_message(
         session_id=row.session_id,
         request_id=request.request_id,
         message=request.message,
-        context=context,
+        context={**context, "intent": request.intent},
         context_revision=row.context_revision,
     )
     db.add(turn)

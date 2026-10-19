@@ -518,6 +518,18 @@ it("never saves the ticks it only loaded", async () => {
   expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
 });
 
+/** A fresh server default replaces an untouched old cache without saving a choice. */
+it("refreshes enabled prompt defaults from the current listing", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  await client.fetchQuery({ queryKey: key, queryFn: () => fetchPromptListing(BENCHMARK) });
+  listing = { ...twoTasks(), view: { open_paths: [SKILL], selected_task_ids: [], saved: false } };
+  render(<QueryClientProvider client={client}><PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked());
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
+  client.clear();
+});
+
 it("says so when the ticks could not be saved, and keeps them on screen", async () => {
   const user = userEvent.setup();
   const base = vi.mocked(fetch).getMockImplementation()!;

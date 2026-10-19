@@ -1,0 +1,36 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:54:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected generated OpenAPI additions QaMessage.intent and QaContext.prompt_selection; these notes were not re-read. No execution, auth, taxonomy, or roster contract changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:54:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected generated OpenAPI additions QaMessage.intent and QaContext.prompt_selection; these notes were not re-read. No execution, auth, taxonomy, or roster contract changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:54:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected generated OpenAPI additions QaMessage.intent and QaContext.prompt_selection; these notes were not re-read. No execution, auth, taxonomy, or roster contract changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:54:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected generated OpenAPI additions QaMessage.intent and QaContext.prompt_selection; these notes were not re-read. No execution, auth, taxonomy, or roster contract changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:54:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected generated OpenAPI additions QaMessage.intent and QaContext.prompt_selection; these notes were not re-read. No execution, auth, taxonomy, or roster contract changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:54:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected generated OpenAPI additions QaMessage.intent and QaContext.prompt_selection; these notes were not re-read. No execution, auth, taxonomy, or roster contract changed."

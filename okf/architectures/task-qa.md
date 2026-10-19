@@ -115,6 +115,7 @@ covers:
   - "web/src/components/task-qa/conversation.tsx"
   - "web/src/components/task-qa/transcript.tsx"
   - "web/src/components/task-qa/conversation.module.css"
+  - "web/src/components/task-qa/selector-divider.tsx"
   - "web/src/components/task-qa/evidence-picker.tsx"
   - "web/src/components/task-qa/group-picker.tsx"
   - "web/src/components/task-qa/analyze-selection.tsx"
@@ -172,17 +173,37 @@ The evidence controls, composer action selector, conversation status, export lin
 and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
 dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
 The single composer selects Ask a question or Refine skills without clearing its text.
-Refine skills opens the selector rail and skill-file controls; preparing uses the composer
-text without creating a chat turn or launching execution. Evidence selectors and skill
-files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
-chat the full width; the saved evidence summary stays above chat with Edit selection.
+Refine skills opens the selector rail and skill-file controls; Send creates an ordinary
+QA dialogue turn with refinement intent while preserving the user's exact message.
+Prepare proposal is a separate action using the current draft, or latest completed
+user message when the composer is empty, together with the completed discussion.
+Its returned prepared record appears immediately in the transcript and receives focus,
+without waiting for history collection; the same current card follows launch and review
+while history can be paged separately. Preparation failures appear beside the composer
+and preserve its text. Launch, diff review and Apply to Prompts remain explicit actions.
+Revise proposal selects the candidate and its file scope as the next proposal's parent,
+then returns focus to the shared composer for discussion before preparing again.
+Evidence selectors, skill files and history occupy a scrolling left rail beside
+the transcript. A vertical divider
+resizes the rail with pointer capture, Left/Right arrows, or Home/End; its 240–512px
+bounds also reserve 360px for chat. Width stays in the current conversation's UI state.
+The rail and transcript scroll independently; the composer stays below the transcript.
+Hide selectors gives chat the full width. The saved evidence summary stays above
+chat with Edit selection.
 The summary reads the saved context, independently of staged selector changes.
+New benchmark conversations use an explicit Analyze handoff when present; otherwise
+they freeze the current shared group's eligible jobs, trials and tasks through the
+existing evidence-choices contract. Missing or unavailable groups and evidence over
+the published limits refuse creation visibly. A group without eligible runs starts
+with the available benchmark tasks; when neither tasks nor runs are available, a
+notice explains that the selected Prompts files can still be discussed. Existing
+conversations retain their saved evidence until the user applies a changed selection.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. Narrow workspaces collapse
 the rail by default; opening it reveals a bounded drawer over the upper transcript
-without reducing chat height. Short chat panes can scroll to reach the composer.
+without reducing chat height. The desktop width divider is hidden in compact drawers.
 Edit selection moves focus to Hide selectors; hiding the rail returns it to Edit selection.
-Automatic compact collapse returns focus there only when the rail held focus.
+Automatic compact collapse returns focus there only when the rail or divider held focus.
 The panel observer owns the compact breakpoint; CSS follows its data attribute.
 `web/qa/task-qa-drawer.check.js` checks actual narrow-screen geometry in a browser;
 jsdom tests cover selection state and focus, not rendered positioning.
@@ -297,9 +318,23 @@ discovery fails or is cancelled. Report discovery
 runs four requests at a time and stops on cancellation. The inventory publishes both
 limits; retained clients use the same compatibility defaults. The My Tasks picker remains
 task-based and also offers Clear run evidence. Switching derived task scope clears old
-prompt editing permissions; clearing only runs preserves task and prompt choices.
+My Tasks prompt permissions; repository benchmark prompts keep their shared Prompts scope.
+Clearing only runs preserves task and prompt choices.
 An empty or over-budget group preview retains the current task and prompt choices,
 so Clear followed by Apply cannot erase them while recovering from rejected staging.
+
+Repository benchmark proposal access uses the owner's saved Prompts file selection
+on session creation, restoration and every new message, including older conversations
+whose stored editable paths were empty. Without a saved view it starts with enabled
+skill entrypoints, or task instructions when none exist. Explicitly saved empty
+selections stay empty. QA Apply updates the same per-user benchmark view, retaining
+templates and bulk task selection. The optional `prompt_selection` baseline distinguishes
+unchanged prompt scope from checkbox edits: evidence-only Apply retains newer Prompts
+choices, while stale prompt edits return 409. Compare and partial save share the
+Prompts transaction lock. Source failures leave history readable with an explicit
+selection error and refuse new messages until current prompt scope is available.
+Each turn keeps its frozen prompt permissions and source bytes; changing Prompts
+affects future turns without changing historical evidence or an active turn.
 
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
@@ -621,6 +656,19 @@ file paths and byte counts, full source artifacts, the complete baseline bundle 
 The plugin publisher combines retained and synthesized input directories without
 duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
+New preparations freeze the conversation's latest 24 completed discussion turns,
+up to 128 KiB of message text with each assistant response limited to 16 KiB. The
+newest human input receives space first. Excerpts report omitted bytes; the prepared
+record and packet coverage source report omissions when discussion is truncated.
+User messages become chronological human requirement
+sources, while assistant messages remain suggestions rather than verified evidence
+or approval. The generator follows explicit later corrections without treating
+exploratory questions as settled requirements. Discussion, current files, attached
+evidence and parent feedback remain frozen together; later chat cannot rewrite a
+prepared attempt. Preparation refuses an active discussion turn with 409.
+QA message intent is retained per turn and exposed to its model, while message text
+stays unchanged. Existing `refinements` and `refinement` tools let ordinary dialogue
+read the conversation's saved candidate, diff and evidence without launch authority.
 Trace-to-skill `0.2.0` packets inventory evidence without downloading prefixes or limiting the file count to 499.
 The version change fences queued `0.1.0` executions and excludes overrides for that older contract.
 The serialized packet remains capped at 16 MiB, including the editable baseline and objective.

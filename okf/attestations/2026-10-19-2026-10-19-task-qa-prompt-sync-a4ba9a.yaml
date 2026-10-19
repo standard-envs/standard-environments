@@ -1,0 +1,35 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:11:56Z"
+  kind: reread
+  status: pass
+  method: "Read changed prompt-selection sections against prompt_workspaces.initial_prompt_paths, read_view, lock_view and save_view; task_qa_proposals.prompt_context; Task QA create/read/update/send routes; EvidencePicker and Prompts view invalidation. Other sections not reread."
+  details: "Task QA proposal access shares persisted per-user benchmark Prompts ticks with entrypoint defaults, stale-edit fencing and immutable historical turns."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:11:56Z"
+  kind: reread
+  status: pass
+  method: "Read changed prompt-selection sections against prompt_workspaces.initial_prompt_paths, read_view, lock_view and save_view; task_qa_proposals.prompt_context; Task QA create/read/update/send routes; EvidencePicker and Prompts view invalidation. Other sections not reread."
+  details: "Task QA proposal access shares persisted per-user benchmark Prompts ticks with entrypoint defaults, stale-edit fencing and immutable historical turns."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:43:11Z"
+  kind: reread
+  status: pass
+  method: "Read discussion_snapshot, create_refinement, _packet_bytes and refinement_record against turn intent in submit_message/selected_context and Trace-to-Skill 0.2.1 skill instructions. Re-read existing QA refinement read tools. Other sections not reread."
+  details: "New preparations freeze bounded role-separated QA dialogue and latest human corrections with current files, evidence and parent feedback; active discussions cannot be prepared."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:59:18Z"
+  kind: reread
+  status: pass
+  method: "Prose-only reread: checked the added prompt-selection and discussion paragraphs against initial_prompt_paths, lock_view, prompt_context and discussion_snapshot. Simplified added comments/docstrings and clarified the packet omission counts. Other note sections were not reread; no new runtime acceptance is claimed."
+  details: "Surgical ce-noslop edits preserve the implementation and limits; packet coverage explicitly reports truncated discussion."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T22:59:18Z"
+  kind: reread
+  status: pass
+  method: "Prose-only reread: checked the added prompt-selection and discussion paragraphs against initial_prompt_paths, lock_view, prompt_context and discussion_snapshot. Simplified added comments/docstrings and clarified the packet omission counts. Other note sections were not reread; no new runtime acceptance is claimed."
+  details: "Surgical ce-noslop edits preserve the implementation and limits; packet coverage explicitly reports truncated discussion."

@@ -33,7 +33,11 @@ from ge_api.services.skill_refinement_targets import (
     prompt_sources,
     prompt_workspace_baseline,
 )
-from ge_api.services.task_qa import authorize_context, validate_execution_capacity
+from ge_api.services.task_qa import (
+    ACTIVE_TURNS,
+    authorize_context,
+    validate_execution_capacity,
+)
 from ge_api.services.task_tree import (
     TaskTreeError,
     TaskTreeUnavailable,
@@ -66,6 +70,9 @@ from ge_core.skill_refinement import (
 
 PLUGIN = "trace-to-skill"
 MAX_PACKET_BYTES = 16 * 1024 * 1024
+MAX_DISCUSSION_TURNS = 24
+MAX_DISCUSSION_BYTES = 128 * 1024
+MAX_DISCUSSION_ANSWER_BYTES = 16 * 1024
 EVIDENCE_LIMIT_ERROR = "Refinement packet exceeds 16 MiB; select fewer files or runs"
 
 
@@ -310,6 +317,89 @@ async def _existing_refinement(
     return None
 
 
+async def discussion_snapshot(
+    db: AsyncSession, conversation: TaskQaSession
+) -> dict[str, Any]:
+    """Freeze recent completed dialogue, preserving newest human corrections first."""
+    selection = (
+        TaskQaTurn.session_id == conversation.session_id,
+        TaskQaTurn.status == "completed",
+    )
+    count = (
+        await db.scalar(
+            sa.select(sa.func.count()).select_from(TaskQaTurn).where(*selection)
+        )
+        or 0
+    )
+    turns = list(
+        await db.scalars(
+            sa.select(TaskQaTurn)
+            .where(*selection)
+            .order_by(TaskQaTurn.created_at.desc(), TaskQaTurn.turn_id.desc())
+            .limit(MAX_DISCUSSION_TURNS)
+        )
+    )
+    remaining = MAX_DISCUSSION_BYTES
+    blocks = []
+    for turn in turns:
+        if remaining <= 0:
+            break
+        sources = []
+        omitted = 0
+        for role, text in (("user", turn.message), ("assistant", turn.answer or "")):
+            data = text.encode()
+            budget = min(
+                remaining,
+                MAX_DISCUSSION_ANSWER_BYTES if role == "assistant" else remaining,
+            )
+            excerpt = (
+                data[-budget:] if role == "user" and budget else data[:budget]
+            ).decode("utf-8", errors="ignore")
+            size = len(excerpt.encode())
+            omitted += len(data) - size
+            remaining -= size
+            if not excerpt:
+                continue
+            sources.append(
+                Source(
+                    id=f"discussion:{turn.turn_id}:{role}",
+                    kind="human_requirement"
+                    if role == "user"
+                    else "assistant_discussion",
+                    digest=content_digest(data),
+                    path=f"discussion/{turn.turn_id}/{role}.md",
+                    locator=(
+                        f"Saved {role} message at {turn.created_at.isoformat()}, "
+                        f"evidence revision {turn.context_revision}"
+                    ),
+                    text=excerpt,
+                    omitted_bytes=len(data) - size,
+                ).model_dump()
+            )
+        if not sources:
+            break
+        blocks.append((str(turn.turn_id), sources, omitted))
+    coverage = {
+        "turn_ids": [block[0] for block in reversed(blocks)],
+        "omitted_turns": count - len(blocks),
+        "omitted_bytes": sum(block[2] for block in blocks),
+    }
+    sources = [source for block in reversed(blocks) for source in block[1]]
+    if coverage["omitted_turns"] or coverage["omitted_bytes"]:
+        text = json.dumps(coverage, sort_keys=True)
+        sources.append(
+            Source(
+                id="discussion-coverage",
+                kind="discussion_coverage",
+                digest=content_digest(text.encode()),
+                path="discussion/coverage.json",
+                locator="Coverage of the authenticated discussion snapshot",
+                text=text,
+            ).model_dump()
+        )
+    return {**coverage, "sources": sources}
+
+
 async def create_refinement(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -348,6 +438,17 @@ async def create_refinement(
     if conversation.context_revision != request.expected_context_revision:
         raise HTTPException(
             409, "Evidence changed; refresh before preparing refinement"
+        )
+    if await db.scalar(
+        sa.select(TaskQaTurn.turn_id)
+        .where(
+            TaskQaTurn.session_id == conversation.session_id,
+            TaskQaTurn.status.in_(ACTIVE_TURNS),
+        )
+        .limit(1)
+    ):
+        raise HTTPException(
+            409, "Wait for the active discussion before preparing a refinement"
         )
     await validate_execution_capacity(db, conversation.context, principal)
     context = await authorize_context(
@@ -506,7 +607,10 @@ async def create_refinement(
             if activation and activation.refinement_id
             else None,
         },
-        context=context,
+        context={
+            **context,
+            "refinement_discussion": await discussion_snapshot(db, conversation),
+        },
         objective=request.objective,
         base_overlay_id=baseline.overlay_id,
         feedback=feedback,
@@ -747,6 +851,15 @@ def _packet_bytes(
     sources: list[Source],
 ) -> bytes:
     """Apply the same serialized packet limit before preparation and after evidence."""
+    sources = [
+        *sources,
+        *[
+            Source.model_validate(source)
+            for source in row.context.get("refinement_discussion", {}).get(
+                "sources", []
+            )
+        ],
+    ]
     objective_bytes = row.objective.encode()
     sources.append(
         Source(
@@ -856,7 +969,12 @@ def refinement_record(
     row: SkillRefinement, analysis: Analysis | None = None
 ) -> dict[str, Any]:
     """Expose candidate state separately from execution and adoption."""
+    discussion = row.context.get("refinement_discussion", {})
     return {
+        "discussion": {
+            name: discussion.get(name, [] if name == "turn_ids" else 0)
+            for name in ("turn_ids", "omitted_turns", "omitted_bytes")
+        },
         "refinement_id": str(row.refinement_id),
         "target": row.target,
         "objective": row.objective,

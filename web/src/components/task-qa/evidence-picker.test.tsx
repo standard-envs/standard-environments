@@ -30,6 +30,46 @@ vi.mock("@/data/task-qa-client", async (importOriginal) => ({
 
 vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
 
+/** Prompt refetches refresh untouched ticks without discarding staged evidence. */
+it.each([true, false])("follows Prompts selections while retaining local task choices (saved baseline: %s)", async (savedBaseline) => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const context = { group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: savedBaseline ? ["first/SKILL.md"] : [], ...(savedBaseline ? { prompt_selection: ["first/SKILL.md"] } : {}) };
+  const row = { session_id: "sync", context_revision: 1, context } as unknown as QaSession;
+  const onSave = vi.fn();
+  const props = { row, taskIds: [], availableTasks: [{ id: "task", title: "Current task" }], disabled: false, saving: false, onSave, initiallyOpen: true };
+  const view = render(<QueryClientProvider client={queryClient}><EvidencePicker {...props} /></QueryClientProvider>);
+  fireEvent.click(screen.getByText("Tasks (0 selected)"));
+  fireEvent.click(screen.getByLabelText("Current task"));
+  view.rerender(<QueryClientProvider client={queryClient}><EvidencePicker {...props} row={{ ...row, context: { ...context, editable_paths: ["second/SKILL.md"], prompt_selection: ["second/SKILL.md"] } }} /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["task"], editable_paths: ["second/SKILL.md"], prompt_selection: ["second/SKILL.md"] }));
+  queryClient.clear();
+});
+
+/** A local prompt edit carries its old baseline so the API can refuse conflicts. */
+it("retains staged prompt narrowing and its snapshot after Prompts changes", async () => {
+  const previous = vi.mocked(qaRequest).getMockImplementation()!;
+  vi.mocked(qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/prompts") ? [{ path: "first/SKILL.md" }] : previous(path, ...args));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const context = { group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: ["first/SKILL.md"], prompt_selection: ["first/SKILL.md"] };
+  const row = { session_id: "narrow", context_revision: 1, context } as unknown as QaSession;
+  const onSave = vi.fn();
+  const props = { row, taskIds: [], availableTasks: [], disabled: false, saving: false, onSave, initiallyOpen: true };
+  try {
+    const view = render(<QueryClientProvider client={queryClient}><EvidencePicker {...props} /></QueryClientProvider>);
+    fireEvent.click(screen.getByText("Prompt proposal access (1 files)"));
+    fireEvent.click(await screen.findByLabelText("first/SKILL.md"));
+    view.rerender(<QueryClientProvider client={queryClient}><EvidencePicker {...props} row={{ ...row, context: { ...context, editable_paths: ["second/SKILL.md"], prompt_selection: ["second/SKILL.md"] } }} /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ editable_paths: [], prompt_selection: ["first/SKILL.md"] }));
+  } finally {
+    queryClient.clear();
+    vi.mocked(qaRequest).mockImplementation(previous);
+  }
+});
+
 /** Native disclosure choices survive query completion and unchanged initial-open props. */
 it("keeps collapsed evidence closed through query and parent rerenders", async () => {
   const previous = vi.mocked(qaRequest).getMockImplementation()!;
