@@ -65,6 +65,7 @@ import {
 } from "@/data/run-groups-hooks";
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { skillOverlayName } from "@/data/run-skill-overlay";
+import { FourRowScroll } from "@/components/four-row-scroll";
 
 export function RunGroupsTable({
   devUserId,
@@ -693,9 +694,10 @@ function GroupRow({
               </span>
             ) : null}
           </div>
-          <ul className="mt-1 grid gap-1">
+          <div className="mt-1"><FourRowScroll label="Jobs in this group" rowSelector="li[data-child-row]">
+          <ul className="grid gap-1">
             {group.children.map((child) => (
-              <li key={child.jobId} className="flex flex-wrap gap-2">
+              <li key={child.jobId} data-child-row className="flex flex-wrap gap-2">
                 <Link href={`/tasks/${child.taskId}`} className="hover:underline">
                   {taskLabel(child.taskId)}
                 </Link>
@@ -725,7 +727,7 @@ function GroupRow({
                 )}
               </li>
             ))}
-          </ul>
+          </ul></FourRowScroll></div>
           <div className="mt-3 border-t border-border-soft pt-2">
             <span className="section-label">execution lineage</span>
             {lineage.error ? (
@@ -738,9 +740,11 @@ function GroupRow({
               <p className="mt-1">No retained execution lineage.</p>
             ) : (
               <>
-                <ul className="mt-1 grid gap-1.5">
+                <div className="mt-1"><FourRowScroll label="Execution lineage" rowSelector="li[data-lineage-row]">
+                <ul className="grid gap-1.5">
                   {lineage.data.items.map((execution) => (
                     <li
+                      data-lineage-row
                       key={`${execution.slotId}:${execution.attemptNumber}`}
                       className="rounded border border-border-soft px-2 py-1.5"
                     >
@@ -815,7 +819,7 @@ function GroupRow({
                       </div>
                     </li>
                   ))}
-                </ul>
+                </ul></FourRowScroll></div>
                 {lineage.data.total > lineage.data.limit ? (
                   <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px]">
                     <span>

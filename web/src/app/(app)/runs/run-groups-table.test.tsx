@@ -2168,3 +2168,41 @@ it("labels a child with no recorded name by its short task id", async () => {
     "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
 });
+
+it("keeps a group's jobs and its execution lineage in four-row scroll viewports", async () => {
+  const lineageItem = {
+    slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    task_ordinal: 0,
+    target_ordinal: 0,
+    sample_ordinal: 0,
+    attempt_number: 0,
+    job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    predecessor_job_id: null,
+    status: "pending",
+    reason_code: null,
+    failure_reason: null,
+    operator_retry_reason: null,
+    next_attempt_at: null,
+    automatic_retry_decision: null,
+    automatic_retry_state: "not_applicable",
+    automatic_retry_error: null,
+    automatic_retry_evaluated_at: null,
+    is_current: true,
+  };
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(
+    String(input).includes("/lineage?")
+      ? new Response(JSON.stringify({ items: [lineageItem], total: 1, limit: 50, next_cursor: null }), {
+        status: 200, headers: { "content-type": "application/json" },
+      })
+      : pageResponse(groupWire()),
+  )));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  const jobs = await screen.findByRole("region", { name: "Jobs in this group" });
+  expect(within(jobs).getByRole("link", { name: "acme/add-cache" })).toBeInTheDocument();
+  const lineage = await screen.findByRole("region", { name: "Execution lineage" });
+  expect(await within(lineage).findByText("current · pending")).toBeInTheDocument();
+});

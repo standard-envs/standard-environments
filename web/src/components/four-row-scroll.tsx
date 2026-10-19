@@ -2,6 +2,12 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type UIEventHandler } from "react";
 
+/** A row's height plus the gap its list puts before it; table rows have no gap. */
+function listedHeight(row: HTMLElement, index: number): number {
+  const gap = index > 0 && row.parentElement ? Number.parseFloat(getComputedStyle(row.parentElement).rowGap) || 0 : 0;
+  return row.getBoundingClientRect().height + gap;
+}
+
 /** Bound a table or list viewport to its header and first four rows, including wrapped content. */
 export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelector, rowHeight }: {
   children: ReactNode;
@@ -26,7 +32,7 @@ export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelec
       if ((!table && !rowSelector) || !rows.length) return;
       const header = table?.tHead?.getBoundingClientRect().height ?? 0;
       const scrollbar = element.offsetHeight - element.clientHeight;
-      setHeight(header + rows.slice(0, 4).reduce((sum, row, index) => sum + (rowHeight?.(row, index) ?? row.getBoundingClientRect().height), 0) + scrollbar);
+      setHeight(header + rows.slice(0, 4).reduce((sum, row, index) => sum + (rowHeight?.(row, index) ?? listedHeight(row, index)), 0) + scrollbar);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
