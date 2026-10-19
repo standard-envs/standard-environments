@@ -3,7 +3,7 @@
   at: "2026-10-19T20:07:15Z"
   kind: reread
   status: pass
-  method: "Read the new release-healer paragraph and its resources against scripts/release_healer.py (chain_decision, landing_decision, _active, STALL, OWNER_ID), infra/beast/ge-release-healer.service/.timer and the link/enable lines in infra/beast/release.sh; test_release_healer.py (22 cases on runs recorded 2026-10-19) and test_release_helpers_script.py (18, including a rollback that stops and unlinks the timer) pass; deploy.yml's new run-name read against the tracing paragraph. The rest of the note was not re-read."
+  method: "Read the new release-healer paragraph and its resources against scripts/release_healer.py (chain_decision, landing_decision, _active, STALL, OWNER_ID), infra/beast/ge-release-healer.service/.timer and the link/enable lines in infra/beast/release.sh; test_release_healer.py (25 cases on runs recorded 2026-10-19) and test_release_helpers_script.py (18, including a rollback that stops and unlinks the timer) pass; deploy.yml's new run-name read against the tracing paragraph. The rest of the note was not re-read."
   details: "2026-10-19 Actions incident: Build images for 4d8daa516 read in_progress 22 min after its jobs ended and Migrate never started; beast now dispatches Migrate once for such a stall."
 - note: "okf/runbooks/approved-database-migrations.md"
   by: "claude/release-healer"

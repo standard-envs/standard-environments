@@ -406,3 +406,57 @@ def test_dispatch_sends_only_while_the_tip_and_pause_still_hold() -> None:
 
     assert (paused, moved, sent) == (False, False, True)
     assert ran == [["gh", "workflow", "run", migrate, "--ref", "main", "-R", repo]]
+
+
+def test_a_build_that_just_closed_waits_for_its_migrate() -> None:
+    """Graphite review: Migrate starts seconds after Build closes, so a Build that
+    closed under 5 minutes ago is not a stall even when CI started long before."""
+    closed = {BUILD: {"updated_at": "2026-10-19T16:27:27Z"}}
+    snap = _snap(
+        INCIDENT,
+        "2026-10-19T16:30:00Z",
+        overrides=closed,
+        drop=(39283875782, 39284629015, 39285579674),
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:30:00Z"))
+
+    assert decision.dispatch is None
+    assert (
+        decision.reason
+        == f"Build images for {INCIDENT} closed under {healer.SETTLE} ago"
+    )
+
+
+def test_an_open_build_with_no_jobs_is_not_taken_as_built() -> None:
+    """Review P1: a Build stuck before any job ran built no images; Migrate is not
+    dispatched on the absence of a failure."""
+    stuck = {BUILD: {"status": "queued", "conclusion": None}}
+    snap = _snap(
+        INCIDENT,
+        "2026-10-19T16:40:00Z",
+        overrides=stuck,
+        drop=(39283875782, 39284629015, 39285579674),
+    )
+    del snap.jobs[BUILD]
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:40:00Z"))
+
+    assert decision == healer.Decision(
+        None,
+        f"Build images run {BUILD} for {INCIDENT} did not succeed; left for the owner",
+    )
+
+
+def test_an_unset_pause_variable_reads_as_unpaused() -> None:
+    """Review: the workflows read an unset DEPLOY_PAUSED as not paused; a 404 for it
+    must not stop every tick."""
+    import subprocess
+
+    def gh(path: str) -> dict[str, str]:
+        """GitHub's answer for a variable that does not exist."""
+        raise subprocess.CalledProcessError(
+            1, ["gh", "api", path], stderr="gh: Not Found (HTTP 404)"
+        )
+
+    assert healer._paused(healer.REPO, gh) is False

@@ -25,8 +25,8 @@ STALL = timedelta(minutes=20)
 #: Healthy runs closed within 8 s of their last job (69 runs, 2026-10-19); the
 #: incident's Build stayed open 22 min after its jobs ended.
 SETTLE = timedelta(minutes=5)
-#: Job conclusions that make an open run a failed one.
-FAILED = ("failure", "cancelled", "timed_out")
+#: Job conclusions that count as a job done its way.
+SUCCEEDED = ("success", "skipped")
 CI = "ci.yml"
 BUILD = "build-images.yml"
 MIGRATE = "migrate-database.yml"
@@ -84,14 +84,20 @@ def _newest(runs: Iterable[Run]) -> Run | None:
     return max(runs, key=lambda run: str(run["created_at"]), default=None)
 
 
-def _build_failed(build: Run, jobs: dict[int, list[Run]]) -> bool:
-    """Whether a Build did not succeed: by its conclusion, or by a failed job while
-    GitHub still shows the run open."""
+def _build_succeeded(build: Run, jobs: dict[int, list[Run]]) -> bool:
+    """Whether a Build positively succeeded: by its conclusion, or, while GitHub still
+    shows it open, by every listed job ending in success or skipped."""
     if build["status"] == "completed":
-        return bool(build["conclusion"] != "success")
-    return any(
-        job.get("conclusion") in FAILED for job in jobs.get(int(build["id"]), [])
-    )
+        return bool(build["conclusion"] == "success")
+    listed = jobs.get(int(build["id"]), [])
+    return bool(listed) and all(job.get("conclusion") in SUCCEEDED for job in listed)
+
+
+def _build_finished(build: Run, jobs: dict[int, list[Run]]) -> datetime:
+    """When a succeeded Build ended: its close, or its last job's end while open."""
+    if build["status"] == "completed":
+        return _when(build["updated_at"])
+    return max(_when(job["completed_at"]) for job in jobs[int(build["id"])])
 
 
 def _owner_ci(snap: Snapshot) -> tuple[Run | None, str]:
@@ -130,7 +136,7 @@ def chain_decision(snap: Snapshot, now: datetime) -> Decision:
     )
     if build is None:
         return Decision(None, f"no Build images run for {snap.tip}; left for the owner")
-    if _build_failed(build, snap.jobs):
+    if not _build_succeeded(build, snap.jobs):
         return Decision(
             None,
             f"Build images run {build['id']} for {snap.tip} did not succeed; "
@@ -142,6 +148,9 @@ def chain_decision(snap: Snapshot, now: datetime) -> Decision:
         if str(run["display_title"]).endswith(snap.tip)
     ]
     migrate = _newest(migrates)
+    if migrate is None and now - _build_finished(build, snap.jobs) < SETTLE:
+        # Migrate starts seconds after Build closes; that gap is not a stall.
+        return Decision(None, f"Build images for {snap.tip} closed under {SETTLE} ago")
     since = _when(ci["created_at"])
     if migrate is not None:
         finished = _when(migrate["updated_at"])
@@ -227,11 +236,14 @@ def _gh(*args: str) -> Any:
 
 
 def _paused(repo: str, gh: Callable[..., Any] = _gh) -> bool:
-    """Whether DEPLOY_PAUSED is set."""
-    return (
-        str(gh(f"repos/{repo}/actions/variables/DEPLOY_PAUSED")["value"]).lower()
-        == "true"
-    )
+    """Whether DEPLOY_PAUSED is true; unset reads as not paused, as in the workflows."""
+    try:
+        variable = gh(f"repos/{repo}/actions/variables/DEPLOY_PAUSED")
+    except subprocess.CalledProcessError as exc:
+        if "HTTP 404" in str(exc.stderr):
+            return False
+        raise
+    return str(variable["value"]).lower() == "true"
 
 
 def dispatch(

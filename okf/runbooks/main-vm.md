@@ -354,8 +354,10 @@ enables the timer when the released commit has them. A rollback to an older comm
 and unlinks the timer, since that commit has no healer to run.
 
 The healer acts only when `main`'s tip has a green push CI by actor `130847618`, a
-successful Build images run, and no chain run still moving. If, 20 minutes after that CI
-started, no Migrate run names the tip or no Deploy names it, it dispatches
+successful Build images run, and no chain run still moving; an open Build counts as
+successful only when every job ended in success or skipped. If, 20 minutes after that CI
+started and 5 minutes after Build finished, no Migrate run names the tip or no Deploy
+names it, it dispatches
 `migrate-database.yml` as the owner through beast's `gh` login. Healthy chains started
 Migrate within 13.6 minutes across 56 merges. A run counts as moving while a job is
 unfinished, it waits on approval, or its last job ended under 5 minutes ago: healthy runs
@@ -369,7 +371,7 @@ or a Migrate that failed or was cancelled is left for the owner: Migrate waits o
 successful Build on purpose, and without one it would migrate before any image exists.
 Just before dispatching, the healer re-reads `main`'s tip and `DEPLOY_PAUSED` and sends
 nothing if either changed, so the next tick judges again. Nothing runs while
-`DEPLOY_PAUSED` is `true`. A tip with no push CI is only logged, since Migrate's guard
+`DEPLOY_PAUSED` is `true`; an unset variable reads as not paused, as in the workflows. A tip with no push CI is only logged, since Migrate's guard
 would refuse it. The landing site gets the same rule: when `landing/` changed since the
 last successful `deploy-landing.yml` run and the tip has no landing run, the healer
 dispatches that workflow once. Its decisions are in
