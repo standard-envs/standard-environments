@@ -172,8 +172,7 @@ def test_build_request_uses_the_checkout_commit_when_git_aborts(
 def test_build_request_keeps_the_commit_its_contract_was_read_with(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A pull under a running worker cannot pair the old commit with the new toolchain
-    (job eb7c41d2: commit 36762ee0 sent with a later checkout's contract, exit 42)."""
+    """A pull under a running worker cannot pair an old commit with a new toolchain."""
     monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
     monkeypatch.delenv("GE_RUNNER_CONTRACT", raising=False)
     monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
@@ -206,12 +205,60 @@ def test_build_request_keeps_the_commit_its_contract_was_read_with(
     )
 
 
+def test_build_request_reads_commit_and_contract_in_one_call(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A contract that becomes readable after a pull is never sent with the commit
+    read before it, because one call returns both."""
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+
+    monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
+    monkeypatch.delenv("GE_RUNNER_CONTRACT", raising=False)
+    monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
+    monkeypatch.setattr(runner_contract, "repo_root", lambda cwd=None: repo)
+
+    def unavailable() -> str:
+        """The lock export failing, as `uv export` does when it cannot run."""
+        raise OSError("uv export failed")
+
+    monkeypatch.setattr("ge_core.runner_images._requirements_ingredient", unavailable)
+    reads = {"count": 0}
+
+    def contract_after_pull() -> str | None:
+        """Unreadable on the first read, which a pull follows; readable after."""
+        reads["count"] += 1
+        if reads["count"] == 1:
+            (repo / "a.txt").write_text("pulled")
+            _git(repo, "commit", "-qam", "two")
+            return None
+        return "6" * 16
+
+    monkeypatch.setattr(runner_contract, "runner_contract_digest", contract_after_pull)
+    monkeypatch.setattr(
+        "ge_core.runner_publications.public_key", lambda: object(), raising=False
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_publications.publication_authority",
+        lambda key: "a" * 64,
+        raising=False,
+    )
+
+    with pytest.raises(RunnerPublicationConfigurationError):
+        build_request("gcpbatch", "registry.test/ge/runner:old")
+    request = build_request("gcpbatch", "registry.test/ge/runner:old")
+
+    assert request.source_commit == _git(repo, "rev-parse", "HEAD")
+    assert request.contract == "6" * 16
+
+
 def test_hosted_metadata_still_wins_over_the_checkout(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hosted path (`GE_RUNNER_METADATA`) is unchanged."""
     metadata = tmp_path / "meta.json"
-    metadata.write_text('{"contract": "abc", "source_commit": "' + "d" * 40 + '"}')
+    metadata.write_text(
+        '{"contract": "' + "c" * 16 + '", "source_commit": "' + "d" * 40 + '"}'
+    )
     monkeypatch.setenv("GE_RUNNER_METADATA", str(metadata))
     monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
     monkeypatch.setattr(
@@ -313,7 +360,7 @@ def test_build_request_names_a_failed_requirements_export(
 
     monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
     monkeypatch.setattr(runner_images, "repo_root", lambda: repo)
-    monkeypatch.setattr(runner_images, "worker_runner_contract_digest", lambda: None)
+    monkeypatch.setattr(runner_contract, "runner_contract_digest", lambda: None)
     monkeypatch.setattr(runner_images, "_requirements_ingredient", failing)
 
     with pytest.raises(

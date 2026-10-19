@@ -641,6 +641,7 @@ class _ContractUnavailable(Exception):
     """The checkout's contract could not be read, so no pair is kept."""
 
     def __init__(self, commit: str) -> None:
+        """Keep the commit that was read, so callers still learn it."""
         super().__init__(commit)
         self.commit = commit
 
@@ -656,30 +657,34 @@ def _checkout_snapshot(root: Path) -> tuple[str, str]:
     return commit, contract
 
 
-def worker_checkout_commit(root: Path) -> str:
-    """The commit this process's runner contract was read with, else `root`'s
-    current commit when the contract is unavailable."""
+def checkout_snapshot(root: Path) -> tuple[str, str | None]:
+    """This process's commit and the contract read with it, from one call; the
+    contract is `None` while it cannot be read, and nothing is kept until it can."""
     try:
-        return _checkout_snapshot(root)[0]
+        return _checkout_snapshot(root)
     except _ContractUnavailable as exc:
-        return exc.commit
+        return exc.commit, None
 
 
-def worker_runner_contract_digest() -> str | None:
-    """`GE_RUNNER_CONTRACT` if a deploy set it, else this process's digest."""
+def pinned_contract() -> str | None:
+    """`GE_RUNNER_CONTRACT` if a deploy set it, else hosted metadata's contract."""
     env = os.environ.get(_CONTRACT_ENV, "").strip()
     if env:
         return env
     metadata = hosted_metadata()
-    if metadata:
-        return metadata["contract"]
+    return metadata["contract"] if metadata else None
+
+
+def worker_runner_contract_digest() -> str | None:
+    """A deploy's pinned contract, else this process's checkout snapshot."""
+    pinned = pinned_contract()
+    if pinned:
+        return pinned
     root = repo_root()
     if root is None:
         return runner_contract_digest()
     try:
-        return _checkout_snapshot(root)[1]
-    except _ContractUnavailable:
-        return None
+        return checkout_snapshot(root)[1]
     except CheckoutSourceUnavailable:
         return runner_contract_digest()
 
@@ -730,6 +735,7 @@ __all__ = [
     "describe_export_failure",
     "requirements_ingredient",
     "runner_contract_digest",
-    "worker_checkout_commit",
+    "checkout_snapshot",
+    "pinned_contract",
     "worker_runner_contract_digest",
 ]

@@ -19,11 +19,12 @@ from ge_core.plugins.registry import task_creation_plugins
 from ge_core.runner_contract import (
     CheckoutSourceUnavailable,
     _requirements_ingredient,
+    checkout_snapshot,
     describe_export_failure,
     hosted_metadata,
     image_contract_digest,
+    pinned_contract,
     repo_root,
-    worker_checkout_commit,
     worker_runner_contract_digest,
 )
 
@@ -325,14 +326,17 @@ def build_request(provider: str, reference: str) -> RunnerImageRequest:
     metadata = hosted_metadata()
     root = repo_root()
     source = metadata.get("source_commit")
+    contract = pinned_contract()
     if not source and root is not None:
         try:
-            source = worker_checkout_commit(root)
+            source, read = checkout_snapshot(root)
         except CheckoutSourceUnavailable as exc:
             raise RunnerPublicationConfigurationError(
                 f"runner source metadata is unavailable: {exc}"
             ) from exc
-    contract = worker_runner_contract_digest()
+        contract = contract or read
+    elif not contract:
+        contract = worker_runner_contract_digest()
     if not contract and root is not None and "contract" not in metadata:
         try:
             _requirements_ingredient()
