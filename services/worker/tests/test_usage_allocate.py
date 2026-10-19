@@ -387,3 +387,81 @@ async def test_a_day_whose_attempts_have_no_size_still_splits_its_pool(
 
     allocated = await _amounts(sessions, AmountKind.ALLOCATED)
     assert (allocated[one][0].cents, allocated[two][0].cents) == (20, 20)
+
+
+async def test_an_attempt_that_used_no_billed_part_still_gets_a_zero_share(
+    sessions,
+) -> None:
+    """A sizeless (backfilled) attempt beside a sized one gets a $0.00 allocation, so
+    the page shows it as allocated rather than pending export or unmatched."""
+    sized = await _attempt(sessions, "ge-a-agent", 60)
+    sizeless = await _attempt(sessions, "ge-b-agent", 60, vcpus=None, memory_mib=None)
+    await _bill(sessions, 40, labelled=False)
+
+    await allocate_usage(sessions, now=NOW)
+
+    allocated = await _amounts(sessions, AmountKind.ALLOCATED)
+    assert [row.cents for row in allocated[sized]] == [40]
+    assert [row.cents for row in allocated[sizeless]] == [0]
+
+
+async def test_a_negative_part_nets_against_the_day_instead_of_failing(
+    sessions,
+) -> None:
+    """A restatement that leaves the day's L4 pool at -$0.10 beside $0.40 of cores nets
+    to $0.30 of cores: no negative allocated row, which the books' check refuses."""
+    plain = await _attempt(sessions, "ge-p-agent", 60, machine_type="g2-standard-4")
+    gpu = await _attempt(
+        sessions,
+        "ge-g-agent",
+        60,
+        machine_type="g2-standard-4",
+        gpu_type="L4",
+        gpu_count=1,
+    )
+    await _bill(
+        sessions, 40, sku="G2 Instance Core running in Americas", labelled=False
+    )
+    await _bill(
+        sessions,
+        -10,
+        sku="Nvidia L4 GPU running in Americas",
+        labelled=False,
+        restatement=True,
+    )
+
+    await allocate_usage(sessions, now=NOW)
+
+    allocated = await _amounts(sessions, AmountKind.ALLOCATED)
+    assert {(row.part, row.cents) for row in allocated[gpu]} == {("cpu", 15)}
+    assert {(row.part, row.cents) for row in allocated[plain]} == {("cpu", 15)}
+
+
+async def test_a_label_only_gpu_line_bills_the_attempt_that_ran_that_gpu(
+    sessions,
+) -> None:
+    """A phase retried from a T4 onto an L4: its label-only L4 line bills the L4
+    attempt only, so the L4 dollars never show under the T4 attempt."""
+    t4 = await _attempt(
+        sessions,
+        "ge-t-agent",
+        30,
+        machine_type="n1-standard-4",
+        gpu_type="T4",
+        gpu_count=1,
+    )
+    l4 = await _attempt(
+        sessions,
+        "ge-l-agent",
+        30,
+        machine_type="g2-standard-4",
+        gpu_type="L4",
+        gpu_count=1,
+    )
+    await _bill(sessions, 50, sku="Nvidia L4 GPU running in Americas")
+
+    await allocate_usage(sessions, now=NOW)
+
+    billed = await _amounts(sessions, AmountKind.BILLED)
+    assert [row.cents for row in billed[l4]] == [50]
+    assert t4 not in billed

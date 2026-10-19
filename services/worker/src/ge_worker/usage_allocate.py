@@ -33,9 +33,11 @@ from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
     DEFAULT_SERVICE,
     LANE_SERVICE,
+    OTHER_PART,
     AttemptShape,
     PriceRow,
     estimate,
+    is_gpu_part,
     part_of,
     part_uses,
 )
@@ -231,6 +233,10 @@ async def write_billed(session: AsyncSession) -> int:
         attempts = await _line_attempts(session, line)
         if not attempts or any(a.close is None for a in attempts):
             continue
+        part = part_of(line.sku)
+        users = [a for a in attempts if part_uses(_shape(a.row)).get(part)]
+        if is_gpu_part(part) and users:
+            attempts = users  # a retry on another GPU model never wears this line
         tracked = [a.tracked_seconds() for a in attempts]
         whole = sum(tracked)
         ratios = (
@@ -341,6 +347,15 @@ async def allocate_day(
         ran.append((attempt, Decimal(str(seconds)), part_uses(_shape(row)), size))
     if not ran:
         return False
+    # A restated part below zero nets against the day's other parts, scaling them down,
+    # since an allocated share is never negative; a day that nets below zero splits $0.
+    owed = -sum(micros for micros in pools.values() if micros < 0)
+    billed = sum(micros for micros in pools.values() if micros > 0)
+    if owed:
+        kept = max(billed - owed, 0)
+        pools = {p: m * kept // billed for p, m in pools.items() if m > 0} or {
+            OTHER_PART: 0
+        }
     shares: list[tuple[_Attempt, str, int, Decimal]] = []
     for part, micros in sorted(pools.items()):
         weights = [seconds * uses.get(part, Decimal(0)) for _, seconds, uses, _ in ran]
@@ -357,6 +372,10 @@ async def allocate_day(
         ):
             if weight:
                 shares.append((attempt, part, cents, weight / whole))
+    shared = {attempt.row.attempt_id for attempt, *_ in shares}
+    for attempt, *_ in ran:  # ran but used no billed part: a $0.00 share, not missing
+        if attempt.row.attempt_id not in shared:
+            shares.append((attempt, OTHER_PART, 0, Decimal(0)))
     proposed = sorted(
         (attempt.row.attempt_id, attempt.account, part, cents)
         for attempt, part, cents, _ in shares
