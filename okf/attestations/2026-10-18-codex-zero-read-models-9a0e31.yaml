@@ -124,3 +124,17 @@
   status: pass
   method: "Read the changed control-worker startup, display preparation loop, backfill CLI and slow-page section; the rest of this large runbook was not reread."
   details: "Add lease, retry, shutdown, historical backfill and worker-restart behavior for derived displays."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-19T00:11:56Z"
+  kind: reread
+  status: pass
+  method: "Read the prepared display architecture note against the updated metadata revalidation, shared-workspace fallback and trial trace rendering code; observed local browser revocation and outage behavior. This is not production validation."
+  details: "Known replica row removal revalidates REST and prevents stale legacy evidence from bypassing an unavailable response."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/zero-read-models"
+  at: "2026-10-19T00:15:32Z"
+  kind: reread
+  status: pass
+  method: "Reread the optional pilot note and checked task workspace visibility guards and identity-keyed Zero subscription markers against the hook code and regression results; production rollout was not checked."
+  details: "Task instructions and criteria wait for fresh authorization after replica row removal; content-free revocation markers survive disconnects for the same identity."

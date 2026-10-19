@@ -67,5 +67,10 @@ shared epoch lock through grant commit to serialize with concurrent revocation.
 Zero replicates a column allowlist for metadata and prepared displays. It does not
 replicate raw credentials or the complete evidence store. Chunk bodies remain behind
 the bounded authenticated API. REST remains available when the replica is absent.
+A removed replica row hides cached playback and explicitly revalidates metadata. A
+404 after known revocation shows an unavailable error and blocks legacy fallback,
+including cached legacy evidence, on every workbench and trial transcript path.
+Task projection removal likewise hides cached instruction and criteria until a fresh
+authorized workspace read succeeds; revocation markers survive replica disconnection.
 The pilot's infrastructure is opt-in; a code change alone does not provision it or
 establish a measured latency improvement.

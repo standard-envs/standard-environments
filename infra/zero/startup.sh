@@ -22,31 +22,28 @@ readonly device=/dev/disk/by-id/google-ge-zero-data
 if ! blkid "$device" >/dev/null 2>&1; then mkfs.ext4 -F "$device"; fi
 mountpoint -q /var/lib/ge-zero || mount "$device" /var/lib/ge-zero
 chown 1000:1000 /var/lib/ge-zero
-readonly project="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id)"
-readonly token="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | jq -r .access_token)"
-readonly secret="$(metadata ge-zero-env-secret)"
-curl -fsS -H "Authorization: Bearer $token" "https://secretmanager.googleapis.com/v1/projects/$project/secrets/$secret/versions/latest:access" \
-  | jq -r .payload.data | base64 --decode >/etc/ge-zero/zero.env.new
-chmod 0600 /etc/ge-zero/zero.env.new
-mv /etc/ge-zero/zero.env.new /etc/ge-zero/zero.env
 metadata ge-zero-compose >/etc/ge-zero/compose.yaml
 printf 'GE_ZERO_IMAGE=%s\n' "$(metadata ge-zero-image)" >/etc/ge-zero/.env
-printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$(metadata ge-zero-registry)"
-docker compose --project-directory /etc/ge-zero pull
+metadata ge-zero-start >/usr/local/bin/ge-zero-start
+chmod 0700 /usr/local/bin/ge-zero-start
 cat >/etc/systemd/system/ge-zero.service <<'UNIT'
 [Unit]
 Description=GE self-hosted Zero read replica
 Requires=docker.service
 After=docker.service network-online.target
+StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/etc/ge-zero
-ExecStart=/usr/bin/docker compose up --detach --wait
+ExecStartPre=/usr/bin/mountpoint -q /var/lib/ge-zero
+ExecStart=/usr/local/bin/ge-zero-start
+Restart=on-failure
+RestartSec=30
 ExecStop=/usr/bin/docker compose stop
 TimeoutStartSec=900
 [Install]
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now ge-zero.service
+systemctl enable --now --no-block ge-zero.service

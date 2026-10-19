@@ -24,11 +24,17 @@ export function usePreparedDisplay(trialId: string | undefined, userId: string |
     ? Number(zeroRow.zeroReadRevokedAt) : undefined;
   const rest = useQuery({ ...preparedDisplayQuery(trialId ?? "", userId ?? "", artifactPath), staleTime: revokedAt === undefined ? 30_000 : 0, enabled: enabled && !!trialId && !!userId && !zeroDisplay });
   const reauthorizing = revokedAt !== undefined && rest.dataUpdatedAt < revokedAt;
-  const restDenied = rest.error instanceof PreparedDisplayReadError && [401, 403].includes(rest.error.status) || rest.error instanceof PreparedDisplayUnsupported;
-  const metadata = { ...rest, data: zeroDisplay ?? (reauthorizing || restDenied ? undefined : rest.data), error: zeroDisplay ? null : rest.error };
+  const restError = revokedAt !== undefined && rest.error instanceof PreparedDisplayUnsupported ? new PreparedDisplayReadError(404) : rest.error;
+  const restDenied = restError instanceof PreparedDisplayReadError && [401, 403, 404].includes(restError.status) || restError instanceof PreparedDisplayUnsupported;
+  const metadata = { ...rest, data: zeroDisplay ?? (reauthorizing || restDenied ? undefined : rest.data), error: zeroDisplay ? null : restError };
+  const canUseLegacyFallback = revokedAt === undefined && (metadata.error instanceof PreparedDisplayUnsupported || metadata.data?.state === "unavailable" || metadata.data?.state === "failed");
+  const { refetch: refetchMetadata } = rest;
   useEffect(() => {
-    if (revokedAt !== undefined) client.removeQueries({ queryKey: ["prepared-display", userId, trialId, artifactPath], predicate: (query) => query.queryKey[query.queryKey.length - 1] === "chunks" });
-  }, [client, revokedAt, userId, trialId, artifactPath]);
+    if (revokedAt === undefined || !enabled || !userId || !trialId) return;
+    client.removeQueries({ queryKey: ["prepared-display", userId, trialId, artifactPath], predicate: (query) => query.queryKey[query.queryKey.length - 1] === "chunks" });
+    // Changing staleTime does not fetch an already-enabled observer; retain any automatic in-flight read.
+    void refetchMetadata({ cancelRefetch: false });
+  }, [client, revokedAt, userId, trialId, artifactPath, enabled, refetchMetadata]);
   const retryPreparation = useMutation({
     mutationFn: () => retryPreparedDisplay(trialId as string, artifactPath),
     onSuccess: (display) => client.setQueryData(preparedDisplayQuery(trialId as string, userId as string, artifactPath).queryKey, display),
@@ -56,10 +62,11 @@ export function usePreparedDisplay(trialId: string | undefined, userId: string |
     if (userId) trimPreparedDisplayCache(client, userId);
     return () => { if (userId) queueMicrotask(() => trimPreparedDisplayCache(client, userId)); };
   }, [client, userId, chunks.data]);
-  const error = retryPreparation.error ?? metadata.error ?? chunks.error ?? parsed.error;
+  const chunkReadError = revokedAt !== undefined && chunks.error instanceof PreparedDisplayUnsupported ? new PreparedDisplayReadError(404) : chunks.error;
+  const error = retryPreparation.error ?? metadata.error ?? chunkReadError ?? parsed.error;
   const totalSteps = typeof metadata.data?.metadata?.step_count === "number" ? metadata.data.metadata.step_count : null;
   const state: TranscriptReadState = {
-    isPending: enabled && ((!metadata.data && (metadata.isPending || reauthorizing)) || metadata.data?.state === "pending" || (metadata.data?.state === "ready" && metadata.data.chunk_count > 0 && loadedSteps === 0 && !error)),
+    isPending: enabled && !error && ((!metadata.data && (metadata.isPending || reauthorizing)) || metadata.data?.state === "pending" || (metadata.data?.state === "ready" && metadata.data.chunk_count > 0 && loadedSteps === 0 && !error)),
     error,
     hasMore,
     isFetching: chunks.isFetching,
@@ -73,5 +80,5 @@ export function usePreparedDisplay(trialId: string | undefined, userId: string |
       else { retryPreparation.reset(); void metadata.refetch(); if (revision) void chunks.refetch(); }
     },
   };
-  return { ...state, state, trajectory: parsed.trajectory, metadata };
+  return { ...state, state, trajectory: parsed.trajectory, metadata, canUseLegacyFallback };
 }

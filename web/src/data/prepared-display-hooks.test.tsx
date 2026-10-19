@@ -73,3 +73,35 @@ it("hides a cached trajectory when REST authorization is revoked with sync disab
   hook.unmount();
   client.clear();
 });
+
+it.each([200, 403, 404])("reauthorizes an already-enabled REST read after replica invalidation; status=%s", async (status) => {
+  const metadata = { state: "ready", revision: "r1", metadata: { schema_version: "ATIF-v1.5", agent: { name: "codex" }, step_count: 1 }, chunk_count: 1, total_bytes: 100, reason: null };
+  let revoked = false;
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes("/chunks?")) return Response.json({ state: "ready", revision: "r1", chunks: [{ chunk_index: 0, step_index: 0, part_index: 0, part_count: 1, content: JSON.stringify({ step_id: 1, source: "agent", message: "authorized evidence" }) }], next_offset: null });
+    return revoked && status !== 200 ? new Response(null, { status }) : Response.json(metadata);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Keep REST enabled while the replica invalidates the previously observed authorization. */
+  function Wrapper({ children }: { children: ReactNode }) { return <QueryClientProvider client={client}>{children}</QueryClientProvider>; }
+  const hook = renderHook(() => usePreparedDisplay("trial", "alice", true), { wrapper: Wrapper });
+  await waitFor(() => expect(hook.result.current.loadedSteps).toBe(1));
+  revoked = true;
+  replica.row = { zeroReadRevokedAt: Date.now() };
+  hook.rerender();
+  expect(hook.result.current.trajectory).toBeNull();
+  await waitFor(() => expect(fetch.mock.calls.filter(([url]) => !String(url).includes("/chunks?"))).toHaveLength(2));
+  if (status !== 200) {
+    await waitFor(() => expect(hook.result.current.error?.message).toContain(status === 404 ? "no longer available" : String(status)));
+    expect(hook.result.current.trajectory).toBeNull();
+  } else {
+    await waitFor(() => expect(hook.result.current.loadedSteps).toBe(1));
+    expect(hook.result.current.error).toBeNull();
+  }
+  expect(hook.result.current.isPending).toBe(false);
+  hook.rerender();
+  expect(fetch.mock.calls.filter(([url]) => !String(url).includes("/chunks?"))).toHaveLength(2);
+  hook.unmount();
+  client.clear();
+});

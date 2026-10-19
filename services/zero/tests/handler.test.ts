@@ -84,3 +84,27 @@ test('malformed resource IDs fail with 400 before authorization', async () => {
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
 });
+
+test('streaming bodies stop at the byte limit and cancel without authorizing', async () => {
+  let chunks = 0;
+  let cancelled = false;
+  let calls = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunks++;
+      controller.enqueue(new Uint8Array(65536));
+      if (chunks === 20) controller.close();
+    },
+    cancel() {cancelled = true;},
+  }, {highWaterMark: 0});
+  const input = new Request('http://localhost/query', {method: 'POST',
+    headers: {Authorization: 'Bearer unverified-token'}, body, duplex: 'half'} as RequestInit);
+  const response = await handleRequest(input, 'https://api.example.test', async () => {
+    calls++;
+    throw new Error('oversize request must not authorize');
+  });
+  assert.equal(response.status, 413);
+  assert.equal(cancelled, true);
+  assert.ok(chunks <= 5, `read ${chunks} chunks before rejection`);
+  assert.equal(calls, 0);
+});

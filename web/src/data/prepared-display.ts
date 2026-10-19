@@ -36,7 +36,7 @@ const CACHE_ENTRIES = 32;
 /** Preserve denial status so a cached timeline cannot survive an authorization failure. */
 export class PreparedDisplayReadError extends Error {
   /** Keep the server's status alongside the panel's readable failure. */
-  constructor(readonly status: number) { super(`Trajectory read failed (${status}).`); }
+  constructor(readonly status: number) { super(status === 404 ? "This transcript is no longer available." : `Trajectory read failed (${status}).`); }
 }
 
 /** Distinguish an older server from an authorized missing trajectory. */

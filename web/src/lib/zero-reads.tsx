@@ -60,7 +60,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
 /** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
 export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: string, enabled: boolean) {
   const zero = useContext(ZeroReadContext);
-  const key = `${zero?.userID ?? ""}:${trialId ?? ""}:${artifactPath}`;
+  const { identity } = useIdentity();
+  const key = `${identity.userId}:${trialId ?? ""}:${artifactPath}`;
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !trialId) return;
@@ -70,26 +71,33 @@ export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: s
     const unsubscribe = view.addListener((row) => {
       if (row) { hadRow = true; revokedAt = undefined; }
       else if (hadRow && revokedAt === undefined) revokedAt = Date.now();
-      setSnapshot({ zero, key, row, revokedAt });
+      setSnapshot((previous) => ({ zero, key, row, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
     });
     return () => { unsubscribe(); view.destroy(); };
   }, [zero, enabled, trialId, artifactPath, key]);
-  return enabled && zero && snapshot?.zero === zero && snapshot.key === key
-    ? snapshot.revokedAt === undefined ? snapshot.row : { zeroReadRevokedAt: snapshot.revokedAt }
-    : undefined;
+  if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
+  return enabled && zero && snapshot?.zero === zero && snapshot.key === key ? snapshot.row : undefined;
 }
 
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
   const zero = useContext(ZeroReadContext);
-  const key = `${zero?.userID ?? ""}:${taskId ?? ""}`;
-  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown }>();
+  const { identity } = useIdentity();
+  const key = `${identity.userId}:${taskId ?? ""}`;
+  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !taskId) return;
     const view = zero.materialize(queries.tasks.display({ taskId }), { ttl: 60 });
-    const unsubscribe = view.addListener((row) => setSnapshot({ zero, key, row }));
+    let hadRow = false;
+    let revokedAt: number | undefined;
+    const unsubscribe = view.addListener((row) => {
+      if (row) { hadRow = true; revokedAt = undefined; }
+      else if (hadRow && revokedAt === undefined) revokedAt = Date.now();
+      setSnapshot((previous) => ({ zero, key, row, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
+    });
     return () => { unsubscribe(); view.destroy(); };
   }, [zero, enabled, taskId, key]);
+  if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
   return enabled && zero && snapshot?.zero === zero && snapshot.key === key ? snapshot.row : undefined;
 }
 

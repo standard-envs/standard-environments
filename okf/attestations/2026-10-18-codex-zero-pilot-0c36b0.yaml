@@ -54,3 +54,10 @@
   status: pass
   method: "Read metadata trust boundary TB2, replica/database IAM claims, supply-chain/operations invariants and the appended Zero section against zero.tf, bootstrap grants, launcher, query auth and env templates; the remainder of the threat model and deployed IAM were not reverified."
   details: "Added the privileged replication/WAL credential boundary, default-off production acceptance, dedicated secret scope, live epoch revocation and remaining deployment/browser proof."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-19T00:09:56Z"
+  kind: reread
+  status: pass
+  method: "Read the pilot architecture against query byte readers, Node HTTP ingress, startup and retry helper, Terraform metadata wiring, and focused regressions; no shared infrastructure or VM boot was exercised."
+  details: "Bounded both HTTP body entry points at 256 KiB and cancel overlimit producers before authorization. Installed durable secret-retrieval retries with fresh ADC, atomic mode-0600 environment replacement and a mounted-SSD guard. Three regressions failed before; focused11 Node tests, tsc, shell syntax, Terraform validate/fmt and two mock plans pass; late-secret retry is mocked, not a provisioned-VM proof."

@@ -1123,9 +1123,15 @@ export function useWorkspace(
   const syncedTask = useZeroTaskDisplay(taskId, liveWorkspace && !authoringMode);
   const syncedTaskRevision = syncedTask && typeof syncedTask === "object" && "sourceRevision" in syncedTask
     ? String(syncedTask.sourceRevision) : undefined;
+  const taskRevokedAt = syncedTask && typeof syncedTask === "object" && "zeroReadRevokedAt" in syncedTask
+    ? Number(syncedTask.zeroReadRevokedAt) : undefined;
+  const taskReauthorizing = taskRevokedAt !== undefined && previewWorkspace.dataUpdatedAt < taskRevokedAt;
+  const visibleWorkspace = taskRevokedAt !== undefined && (taskReauthorizing || previewWorkspace.error) ? undefined : previewWorkspace.data;
+  const { refetch: refetchWorkspace } = previewWorkspace;
   useEffect(() => {
-    if (syncedTaskRevision) void queryClient.invalidateQueries({ queryKey: taskPreviewQuery(taskId as string, devUserId).queryKey });
-  }, [syncedTaskRevision, taskId, devUserId, queryClient]);
+    if (taskRevokedAt !== undefined) void refetchWorkspace({ cancelRefetch: false });
+    else if (syncedTaskRevision) void queryClient.invalidateQueries({ queryKey: taskPreviewQuery(taskId as string, devUserId).queryKey });
+  }, [syncedTaskRevision, taskRevokedAt, taskId, devUserId, queryClient, refetchWorkspace]);
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),
@@ -1136,9 +1142,9 @@ export function useWorkspace(
     queryFn: () => api.fetchCriteria(taskId as string),
     enabled: Boolean(taskId) && !liveWorkspace && !authoringMode,
   });
-  const taskData = liveWorkspace ? previewWorkspace.data?.task : task.data;
+  const taskData = liveWorkspace ? visibleWorkspace?.task : task.data;
   const criteriaData = liveWorkspace
-    ? previewWorkspace.data?.criteria
+    ? visibleWorkspace?.criteria
     : criteria.data;
   const trials = useQuery({
     /* Identity-scoped fetch, identity-scoped key (Devin, PR 101). */
@@ -1210,24 +1216,24 @@ export function useWorkspace(
   const fallback = useQuery({
     queryKey: [...queryKeys.transcript(recordedTrialId ?? "", devUserId), "fallback"],
     queryFn: ({ signal }) => fetchRecordedTrajectory(recordedTrialId as string, signal, undefined, recordedDetail.data),
-    enabled: preparedEnabled && (prepared.metadata.error instanceof PreparedDisplayUnsupported ||
-      prepared.metadata.data?.state === "unavailable" || prepared.metadata.data?.state === "failed"),
+    enabled: preparedEnabled && prepared.canUseLegacyFallback,
     gcTime: 0,
   });
+  const legacyTrajectory = prepared.canUseLegacyFallback ? fallback.data?.trajectory : undefined;
   const recordedTranscript = useMemo(() => {
     const recorded = transcript.data;
-    const trajectory = fallback.data?.trajectory ?? (prepared.isPending ? null : prepared.trajectory);
+    const trajectory = legacyTrajectory ?? (prepared.isPending ? null : prepared.trajectory);
     if (!recorded || !trajectory) return recorded;
-    const projected = transcriptFromAtif(recorded.trialId, trajectory, prepared.hasMore && !fallback.data || recorded.status === "queued" ? "running" : recorded.status, recorded.costUsd);
+    const projected = transcriptFromAtif(recorded.trialId, trajectory, prepared.hasMore && !legacyTrajectory || recorded.status === "queued" ? "running" : recorded.status, recorded.costUsd);
     return { ...recorded, steps: projected.steps, ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}) };
-  }, [transcript.data, fallback.data, prepared.isPending, prepared.trajectory, prepared.hasMore]);
+  }, [transcript.data, legacyTrajectory, prepared.isPending, prepared.trajectory, prepared.hasMore]);
   const transcriptRead: TranscriptReadState = {
     ...prepared.state,
-    isPending: transcript.isPending && transcript.fetchStatus !== "idle" || liveTranscript.isPending || prepared.isPending || fallback.isFetching,
-    error: transcript.error ?? liveTranscript.error ?? fallback.error ??
-      (prepared.metadata.error instanceof PreparedDisplayUnsupported ? null : prepared.error),
+    isPending: transcript.isPending && transcript.fetchStatus !== "idle" || liveTranscript.isPending || prepared.isPending || prepared.canUseLegacyFallback && fallback.isFetching,
+    error: transcript.error ?? liveTranscript.error ?? (prepared.canUseLegacyFallback ? fallback.error : null) ??
+      (prepared.canUseLegacyFallback && prepared.metadata.error instanceof PreparedDisplayUnsupported ? null : prepared.error),
     /** Retry the failed panel reads without blocking the loaded task. */
-    retry: () => { void transcript.refetch(); if (fallback.isError) void fallback.refetch(); prepared.retry(); },
+    retry: () => { void transcript.refetch(); if (prepared.canUseLegacyFallback && fallback.isError) void fallback.refetch(); prepared.retry(); },
   };
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),
@@ -1460,7 +1466,7 @@ export function useWorkspace(
   const taskQueries = authoringMode ? [authoring] : liveWorkspace ? [previewWorkspace] : [task, criteria];
   return {
     transcriptRead,
-    isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle"),
+    isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle") || taskReauthorizing && !previewWorkspace.error,
     error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
     resources,
     actions,

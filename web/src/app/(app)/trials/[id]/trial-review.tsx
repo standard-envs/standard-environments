@@ -20,7 +20,6 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { TranscriptReadContext, usePreparedDisplay } from "@/data/prepared-display-hooks";
-import { PreparedDisplayUnsupported } from "@/data/prepared-display";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
 
 import { Button } from "@/components/ui/button";
@@ -432,8 +431,7 @@ export function Traces({
   const [open, setOpen] = useState<string | null>(null);
   const trajectoryOpen = rows?.some((row) => row.name === open && row.kind === "agent-trajectory") ?? false;
   const prepared = usePreparedDisplay(trialId, devUserId, trajectoryOpen, open ?? TRAJECTORY);
-  const legacyTrajectory = prepared.metadata.error instanceof PreparedDisplayUnsupported ||
-    prepared.metadata.data?.state === "failed" || prepared.metadata.data?.state === "unavailable";
+  const legacyTrajectory = prepared.canUseLegacyFallback;
   const content = useQuery({
     queryKey: ["trial", trialId, "trace", open, devUserId],
     queryFn: ({ signal }) => fetchTrialTrace(trialId, open as string, signal),

@@ -113,6 +113,7 @@ resource "google_compute_instance" "zero" {
     ge-zero-image          = var.zero_image
     ge-zero-env-secret     = google_secret_manager_secret.zero_env[each.key].secret_id
     ge-zero-registry       = "${var.region}-docker.pkg.dev"
+    ge-zero-start          = file("${path.module}/../../zero/start.sh")
     ge-zero-compose        = file("${path.module}/../../zero/compose.yaml")
     startup-script         = file("${path.module}/../../zero/startup.sh")
   }

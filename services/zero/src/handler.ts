@@ -3,6 +3,7 @@ import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {queries} from './queries.ts';
 import {schema} from './schema.ts';
+import {readRequestBody} from './body.ts';
 
 const queryNames = z.enum(['tasks.get', 'tasks.display', 'tasks.viewport', 'trials.get', 'trials.display', 'trials.viewport', 'jobs.get', 'jobs.viewport', 'runGroups.get', 'runGroups.viewport']);
 const wireRequest = z.tuple([z.literal('transform'), z.array(z.object({
@@ -19,8 +20,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   if (request.method !== 'POST') return new Response(null, {status: 405});
   const bearer = request.headers.get('authorization');
   if (!bearer?.startsWith('Bearer ')) return Response.json({error: 'Unauthorized'}, {status: 401});
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > 262144) return Response.json({error: 'Request too large'}, {status: 413});
+  const text = await readRequestBody(request);
+  if (text === null) return Response.json({error: 'Request too large'}, {status: 413});
   let json: unknown;
   try {json = JSON.parse(text);} catch {return Response.json({error: 'Invalid JSON'}, {status: 400});}
   const body = wireRequest.safeParse(json);
