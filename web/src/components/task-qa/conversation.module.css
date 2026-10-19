@@ -15,3 +15,115 @@
 .chatPaper :global(pre code) {
   color: inherit;
 }
+
+.workspaceFrame {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container: task-qa / inline-size;
+}
+
+.workspace {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.selectors {
+  flex: 0 0 19rem;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  scrollbar-color: var(--border) var(--bg);
+}
+
+.selectors[hidden] { display: none; }
+
+.selectorsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.selectorsHeader h2 { font-size: 14px; font-weight: 600; }
+.selectors summary { cursor: pointer; font-weight: 600; line-height: 1.5; }
+.selectors details details { padding-block: 4px; }
+
+.selectors select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--elev2);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.selectors input[type="checkbox"] {
+  flex-shrink: 0;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.selectors label:has(input[type="checkbox"]:checked) { color: var(--accent); }
+
+.selectors button:not(:global(.button-primary)):not(:global(.button-secondary)) {
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.selectors :global(.button-secondary),
+.evidenceSummary :global(.button-secondary) { background: var(--elev2); box-shadow: none; }
+.selectors :global(.grid) { grid-template-columns: minmax(0, 1fr); }
+.selectors label, .selectors p { overflow-wrap: anywhere; }
+
+.conversation {
+  overflow-y: auto;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.evidenceSummary {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.evidenceSummary p { overflow-wrap: anywhere; }
+.evidenceSummary button { flex-shrink: 0; }
+.chatPaper.chatPaper { box-shadow: none; }
+.transcript { scrollbar-color: var(--border) var(--panel); }
+.userMessage { width: fit-content; background: var(--elev); }
+.assistantMessage, .userMessage { border: 0; box-shadow: none; }
+.composerFooter { border-top: 1px solid var(--border-soft); }
+.composer { background: var(--elev); }
+@container task-qa (width < 760px) {
+  .selectors {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 10;
+    width: 100%;
+    max-height: 45%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
+  }
+}

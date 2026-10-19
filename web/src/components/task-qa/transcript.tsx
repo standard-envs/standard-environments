@@ -24,7 +24,7 @@ function MarkdownText({ text }: { text: string }) {
 export function UserMessage() {
   return (
     <MessagePrimitive.Root
-      className={`paper ${styles.chatPaper} ml-8 max-w-[75ch] rounded-lg border border-border-soft p-3`}
+      className={`${styles.userMessage} ml-auto max-w-[75ch] rounded-lg p-3`}
     >
       <div className="mb-1 text-xs text-muted">You</div>
       <MessagePrimitive.Content components={{ Text: MarkdownText }} />
@@ -36,7 +36,7 @@ export function UserMessage() {
 export function AssistantMessage() {
   return (
     <MessagePrimitive.Root
-      className={`paper ${styles.chatPaper} mr-3 max-w-[75ch] rounded-lg border border-border-soft p-3`}
+      className={`${styles.assistantMessage} max-w-[75ch] p-1`}
     >
       <div className="mb-1 text-xs text-muted">Task QA</div>
       <MessagePrimitive.Content components={{ Text: MarkdownText }} />

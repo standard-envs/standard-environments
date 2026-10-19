@@ -8,7 +8,7 @@ import {
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   qaRequest,
@@ -30,6 +30,11 @@ import type { TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 
 type MessageMode = "question" | "refine";
+
+/** Keep compact evidence counts readable for single sources. */
+function count(value: number, noun: string) {
+  return `${value} ${noun}${value === 1 ? "" : "s"}`;
+}
 
 /** Keep server history authoritative while applying ordered stream deltas locally. */
 export function Conversation({
@@ -70,6 +75,14 @@ export function Conversation({
   const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState<QaTurn | null>(null);
   const [savingContext, setSavingContext] = useState(false);
+  const layout = useRef<HTMLDivElement>(null);
+  const editSelection = useRef<HTMLButtonElement>(null);
+  const hideSelectors = useRef<HTMLButtonElement>(null);
+  const focusSelectors = useRef(false);
+  const selectorsId = useId();
+  const [compact, setCompact] = useState(false);
+  const [showSelectors, setShowSelectors] = useState<boolean | null>(null);
+  const selectorsOpen = showSelectors ?? !compact;
   const [mode, setMode] = useState<MessageMode>("question");
   const [canRefine, setCanRefine] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -92,6 +105,22 @@ export function Conversation({
     ["queued", "running"].includes(turn.status),
   );
   const ready = Boolean(row);
+
+  /** Move focus as the selectors open, before the user continues typing. */
+  useLayoutEffect(() => {
+    if (selectorsOpen && focusSelectors.current) {
+      hideSelectors.current?.focus();
+      focusSelectors.current = false;
+    }
+  }, [selectorsOpen]);
+
+  /** Adapt to the actual panel width, including the resizable floating workspace. */
+  useEffect(() => {
+    if (!layout.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 760));
+    observer.observe(layout.current);
+    return () => observer.disconnect();
+  }, []);
 
   /** Connect once after history loads; reconnect resumes rather than re-sending questions. */
   useEffect(() => {
@@ -281,8 +310,16 @@ export function Conversation({
     );
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="max-h-[25%] shrink-0 overflow-y-auto" aria-label="Task QA controls">
+      <div ref={layout} data-task-qa-layout className={styles.workspaceFrame}>
+      <ThreadPrimitive.Root className={styles.workspace} data-compact={compact}>
+        <aside id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} aria-label="Task QA controls">
+          <div className={styles.selectorsHeader}>
+            <h2>Selection</h2>
+            <button ref={hideSelectors} type="button" className="button-secondary" onClick={() => {
+              setShowSelectors(false);
+              editSelection.current?.focus();
+            }}>Hide selectors</button>
+          </div>
         {row ? (
           <EvidencePicker
             key={row.context_revision}
@@ -294,13 +331,36 @@ export function Conversation({
             saving={savingContext}
             onSave={saveContext}
             analyze={analyze}
+            initiallyOpen
           />
         ) : null}
-        {row ? <Refinement ref={refinement} row={row} benchmarkId={benchmarkId} active={mode === "refine"}
+        {row ? <Refinement ref={refinement} row={row} benchmarkId={benchmarkId} active={mode === "refine" ? true : undefined}
           onAvailabilityChange={setCanRefine} onObjectiveChange={(objective) => runtime.thread.composer.setText(objective)} /> : null}
-        </div>
+        </aside>
+        <div className={styles.conversation}>
+          <div className={styles.evidenceSummary} role="region" aria-label="Attached evidence">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">{row?.context.analyze_snapshot?.group_name ?? "Attached evidence"}</p>
+              <p className="text-xs text-muted">
+                {row ? `${count(row.context.group_ids.length + row.context.job_ids.length, "run")} · ${count(row.context.task_ids.length, "task")} · ${count(row.context.analysis_ids.length, "report")}` : "Loading saved selection…"}
+                {row?.context.trial_ids != null ? ` · ${count(row.context.trial_ids.length, "attempt")}` : ""}
+                {row?.context.analyze_snapshot ? ` · ${row.context.analyze_snapshot.rows.length} model rows` : row?.context.evidence_filter?.model_keys ? ` · ${row.context.evidence_filter.model_keys.length} model rows` : ""}
+              </p>
+              <p className="text-xs text-muted">Saved sources for future messages · {row?.context.editable_paths.length ?? 0} files allow prompt proposals</p>
+            </div>
+            <button ref={editSelection} type="button" className="button-secondary" aria-controls={selectorsId}
+              aria-expanded={selectorsOpen} onClick={() => {
+                if (selectorsOpen) hideSelectors.current?.focus();
+                else {
+                  focusSelectors.current = true;
+                  setShowSelectors(true);
+                }
+              }}>
+              Edit selection
+            </button>
+          </div>
         <ThreadPrimitive.Viewport
-          className={`paper ${styles.chatPaper} min-h-20 flex-1 space-y-4 overflow-y-auto rounded-t-xl rounded-b-none border border-border-soft border-b-0 p-3`}
+          className={`paper ${styles.chatPaper} ${styles.transcript} min-h-20 flex-1 space-y-5 overflow-y-auto p-4`}
         >
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
@@ -463,15 +523,15 @@ export function Conversation({
           ) : null}
         </ThreadPrimitive.Viewport>
         <footer
-          className="shrink-0 space-y-1 rounded-t-none rounded-b-xl border border-border-soft border-t-0 p-2"
+          className={`${styles.composerFooter} shrink-0 space-y-2 p-3`}
         >
           {error || row?.error ? (
             <p role="alert" className="text-sm text-err">
               {error ?? row?.error}
             </p>
           ) : null}
-          <ComposerPrimitive.Root className="rounded border border-border-soft p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1">
-            <div className="flex items-center gap-2 pb-1">
+          <ComposerPrimitive.Root className={`${styles.composer} rounded-lg border border-border p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1`}>
+            <div className="flex flex-wrap items-center gap-2 pb-2">
             <label className="flex shrink-0 items-center gap-2 text-xs">
               Action
               <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
@@ -479,6 +539,7 @@ export function Conversation({
                 onChange={(event) => {
                   if (event.target.value === "question" || event.target.value === "refine") {
                     setMode(event.target.value);
+                    if (event.target.value === "refine") setShowSelectors(true);
                   }
                 }}>
                 <option value="question">Ask a question</option>
@@ -529,7 +590,9 @@ export function Conversation({
             </a>
           ))}
         </footer>
+        </div>
       </ThreadPrimitive.Root>
+      </div>
     </AssistantRuntimeProvider>
   );
 }
