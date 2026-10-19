@@ -23,10 +23,11 @@ OWNER_ID = 130847618
 #: 2026-10-17..19); the 2026-10-19 Actions incident held one 52 min.
 STALL = timedelta(minutes=20)
 CI = "ci.yml"
+BUILD = "build-images.yml"
 MIGRATE = "migrate-database.yml"
 DEPLOY = "deploy.yml"
 LANDING = "deploy-landing.yml"
-CHAIN = (CI, "build-images.yml", MIGRATE, DEPLOY)
+CHAIN = (CI, BUILD, MIGRATE, DEPLOY)
 
 Run = dict[str, Any]
 
@@ -103,6 +104,20 @@ def chain_decision(snap: Snapshot, now: datetime) -> Decision:
     ]
     if moving:
         return Decision(None, f"run {moving[0]['id']} is still moving")
+    # Migrate waits on a successful Build; a failed one is not a lost event.
+    build = _newest(
+        run for run in snap.runs[BUILD] if str(run["display_title"]).endswith(snap.tip)
+    )
+    if (
+        build is not None
+        and build["status"] == "completed"
+        and build["conclusion"] != "success"
+    ):
+        return Decision(
+            None,
+            f"Build images run {build['id']} for {snap.tip} ended "
+            f"{build['conclusion']}; left for the owner",
+        )
     migrates = [
         run
         for run in snap.runs[MIGRATE]

@@ -348,8 +348,9 @@ unless `DEPLOY_PAUSED` is `true`.
 
 When GitHub drops an event, beast's release healer restarts the chain.
 `ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
-`~/ge-release`; `infra/beast/release.sh` links both units from that worktree and enables
-the timer on every release. The healer acts only when `main`'s tip has a green push CI by
+`~/ge-release`. After the orchestrator restarts, `infra/beast/release.sh` links both units
+from that worktree and enables the timer, when the released commit has them; a rollback to
+an older commit leaves the installed timer as it was. The healer acts only when `main`'s tip has a green push CI by
 actor `130847618` and no chain run is still moving. If, 20 minutes after that CI started,
 no Migrate run names the tip or no Deploy followed the newest one, it dispatches
 `migrate-database.yml` as the owner through beast's `gh` login. Healthy chains started
@@ -358,8 +359,12 @@ unfinished or it waits on approval: on 2026-10-19 a Build run read in progress f
 minutes after its jobs ended, and Migrate never started.
 
 The healer dispatches at most once per commit. It records each dispatch under the
-worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A Migrate
-that failed or was cancelled is left for the owner, and nothing runs while
+worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A Build
+images run for the tip that did not succeed, or a Migrate run that failed or was
+cancelled, is left for the owner: a
+failed Build stops Migrate on purpose, and a dispatch would migrate for images that never
+built. Just before dispatching, the healer re-reads `main`'s tip and sends nothing if it
+moved, so the next tick judges the new tip. Nothing runs while
 `DEPLOY_PAUSED` is `true`. A tip with no push CI is only logged, since Migrate's guard
 would refuse it. The landing site gets the same rule: when `landing/` changed since the
 last successful `deploy-landing.yml` run and the tip has no landing run, the healer

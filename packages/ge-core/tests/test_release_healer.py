@@ -300,3 +300,21 @@ def test_a_dispatch_main_moved_past_is_neither_sent_nor_recorded(
     healer.act(decision, tmp_path, INCIDENT, lambda workflow: False)
 
     assert healer.recorded(tmp_path, INCIDENT) == frozenset()
+
+
+def test_a_build_that_failed_is_left_for_the_owner() -> None:
+    """Review P1: a failed Build stops Migrate on purpose; dispatching it would apply a
+    migration for images that never built, so the healer leaves it."""
+    snap = _snap(
+        HEALTHY,
+        "2026-10-19T20:00:00Z",
+        drop=(39310945866, 39311005316),
+        overrides={39310459822: {"conclusion": "failure"}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
+
+    assert decision == healer.Decision(
+        None,
+        f"Build images run 39310459822 for {HEALTHY} ended failure; left for the owner",
+    )

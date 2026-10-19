@@ -26,11 +26,6 @@ fi
   && uv run --frozen python -m ge_core.pinned_clis check --bindir .ge-data/tools/clis/bin --home-base .ge-data/secrets/cli-homes)
 # The Actions runner is a system service with no login session; lingering keeps the bus here.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-# The release healer's units are linked from this worktree, so each release moves them.
-systemctl --user link "${worktree}/infra/beast/ge-release-healer.service" \
-  "${worktree}/infra/beast/ge-release-healer.timer"
-systemctl --user daemon-reload
-systemctl --user enable --now ge-release-healer.timer
 unit=ge-dataset-orchestrator
 systemctl --user restart "${unit}"
 # restart returns once the Type=simple process spawns; a startup crash shows only as
@@ -43,3 +38,11 @@ if ! systemctl --user is-active --quiet "${unit}" \
   exit 1
 fi
 echo "release.sh: ${unit} runs ${commit}"
+# The release healer's units, linked from this worktree so each release moves them; a
+# rollback to a commit older than them leaves the installed timer as it was.
+healer="${worktree}/infra/beast/ge-release-healer"
+if [[ -f "${healer}.service" && -f "${healer}.timer" ]]; then
+  systemctl --user link "${healer}.service" "${healer}.timer"
+  systemctl --user daemon-reload
+  systemctl --user enable --now ge-release-healer.timer
+fi

@@ -211,6 +211,11 @@ case " $* " in
     fi
     echo "$count" ;;
   *" is-active "*) [[ -z "${FAKE_CRASHLOOP:-}" ]] ;;
+  *" link "*)
+    # As on beast: "Failed to link unit: Unit <path> does not exist", exit 1.
+    for arg in "$@"; do
+      if [[ "$arg" == /* && ! -e "$arg" ]]; then exit 1; fi
+    done ;;
 esac
 """
 
@@ -287,17 +292,8 @@ def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
         f"{pinned} check --bindir .ge-data/tools/clis/bin"
         f" --home-base .ge-data/secrets/cli-homes @ {worktree}"
     )
-    # The release healer's units are linked from this worktree and its timer enabled.
-    units = f"{worktree}/infra/beast/ge-release-healer"
-    assert calls[3].startswith(
-        f"systemctl --user link {units}.service {units}.timer @ "
-    )
-    assert calls[4].startswith("systemctl --user daemon-reload @ ")
-    assert calls[5].startswith(
-        "systemctl --user enable --now ge-release-healer.timer @ "
-    )
-    assert calls[6].startswith("systemctl --user restart ge-dataset-orchestrator @ ")
-    assert [call for call in calls if " restart " in call] == calls[6:7]
+    assert calls[3].startswith("systemctl --user restart ge-dataset-orchestrator @ ")
+    assert [call for call in calls if " restart " in call] == calls[3:4]
 
 
 def test_a_later_release_moves_the_worktree_and_leaves_the_dev_checkout(
@@ -428,3 +424,38 @@ def test_a_hand_written_env_in_the_worktree_is_kept(beast: dict[str, object]) ->
     assert done.returncode == 0, done.stderr
     assert not (worktree / ".env").is_symlink()
     assert (worktree / ".env").read_text() == "GE_API_DATABASE_URL=beast\n"
+
+
+def test_a_rollback_to_a_release_without_the_healer_still_restarts(
+    beast: dict[str, object],
+) -> None:
+    """Review P2: a rollback releases a commit older than the healer's units; linking
+    them there would fail, so the orchestrator still moves and nothing is linked."""
+    root: Path = beast["root"]  # type: ignore[assignment]
+    first = beast["commits"][0]  # type: ignore[index]
+    origin = root / "origin"
+    units = origin / "infra" / "beast"
+    units.mkdir(parents=True)
+    for name in ("ge-release-healer.service", "ge-release-healer.timer"):
+        (units / name).write_text("[Unit]\n")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-q", "-m", "healer")
+    healer = _git(origin, "rev-parse", "HEAD")
+
+    assert _release(beast, healer).returncode == 0
+    log = root / "tools.log"
+    # A release that carries the units links them from its worktree after the restart.
+    linked = f"{root}/ge-release/infra/beast/ge-release-healer"
+    installed = [call.split(" @ ")[0] for call in log.read_text().splitlines()]
+    assert installed[-3:] == [
+        f"systemctl --user link {linked}.service {linked}.timer",
+        "systemctl --user daemon-reload",
+        "systemctl --user enable --now ge-release-healer.timer",
+    ]
+    log.write_text("")
+    rolled_back = _release(beast, first)
+
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    calls = log.read_text().splitlines()
+    assert [call for call in calls if " link " in call] == []
+    assert any(" restart ge-dataset-orchestrator " in call for call in calls)
