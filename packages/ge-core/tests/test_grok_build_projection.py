@@ -188,3 +188,64 @@ def test_two_outstanding_calls_each_keep_their_own_update() -> None:
     outputs = [s["observation"]["results"][0]["content"] for s in steps]
     assert "one" in outputs[0] and "two" in outputs[1]
     assert "one" not in outputs[1]
+
+
+#: A real grok 1.0.62 `security` step (job 15979071, 2026-10-19), cut verbatim: opening
+#: text, two tool calls with a streamed `thought` between them, closing text, `end`.
+FIXTURE_1062 = Path(__file__).parent / "fixtures" / "grok-build-1.0.62-stream.txt"
+
+
+def test_a_1062_stream_shows_reasoning_and_no_unrecognised_events() -> None:
+    """`thought`, `usage` and `end` are understood: the thought is the next call's
+    reasoning, and the total is the `end` event's, as Harbor reads it."""
+    lines = FIXTURE_1062.read_text().splitlines()
+    projection = GrokBuildProjector().project(lines)
+    messages = [s["message"] for s in projection.steps]
+    assert not [m for m in messages if m.startswith("Status: Unrecognized")]
+    reasoned = [s for s in projection.steps if "reasoning_content" in s]
+    assert [s["reasoning_content"] for s in reasoned] == [
+        "The skill file was truncated. I will read the remaining lines by line range."
+    ]
+    assert reasoned[0]["tool_calls"][0]["function_name"] == "run_terminal_command"
+    assert projection.total_tokens == 1_208_871
+
+
+def test_the_live_total_counts_calls_until_their_run_ends() -> None:
+    """Before `end` the total is the calls so far; `end` replaces them with its own."""
+    lines = FIXTURE_1062.read_text().splitlines()
+    projector = IncrementalGrokBuildProjector()
+    before_end = projector.feed(lines[:-1])
+    assert before_end.total_tokens == 14_796 + 21_421 + 69_757
+    second_run = _line(
+        type="usage",
+        usage={
+            "input_tokens": 100,
+            "output_tokens": 10,
+            "cache_read_input_tokens": 900,
+            "cache_creation_input_tokens": 0,
+            "reasoning_tokens": 0,
+        },
+    )
+    after = projector.feed([lines[-1], second_run])
+    assert after.total_tokens == 1_208_871 + 1_010
+
+
+def test_live_cost_is_estimated_from_grok_usage_in_the_shared_shape() -> None:
+    """The estimator gets input with cache included, as `estimate_live_cost` expects."""
+    seen: list[tuple[str | None, dict]] = []
+
+    def estimate(model: str | None, usage: dict) -> float:
+        """Record what the projector priced."""
+        seen.append((model, usage))
+        return 0.5
+
+    lines = FIXTURE_1062.read_text().splitlines()
+    projection = GrokBuildProjector(estimate_cost=estimate).project(lines)
+    assert projection.estimated_cost_usd == 0.5
+    assert seen[-1][1] == {
+        "input_tokens": 75_150 + 1_131_264,
+        "cached_input_tokens": 1_131_264,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 2_457,
+        "total_tokens": 1_208_871,
+    }
