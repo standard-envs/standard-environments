@@ -223,3 +223,85 @@ async def test_grouped_counts_deduplicate_membership_but_keep_each_publication(
             assert (
                 detail is not None and detail.scored_run_count == row.scored_run_count
             )
+
+
+async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
+    session, users
+):
+    """Repeated controlled and legacy labels reach final counts once per benchmark."""
+    from test_dataset_reads_api import _classify
+
+    from ge_api.routers.datasets import dataset_facets
+    from ge_api.services.dataset_filters import PublicationFilters
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark_count, controlled_count, legacy_count = 2, 32, 8
+    for index in range(benchmark_count):
+        seed = f"facet-work-{index}"
+        dataset_id = await _publication(
+            session,
+            name=seed,
+            seed=seed,
+            task_count=controlled_count + legacy_count,
+        )
+        for ordinal in range(controlled_count + legacy_count):
+            task = await _member(session, dataset_id, ordinal=ordinal, seed=seed)
+            task.domain = "Finance & Accounting"
+            task.category = "Research & Information Retrieval"
+            if ordinal < controlled_count:
+                await _classify(
+                    session,
+                    task,
+                    domain="finance_accounting",
+                    capability="research_information_retrieval",
+                )
+    await session.flush()
+    await session.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await session.execute(
+        sa.text("ANALYZE tasks, canonical_dataset_tasks, task_taxonomy_assignments")
+    )
+    statements = []
+    connection = await session.connection()
+
+    def capture(_conn, _cursor, statement, parameters, _context, _many):
+        """Retain the route's real aggregation for an execution-work budget."""
+        statements.append((statement, parameters))
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        for principal in (
+            None,
+            Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
+            Principal(user_id="dev-admin", role=Role.ADMIN),
+        ):
+            result = await dataset_facets(principal, session, PublicationFilters())
+            assert [(item.key, item.benchmark_count) for item in result.domains] == [
+                ("finance_accounting", benchmark_count)
+            ]
+            assert [
+                (item.key, item.benchmark_count) for item in result.capabilities
+            ] == [("research_information_retrieval", benchmark_count)]
+            assert result.categories == result.capabilities
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+    sql, parameters = statements[0]
+    plan = (
+        await connection.exec_driver_sql(
+            "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
+        )
+    ).scalar_one()[0]["Plan"]
+    counts = [
+        node
+        for node in _plan_nodes(plan)
+        if node["Node Type"] == "Aggregate"
+        and any(
+            "'domain'" in key or "'capability'" in key
+            for key in node.get("Group Key", [])
+        )
+        and not any("dataset_id" in key for key in node.get("Group Key", []))
+    ]
+    assert len(counts) == 2, plan
+    for node in counts:
+        input_rows = sum(child["Actual Rows"] for child in node.get("Plans", []))
+        assert input_rows <= benchmark_count * 2, input_rows
