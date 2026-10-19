@@ -124,6 +124,25 @@ it("refreshes cached partial named rewards when a retained run becomes terminal"
   expect(client.getQueryData(verifierKey)).toEqual(FINISHED);
 });
 
+it("refreshes cached finished-detail grading metadata when the source job becomes terminal", async () => {
+  const { client, fetchJob, verifier } = await renderWorkbench({ ...JOB, status: "running" });
+  verifier.mockRestore();
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).endsWith("/rewards")
+    ? Response.json([]) : Response.json({ details: null, errors: [], evidence_invalid: false })));
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "Grades" }));
+  await waitFor(() => expect(client.getQueryData<VerifierArtifacts>(verifierKey)?.exceptionType).toBeNull());
+  expect(api.fetchApiTrial).toHaveBeenCalledTimes(1);
+  vi.mocked(api.fetchApiTrial).mockResolvedValue(trialDetail(TRIAL_ID, {
+    exception_type: "VerifierError", score_reason: "no_answer",
+  }));
+  fetchJob.mockResolvedValue(JOB);
+  await act(async () => { await client.refetchQueries({ queryKey: queryKeys.job(JOB_ID, OWNER) }); });
+  await waitFor(() => expect(client.getQueryData<VerifierArtifacts>(verifierKey)).toMatchObject({
+    exceptionType: "VerifierError", scoreReason: "no_answer",
+  }));
+  expect(api.fetchApiTrial).toHaveBeenCalledTimes(2);
+});
+
 it("refreshes a previously cached verifier when the retained ID arrives after terminal status", async () => {
   const { client, fetchJob, verifier } = await renderWorkbench({ ...JOB, trialIds: [] }, PARTIAL);
   expect(screen.queryByRole("tab", { name: "Grades" })).not.toBeInTheDocument();

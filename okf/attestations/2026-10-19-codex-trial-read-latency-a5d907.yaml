@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/trial-read-latency"
+  at: "2026-10-19T19:01:10Z"
+  kind: reread
+  status: pass
+  method: "Read the retained detail paragraph against the workbench terminal-state effect, trialDetailQuery freshness and the actual-verifier metadata transition regression. Existing initial inspector sharing and fresh rewards tests remain. Other note sections not reread."
+  details: "Terminal workbench refresh invalidates the exact viewer-scoped detail before refreshing verifier, preventing cached partial grading metadata from surviving completion."

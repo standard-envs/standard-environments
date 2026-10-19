@@ -46,6 +46,7 @@ import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
 import { fetchTrialTraces } from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
+import { trialDetailQuery } from "@/data/trial-detail-query";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
@@ -246,6 +247,9 @@ export function Workbench({
     if (retainedTrial && ["failed", "cancelled", "succeeded"].includes(job.status)) {
       void queryClient.invalidateQueries({
         queryKey: tracesQueryKey(retainedTrial, identity.userId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: trialDetailQuery(retainedTrial, identity.userId).queryKey,
       });
       void queryClient.invalidateQueries({
         queryKey: trialVerifierQuery(queryClient, retainedTrial, identity.userId).queryKey,
