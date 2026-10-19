@@ -12,9 +12,7 @@ tags:
   - cas
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - ".notes/planning/116-m3-private-apps-design.md"
-  - ".notes/planning/117-dataset-import-admin-ui-design.md"
+sources: []
 verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"

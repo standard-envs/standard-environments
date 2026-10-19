@@ -16,7 +16,6 @@ sources:
   - "packages/ge-adapter-apex/src/ge_adapter_apex/loader.py"
   - "packages/ge-adapter-apex/src/ge_adapter_apex/task-template/environment/Dockerfile"
   - ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
-  - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/conversion_failures.jsonl"
 verified:
   by: "claude/judge-error-messages"

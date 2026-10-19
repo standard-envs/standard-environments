@@ -21,8 +21,6 @@ sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
-  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
-  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "services/api/src/ge_api/services/results.py"
   - resource: "packages/ge-core/src/ge_core/harbor/reward_dimensions.py"
   - resource: "packages/ge-core/src/ge_core/harbor/verifier_details.py"
