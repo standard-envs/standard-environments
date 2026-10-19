@@ -5,6 +5,7 @@ import { GET } from "./route";
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** Stub `fetch` to answer with `response`, or reject when it is an Error. */
 function apiAnswers(response: Response | Error) {
   const fetch = vi.fn(async () => {
     if (response instanceof Error) throw response;

@@ -355,6 +355,8 @@ async def warm_runner_code(runners: Mapping[str, object]) -> None:
 def main() -> None:
     """Reload after schema or control-lease faults; leave other fatal errors to the
     operator."""
+    # Before settings load, so a crash reading them still logs in the alert format.
+    configure_process_logging()
     try:
         asyncio.run(run())
     except (

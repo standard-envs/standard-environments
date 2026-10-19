@@ -105,3 +105,37 @@ async def test_failure_without_reason_names_its_kind(session, users, caplog):
     [record] = _failure_lines(caplog)
     assert "kind=image_build " in record.getMessage()
     assert " reason=none " in record.getMessage()
+
+
+async def test_imported_external_failure_logs_nothing(session, users, caplog):
+    """A CLI-imported run that failed elsewhere is history, not a production failure."""
+    caplog.set_level(logging.WARNING, logger="ge_api.db.session")
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            submitted_by=users["contributor"],
+            status=RunStatus.FAILED,
+            harbor_job_config={},
+            environment="docker",
+            orchestration="external",
+        )
+    )
+    await session.commit()
+
+    assert _failure_lines(caplog) == []
+
+
+async def test_failure_in_a_released_savepoint_waits_for_the_outer_commit(
+    session, users, caplog
+):
+    """Releasing a savepoint is not a commit: an outer rollback leaves no line."""
+    job = await _running_job(session, users)
+    caplog.set_level(logging.WARNING, logger="ge_api.db.session")
+    await session.begin()
+
+    async with session.begin_nested():
+        job.status = RunStatus.FAILED
+    assert _failure_lines(caplog) == []
+    await session.rollback()
+
+    assert _failure_lines(caplog) == []

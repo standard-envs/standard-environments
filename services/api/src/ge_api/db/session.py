@@ -75,6 +75,9 @@ def _note_job_failures(session: Session, _context: Any) -> None:
     for row in (*session.new, *session.dirty):
         if not isinstance(row, JobSubmission) or row.status != RunStatus.FAILED:
             continue
+        # An imported external run failed elsewhere; nothing in production did.
+        if row.orchestration == "external":
+            continue
         if row not in session.new and not inspect(row).attrs.status.history.added:
             continue
         session.info.setdefault(_FAILED_KEY, {})[row.job_id] = (
@@ -93,6 +96,9 @@ def _forget_job_changes(session: Session) -> None:
 @event.listens_for(Session, "after_commit")
 def _log_job_failures(session: Session) -> None:
     """The production job-failure alert counts these lines (infra/control-plane/dev)."""
+    # A released savepoint also fires after_commit; wait for the outermost commit.
+    if session.get_nested_transaction() is not None:
+        return
     for line in session.info.pop(_FAILED_KEY, {}).values():
         logger.warning("%s", line)
 

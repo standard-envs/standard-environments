@@ -269,6 +269,8 @@ async def claim(
             # must never enter this diagnostic.
             candidate.status = RunStatus.FAILED
             candidate.finished_at = now
+            candidate.failure_reason = "environment_configuration"
+            candidate.failure_retryable = False
             candidate.last_error = (
                 "job environment refused before launch; unsupported selector "
                 f"name(s): {', '.join(refused)}"

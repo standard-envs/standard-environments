@@ -136,6 +136,25 @@ def test_entrypoint_logs_an_unexpected_crash_at_critical(monkeypatch, caplog) ->
     assert record.exc_info is not None
 
 
+def test_a_settings_crash_reaches_the_alert_format(tmp_path) -> None:
+    """A crash in settings, before run() logs, still carries the CRITICAL token."""
+    env = {**os.environ, "GE_WORKER_POLL_INTERVAL_SECONDS": "-1"}
+    completed = subprocess.run(
+        [sys.executable, "-m", "ge_worker.main"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert completed.returncode == 1
+    assert any(
+        line.split()[2:3] == ["CRITICAL"] and "worker crashed" in line
+        for line in completed.stderr.splitlines()
+    ), completed.stderr[-2000:]
+
+
 @pytest.mark.parametrize(
     "fault",
     [

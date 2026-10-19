@@ -90,6 +90,7 @@ async def test_a_blocked_log_handler_cannot_stop_the_exit(tmp_path) -> None:
         """Holds every record until the test releases it."""
 
         def emit(self, record: logging.LogRecord) -> None:
+            """Block until the test sets `released`."""
             released.wait()
 
     stuck = Stuck()
