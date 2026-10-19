@@ -19,8 +19,10 @@ function detail(overrides: Partial<api.AnalysisDetail> = {}): api.AnalysisDetail
   };
 }
 
+/** Restore real time and API spies after each cache-policy assertion. */
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
+/** Ready detail survives queued-history polls but expires after its bounded window. */
 it("reuses the pinned ready report during queued-history polls but rechecks after its freshness window", async () => {
   vi.useFakeTimers();
   const report = detail();
@@ -39,6 +41,7 @@ it("reuses the pinned ready report during queued-history polls but rechecks afte
   client.clear();
 });
 
+/** Queued detail refreshes immediately and remains isolated by viewer. */
 it("refreshes a selected queued detail and never shares it across viewers", async () => {
   const queued = detail({ status: "queued", fileCount: null, files: [] });
   const read = vi.spyOn(api, "fetchAnalysis").mockResolvedValueOnce(queued).mockResolvedValue(detail());

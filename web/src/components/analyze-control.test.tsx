@@ -55,6 +55,7 @@ function renderWith(ui: ReactNode, refusal: analysesApi.LaunchRefusal | null = n
   return render(<QueryClientProvider client={queries}>{ui}</QueryClientProvider>);
 }
 
+/** Shared history avoids duplicate reads while queued polling stops once ready. */
 it("shares history with report loading and keeps queued updates until the report is ready", async () => {
   vi.useFakeTimers();
   try {

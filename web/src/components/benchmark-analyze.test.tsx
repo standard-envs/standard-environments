@@ -77,6 +77,7 @@ function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient(
   });
 }
 
+/** Loaded parent submitters authorize model rows without extra ownership reads. */
 it("uses the parent run list for model-row ownership without fetching each full run", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -92,6 +93,7 @@ it("uses the parent run list for model-row ownership without fetching each full 
   expect(fetchRunGroups).not.toHaveBeenCalled();
 });
 
+/** Admin launch rights require no per-run ownership fetches. */
 it("allows admins to launch model-row analyses without fetching run ownership", async () => {
   identityStore.setIdentity(identityStore.PRESETS.admin);
   window.history.replaceState(null, "", "/?view=analyze&compare=");
@@ -102,6 +104,7 @@ it("allows admins to launch model-row analyses without fetching run ownership", 
   expect(fetchRunGroup).not.toHaveBeenCalled();
 });
 
+/** Cached immutable submitters stay reusable beyond live run-detail freshness. */
 it("keeps immutable off-page ownership cached after other run details become stale", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -116,6 +119,7 @@ it("keeps immutable off-page ownership cached after other run details become sta
   expect(fetchRunGroup).not.toHaveBeenCalled();
 });
 
+/** Foreign submitters stay blocked while only missing owners require a read. */
 it("keeps foreign cached owners blocked and reads only missing owners", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -132,6 +136,7 @@ it("keeps foreign cached owners blocked and reads only missing owners", async ()
   expect(fetchRunGroup).toHaveBeenCalledExactlyOnceWith(missing, expect.anything());
 });
 
+/** Report selection and rendered results share one ready detail read. */
 it("reuses a ready report detail between report selection and its rendered results", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const user = userEvent.setup();
