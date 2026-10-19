@@ -1712,3 +1712,55 @@ def test_the_round_identity_ignores_the_judge_and_nothing_else() -> None:
     for key in document.keys() - {"judge"}:
         changed = {**document, key: "changed"}
         assert round_identity_digest(changed) != digest, key
+
+
+def test_a_native_run_on_a_harness_with_a_gateway_channel_keeps_its_provider() -> None:
+    """A grok-build run on the owner's xAI sign-in names `xai/grok-4.7`, not the gateway
+    channel's `openai/` prefix; it is the native provider's model, not unresolved."""
+    from pathlib import Path
+
+    recorded = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "evaluation_config"
+            / "grok-build-native-2026-10-19.json"
+        ).read_text()
+    )
+    trial = {"agent_info": recorded["agent_info"], "config": recorded["config"]}
+
+    resolved = evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_OAUTH,
+        agent_credential_provider=CredentialProvider.XAI,
+    )
+
+    assert resolved is not None
+    config, _ = resolved
+    assert (config["harness"], config["harness_version"]) == ("grok-build", "1.0.62")
+    assert (config["model_provider"], config["model_name"]) == ("xai", "grok-4.7")
+
+
+def test_a_gateway_routed_run_still_needs_the_channel_prefix() -> None:
+    """The native fallback is for runs without a gateway route: a routed grok-build run
+    that names another prefix stays unresolved."""
+    from pathlib import Path
+
+    recorded = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "evaluation_config"
+            / "grok-build-native-2026-10-19.json"
+        ).read_text()
+    )
+    trial = {"agent_info": recorded["agent_info"], "config": recorded["config"]}
+
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.PLATFORM,
+            uses_gateway_route=True,
+        )
+        is None
+    )
