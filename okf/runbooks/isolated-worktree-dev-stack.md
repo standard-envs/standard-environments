@@ -66,6 +66,11 @@ the staging application has callbacks registered for web ports 3000 and 3028 onl
 (Playwright was retired on 2026-09-10); a real
 WorkOS login and production run authorization remain separate release gates.
 
+The optional Zero client shares query sources with `services/zero`. Next's Turbopack
+and webpack aliases resolve those imports through the web package's Zero installation,
+so separate service and web dependency installs cannot create two client runtimes.
+Leave `NEXT_PUBLIC_GE_ZERO_URL` unset to use prepared REST reads without a replica.
+
 ## 1. Pick ports that do not collide
 
 | Stack | API | Web | Worker |
