@@ -106,15 +106,15 @@ def _payload(*steps: str, kept: bool = True, top: bool = False) -> dict[str, obj
     }
 
 
-def test_a_shared_reviewer_step_needs_the_recorded_container() -> None:
-    """Harbor rebuilds a shared step's container from the trial's records: without
-    them (trials before 2026-10-15) the refusal names the step, with them it grades."""
-    refusal = harbor_regrade_refusal(
-        _SHARED_REVIEWERS, _payload("security", "validator", kept=False)
+def test_a_shared_reviewer_step_regrades_without_a_recorded_container() -> None:
+    """Trial 9936ea3f (ge-x632 v4, before 2026-10-15) kept no container records:
+    Harbor keeps those shared steps' recorded verdicts, so its own version regrades."""
+    assert (
+        harbor_regrade_refusal(
+            _SHARED_REVIEWERS, _payload("security", "validator", kept=False)
+        )
+        is None
     )
-    assert refusal is not None
-    assert "security" in refusal
-    assert "container state" in refusal
     assert (
         harbor_regrade_refusal(_SHARED_REVIEWERS, _payload("security", "validator"))
         is None
@@ -131,13 +131,13 @@ def test_a_multi_step_task_with_separate_verifiers_is_regradable() -> None:
     )
 
 
-def test_a_single_step_task_follows_its_verifier_mode() -> None:
-    """A shared single-step task needs the trial's own record; separate needs none."""
+def test_a_single_step_task_regrades_in_either_verifier_mode() -> None:
+    """A shared single-step trial without its own record keeps its recorded verdict."""
     shared = _SINGLE_STEP.format(mode="shared")
     assert (
         harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), _payload()) is None
     )
-    assert harbor_regrade_refusal(shared, _payload()) is not None
+    assert harbor_regrade_refusal(shared, _payload()) is None
     assert harbor_regrade_refusal(shared, _payload(top=True)) is None
 
 
@@ -217,7 +217,7 @@ def test_a_recorded_step_with_no_folder_is_incomplete(tmp_path) -> None:
 
 
 def test_a_malformed_stored_record_reads_as_missing() -> None:
-    """Review: a record that does not parse is refused like no record, not raised."""
+    """Review: a record that does not parse reads like no record, so is not refused."""
     payload = {
         "agent_result": None,
         "step_results": [
@@ -225,8 +225,7 @@ def test_a_malformed_stored_record_reads_as_missing() -> None:
             for name in ("security", "validator")
         ],
     }
-    refusal = harbor_regrade_refusal(_SHARED_REVIEWERS, payload)
-    assert refusal is not None and "security" in refusal
+    assert harbor_regrade_refusal(_SHARED_REVIEWERS, payload) is None
 
 
 def test_a_named_container_record_must_be_on_disk(tmp_path) -> None:

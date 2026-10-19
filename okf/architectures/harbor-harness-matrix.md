@@ -366,9 +366,9 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `739a29aa`
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `870fd1c1`
 (fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
-2026-10-15, `c507634d` until 2026-10-17, `42931676` until 2026-10-18). What moved:
+2026-10-15, `c507634d` until 2026-10-17, `42931676`, `739a29aa` and then `04f3745a` until 2026-10-18). What moved:
 
 - 2026-10-18, harbor-patches#36, patch `prompt-cache-writes`: Harbor's LiteLLM client
   records each call's cache writes, and every Terminus-2 agent step carries them as
@@ -573,7 +573,7 @@ sends nothing for that agent, and the run's record states no `compact_at`.
 | Agent | Sent | Why it lands on N | Lands for C | Read in |
 | --- | --- | --- | --- | --- |
 | claude-code | env `CLAUDE_CODE_AUTO_COMPACT_WINDOW=148200` | it compacts 33,000 below that variable (20,000 held for output, 13,000 buffer); the variable has a floor of 100,000 and is capped by the 200,000 it assumes | 74,445 to 185,555 | Claude Code 2.1.292 package and its settings docs |
-| codex | kwarg `config.model_auto_compact_token_limit=115200` | its own token trigger, which Codex caps at 90% of the 272,000 it assumes | up to 272,000 | `openai/codex` `rust-v0.160.1`, `protocol/src/openai_models.rs` |
+| codex | kwarg `config.model_auto_compact_token_limit=115200` | its own token trigger, which Codex caps at 90% of the 272,000 it assumes; through a gateway it compacts locally, since Harbor names the gateway as its own provider (harbor-patches#38) and Codex sends server-side compaction only to the built-in OpenAI one | up to 272,000 | `openai/codex` `rust-v0.160.1`, `protocol/src/openai_models.rs`; `rust-v0.162.1` `model-provider/src/capabilities.rs` |
 | goose | env `GOOSE_AUTO_COMPACT_THRESHOLD=0.9` (N / 128,000) | it compacts once usage passes that share of the 128,000 it assumes; a share of 1 or more turns compaction off | up to 142,222 | `block/goose` `v1.53.0`, `crates/goose/src/context_mgmt/mod.rs` |
 | terminus-2 | kwarg `proactive_summarization_threshold=884800` (1,000,000 - N) | it summarizes once fewer than that many tokens are free of the 1,000,000 Harbor assumes | up to 1,111,111 | Harbor 0.22.0 `agents/terminus_2/terminus_2.py`, `llms/lite_llm.py` |
 | vibe | env `VIBE_AUTO_COMPACT_THRESHOLD=115200` | its own token trigger | any | `mistralai/mistral-vibe` `v2.26.0`, `auto_compact_threshold` |

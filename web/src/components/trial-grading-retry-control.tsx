@@ -17,6 +17,7 @@ import {
   type PlatformJobStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
+import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
 import {
   judgeConfigurationRefusal,
@@ -86,6 +87,8 @@ export function TrialGradingRetryControl({
   const [pickingJudge, setPickingJudge] = useState(false);
   // null keeps the server's default version (the trial's own when regradable).
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
+  // "" keeps the run's own lane; a lane is admitted as a fresh run's would be.
+  const [pickedLane, setPickedLane] = useState("");
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: async () => {
@@ -111,6 +114,9 @@ export function TrialGradingRetryControl({
       ? replacementJob.data.status
       : stateStatus;
   const active = isActiveStatus(replacementStatus);
+  // Readiness probes the daemon and Batch, so only a regradable trial asks (Codex).
+  const lanes =
+    useExecutionLanes(devUserId, state.data?.retryable === true).data?.lanes ?? [];
   // The job whose finish still owes a trial-wide refresh: set when a retry is
   // queued or seen active, cleared once its terminal state has been consumed.
   const watched = useRef<string | null>(null);
@@ -218,8 +224,34 @@ export function TrialGradingRetryControl({
           ))}
         </select>
       ) : null}
+      {lanes.length > 0 ? (
+        <select
+          className="input h-7 font-mono text-[10.5px]"
+          aria-label="Lane to grade on"
+          title="Where the regrade runs; the run's own lane unless you pick another"
+          value={pickedLane}
+          disabled={retry.isPending}
+          onChange={(event) => setPickedLane(event.target.value)}
+        >
+          <option value="">the run&apos;s lane</option>
+          {lanes.map((lane) => (
+            <option
+              key={lane.provider}
+              value={lane.provider}
+              disabled={!lane.ready && !lane.canPrepare}
+            >
+              {lane.ready || lane.canPrepare
+                ? lane.label
+                : `${lane.label} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
+            </option>
+          ))}
+        </select>
+      ) : null}
       {repeats ? null : (
-        <Button disabled={retry.isPending} onClick={() => retry.mutate({ taskId })}>
+        <Button
+          disabled={retry.isPending}
+          onClick={() => retry.mutate({ taskId, environment: pickedLane || undefined })}
+        >
           {retry.isPending ? "Retrying…" : "Retry grading"}
         </Button>
       )}
@@ -237,7 +269,9 @@ export function TrialGradingRetryControl({
             <JudgeRegradePicker
               devUserId={devUserId}
               pending={retry.isPending}
-              onSubmit={(request) => retry.mutate({ ...request, taskId })}
+              onSubmit={(request) =>
+                retry.mutate({ ...request, taskId, environment: pickedLane || undefined })
+              }
               onCancel={() => setPickingJudge(false)}
             />
           ) : null}

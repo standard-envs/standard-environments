@@ -786,10 +786,9 @@ do not become retryable. This adds no credential substitution or budget authorit
   run must have recorded a result (each step's for a multi-step trial,
   `regrade_policy.agent_outputs_recorded`), its source must be an ordinary Harbor
   run whose evidence is still reachable, Harbor must be able to regrade the
-  chosen task version from the trial's record (`harbor_regrade_refusal`, which
-  calls Harbor's `container_state_problem`: a step whose verifier, or a task whose
-  verifier, runs in shared mode needs the trial's container state record for it and
-  every earlier step, kept since 2026-10-15, as below), and no replacement may be queued or running
+  chosen task version from the trial's record (`harbor_regrade_refusal`: the same
+  ordered steps; since 2026-10-18 a missing container state record is no refusal,
+  as below), and no replacement may be queued or running
   (`grading_replacement_is_active`; a finished one, however it ended, is history).
   Since 2026-10-15 the request may name `task_id`, any version of the trial's task
   (same org and name) the user can see, and the job grades against that archive;
@@ -808,8 +807,8 @@ do not become retryable. This adds no credential substitution or budget authorit
   and the run-group Regrade offers a job graded in place when it kept its trial
   (2026-10-15). Both apply Harbor's rule to the trial's own version first
   (`regrade.stored_task_toml`, read once per bundle, then
-  `regrade.task_toml_regrade_reasons`), so a legacy shared trial with no record
-  is rerun by the round and offered only Retry by the panel. A trial's evidence is complete only when each container state
+  `regrade.task_toml_regrade_reasons`), so a trial whose steps differ from the
+  version is rerun by the round and offered only Retry by the panel. A trial's evidence is complete only when each container state
   folder its result names holds its `manifest.json` (`recorded_trial_complete`). The
   trial page names the grading version whenever the task has several. The digest no longer has to
   match: Harbor matches a recorded trial to a task by name, steps and artifact
@@ -839,8 +838,12 @@ do not become retryable. This adds no credential substitution or budget authorit
   sign-ins and settings); a system account's home such as `/var/www` is recorded. A
   regrade
   starts the task's agent environment, replays the records in order and runs that
-  verifier there. Trials recorded before then have no record, so their shared steps
-  stay unregradable, and the refusal says so. What went wrong last time is
+  verifier there. Trials recorded before then have no record: since 2026-10-18
+  (principal: remove the refusal; harbor-patches #37) Harbor keeps a shared step's
+  recorded verdict and verifier files instead (`carried_verdict_units`, marked
+  `carried_verdict` on the step result), and runs one with no recorded verdict in a
+  fresh container. Separate steps regrade as usual, so trial 9936ea3f (ge-x632 v4)
+  carries its seven reviewer checks and regrades its validator. This applies on every lane. What went wrong last time is
   reported on the trial's `attempt_failure`, not used as a gate. The request
   may name a `judge_credential_id` and reviewed `env` selectors; selectors go
   through the same `build_job_env` rule a submission uses; a request that
@@ -855,15 +858,22 @@ do not become retryable. This adds no credential substitution or budget authorit
   credential, or a self-hosted agent graded by any other judge, gets no route, so a
   stale or unloaded agent model never refuses or loads for a regrade; a hosted
   platform route with no judge credential is still cloned whole, since its env
-  then reaches the verifier. A switched judge gets a route rebuilt for it (ticket 445, below). Lane
-  follows the source: a worker-local
-  source (docker or gke) has `prepare_grading_retry` rebuild the one trial from
-  the tree it shipped (`LOCAL_SHIP_PHASE`, 457; `_shipped_trial_dir`,
+  then reaches the verifier. A switched judge gets a route rebuilt for it (ticket 445, below). The
+  lane is the source's unless the request names `environment` (2026-10-18, principal:
+  "the choice to run on gcp or local"); another lane is admitted exactly as a fresh
+  run's (`admit_version`, `resolve_sandbox`), refused by the deployment's lane list or
+  `regrade_lane_refusal`, and takes that admission's sandbox placement. The web
+  retry control offers the lanes a launch offers, defaulting to the run's own. Every
+  run's trials live in the one CAS bucket under the job that archived them
+  (`source_output_tree`: a worker-local run's shipped tree, else its `cas:` retained
+  output ref), so either lane can grade either lane's run. The run-group and round
+  regrades keep the slot's lane, since a slot is one lane's run. A worker-local
+  target has `prepare_grading_retry` rebuild the one trial from
+  that tree (`LOCAL_SHIP_PHASE`, 457; `_shipped_trial_dir`,
   `trial_subtree`), whether or not its folder is still on disk, and rehash it
   under the same evidence check; a trial name that is not one path segment is
-  refused ("retained trial path leaves its source job"); a Batch source builds the same agent-less `cas:`
-  `source_jobs` config the run-group grader retry builds and keeps the
-  source's sandbox placement; a lane the registry does not list
+  refused ("retained trial path leaves its source job"); a Batch target builds the same agent-less `cas:`
+  `source_jobs` config the run-group grader retry builds, naming the source's tree; a lane the registry does not list
   (`lane_for`), a remote source with no retained output ref, or a multi-slot
   remote source is refused with a reason rather than an error. `grading_judge_switchable` is kept on the trial detail for a web build
   one release behind and is always true since ticket 445. Regrading a
@@ -2062,6 +2072,13 @@ trial folder (`state/`, or `steps/<name>/state/` per step: `manifest.json` plus 
 changed files under `files/`, no links), so they ship with the run tree to the same
 place as its `agent/` and `artifacts/`, CAS included, and a regrade reads them from
 there (2026-10-15).
+
+A trial-page regrade reads its source run's tree from the shared CAS bucket on either
+lane, whichever lane produced it (2026-10-18, `jobs.source_output_tree`): a
+worker-local run's shipped tree (`LOCAL_SHIP_PHASE`) or a remote run's
+`cas:<digest>:<job_id>` retained output, the trial filed under
+`jobs/<job_id>/<trial>/` in both. A docker regrade rebuilds the one trial from it;
+a gcpbatch regrade names it as its CAS source.
 
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
 Its layered checkpoint includes both and is rooted by the digest-constrained

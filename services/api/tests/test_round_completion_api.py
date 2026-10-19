@@ -1367,15 +1367,15 @@ async def test_a_multi_step_trial_whose_agents_finished_is_planned_as_a_regrade(
     ]
 
 
-async def test_a_legacy_shared_step_trial_is_run_again_not_regraded(
+async def test_a_legacy_shared_step_trial_is_planned_as_a_regrade(
     client, session, users, fake_catalogs, bundle_storage, tmp_path
 ) -> None:
-    """Codex review, PR 978: a trial whose shared steps kept no container record
-    cannot be regraded (Harbor's rule), so the round runs the task again."""
+    """A trial whose shared steps kept no container record regrades since
+    2026-10-18 (Harbor keeps their recorded verdicts), so the round regrades it."""
     archive = await _two_step_archive(session, bundle_storage, tmp_path, "shared")
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     ungraded = children[1]
-    await _ungraded_trial(
+    trial = await _ungraded_trial(
         session,
         ungraded,
         task_digest=await _task_digest(session, ungraded.task_id),
@@ -1388,8 +1388,9 @@ async def test_a_legacy_shared_step_trial_is_run_again_not_regraded(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["regrades"] == []
-    assert str(ungraded.task_id) in response.text
+    assert response.json()["regrades"] == [
+        {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
+    ]
 
 
 async def test_an_unreadable_task_bundle_answers_503_not_a_rerun(
@@ -1446,7 +1447,7 @@ async def test_round_planning_reads_each_task_bundle_once(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["regrades"] == []
+    assert len(response.json()["regrades"]) == 2
     assert reads == [archive]
 
 
