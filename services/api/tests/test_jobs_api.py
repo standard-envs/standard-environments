@@ -4242,6 +4242,43 @@ async def test_a_succeeded_regrade_names_the_trial_it_graded(
     assert while_newer_runs.json()["grading_retry_job_id"] == newer.json()["job_id"]
     assert while_newer_runs.json()["grading_retry_trial_id"] == str(regraded.trial_id)
 
+    # Batch ingestion gives sibling regrades the agent phase's window, so the
+    # newer one wins on its job, not on a tied trial finished_at.
+    newer_job = await session.get(JobSubmission, newer.json()["job_id"])
+    assert newer_job is not None
+    session.add(Job(job_id=newer_job.job_id, harbor_payload={}, n_total_trials=1))
+    newest = Trial(
+        trial_id=uuid4(),
+        job_id=newer_job.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+        finished_at=regraded.finished_at,
+    )
+    session.add(newest)
+    newer_job.status = RunStatus.SUCCEEDED
+    newer_job.finished_at = replacement.finished_at
+    # Separate requests in production; one test transaction gives both one now().
+    newer_job.submitted_at = replacement.submitted_at + timedelta(seconds=1)
+    await session.flush()
+    both = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert both.json()["grading_retry_trial_id"] == str(newest.trial_id)
+
+    # A purged regrade's grades are gone, so the older retained one is shown.
+    newer_job.purged_at = datetime.now(UTC)
+    await session.flush()
+    after_purge = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert after_purge.json()["grading_retry_trial_id"] == str(regraded.trial_id)
+
 
 async def test_a_nonretryable_grading_replacement_no_longer_blocks_a_new_regrade(
     client, api_app, session, users, task, tmp_path
