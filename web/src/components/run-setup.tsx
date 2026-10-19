@@ -45,6 +45,7 @@ import {
   gatewayPickPastPage,
   agentForCredential,
   catalogUnavailableReasonLabel,
+  credentialChoicesCap,
   credentialListingRefusal,
   rosterWithListings,
   studioLoadNoticeText,
@@ -217,8 +218,8 @@ function nativeCredentialRefusal(
     return `The selected credential cannot run ${agent.name}.`;
   }
   if (
-    agent.credentialChoices?.length &&
-    !agent.credentialChoices.some(
+    credentialChoicesCap(agent, selected.provider) &&
+    !agent.credentialChoices?.some(
       (choice) => choice.credentialId === target.credentialId,
     )
   ) {

@@ -5059,4 +5059,29 @@ describe("AgentSelector with a native choice from another provider (grok-build, 
     };
     expect(runTargetRefusal([grok], [onXai], undefined, vault)).toBeNull();
   });
+
+  it("still launches on the OpenRouter key: the xAI choice caps only xAI rows", () => {
+    const onOpenRouter: RunTargetSelection = {
+      harness: "grok-build",
+      providerModelId: "vendor/paid",
+      credentialId: OPENROUTER_ID,
+      credentialSource: "byo_api_key",
+    };
+    expect(runTargetRefusal([grok], [onOpenRouter], undefined, vault)).toBeNull();
+  });
+
+  it("keeps an OpenRouter model when switching back from the xAI sign-in", async () => {
+    const onChange = vi.fn();
+    render(<Stateful onChange={onChange} />);
+    await userEvent.selectOptions(route(), XAI_ID);
+    await userEvent.selectOptions(route(), OPENROUTER_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        harness: "grok-build",
+        providerModelId: "vendor/paid",
+        credentialId: OPENROUTER_ID,
+        credentialSource: "byo_api_key",
+      }),
+    ]);
+  });
 });

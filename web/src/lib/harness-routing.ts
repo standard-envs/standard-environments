@@ -289,6 +289,17 @@ export function agentOffersModel(
   return agent.modelCatalog.choices.includes(providerModelId);
 }
 
+/** Whether the roster's choice list caps this provider's rows: a usable row of a
+ *  capped provider is offered only when listed (PR 379 r5); other providers are not capped. */
+export function credentialChoicesCap(
+  agent: AgentRosterEntry,
+  provider: CredentialProvider,
+): boolean {
+  return (agent.credentialChoices ?? []).some(
+    (choice) => (choice.provider ?? agent.credentialProvider) === provider,
+  );
+}
+
 /** The agent as one picked credential sees it: that choice's catalog becomes the
  *  native catalog, so every model and route check follows the pick (PR 379). */
 export function agentForCredential(
