@@ -228,7 +228,12 @@ async def load_trial_detail(
                     JobSubmission.retry_of_trial_id == trial.trial_id,
                     JobSubmission.status == RunStatus.SUCCEEDED,
                 )
-                .order_by(Trial.finished_at.desc().nulls_last())
+                .order_by(
+                    JobSubmission.finished_at.desc().nulls_last(),
+                    JobSubmission.submitted_at.desc(),
+                    Trial.finished_at.desc().nulls_last(),
+                    Trial.trial_id.desc(),
+                )
                 .limit(1)
             )
         if detail.grading_retry_reason is None:

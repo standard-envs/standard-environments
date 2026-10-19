@@ -1188,6 +1188,7 @@ const storedCriteriaSchema = z
 const trialExceptionSchema = z
   .object({
     task_id: z.string().uuid().nullable().optional(),
+    job_id: z.string().uuid().nullable().optional(),
     grading_retry_job_id: z.string().uuid().nullable().optional(),
     grading_retry_trial_id: z.string().uuid().nullable().optional(),
     exception_type: z.string().nullable().optional(),
@@ -1388,9 +1389,7 @@ export async function fetchTrialVerifier(
   if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
     // An unreadable regrade leaves the original's grading in place, not an error.
     const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
-    if (regraded !== null) {
-      return { ...regraded, regrade: { jobId: retry?.grading_retry_job_id ?? null } };
-    }
+    if (regraded !== null) return regraded;
   }
   if (rewardPayload === null) return null;
   const rows = z.array(rewardRowSchema).parse(rewardPayload);
@@ -1431,6 +1430,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
+    // Named from the regrade trial itself: a later pending regrade is not its job.
+    ...(followRegrade ? {} : { regrade: { jobId: retry?.job_id ?? null } }),
   };
 }
 

@@ -1213,13 +1213,15 @@ describe("trial traces", () => {
   it("shows a succeeded regrade's grading for the trial it regraded", async () => {
     const regrade = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
     const job = "33e5168a-b0a0-4434-a517-d99bc2ebae91";
+    // A later regrade still pending is the latest job; the grades are the older one's.
+    const pending = "5d0c1b6e-1f0a-4f55-9f6c-2a7b1d3e9c40";
     vi.stubGlobal("fetch", routed({
       [`/trials/${TRIAL}/rewards`]: [
         { dimension: "reward", value: null, status: "errored" },
       ],
       [`/trials/${TRIAL}`]: {
         exception_type: null,
-        grading_retry_job_id: job,
+        grading_retry_job_id: pending,
         grading_retry_trial_id: regrade,
       },
       [`/trials/${regrade}/rewards`]: [
@@ -1228,9 +1230,10 @@ describe("trial traces", () => {
       ],
       // A regrade's own detail names itself; that link is not followed again.
       [`/trials/${regrade}`]: {
+        job_id: job,
         exception_type: null,
-        grading_retry_job_id: job,
-        grading_retry_trial_id: regrade,
+        grading_retry_job_id: pending,
+        grading_retry_trial_id: null,
       },
     }));
 
