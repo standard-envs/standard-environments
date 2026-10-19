@@ -35,7 +35,10 @@ still evaluates current caller permissions and mutable workspace gates on every 
 A cold workspace read can prepare and store content from the original bundle.
 
 The schema guard permits the prepared task `document` and trial `metadata` JSON
-columns; readers validate whole documents and query relational revision fields.
+columns; SQL queries relational identity and revision fields rather than JSON fields.
+Preparation serializes task content and bounds and scrubs trial metadata. Task reads
+validate criteria only; instruction, TOML and trial metadata have no whole-document
+read-time validation and come directly from the stored projection.
 
 Completed trajectory playback stores scrubbed metadata separately from ordered ATIF
 steps. A normal step fits one chunk; larger steps use ordered fragments, each no more

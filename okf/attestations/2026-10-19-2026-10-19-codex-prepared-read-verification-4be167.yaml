@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched note bodies for Zero flag, deployment registry, prepared projection columns and historical user seeds; no altered behavior claim found. Other body text not reread."
   details: "Only shared registry/template declaration and migration verification fixtures change; no QA or Skill2Env runtime behavior changes."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/prepared-read-verification"
+  at: "2026-10-19T18:55:02Z"
+  kind: reread
+  status: pass
+  method: "Read stored_task_display, task_display_document, store_task_display, playback_chunks and projection_response: only task criteria are validated on read; instruction/TOML and trial metadata are returned from stored projections, while preparation bounds and scrubs trial content. Other note sections not reread."
+  details: "Corrected whole-document read validation overstatement from Codex review; no runtime validation changes."
