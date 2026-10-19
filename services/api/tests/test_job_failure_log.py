@@ -158,3 +158,17 @@ async def test_a_rolled_back_savepoint_keeps_the_outer_failure(session, users, c
 
     lines = [record.getMessage() for record in _failure_lines(caplog)]
     assert [line.split()[2] for line in lines] == [f"job_id={failed.job_id}"]
+
+
+async def test_a_failure_undone_before_commit_logs_nothing(session, users, caplog):
+    """A job flushed as failed, then moved on before commit, did not fail."""
+    job = await _running_job(session, users)
+    caplog.set_level(logging.WARNING, logger="ge_api.db.session")
+    caplog.clear()
+
+    job.status = RunStatus.FAILED
+    await session.flush()
+    job.status = RunStatus.RUNNING
+    await session.commit()
+
+    assert _failure_lines(caplog) == []

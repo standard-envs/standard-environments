@@ -202,7 +202,7 @@ resource "google_monitoring_alert_policy" "uptime" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "https://${var.public_web_host}${local.uptime_paths[each.key].path} failed from two or more regions for two minutes. If /health fails too, the tunnel or web is down; if only /health/api fails, a 503 means the API's database or storage is down and a timeout means the API is hung. ${local.runbook}"
+    content   = "https://${var.public_web_host}${local.uptime_paths[each.key].path} failed from two or more regions for two minutes. If /health fails too, the tunnel or web is down; if only /health/api fails, the API or its database or storage is down or hung (it answers 503 after 8 s); the web log names which. ${local.runbook}"
     mime_type = "text/markdown"
   }
 }

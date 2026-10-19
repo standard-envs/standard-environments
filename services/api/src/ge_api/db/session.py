@@ -73,7 +73,13 @@ def _note_job_failures(session: Session, _context: Any) -> None:
     from ge_core.ports.runner import RunStatus
 
     for row in (*session.new, *session.dirty):
-        if not isinstance(row, JobSubmission) or row.status != RunStatus.FAILED:
+        if not isinstance(row, JobSubmission):
+            continue
+        if row.status != RunStatus.FAILED:
+            # Moved off `failed` before commit: the database will not hold the failure.
+            if inspect(row).attrs.status.history.added:
+                for lines in session.info.get(_FAILED_KEY, {}).values():
+                    lines.pop(row.job_id, None)
             continue
         # An imported external run failed elsewhere; nothing in production did.
         if row.orchestration == "external":

@@ -23,7 +23,10 @@ it("answers ok when the API is ready", async () => {
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ status: "ok" });
   expect(response.headers.get("cache-control")).toBe("no-store");
-  expect(fetch).toHaveBeenCalledWith("http://localhost:8001/health/ready", { cache: "no-store" });
+  expect(fetch).toHaveBeenCalledWith("http://localhost:8001/health/ready", {
+    cache: "no-store",
+    signal: expect.any(AbortSignal),
+  });
 });
 
 it("answers 503 without the API's detail when a dependency is down", async () => {
@@ -75,4 +78,28 @@ it("asks the API again once the shared call has finished", async () => {
   await GET();
 
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("gives up on a hung API before the uptime check does, then asks afresh", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetch = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const hung = GET();
+    await vi.advanceTimersByTimeAsync(8_000);
+    const response = await hung;
+
+    expect(response.status).toBe(503);
+    void GET();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(8_000);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -7,13 +7,16 @@ export const dynamic = "force-dynamic";
 // holds at most one API database connection, and no answer outlives its call.
 let inFlight: Promise<boolean> | null = null;
 
+// Under the uptime check's 10 s timeout (infra/control-plane/dev/alerting.tf), so a hung API
+// answers 503 and the shared call clears for the next probe.
+const DEADLINE_MS = 8_000;
+
 /** Whether the API answers /health/ready with `status: "ok"`; the detail goes to the log. */
 async function apiReady(upstream: string): Promise<boolean> {
+  const abort = new AbortController();
+  const deadline = setTimeout(() => abort.abort(), DEADLINE_MS);
   try {
-    // No timeout of our own (review, PR alerting): a hung API makes the uptime check time
-    // out, which alerts. /health passing at the same moment names the API, and the few
-    // probes it holds open (six regions a minute) cost nothing measurable.
-    const response = await fetch(`${upstream}/health/ready`, { cache: "no-store" });
+    const response = await fetch(`${upstream}/health/ready`, { cache: "no-store", signal: abort.signal });
     const body = response.ok ? await response.json() : null;
     const ready = body?.status === "ok";
     // The detail stays in the web log; the public body says only ok or degraded.
@@ -22,6 +25,8 @@ async function apiReady(upstream: string): Promise<boolean> {
   } catch (error) {
     console.error("API not ready", error);
     return false;
+  } finally {
+    clearTimeout(deadline);
   }
 }
 
