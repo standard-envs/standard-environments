@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
@@ -57,15 +57,17 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   return <ZeroReadContext.Provider value={connection?.userId === userId ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>;
 }
 
-/** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
-export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: string, enabled: boolean) {
+type DisplayView = { addListener(listener: (row: unknown) => void): () => void; destroy(): void };
+
+/** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
+function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean) {
   const zero = useContext(ZeroReadContext);
   const { identity } = useIdentity();
-  const key = `${identity.userId}:${trialId ?? ""}:${artifactPath}`;
+  const key = JSON.stringify([identity.userId, resourceKey]);
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; revokedAt?: number }>();
   useEffect(() => {
-    if (!zero || !enabled || !trialId) return;
-    const view = zero.materialize(queries.trials.display({ trialId, artifactPath }), { ttl: 60 });
+    if (!zero || !enabled || !resourceKey) return;
+    const view = materialize(zero);
     let hadRow = false;
     let revokedAt: number | undefined;
     const unsubscribe = view.addListener((row) => {
@@ -74,31 +76,21 @@ export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: s
       setSnapshot((previous) => ({ zero, key, row, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
     });
     return () => { unsubscribe(); view.destroy(); };
-  }, [zero, enabled, trialId, artifactPath, key]);
+  }, [zero, enabled, resourceKey, materialize, key]);
   if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
   return enabled && zero && snapshot?.zero === zero && snapshot.key === key ? snapshot.row : undefined;
 }
 
+/** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
+export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: string, enabled: boolean) {
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.trials.display({ trialId: trialId as string, artifactPath }), { ttl: 60 }), [trialId, artifactPath]);
+  return useZeroDisplay(trialId ? JSON.stringify([trialId, artifactPath]) : undefined, materialize, enabled);
+}
+
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
-  const zero = useContext(ZeroReadContext);
-  const { identity } = useIdentity();
-  const key = `${identity.userId}:${taskId ?? ""}`;
-  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; revokedAt?: number }>();
-  useEffect(() => {
-    if (!zero || !enabled || !taskId) return;
-    const view = zero.materialize(queries.tasks.display({ taskId }), { ttl: 60 });
-    let hadRow = false;
-    let revokedAt: number | undefined;
-    const unsubscribe = view.addListener((row) => {
-      if (row) { hadRow = true; revokedAt = undefined; }
-      else if (hadRow && revokedAt === undefined) revokedAt = Date.now();
-      setSnapshot((previous) => ({ zero, key, row, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
-    });
-    return () => { unsubscribe(); view.destroy(); };
-  }, [zero, enabled, taskId, key]);
-  if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
-  return enabled && zero && snapshot?.zero === zero && snapshot.key === key ? snapshot.row : undefined;
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);
+  return useZeroDisplay(taskId, materialize, enabled);
 }
 
 /** Share named replica queries with the route's intent prefetch. */

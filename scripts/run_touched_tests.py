@@ -541,6 +541,8 @@ def execute_gate(paths: list[str]) -> None:
     """Run affected contracts, language checks and behavioral tests for one tree."""
     roots, web, unknown = touched_surfaces(paths)
     unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
+    # Scoped-only verification was explicitly requested with the display-read work.
+    # Keep unknown code fail-closed until its owning surface is registered.
     if unmapped_code:
         raise ValueError(
             f"pre-push: unmapped code {unmapped_code!r}; add an owning test surface "

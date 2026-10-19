@@ -7,6 +7,9 @@ tags: [architecture, performance, transcripts]
 status: draft
 sources:
   - "services/api/src/ge_api/services/task_display.py"
+  - "services/api/src/ge_api/services/task_config.py"
+  - "services/api/src/ge_api/services/display_limits.py"
+  - "services/api/src/ge_api/services/display_purge.py"
   - "services/api/src/ge_api/services/trial_display.py"
   - "services/api/src/ge_api/services/display_preparation.py"
   - "services/api/src/ge_api/services/display_scrub.py"
@@ -36,6 +39,14 @@ steps. A normal step fits one chunk; larger steps use ordered fragments, each no
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
 steps as they arrive. The root trajectory and each retained step trajectory use the
 same contract across harnesses and lanes. Live runs keep their streaming path.
+Preparation caps each source and serialized artifact at 64 MiB and each artifact at
+4096 chunks, and retains at most 128 MiB of prepared metadata and chunk content per trial.
+It checks native source size before folding, checks complete input before scrubbing,
+scrubs one complete step at a time, and inserts at most 32 chunks per batch.
+Scopes that exceed a preparation limit publish `unavailable` with `display_limit`;
+they are never truncated, and retained original files remain downloadable.
+An absent step stays pending while the trial's preparation request is active;
+only a completed preparation can establish that the step artifact is absent.
 
 A durable database queue leases preparation to a serial control-worker consumer.
 Publication, terminal ingestion and source changes enqueue work. Preparation publishes
@@ -68,7 +79,9 @@ queries are bounded by count, bytes and time, and keys include user and revision
 ## Optional Zero pilot
 
 Zero is disabled unless both deployment configuration and the browser endpoint enable
-it. The browser obtains a dedicated five-minute token through the existing authenticated
+it. Explicit database activation is also required; migrations leave authorization
+invalidation triggers absent while the pilot is disabled.
+The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.
 
@@ -86,6 +99,8 @@ the bounded authenticated API. REST remains available when the replica is absent
 A removed replica row hides cached playback and explicitly revalidates metadata. A
 404 after known revocation shows an unavailable error and blocks legacy fallback,
 including cached legacy evidence, on every workbench and trial transcript path.
+A first Zero task digest matching the REST cache confirms that content without another
+workspace request; a first mismatched digest or later revision refreshes the workspace.
 Task projection removal likewise hides cached instruction and criteria until a fresh
 authorized workspace read succeeds; revocation markers survive replica disconnection.
 The pilot's infrastructure is opt-in; a code change alone does not provision it or

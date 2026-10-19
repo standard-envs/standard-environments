@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from ge_api.db.tables import (
-    DisplayProjectionJob,
     JobProviderPhase,
     JobSubmission,
     RunPurge,
@@ -28,10 +27,10 @@ from ge_api.db.tables import (
     RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
-    TrialDisplayProjection,
     TrialMetricProjection,
     TrialReward,
 )
+from ge_api.services.display_purge import delete_job_displays
 from ge_api.services.run_outputs import (
     REMOTE_PHASE_LANES,
     LiveRelayStore,
@@ -479,20 +478,7 @@ async def _purge_one_job(
             )
         )
     )
-    await session.execute(
-        sa.delete(TrialDisplayProjection).where(
-            TrialDisplayProjection.trial_id.in_(
-                sa.select(Trial.trial_id).where(Trial.job_id == job_id)
-            )
-        )
-    )
-    await session.execute(
-        sa.delete(DisplayProjectionJob).where(
-            DisplayProjectionJob.trial_id.in_(
-                sa.select(Trial.trial_id).where(Trial.job_id == job_id)
-            )
-        )
-    )
+    await delete_job_displays(session, job_id)
     job.purged_at = datetime.now(UTC)
     await session.flush()
     return PurgeJobOutcome(

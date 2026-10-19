@@ -8,7 +8,14 @@ import pytest
 import sqlalchemy as sa
 from pydantic import SecretStr
 
-from ge_api.db.tables import SyncAuthorizationEpoch, SyncReadGrant, Task, User
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    SyncAuthorizationEpoch,
+    SyncReadGrant,
+    Task,
+    User,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.sync_reads import TOKEN_AUDIENCE, TOKEN_ISSUER
 from ge_api.settings import ApiSettings
@@ -20,11 +27,12 @@ KEY = "sync-read-test-key-that-is-at-least-32-bytes"
 
 
 @pytest.fixture
-def sync_enabled(api_app, session):
+async def sync_enabled(api_app, session):
     """Enable dedicated replica tokens with live database identity resolution."""
     api_app.state.api_settings = ApiSettings(
         zero_enabled=True, zero_signing_secret=SecretStr(KEY)
     )
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
     original = api_app.state.services.identity
 
     class LiveIdentity:
@@ -241,3 +249,196 @@ async def test_permission_change_during_identity_resolution_refuses_grant(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(SyncReadGrant)) == 0
     )
+
+
+async def test_database_activation_is_required(client, session, users, api_app):
+    """An API flag alone cannot issue grants without installed invalidation triggers."""
+    api_app.state.api_settings = ApiSettings(
+        zero_enabled=True, zero_signing_secret=SecretStr(KEY)
+    )
+    token = await _token(client)
+    response = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"resources": []},
+    )
+    assert response.status_code == 503
+    assert await session.scalar(sa.select(SyncAuthorizationEpoch.enabled)) is False
+    assert (
+        await session.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_trigger "
+                "WHERE tgname LIKE 'sync_authorization_%'"
+            )
+        )
+        == 0
+    )
+
+
+async def test_disabled_database_writes_do_not_lock_authorization(isolated_engine):
+    """REST writes do not wait for a locked, inactive authorization epoch."""
+    async with isolated_engine.begin() as holder:
+        await holder.execute(
+            sa.text("SELECT * FROM sync_authorization_epoch FOR UPDATE")
+        )
+        async with isolated_engine.begin() as writer:
+            await writer.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+            await writer.execute(
+                sa.insert(User).values(user_id="sync-unlocked", role="contributor")
+            )
+            await writer.execute(
+                sa.update(User)
+                .where(User.user_id == "sync-unlocked")
+                .values(is_active=False)
+            )
+            assert await writer.scalar(sa.select(SyncAuthorizationEpoch.version)) == 1
+
+
+async def test_bulk_benchmark_reorder_invalidates_once(session, users, sync_enabled):
+    """A full-member reorder advances the epoch once for the whole statement."""
+    benchmark = CustomBenchmark(
+        owner_id="dev-contributor",
+        name="sync-reorder",
+        domain_keys=[],
+        capability_keys=[],
+        taxonomy_version="test",
+    )
+    session.add(benchmark)
+    await session.flush()
+    members = [
+        {
+            "task_id": uuid4(),
+            "org": "sync-reorder",
+            "name": str(index),
+            "version": 1,
+            "digest": "sha256:" + f"{index:064x}",
+            "title": "Reorder",
+            "domain": "office",
+            "state": ReviewState.DRAFT,
+            "contributor_id": "dev-contributor",
+        }
+        for index in range(256)
+    ]
+    await session.execute(sa.insert(Task), members)
+    await session.execute(
+        sa.insert(CustomBenchmarkTask),
+        [
+            {
+                "benchmark_id": benchmark.benchmark_id,
+                "ordinal": index,
+                "task_id": member["task_id"],
+                "task_digest": member["digest"],
+            }
+            for index, member in enumerate(members)
+        ],
+    )
+    before = await session.scalar(sa.select(SyncAuthorizationEpoch.version))
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        .values(ordinal=CustomBenchmarkTask.ordinal)
+    )
+    assert await session.scalar(sa.select(SyncAuthorizationEpoch.version)) == before + 1
+
+
+async def test_watched_updates_compare_policy_columns_per_identity(
+    session, users, sync_enabled
+):
+    """Ignore profile changes but invalidate cross-account role swaps."""
+    before = await session.scalar(sa.select(SyncAuthorizationEpoch.version))
+    await session.execute(sa.update(User).values(display_name="Updated profile"))
+    assert await session.scalar(sa.select(SyncAuthorizationEpoch.version)) == before
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id.in_(["dev-admin", "dev-contributor"]))
+        .values(
+            role=sa.case(
+                (User.user_id == "dev-admin", "contributor"), else_="admin"
+            ).cast(User.role.type)
+        )
+    )
+    assert await session.scalar(sa.select(SyncAuthorizationEpoch.version)) == before + 1
+
+
+async def test_deactivation_clears_grants_and_reactivation_never_restores_them(
+    client, session, users, sync_enabled
+):
+    """Deactivation clears grants; reactivation starts with a fresh barrier."""
+    token = await _token(client)
+    headers = {"authorization": f"Bearer {token}"}
+    await session.execute(
+        sa.insert(SyncReadGrant).values(
+            user_id="dev-contributor",
+            resource_kind="task",
+            resource_id=uuid4(),
+            epoch=await session.scalar(sa.select(SyncAuthorizationEpoch.version)),
+        )
+    )
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(false)"))
+    disabled_epoch = await session.scalar(sa.select(SyncAuthorizationEpoch.version))
+    assert await session.scalar(sa.select(SyncAuthorizationEpoch.enabled)) is False
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(SyncReadGrant)) == 0
+    )
+    assert (
+        await session.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_trigger "
+                "WHERE tgname LIKE 'sync_authorization_%'"
+            )
+        )
+        == 0
+    )
+    response = await client.post(
+        "/sync/authorize", headers=headers, json={"resources": []}
+    )
+    assert response.status_code == 503
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-contributor").values(is_active=False)
+    )
+    assert (
+        await session.scalar(sa.select(SyncAuthorizationEpoch.version))
+        == disabled_epoch
+    )
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    assert (
+        await session.scalar(sa.select(SyncAuthorizationEpoch.version)) > disabled_epoch
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(SyncReadGrant)) == 0
+    )
+    response = await client.post(
+        "/sync/authorize", headers=headers, json={"resources": []}
+    )
+    assert response.status_code == 401
+
+
+async def test_activation_waits_for_in_flight_authorization_writes(isolated_engine):
+    """Activation waits for policy writes that started without invalidation."""
+    async with isolated_engine.begin() as seed:
+        await seed.execute(
+            sa.insert(User).values(user_id="sync-activation", role="contributor")
+        )
+    async with isolated_engine.begin() as writer:
+        await writer.execute(
+            sa.update(User)
+            .where(User.user_id == "sync-activation")
+            .values(is_active=False)
+        )
+        with pytest.raises(sa.exc.DBAPIError, match="lock timeout"):
+            async with isolated_engine.begin() as activation:
+                await activation.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+                await activation.execute(
+                    sa.text("SELECT set_sync_authorization_enabled(true)")
+                )
+    async with isolated_engine.begin() as activation:
+        await activation.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+        assert (
+            await activation.scalar(sa.select(SyncAuthorizationEpoch.enabled)) is True
+        )
+        assert (
+            await activation.scalar(
+                sa.select(User.is_active).where(User.user_id == "sync-activation")
+            )
+            is False
+        )

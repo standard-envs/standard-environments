@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import copy
-import tomllib
 from dataclasses import dataclass
 from threading import Lock
-from typing import Any
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
@@ -34,6 +31,12 @@ from ge_api.services.authoring_criteria import (
 )
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.task_capabilities import read_task_capabilities
+from ge_api.services.task_config import (
+    effective_verifier_modes as effective_verifier_modes,
+)
+from ge_api.services.task_config import (
+    parsed_task_toml as parsed_task_toml,
+)
 from ge_api.services.task_display import (
     store_task_display,
     stored_task_display,
@@ -82,38 +85,6 @@ class TaskWorkspace:
     can_edit: bool
     can_save_private: bool = False
     can_run: bool = False
-
-
-def parsed_task_toml(
-    task_toml: str,
-) -> tuple[dict[str, Any] | None, dict[str, object] | None]:
-    """The parsed task.toml and Harbor's verifier modes; each None when a stored file no
-    longer parses or no longer passes the pinned Harbor's validation."""
-    try:
-        config = tomllib.loads(task_toml)
-    except tomllib.TOMLDecodeError:
-        return None, None
-    try:
-        return config, effective_verifier_modes(config)
-    except ValueError:
-        return config, None
-
-
-def effective_verifier_modes(config: dict[str, object]) -> dict[str, object]:
-    """Harbor's verifier mode for the task and for each step, as a run resolves them;
-    a step with no mode of its own inherits the task's."""
-    from harbor.models.task.config import TaskConfig
-    from harbor.models.task.verifier_mode import (
-        resolve_step_verifier_mode,
-        resolve_task_verifier_mode,
-    )
-
-    # Harbor's before-validators rewrite the mapping they get; keep the caller's intact.
-    task = TaskConfig.model_validate(copy.deepcopy(config))
-    return {
-        "task": resolve_task_verifier_mode(task).value,
-        "steps": [resolve_step_verifier_mode(task, s).value for s in task.steps or []],
-    }
 
 
 def _read_text(path: TaskPath, *, label: str) -> str:

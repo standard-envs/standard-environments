@@ -3,23 +3,23 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ZeroReadProvider, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
-const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((row: unknown) => void)[] }));
+const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((row: unknown) => void)[], unsubscribe: vi.fn(), destroy: vi.fn() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ queries: { tasks: { display: vi.fn() }, trials: { display: vi.fn() } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ queries: { tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: sync.connect };
     /** Record credentials and storage selected by the actual provider. */
     constructor(options: Record<string, unknown>) { sync.options.push(options); }
     /** Register real hook listeners without a network cache. */
-    materialize() { return { addListener: (listener: (row: unknown) => void) => { sync.listeners.push(listener); return () => {}; }, destroy: () => {} }; }
+    materialize() { return { addListener: (listener: (row: unknown) => void) => { sync.listeners.push(listener); return sync.unsubscribe; }, destroy: sync.destroy }; }
     /** Release the old user's in-memory replica. */
     close() { sync.close(); return Promise.resolve(); }
   },
 }));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sync.options.length = 0; sync.listeners.length = 0; sync.close.mockClear(); sync.userId = "alice"; });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sync.options.length = 0; sync.listeners.length = 0; sync.close.mockClear(); sync.unsubscribe.mockClear(); sync.destroy.mockClear(); sync.userId = "alice"; });
 
 it("leaves sync disabled without the explicit URL flag", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
@@ -70,4 +70,54 @@ it.each(["task", "trial"])("retains a %s revocation marker when the sync connect
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(["task", "trial"])("preserves %s subscription cleanup and resource isolation", async (kind) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  /** Observe one display lane while its subscription identity changes. */
+  function Probe({ resourceId, artifactPath, enabled }: { resourceId: string; artifactPath: string; enabled: boolean }) {
+    const task = useZeroTaskDisplay(resourceId, enabled && kind === "task");
+    const trial = useZeroTrialDisplay(resourceId, artifactPath, enabled && kind === "trial");
+    return <span data-testid="display">{JSON.stringify(kind === "task" ? task : trial) ?? "absent"}</span>;
+  }
+  /** Keep the provider mounted through resource, enablement, and identity transitions. */
+  function Contents({ resourceId = "one", artifactPath = "agent/trajectory.json", enabled = true }: { resourceId?: string; artifactPath?: string; enabled?: boolean }) {
+    return <ZeroReadProvider><Probe resourceId={resourceId} artifactPath={artifactPath} enabled={enabled} /></ZeroReadProvider>;
+  }
+  const view = render(<Contents />);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => { sync.listeners[0](undefined); });
+  expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  act(() => { sync.listeners[0]({ sourceRevision: "private-one" }); });
+  expect(screen.getByTestId("display")).toHaveTextContent("private-one");
+  view.rerender(<Contents resourceId="two" />);
+  expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(1);
+  expect(sync.destroy).toHaveBeenCalledTimes(1);
+  act(() => { sync.listeners[1]({ sourceRevision: "private-two" }); sync.listeners[1](undefined); });
+  expect(screen.getByTestId("display")).toHaveTextContent("zeroReadRevokedAt");
+  act(() => { sync.listeners[1]({ sourceRevision: "reauthorized-two" }); });
+  expect(screen.getByTestId("display")).toHaveTextContent("reauthorized-two");
+  expect(screen.getByTestId("display")).not.toHaveTextContent("zeroReadRevokedAt");
+  view.rerender(<Contents resourceId="two" enabled={false} />);
+  expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  expect(sync.destroy).toHaveBeenCalledTimes(2);
+  view.rerender(<Contents resourceId="two" />);
+  await waitFor(() => expect(sync.listeners).toHaveLength(3));
+  act(() => { sync.listeners[2]({ sourceRevision: "private-alice" }); sync.listeners[2](undefined); });
+  sync.userId = "bob";
+  view.rerender(<Contents resourceId="two" />);
+  expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  await waitFor(() => expect(sync.listeners).toHaveLength(4));
+  act(() => { sync.listeners[3](undefined); });
+  expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  if (kind === "trial") {
+    act(() => { sync.listeners[3]({ sourceRevision: "old-artifact" }); });
+    view.rerender(<Contents resourceId="two" artifactPath="other/trajectory.json" />);
+    expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  }
+  view.unmount();
+  expect(sync.destroy).toHaveBeenCalledTimes(sync.listeners.length);
+  expect(sync.unsubscribe).toHaveBeenCalledTimes(sync.listeners.length);
 });

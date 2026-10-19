@@ -59,6 +59,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
+from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.run_outputs import (
     JobOutputReference,
     LaneOutputStorage,
@@ -97,7 +98,7 @@ from ge_core.scrubber import (
     scrub,
     scrub_structure,
 )
-from ge_core.storage_stream import CorruptObject, read_exactly
+from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 
 logger = logging.getLogger(__name__)
 
@@ -1281,8 +1282,31 @@ def projection_eligible(agent_name: str | None) -> bool:
 def project_single_step_transcript(
     trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
 ) -> ProjectedTranscriptRead | None:
-    """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
-    any size (181; goose folds every run that way); ``None`` = not eligible."""
+    """Fold and scrub native playback for the retained-artifact response."""
+    document = read_single_step_transcript_source(trial_dir, agent_name, tree)
+    if document is None:
+        return None
+    session_id = document.get("session_id")
+    final_metrics = document.get("final_metrics")
+    return ProjectedTranscriptRead(
+        schema_version=document["schema_version"],
+        agent=ProjectedTranscriptAgent(**_scrub_document(document["agent"])),
+        steps=[_scrub_step(step) for step in document["steps"]],
+        session_id=scrub(session_id) if isinstance(session_id, str) else None,
+        final_metrics=(
+            _scrub_document(final_metrics) if isinstance(final_metrics, dict) else None
+        ),
+    )
+
+
+def read_single_step_transcript_source(
+    trial_dir: PurePath,
+    agent_name: str,
+    tree: StoredTree | None = None,
+    *,
+    max_bytes: int | None = None,
+) -> dict[str, Any] | None:
+    """Read an unsanitized native fold, optionally bounding its source and output."""
     if not projection_eligible(agent_name):
         return None
     projector = incremental_projector_for(agent_name)
@@ -1301,11 +1325,15 @@ def project_single_step_transcript(
     if opened is None:
         return None
     with opened:
-        sealed = _single_agent_step_trajectory(trial_dir, tree)
+        if max_bytes is not None and opened.size > max_bytes:
+            raise TooLarge("transcript_source_limit")
+        sealed = _single_agent_step_trajectory(trial_dir, tree, max_bytes=max_bytes)
         if sealed is None:
             return None
         try:
-            folded = _fold_stream(projector, opened)
+            folded = _fold_stream(projector, opened, max_bytes=max_bytes)
+        except TooLarge:
+            raise
         except (OSError, TailLimitError, ValueError, RecursionError):
             return None  # an unprojectable log keeps the tail-and-download view
     if folded is None:
@@ -1313,18 +1341,13 @@ def project_single_step_transcript(
     projection, steps = folded
     if not steps:
         return None  # nothing recognized: the raw transcript beats an empty fold
-    # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
-    session_id = sealed.get("session_id")
-    final_metrics = sealed.get("final_metrics")
-    return ProjectedTranscriptRead(
-        schema_version="ATIF-v1.7-preview",
-        agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
-        steps=[_scrub_step(step) for step in steps],
-        session_id=scrub(session_id) if isinstance(session_id, str) else None,
-        final_metrics=(
-            _scrub_document(final_metrics) if isinstance(final_metrics, dict) else None
-        ),
-    )
+    return {
+        "schema_version": "ATIF-v1.7-preview",
+        "agent": projection.agent,
+        "steps": steps,
+        "session_id": sealed.get("session_id"),
+        "final_metrics": sealed.get("final_metrics"),
+    }
 
 
 #: Lines fed to a projector per call; only the batch is resident, not the file.
@@ -1332,15 +1355,23 @@ _FOLD_BATCH_LINES = 256
 
 
 def _fold_stream(
-    projector: IncrementalProjector, opened: _Opened
+    projector: IncrementalProjector, opened: _Opened, *, max_bytes: int | None = None
 ) -> tuple[Projection, list[dict[str, Any]]] | None:
     """Fold a raw transcript line by line (181); None when the file changed.
     Strict UTF-8, and "\n" is the only delimiter: U+2028/2029 is data."""
-    # The steps are the response and its one stored row, so they stay whole: a 42 MB
-    # fold measured +94 MB RSS, the source stops at MAX_SOURCE_BYTES, and page views
-    # fold under PROJECTION_SLOTS. Bounding it would cut messages again.
+    # Legacy artifact responses retain whole steps; prepared reads supply a byte cap.
     steps: list[dict[str, Any]] = []
     batch: list[str] = []
+    total = 0
+
+    def append_steps(additions: list[dict[str, Any]]) -> None:
+        """Refuse oversized prepared folds before retaining another batch of steps."""
+        nonlocal total
+        if max_bytes is not None:
+            for step in additions:
+                total += bounded_json_size(step, max_bytes - total)
+        steps.extend(additions)
+
     with opened.reader() as source:
         for raw in _snapshot_lines(source, opened.size):
             line = raw.decode("utf-8").rstrip("\n")
@@ -1348,12 +1379,12 @@ def _fold_stream(
                 continue
             batch.append(line)
             if len(batch) >= _FOLD_BATCH_LINES:
-                steps.extend(projector.feed(batch).steps)
+                append_steps(projector.feed(batch).steps)
                 batch = []
     if not opened.unchanged():
         return None
     projection = projector.feed(batch, finalize=True)
-    steps.extend(projection.steps)
+    append_steps(projection.steps)
     return projection, steps
 
 
@@ -1443,34 +1474,36 @@ def read_sealed_trajectory(
     *,
     stream_ref: str | None = None,
     step_names: list[str] | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, Any] | None:
     """Read bounded root/live or combined step playback as a document."""
     entries = _agent_trajectory_entries(resolved)
     if (
         not step_names
+        and max_bytes is None
         and len(entries) == 1
         and entries[0].segments == ("agent",)
         and resolved.tree is None
     ):
         return read_trajectory_source(Path(resolved.trial_dir))
     source = read_trajectory_metrics_source(
-        resolved, stream_ref=stream_ref, step_names=step_names
+        resolved, stream_ref=stream_ref, step_names=step_names, max_bytes=max_bytes
     )
     return source.document if source is not None else None
 
 
 def read_root_trajectory_source(
-    resolved: ResolvedTrialArtifacts,
+    resolved: ResolvedTrialArtifacts, *, max_bytes: int | None = None
 ) -> TrajectoryMetricsSource | None:
     """Read only the retained root trajectory without synthesizing combined steps."""
-    if resolved.tree is None:
+    if resolved.tree is None and max_bytes is None:
         document = read_trajectory_source(Path(resolved.trial_dir))
         return _trajectory_metrics_source(document, [("root", document)])
     if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
         return None
     try:
         return _read_bounded_trajectories(
-            [_trajectory_entry(resolved.trial_dir, resolved.tree)]
+            [_trajectory_entry(resolved.trial_dir, resolved.tree)], max_bytes=max_bytes
         )
     finally:
         _TRAJECTORY_READ_SLOTS.release()
@@ -1481,6 +1514,7 @@ def read_trajectory_metrics_source(
     *,
     stream_ref: str | None = None,
     step_names: list[str] | None = None,
+    max_bytes: int | None = None,
 ) -> TrajectoryMetricsSource | None:
     """Read an unscrubbed root/live trace, or combine validated step trajectories.
     Explicit step names select steps/<name>/agent/trajectory.json; blocking."""
@@ -1512,17 +1546,22 @@ def read_trajectory_metrics_source(
     if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
         return None
     try:
-        return _read_bounded_trajectories(entries)
+        return _read_bounded_trajectories(entries, max_bytes=max_bytes)
     finally:
         _TRAJECTORY_READ_SLOTS.release()
 
 
 def _read_bounded_trajectories(
-    entries: list[_Entry],
+    entries: list[_Entry], *, max_bytes: int | None = None
 ) -> TrajectoryMetricsSource | None:
     """Bound allocations and classify sealed refusals separately from retryable I/O."""
     documents = []
-    remaining = MAX_AUTHORITATIVE_BYTES
+    source_limit = (
+        MAX_AUTHORITATIVE_BYTES
+        if max_bytes is None
+        else min(max_bytes, MAX_AUTHORITATIVE_BYTES)
+    )
+    remaining = source_limit
     structure_remaining = _MAX_TRAJECTORY_STRUCTURE
     refused = retryable = False
     for entry in entries:
@@ -1533,6 +1572,8 @@ def _read_bounded_trajectories(
         else:
             with opened:
                 if opened.size > remaining:
+                    if max_bytes is not None:
+                        raise TooLarge("trajectory_source_limit")
                     return TrajectoryMetricsSource(None, (), terminal_refusal=True)
                 remaining -= opened.size
                 try:
@@ -1560,7 +1601,7 @@ def _read_bounded_trajectories(
             documents[0][1], documents, terminal_refusal=terminal_refusal
         )
     if not _combined_growth_fits(
-        documents, MAX_AUTHORITATIVE_BYTES - remaining, structure_remaining
+        documents, source_limit - remaining, structure_remaining
     ):
         return TrajectoryMetricsSource(None, (), terminal_refusal=True)
     combined = combine_trajectories(documents)
@@ -1671,7 +1712,7 @@ def _scrub_document(document: dict[str, Any]) -> dict[str, Any]:
 
 
 def _single_agent_step_trajectory(
-    trial_dir: PurePath, tree: StoredTree | None
+    trial_dir: PurePath, tree: StoredTree | None, *, max_bytes: int | None = None
 ) -> dict[str, Any] | None:
     """The sealed document's top-level metadata when it is one agent step (goose's
     shape at every size); None otherwise. The parsed step itself is not retained."""
@@ -1679,6 +1720,8 @@ def _single_agent_step_trajectory(
     if opened is None:
         return None
     with opened:
+        if max_bytes is not None and opened.size > max_bytes:
+            raise TooLarge("transcript_source_limit")
         try:
             return _sealed_metadata(_json_events(_JsonTokens(_decoded_chunks(opened))))
         except (OSError, ValueError, RecursionError):

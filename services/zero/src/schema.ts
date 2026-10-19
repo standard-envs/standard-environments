@@ -1,11 +1,11 @@
-import {createBuilder, createSchema, definePermissions, json, number, relationships, string, table} from '@rocicorp/zero';
+import {boolean, createBuilder, createSchema, definePermissions, json, number, relationships, string, table} from '@rocicorp/zero';
 
 const grants = table('syncReadGrants').from('sync_read_grants').columns({
   userId: string().from('user_id'), resourceKind: string().from('resource_kind'),
   resourceId: string().from('resource_id'), epoch: number(),
 }).primaryKey('userId', 'resourceKind', 'resourceId');
 const epoch = table('syncAuthorizationEpoch').from('sync_authorization_epoch').columns({
-  id: number(), version: number(),
+  id: number(), version: number(), enabled: boolean(),
 }).primaryKey('id');
 const scrubOwners = table('scrubOwners').from('users').columns({
   userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),

@@ -500,3 +500,199 @@ async def test_expired_final_lease_publishes_failure_without_sixth_read(
     assert not await display_preparation.prepare_one_display(
         factory, object(), object()
     )
+
+
+@pytest.mark.parametrize("limit", ["bytes", "chunks"])
+def test_playback_refuses_aggregate_limits_without_partial_content(monkeypatch, limit):
+    """Many small steps cannot bypass either prepared playback bound."""
+    from ge_core.storage_stream import TooLarge
+
+    document = {"steps": [{"message": "x" * 32} for _ in range(4)]}
+    if limit == "bytes":
+        monkeypatch.setattr(trial_display, "MAX_PLAYBACK_BYTES", 100, raising=False)
+    else:
+        monkeypatch.setattr(trial_display, "MAX_PLAYBACK_CHUNKS", 3, raising=False)
+    with pytest.raises(TooLarge):
+        trial_display.playback_chunks(document, Scrubber())
+
+
+def test_playback_checks_source_size_before_scrubbing(monkeypatch):
+    """A refused large document never creates a full scrubbed copy."""
+    from ge_core.storage_stream import TooLarge
+
+    monkeypatch.setattr(trial_display, "MAX_PLAYBACK_BYTES", 32, raising=False)
+
+    def no_scrub(value):
+        """The source limit is checked before the scrubber sees any content."""
+        raise AssertionError("oversized display was scrubbed")
+
+    with pytest.raises(TooLarge):
+        trial_display.playback_chunks({"steps": [{"message": "x" * 64}]}, no_scrub)
+
+
+def test_native_prepared_source_limit_precedes_fold(tmp_path, monkeypatch):
+    """Prepared playback refuses a large native transcript before parsing it."""
+    from ge_api.services import trial_artifacts
+    from ge_core.storage_stream import TooLarge
+
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    (agent / "codex.txt").write_text("x" * 64)
+    monkeypatch.setattr(trial_artifacts, "projection_eligible", lambda name: True)
+    monkeypatch.setattr(trial_artifacts, "agent_log_name", lambda name: "codex.txt")
+    monkeypatch.setattr(
+        trial_artifacts, "incremental_projector_for", lambda name: object()
+    )
+
+    def no_fold(*args, **kwargs):
+        """The bounded source must be refused before any native fold work."""
+        raise AssertionError("oversized native source was folded")
+
+    monkeypatch.setattr(trial_artifacts, "_single_agent_step_trajectory", no_fold)
+    with pytest.raises(TooLarge):
+        trial_artifacts.read_single_step_transcript_source(
+            tmp_path, "codex", max_bytes=32
+        )
+
+
+async def test_prepared_trial_limit_is_explicit_and_keeps_originals(
+    session, users, tmp_path, monkeypatch
+):
+    """Aggregate trial storage refuses a complete scope and retains raw evidence."""
+    task = await _task(
+        session, name="bounded-display", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    trajectory = root / "agent/trajectory.json"
+    original = json.dumps({"steps": [{"message": "x" * 100}]})
+    trajectory.write_text(original)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    monkeypatch.setattr(trial_display, "MAX_TRIAL_BYTES", 200, raising=False)
+    monkeypatch.setattr(
+        trial_display,
+        "credential_scrubber",
+        AsyncMock(return_value=(Scrubber(), "fingerprint")),
+    )
+    await trial_display.save_trial_display(session, trial.trial_id, object())
+    rows = list(
+        await session.scalars(
+            sa.select(TrialDisplayProjection).where(
+                TrialDisplayProjection.trial_id == trial.trial_id
+            )
+        )
+    )
+    assert sum(row.total_bytes for row in rows) <= 200
+    root_row = next(
+        row for row in rows if row.artifact_path == "agent/root-trajectory.json"
+    )
+    assert root_row.state == "unavailable" and root_row.reason == "display_limit"
+    assert root_row.chunk_count == 0
+    assert trajectory.read_text() == original
+
+
+async def test_shared_display_purge_deletes_only_the_selected_job(
+    session, users, tmp_path, monkeypatch
+):
+    """Both purge services share deletion of all display scopes and queued work."""
+    from ge_api.services.display_purge import delete_job_displays
+
+    task = await _task(session, name="display-purge", visibility=TaskVisibility.PRIVATE)
+    trials = [
+        await _run(session, tmp_path / str(index), task=task) for index in range(2)
+    ]
+    monkeypatch.setattr(session, "close", AsyncMock())
+    monkeypatch.setattr(
+        trial_display,
+        "credential_scrubber",
+        AsyncMock(return_value=(Scrubber(), "fingerprint")),
+    )
+    for trial in trials:
+        trajectory = (
+            Path(trial.trial_uri.removeprefix("file://")) / "agent/trajectory.json"
+        )
+        trajectory.write_text(
+            json.dumps({"steps": [{"source": "agent", "message": "retained"}]})
+        )
+        trial.finished_at = datetime.now(UTC)
+        await session.flush()
+        await trial_display.save_trial_display(session, trial.trial_id, object())
+    await delete_job_displays(session, trials[0].job_id)
+    await session.flush()
+    for table in (TrialDisplayProjection, TrialDisplayChunk, DisplayProjectionJob):
+        assert not list(
+            await session.scalars(
+                sa.select(table).where(table.trial_id == trials[0].trial_id)
+            )
+        )
+        assert list(
+            await session.scalars(
+                sa.select(table).where(table.trial_id == trials[1].trial_id)
+            )
+        )
+    assert Path(trials[0].trial_uri.removeprefix("file://")).is_dir()
+
+
+@pytest.mark.parametrize("value", ["\n\t\x00界😀", {1: [True, None, 3.5]}, {}])
+def test_display_size_matches_compact_json(value):
+    """The bounded counter counts escapes, Unicode and JSON keys exactly."""
+    from ge_api.services.display_limits import bounded_json_size
+
+    assert bounded_json_size(value, 1000) == len(
+        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+
+
+def test_prepared_sealed_source_limit_precedes_read(tmp_path, monkeypatch):
+    """A large retained ATIF file is refused before loading its payload."""
+    from uuid import uuid4
+
+    from ge_api.services import trial_artifacts
+    from ge_core.storage_stream import TooLarge
+
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    (agent / "trajectory.json").write_text("x" * 64)
+    monkeypatch.setattr(trial_display, "MAX_PLAYBACK_BYTES", 32)
+
+    def no_read(*args, **kwargs):
+        """The prepared source budget is enforced before reading the file."""
+        raise AssertionError("oversized sealed source was read")
+
+    monkeypatch.setattr(trial_artifacts._LocalFile, "read_exact", no_read)
+    resolved = trial_artifacts.ResolvedTrialArtifacts(
+        uuid4(), tmp_path, tmp_path, "codex"
+    )
+    with pytest.raises(TooLarge):
+        trial_display.extract_playback(
+            resolved, trial_display.DEFAULT_ARTIFACT, Scrubber()
+        )
+
+
+def test_prepared_native_fold_enforces_encoded_result_limit(tmp_path, monkeypatch):
+    """A small native source cannot expand past the prepared fold's byte budget."""
+    from types import SimpleNamespace
+
+    from ge_api.services import trial_artifacts
+    from ge_core.storage_stream import TooLarge
+
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    (agent / "codex.txt").write_text("line\n")
+    monkeypatch.setattr(trial_artifacts, "projection_eligible", lambda name: True)
+    monkeypatch.setattr(trial_artifacts, "agent_log_name", lambda name: "codex.txt")
+    projector = SimpleNamespace(
+        feed=lambda *args, **kwargs: SimpleNamespace(steps=[{"message": "x" * 128}])
+    )
+    monkeypatch.setattr(
+        trial_artifacts, "incremental_projector_for", lambda name: projector
+    )
+    monkeypatch.setattr(
+        trial_artifacts, "_single_agent_step_trajectory", lambda *args, **kwargs: {}
+    )
+    with pytest.raises(TooLarge):
+        trial_artifacts.read_single_step_transcript_source(
+            tmp_path, "codex", max_bytes=64
+        )

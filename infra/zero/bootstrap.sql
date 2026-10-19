@@ -6,7 +6,7 @@ ALTER ROLE :"zero_user" WITH REPLICATION;
 GRANT CONNECT, CREATE ON DATABASE :"database_name" TO :"zero_user";
 GRANT USAGE ON SCHEMA public TO :"zero_user";
 GRANT SELECT (user_id,resource_kind,resource_id,epoch) ON sync_read_grants TO :"zero_user";
-GRANT SELECT (id,version) ON sync_authorization_epoch TO :"zero_user";
+GRANT SELECT (id,version,enabled) ON sync_authorization_epoch TO :"zero_user";
 GRANT SELECT (user_id,display_scrub_generation) ON users TO :"zero_user";
 GRANT SELECT (task_id,org,name,version,digest,state,visibility) ON tasks TO :"zero_user";
 GRANT SELECT (trial_id,job_id,task_id,trial_name,task_name,agent_name,model_name,started_at,finished_at,exception_type) ON trials TO :"zero_user";
@@ -15,7 +15,7 @@ GRANT SELECT (group_id,selected_task_count,total_task_count,planned_trial_count,
 GRANT SELECT ON task_display_projections,trial_display_projections TO :"zero_user";
 CREATE PUBLICATION ge_zero_display FOR TABLE
  sync_read_grants (user_id,resource_kind,resource_id,epoch),
- sync_authorization_epoch (id,version),
+ sync_authorization_epoch (id,version,enabled),
  users (user_id,display_scrub_generation),
  tasks (task_id,org,name,version,digest,state,visibility),
  trials (trial_id,job_id,task_id,trial_name,task_name,agent_name,model_name,started_at,finished_at,exception_type),
@@ -23,4 +23,5 @@ CREATE PUBLICATION ge_zero_display FOR TABLE
  run_groups (group_id,selected_task_count,total_task_count,planned_trial_count,cancel_requested_at,created_at),
  task_display_projections,
  trial_display_projections;
+SELECT set_sync_authorization_enabled(true);
 COMMIT;

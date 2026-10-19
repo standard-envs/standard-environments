@@ -15,6 +15,7 @@ class SyncAuthorizationEpoch(Base):
     __table_args__ = (sa.CheckConstraint("id = 1", name="singleton"),)
     id: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
     version: Mapped[int] = mapped_column(sa.BigInteger, unique=True)
+    enabled: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
 
 
 class SyncReadGrant(Base):

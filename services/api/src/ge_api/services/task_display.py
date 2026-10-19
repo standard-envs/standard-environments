@@ -51,7 +51,7 @@ def task_display_document(
 ) -> dict[str, Any]:
     """Serialize the immutable workspace fields shared by REST and prepared reads."""
     from ge_api.services.continuation import workspace_continuation_default
-    from ge_api.services.task_workspace import parsed_task_toml
+    from ge_api.services.task_config import parsed_task_toml
 
     instruction, task_toml, criteria = projection
     config, verifier_modes = parsed_task_toml(task_toml)

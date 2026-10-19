@@ -39,48 +39,84 @@ AUTHORIZATION_SOURCES: dict[str, tuple[str, ...]] = {
 
 
 def authorization_trigger_sql() -> str:
-    """Build one invalidation rule for every relation used by read policies."""
+    """Install statement invalidation only during explicit database activation."""
     statements = [
         """
 CREATE OR REPLACE FUNCTION invalidate_sync_authorization() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE field text;
+DECLARE changed boolean; fields text;
 BEGIN
  IF TG_OP = 'UPDATE' AND array_length(TG_ARGV, 1) IS NOT NULL THEN
-  FOREACH field IN ARRAY TG_ARGV LOOP
-   IF (to_jsonb(OLD)->field) IS DISTINCT FROM (to_jsonb(NEW)->field) THEN
-    UPDATE sync_authorization_epoch SET version = version + 1 WHERE id = 1;
-    RETURN NEW;
-   END IF;
-  END LOOP;
-  RETURN NEW;
+  SELECT string_agg(quote_ident(a.attname), ',') INTO fields
+  FROM pg_attribute a WHERE a.attrelid = TG_RELID AND
+   (a.attname = ANY(TG_ARGV) OR a.attnum IN
+    (SELECT unnest(indkey) FROM pg_index WHERE indrelid = TG_RELID AND indisprimary));
+  EXECUTE format('SELECT EXISTS(SELECT %s FROM old_authorization_rows EXCEPT
+   SELECT %s FROM new_authorization_rows)', fields, fields) INTO changed;
+ ELSIF TG_OP = 'DELETE' THEN
+  SELECT EXISTS(SELECT 1 FROM old_authorization_rows) INTO changed;
+ ELSE
+  SELECT EXISTS(SELECT 1 FROM new_authorization_rows) INTO changed;
  END IF;
- UPDATE sync_authorization_epoch SET version = version + 1 WHERE id = 1;
+ IF changed THEN
+  UPDATE sync_authorization_epoch SET version = version + 1 WHERE id = 1 AND enabled;
+ END IF;
  RETURN NULL;
 END $$;
-"""
+CREATE OR REPLACE FUNCTION set_sync_authorization_enabled(activate boolean) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+""",
+        "LOCK TABLE "
+        + ",".join(AUTHORIZATION_SOURCES)
+        + " IN SHARE ROW EXCLUSIVE MODE;",
     ]
     for table, columns in AUTHORIZATION_SOURCES.items():
         arguments = ",".join(f"'{column}'" for column in columns)
-        # New grant links can narrow draft/generated evidence, so watch inserts too.
         events = (
-            "INSERT OR UPDATE OR DELETE"
+            ("INSERT", "UPDATE", "DELETE")
             if not columns or table in {"skill2env_task_origins", "identities"}
-            else "UPDATE OR DELETE"
+            else ("UPDATE", "DELETE")
         )
-        statements.append(
-            f"CREATE TRIGGER sync_authorization_changed AFTER {events} ON {table} "
-            f"FOR EACH ROW EXECUTE FUNCTION invalidate_sync_authorization({arguments});"
-        )
+        for event in events:
+            name = f"sync_authorization_{event.lower()}"
+            transition = (
+                "OLD TABLE AS old_authorization_rows "
+                "NEW TABLE AS new_authorization_rows"
+                if event == "UPDATE"
+                else "OLD TABLE AS old_authorization_rows"
+                if event == "DELETE"
+                else "NEW TABLE AS new_authorization_rows"
+            )
+            statements.extend(
+                [
+                    f"DROP TRIGGER IF EXISTS {name} ON {table};",
+                    "IF activate THEN",
+                    f"CREATE TRIGGER {name} AFTER {event} ON {table} "
+                    f"REFERENCING {transition} FOR EACH STATEMENT "
+                    f"EXECUTE FUNCTION invalidate_sync_authorization({arguments});",
+                    "END IF;",
+                ]
+            )
+    statements.append(
+        """
+ DELETE FROM sync_read_grants;
+ UPDATE sync_authorization_epoch
+ SET version = version + 1, enabled = activate WHERE id = 1;
+END $$;
+REVOKE ALL ON FUNCTION set_sync_authorization_enabled(boolean) FROM PUBLIC;
+"""
+    )
     return "\n".join(statements)
 
 
 def upgrade() -> None:
-    """Create the authorization barrier and transactional invalidation triggers."""
+    """Create an inactive barrier and the explicit transactional activation function."""
     op.create_table(
         "sync_authorization_epoch",
         sa.Column("id", sa.Integer, primary_key=True),
         sa.Column("version", sa.BigInteger, nullable=False, unique=True),
+        sa.Column("enabled", sa.Boolean, nullable=False, server_default=sa.false()),
         sa.CheckConstraint("id = 1", name="singleton"),
     )
     op.create_table(
@@ -96,8 +132,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove only derived read authorization state."""
-    for table in AUTHORIZATION_SOURCES:
-        op.execute(f"DROP TRIGGER sync_authorization_changed ON {table}")
+    op.execute("SELECT set_sync_authorization_enabled(false)")
+    op.execute("DROP FUNCTION set_sync_authorization_enabled(boolean)")
     op.execute("DROP FUNCTION invalidate_sync_authorization()")
     op.drop_table("sync_read_grants")
     op.drop_table("sync_authorization_epoch")

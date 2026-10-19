@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {isDeepStrictEqual} from 'node:util';
 import {handleRequest} from '../src/handler.ts';
 
 const taskId = '00000000-0000-4000-8000-000000000001';
@@ -20,32 +21,88 @@ function authorize(allowed: {kind: string; id: string}[] = [{kind: 'task', id: t
   };
 }
 
-test('named task queries carry server identity, live epoch, and allowed subset', async () => {
-  const response = await handleRequest(request('tasks.viewport', {taskIds: [taskId, deniedId]}),
-    'https://api.example.test', authorize());
-  assert.equal(response.status, 200);
-  const result = await response.json();
-  assert.equal(result.userID, 'verified-account');
-  const ast = JSON.stringify(result.queries[0].ast);
-  assert.ok(ast.includes('sync_read_grants'));
-  assert.ok(ast.includes('sync_authorization_epoch'));
-  assert.ok(ast.includes('verified-account'));
-  assert.ok(ast.includes('resource_kind'));
-  assert.ok(ast.includes('"value":["' + taskId + '"]'));
-});
+type Predicate = {type: string; conditions?: Predicate[]; op?: string;
+  related?: {correlation: {parentField: string[]; childField: string[]}; subquery: QueryAST};
+  left?: {type: string; name: string}; right?: {type: string; value: unknown}};
+type QueryAST = {table: string; where?: Predicate};
 
-test('prepared documents require the supported projector and scrub versions', async () => {
-  const response = await handleRequest(request('trials.display', {trialId: taskId}),
-    'https://api.example.test', authorize([{kind: 'trial', id: taskId}]));
-  const result = await response.json();
-  const ast = JSON.stringify(result.queries[0].ast);
-  assert.ok(ast.includes('projector_version'));
-  assert.ok(ast.includes('scrub_version'));
-  assert.ok(ast.includes('scrub_generation'));
-  assert.ok(ast.includes('display_scrub_generation'));
-  assert.ok(ast.includes('scrub_owner_id'));
-  assert.ok(ast.includes('ready'));
-  assert.ok(ast.includes('sync_authorization_epoch'));
+/** Keep only effective conjuncts; a predicate hidden under OR cannot satisfy a guard. */
+function conjuncts(condition?: Predicate): Predicate[] {
+  return condition?.type === 'and' ? condition.conditions!.flatMap(conjuncts) : condition ? [condition] : [];
+}
+
+/** Require an exact scalar guard directly in this query's conjunction. */
+function requireScalar(ast: QueryAST, column: string, op: string, value: unknown): void {
+  assert.ok(conjuncts(ast.where).some(condition => isDeepStrictEqual(condition,
+    {type: 'simple', op, left: {type: 'column', name: column}, right: {type: 'literal', value}})),
+  `${ast.table} must constrain ${column} ${op} ${JSON.stringify(value)}`);
+}
+
+/** Require a conjunctive EXISTS joined through the exact resource or epoch key. */
+function requireExists(ast: QueryAST, table: string, parent: string[], child: string[]): QueryAST {
+  const predicate = conjuncts(ast.where).find(condition => condition.type === 'correlatedSubquery'
+    && condition.op === 'EXISTS' && condition.related?.subquery.table === table);
+  assert.ok(predicate?.related, `${ast.table} must require EXISTS ${table}`);
+  assert.deepEqual(predicate.related.correlation, {parentField: parent, childField: child});
+  return predicate.related.subquery;
+}
+
+/** Verify every root's resource subset and current-user live-grant chain together. */
+function requireAuthorization(ast: QueryAST, column: string, kind: string, allowed = [taskId]): void {
+  requireScalar(ast, column, 'IN', allowed);
+  const grant = requireExists(ast, 'sync_read_grants', [column], ['resource_id']);
+  requireScalar(grant, 'user_id', '=', 'verified-account');
+  requireScalar(grant, 'resource_kind', '=', kind);
+  const epoch = requireExists(grant, 'sync_authorization_epoch', ['epoch'], ['version']);
+  requireScalar(epoch, 'id', '=', 1);
+  requireScalar(epoch, 'enabled', '=', true);
+}
+
+for (const [prefix, kind, column, argument, root] of [
+  ['tasks', 'task', 'task_id', 'taskId', 'tasks'],
+  ['trials', 'trial', 'trial_id', 'trialId', 'trials'],
+  ['jobs', 'job', 'job_id', 'jobId', 'job_submissions'],
+  ['runGroups', 'run_group', 'group_id', 'groupId', 'run_groups'],
+]) {
+  for (const mode of ['get', 'viewport']) {
+    test(`${prefix}.${mode} requires the requested IDs and allowed live grant as conjuncts`, async () => {
+      const viewport = mode === 'viewport';
+      const args = viewport ? {[argument + 's']: [taskId, deniedId]} : {[argument]: taskId};
+      const response = await handleRequest(request(`${prefix}.${mode}`, args),
+        'https://api.example.test', authorize([{kind, id: taskId}]));
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(result.userID, 'verified-account');
+      const ast: QueryAST = result.queries[0].ast;
+      assert.equal(ast.table, root);
+      requireScalar(ast, column, viewport ? 'IN' : '=', viewport ? [taskId, deniedId] : taskId);
+      requireAuthorization(ast, column, kind);
+    });
+  }
+}
+
+test('prepared documents conjunctively require authorization and supported versions', async () => {
+  for (const kind of ['task', 'trial']) {
+    const response = await handleRequest(request(`${kind}s.display`, {[kind + 'Id']: taskId}),
+      'https://api.example.test', authorize([{kind, id: taskId}]));
+    const result = await response.json();
+    const ast: QueryAST = result.queries[0].ast;
+    assert.equal(ast.table, `${kind}_display_projections`);
+    requireAuthorization(ast, `${kind}_id`, kind);
+    requireScalar(ast, `${kind}_id`, '=', taskId);
+    requireScalar(ast, 'projector_version', '=', 1);
+    requireScalar(ast, 'state', '=', 'ready');
+    if (kind === 'trial') {
+      requireScalar(ast, 'scrub_version', '=', 1);
+      requireScalar(ast, 'artifact_path', '=', 'agent/trajectory.json');
+      const freshness = conjuncts(ast.where).find(condition => condition.type === 'or');
+      assert.ok(freshness);
+      assert.equal(freshness.conditions?.length, 2);
+      const detached: QueryAST = {table: ast.table, where: {type: 'and', conditions: freshness.conditions}};
+      requireScalar(detached, 'scrub_owner_id', 'IS', null);
+      requireExists(detached, 'users', ['scrub_owner_id', 'scrub_generation'], ['user_id', 'display_scrub_generation']);
+    }
+  }
 });
 
 test('client ASTs and unknown query names cannot reach authorization', async () => {
@@ -69,7 +126,7 @@ test('expired sessions are rejected instead of returning a previous query', asyn
 test('denied resource subsets yield an empty root filter', async () => {
   const response = await handleRequest(request('tasks.get', {taskId}), 'https://api.example.test', authorize([]));
   const result = await response.json();
-  assert.ok(JSON.stringify(result.queries[0].ast).includes('"value":[]'));
+  requireAuthorization(result.queries[0].ast, 'task_id', 'task', []);
 });
 
 test('empty periodic revalidation still authenticates and returns verified identity', async () => {

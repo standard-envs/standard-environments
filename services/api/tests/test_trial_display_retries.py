@@ -144,6 +144,13 @@ async def test_retry_during_final_failure_lease_keeps_failure_visible(
     assert request.lease_id is not None
     assert request.attempts == display_preparation.MAX_ATTEMPTS
     assert (await client.get(url, headers=as_user(RUNNER))).json()["state"] == "failed"
+    failed_step = await client.get(
+        url,
+        params={"artifact_path": "steps/step-absent/agent/trajectory.json"},
+        headers=as_user(RUNNER),
+    )
+    assert failed_step.json()["state"] == "failed"
+    assert failed_step.json()["reason"] == "preparation_failed"
 
     request.lease_id = None
     request.error = "preparation_failed"
@@ -154,3 +161,72 @@ async def test_retry_during_final_failure_lease_keeps_failure_visible(
     await session.refresh(request)
     assert request.attempts == 0 and request.error is None
     assert request.generation == 2
+
+
+async def test_missing_scope_stays_pending_until_preparation_finishes(
+    client, session, users, tmp_path, monkeypatch
+):
+    """A committed root cannot label a not-yet-published step as absent."""
+    task = await _task(session, name="pending-scope", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial_id = trial.trial_id
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    monkeypatch.setattr(
+        trial_display,
+        "credential_scrubber",
+        AsyncMock(return_value=(Scrubber(), "fingerprint")),
+    )
+    step_path = "steps/step-1/agent/trajectory.json"
+    monkeypatch.setattr(
+        trial_display,
+        "locate_trial_artifacts",
+        AsyncMock(return_value=SimpleNamespace(aclose=AsyncMock())),
+    )
+    monkeypatch.setattr(
+        trial_artifacts,
+        "list_artifacts",
+        lambda resolved: [SimpleNamespace(name=step_path, kind="agent-trajectory")],
+    )
+    monkeypatch.setattr(
+        trial_display,
+        "extract_playback",
+        lambda *args: trial_display.playback_chunks({"steps": []}, Scrubber()),
+    )
+    states = []
+
+    async def inspect_before_extract(callback):
+        """Read the step after the combined root commits and before it publishes."""
+        if isinstance(callback, partial) and callback.args[1] == step_path:
+            response = await client.get(
+                f"/trials/{trial_id}/display",
+                params={"artifact_path": step_path},
+                headers=as_user(RUNNER),
+            )
+            assert response.status_code == 200, response.text
+            states.append(response.json()["state"])
+        return callback()
+
+    monkeypatch.setattr(trial_display, "run_in_projection_slot", inspect_before_extract)
+
+    @asynccontextmanager
+    async def factory():
+        """Keep preparation inside the fixture transaction."""
+        yield session
+
+    assert await display_preparation.prepare_one_display(factory, object(), object())
+    assert states == ["pending"]
+    response = await client.get(
+        f"/trials/{trial_id}/display",
+        params={"artifact_path": step_path},
+        headers=as_user(RUNNER),
+    )
+    assert response.json()["state"] == "ready"
+    response = await client.get(
+        f"/trials/{trial_id}/display",
+        params={"artifact_path": "steps/step-absent/agent/trajectory.json"},
+        headers=as_user(RUNNER),
+    )
+    assert response.json()["state"] == "unavailable"
+    assert response.json()["reason"] == "artifact_absent"

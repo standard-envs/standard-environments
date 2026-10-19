@@ -157,11 +157,11 @@ async def grant_resources(
 async def authorization_epoch(session: AsyncSession, *, lock: bool = False) -> int:
     """Optionally hold off permission invalidation through grant commit."""
     query = sa.select(SyncAuthorizationEpoch.version).where(
-        SyncAuthorizationEpoch.id == 1
+        SyncAuthorizationEpoch.id == 1, SyncAuthorizationEpoch.enabled.is_(True)
     )
     if lock:
         query = query.with_for_update(read=True)
     epoch = await session.scalar(query)
     if epoch is None:
-        raise HTTPException(503, "replicated read authorization is not initialized")
+        raise HTTPException(503, "replicated read authorization is not activated")
     return epoch

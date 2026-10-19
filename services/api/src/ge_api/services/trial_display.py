@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     TrialDisplayChunk,
     TrialDisplayProjection,
 )
+from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.display_scrub import DisplayScrubChanged, scrub_generation
 from ge_api.services.job_logs import credential_scrubber
 from ge_api.services.run_outputs import LaneOutputStorage
@@ -32,9 +33,9 @@ from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     locate_trial_artifacts,
-    project_single_step_transcript,
     projection_eligible,
     read_sealed_trajectory,
+    read_single_step_transcript_source,
     read_trajectory_metrics_source,
 )
 from ge_core.harbor.task_instruction import is_step_name
@@ -42,11 +43,16 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub, scrub_structure
+from ge_core.storage_stream import TooLarge
 
 PROJECTOR_VERSION = 1
 SCRUB_VERSION = 1
 CHUNK_BYTES = 128 * 1024
 MAX_METADATA_BYTES = 1024 * 1024
+MAX_PLAYBACK_BYTES = 64 * 1024 * 1024
+MAX_PLAYBACK_CHUNKS = 4096
+MAX_TRIAL_BYTES = 128 * 1024 * 1024
+INSERT_BATCH_CHUNKS = 32
 DEFAULT_ARTIFACT = "agent/trajectory.json"
 
 
@@ -97,20 +103,30 @@ def utf8_fragments(text: str) -> list[str]:
 def playback_chunks(
     document: dict[str, Any], scrubber: Callable[[str], str]
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
-    """Scrub complete structures before splitting so credentials cannot cross a gap."""
-    masked = scrub_structure(document, lambda value: scrub(scrubber(value)))
-    if not isinstance(masked, dict) or not isinstance(masked.get("steps"), list):
+    """Scrub one bounded complete step at a time, then split without losing content."""
+    bounded_json_size(document, MAX_PLAYBACK_BYTES)
+    if not isinstance(document.get("steps"), list):
         raise ValueError("invalid_trajectory")
-    metadata = {key: value for key, value in masked.items() if key != "steps"}
-    metadata["step_count"] = len(masked["steps"])
-    if len(json.dumps(metadata, ensure_ascii=False).encode()) > MAX_METADATA_BYTES:
-        raise ValueError("metadata_limit")
+
+    def mask(value: str) -> str:
+        """Apply owner credentials and the shared scrubber before fragmentation."""
+        return scrub(scrubber(value))
+
+    source_metadata = {key: value for key, value in document.items() if key != "steps"}
+    bounded_json_size(source_metadata, MAX_METADATA_BYTES)
+    metadata = scrub_structure(source_metadata, mask)
+    metadata["step_count"] = len(document["steps"])
+    metadata_bytes = bounded_json_size(metadata, MAX_METADATA_BYTES)
     chunks: list[dict[str, Any]] = []
     total = 0
-    for step_index, step in enumerate(masked["steps"]):
-        text = json.dumps(step, ensure_ascii=False, separators=(",", ":"))
+    for step_index, step in enumerate(document["steps"]):
+        masked = scrub_structure(step, mask)
+        bounded_json_size(masked, MAX_PLAYBACK_BYTES - metadata_bytes - total)
+        text = json.dumps(masked, ensure_ascii=False, separators=(",", ":"))
         parts = utf8_fragments(text)
         total += len(text.encode("utf-8"))
+        if len(chunks) + len(parts) > MAX_PLAYBACK_CHUNKS:
+            raise TooLarge("display_limit")
         for part_index, content in enumerate(parts):
             chunks.append(
                 dict(
@@ -133,13 +149,15 @@ def extract_playback(
     if path == "agent/root-trajectory.json":
         from ge_api.services.trial_artifacts import read_root_trajectory_source
 
-        source = read_root_trajectory_source(resolved)
+        source = read_root_trajectory_source(resolved, max_bytes=MAX_PLAYBACK_BYTES)
         document = source.document if source is not None else None
     elif step_names:
-        source = read_trajectory_metrics_source(resolved, step_names=step_names)
+        source = read_trajectory_metrics_source(
+            resolved, step_names=step_names, max_bytes=MAX_PLAYBACK_BYTES
+        )
         document = source.document if source is not None else None
     else:
-        document = read_sealed_trajectory(resolved)
+        document = read_sealed_trajectory(resolved, max_bytes=MAX_PLAYBACK_BYTES)
     if projection_eligible(resolved.agent_name) and (
         document is None or len(document.get("steps", [])) == 1
     ):
@@ -148,13 +166,13 @@ def extract_playback(
             if step_names
             else resolved.trial_dir
         )
-        projected = project_single_step_transcript(
-            fold_dir, resolved.agent_name, resolved.tree
+        projected = read_single_step_transcript_source(
+            fold_dir, resolved.agent_name, resolved.tree, max_bytes=MAX_PLAYBACK_BYTES
         )
         if projected is not None:
             document = {
                 **(document or {}),
-                **projected.model_dump(mode="json", exclude_none=True),
+                **{key: value for key, value in projected.items() if value is not None},
             }
     return playback_chunks(document, scrubber) if document is not None else None
 
@@ -245,6 +263,13 @@ async def read_display(
     if not current_display(row, *loaded, epoch):
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
         if row is None and current_display(root, *loaded, epoch):
+            preparing = await session.scalar(
+                sa.select(DisplayProjectionJob.job_id).where(
+                    DisplayProjectionJob.trial_id == trial_id,
+                )
+            )
+            if preparing is not None and root and root.state != "failed":
+                return projection_response(None)
             return {
                 **projection_response(None),
                 "state": root.state
@@ -381,9 +406,14 @@ async def save_trial_display(
             ):
                 continue
             await session.close()
-            content = await run_in_projection_slot(
-                partial(extract_playback, resolved, path, scrubber)
-            )
+            reason = None
+            try:
+                content = await run_in_projection_slot(
+                    partial(extract_playback, resolved, path, scrubber)
+                )
+            except TooLarge:
+                content = None
+                reason = "display_limit"
             current = await finished_trial(session, trial_id, lock=True)
             if current is None or source_revision(*current) != source:
                 # Source-field triggers delete all scopes and advance the generation.
@@ -402,6 +432,30 @@ async def save_trial_display(
             ):
                 raise DisplayScrubChanged("display_scrub_generation_changed")
             metadata, chunks, total = content if content is not None else (None, [], 0)
+            stored_bytes = await session.scalar(
+                sa.select(
+                    sa.func.coalesce(
+                        sa.func.sum(
+                            TrialDisplayProjection.total_bytes
+                            + sa.func.octet_length(
+                                sa.cast(
+                                    TrialDisplayProjection.metadata_document, sa.Text
+                                )
+                            )
+                        ),
+                        0,
+                    )
+                ).where(
+                    TrialDisplayProjection.trial_id == trial_id,
+                    TrialDisplayProjection.artifact_path != path,
+                )
+            )
+            metadata_bytes = (
+                bounded_json_size(metadata, MAX_METADATA_BYTES) if metadata else 0
+            )
+            if (stored_bytes or 0) + total + metadata_bytes > MAX_TRIAL_BYTES:
+                content, metadata, chunks, total = None, None, [], 0
+                reason = "display_limit"
             await session.execute(
                 sa.delete(TrialDisplayProjection).where(
                     TrialDisplayProjection.trial_id == trial_id,
@@ -422,11 +476,13 @@ async def save_trial_display(
                 metadata_document=metadata,
                 chunk_count=len(chunks),
                 total_bytes=total,
-                reason=None if content is not None else "trajectory_absent_or_refused",
+                reason=None
+                if content is not None
+                else reason or "trajectory_absent_or_refused",
             )
             session.add(row)
             await session.flush()
-            if chunks:
+            for offset in range(0, len(chunks), INSERT_BATCH_CHUNKS):
                 await session.execute(
                     sa.insert(TrialDisplayChunk),
                     [
@@ -436,10 +492,11 @@ async def save_trial_display(
                             "revision": revision,
                             **chunk,
                         }
-                        for chunk in chunks
+                        for chunk in chunks[offset : offset + INSERT_BATCH_CHUNKS]
                     ],
                 )
             await session.commit()
+            del content, metadata, chunks
     finally:
         await resolved.aclose()
 

@@ -1123,6 +1123,10 @@ export function useWorkspace(
   const syncedTask = useZeroTaskDisplay(taskId, liveWorkspace && !authoringMode);
   const syncedTaskRevision = syncedTask && typeof syncedTask === "object" && "sourceRevision" in syncedTask
     ? String(syncedTask.sourceRevision) : undefined;
+  const syncedTaskDigest = syncedTask && typeof syncedTask === "object" && "sourceDigest" in syncedTask
+    ? syncedTask.sourceDigest : undefined;
+  const syncedTaskArchiveDigest = syncedTask && typeof syncedTask === "object" && "archiveDigest" in syncedTask
+    ? syncedTask.archiveDigest : undefined;
   const taskRevokedAt = syncedTask && typeof syncedTask === "object" && "zeroReadRevokedAt" in syncedTask
     ? Number(syncedTask.zeroReadRevokedAt) : undefined;
   const taskReauthorizing = taskRevokedAt !== undefined && previewWorkspace.dataUpdatedAt < taskRevokedAt;
@@ -1130,8 +1134,25 @@ export function useWorkspace(
   const { refetch: refetchWorkspace } = previewWorkspace;
   useEffect(() => {
     if (taskRevokedAt !== undefined) void refetchWorkspace({ cancelRefetch: false });
-    else if (syncedTaskRevision) void queryClient.invalidateQueries({ queryKey: taskPreviewQuery(taskId as string, devUserId).queryKey });
-  }, [syncedTaskRevision, taskRevokedAt, taskId, devUserId, queryClient, refetchWorkspace]);
+  }, [taskRevokedAt, taskId, devUserId, refetchWorkspace]);
+  const observedTaskRevision = useRef<{ taskId: string | undefined; userId: string | undefined; revision: string } | undefined>(undefined);
+  useEffect(() => {
+    if (!liveWorkspace || authoringMode || taskRevokedAt !== undefined) {
+      observedTaskRevision.current = undefined;
+      return;
+    }
+    const previous = observedTaskRevision.current;
+    const firstRevision = previous?.taskId !== taskId || previous?.userId !== devUserId;
+    if (firstRevision) observedTaskRevision.current = undefined;
+    if (!syncedTaskRevision) return;
+    if (!firstRevision && previous?.revision === syncedTaskRevision) return;
+    if (!previewWorkspace.data && previewWorkspace.isFetching) return;
+    observedTaskRevision.current = { taskId, userId: devUserId, revision: syncedTaskRevision };
+    // The first replica row confirms matching REST content; later revision changes refresh capabilities too.
+    if (firstRevision && syncedTaskDigest === previewWorkspace.data?.task.digest &&
+      syncedTaskArchiveDigest === (previewWorkspace.data?.task.archiveDigest ?? null)) return;
+    void queryClient.invalidateQueries({ queryKey: taskPreviewQuery(taskId as string, devUserId).queryKey });
+  }, [syncedTaskRevision, syncedTaskDigest, syncedTaskArchiveDigest, taskRevokedAt, taskId, devUserId, liveWorkspace, authoringMode, previewWorkspace.data, previewWorkspace.isFetching, queryClient]);
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),

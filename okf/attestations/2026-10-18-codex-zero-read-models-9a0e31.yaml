@@ -145,3 +145,17 @@
   status: pass
   method: "Read the authentication and isolated web setup sections against next.config.ts and zero-runtime-aliases.mjs; verified local browser use with separate service/web installs and a production Next build. The unrelated runner, quota and credential sections were not reread."
   details: "Document shared Zero runtime resolution and the optional browser endpoint."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-review"
+  at: "2026-10-19T14:42:07Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against statement-trigger activation, named queries, bounded preparation/read states, shared parser/purge, browser revision lifecycle and VM key/mount scripts; no production replication or VM reboot was exercised."
+  details: "Default-off authorization installs no triggers; explicit activation and statement coalescing preserve grants. Prepared per-artifact/trial caps and pending multi-artifact reads, shared lifecycle, first-snapshot cache reuse, key pin and persistent Docker mount dependency have focused regression evidence. Serial checks: 59 API, 23 web, 19 Zero/startup tests; real migrated PostgreSQL publication/activation, scoped types and Ruff pass."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/zero-review"
+  at: "2026-10-19T14:42:07Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against statement-trigger activation, named queries, bounded preparation/read states, shared parser/purge, browser revision lifecycle and VM key/mount scripts; no production replication or VM reboot was exercised."
+  details: "Default-off authorization installs no triggers; explicit activation and statement coalescing preserve grants. Prepared per-artifact/trial caps and pending multi-artifact reads, shared lifecycle, first-snapshot cache reuse, key pin and persistent Docker mount dependency have focused regression evidence. Serial checks: 59 API, 23 web, 19 Zero/startup tests; real migrated PostgreSQL publication/activation, scoped types and Ruff pass."

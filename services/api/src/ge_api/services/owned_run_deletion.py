@@ -15,7 +15,6 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
-    DisplayProjectionJob,
     JobProviderPhase,
     JobSubmission,
     RunGroupAttemptCurrentExecution,
@@ -24,13 +23,13 @@ from ge_api.db.tables import (
     Trial,
     TrialAnalysis,
     TrialCriterionResult,
-    TrialDisplayProjection,
     TrialMetricProjection,
     TrialReward,
     TrialTranscriptProjection,
 )
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
 from ge_api.services.bundles import lock_task_identity
+from ge_api.services.display_purge import delete_job_displays
 from ge_api.services.run_group_retries import _recoverable_result_clause
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import (
@@ -366,20 +365,7 @@ async def delete_owned_runs(
                     TrialMetricProjection.trial_id.in_(trial_ids)
                 )
             )
-            await session.execute(
-                sa.delete(TrialDisplayProjection).where(
-                    TrialDisplayProjection.trial_id.in_(
-                        sa.select(Trial.trial_id).where(Trial.job_id == job_id)
-                    )
-                )
-            )
-            await session.execute(
-                sa.delete(DisplayProjectionJob).where(
-                    DisplayProjectionJob.trial_id.in_(
-                        sa.select(Trial.trial_id).where(Trial.job_id == job_id)
-                    )
-                )
-            )
+            await delete_job_displays(session, job_id)
             await session.execute(
                 sa.delete(TrialTranscriptProjection).where(
                     TrialTranscriptProjection.trial_id.in_(trial_ids)
