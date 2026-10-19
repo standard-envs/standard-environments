@@ -1,0 +1,201 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as qa from "@/data/task-qa-client";
+import type { QaContext, QaSession } from "@/data/task-qa-client";
+import { Conversation } from "./conversation";
+
+vi.mock("@/lib/identity", () => ({
+  useIdentity: () => ({ identity: { userId: "admin" }, capabilities: { isAdmin: true } }),
+}));
+vi.mock("@/data/task-qa-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/task-qa-client")>(),
+  qaRequest: vi.fn(),
+  qaStream: vi.fn(),
+}));
+
+const context: QaContext = {
+  task_ids: ["task"],
+  group_ids: [],
+  job_ids: [],
+  analysis_ids: [],
+  editable_paths: [],
+};
+let row: QaSession;
+let resizeLayout!: ResizeObserverCallback;
+
+/** Render the conversation with its saved session and a single available task. */
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <Conversation
+        sessionId="session"
+        taskIds={["task"]}
+        availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+/** Capture only the observer attached to the conversation layout element. */
+function observeLayoutWidth() {
+  /** Expose width notifications without observing browser layout in jsdom. */
+  class LayoutResizeObserver {
+    private callback: ResizeObserverCallback;
+    /** Retain the callback supplied by the conversation. */
+    constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+    /** Capture the layout observer while ignoring child observers. */
+    observe(element: HTMLElement) {
+      if (element.hasAttribute("data-task-qa-layout")) resizeLayout = this.callback;
+    }
+    /** No browser subscription needs cleanup in this test double. */
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", LayoutResizeObserver);
+}
+
+beforeEach(() => {
+  row = {
+    session_id: "session",
+    title: "Question",
+    context,
+    context_revision: 1,
+    status: "idle",
+    model: "codex",
+    error: null,
+    turns: [],
+    proposals: [],
+    cursor: 3,
+    artifacts: [],
+  };
+  vi.mocked(qa.qaRequest).mockReset().mockImplementation(async (path, method, body) => {
+    if (path === "/sessions/session") return row;
+    if (path.endsWith("/prompts")) return [];
+    if (path.includes("/task-runs")) return { items: [], next_offset: null };
+    if (method === "PUT") {
+      row = { ...row, context: (body as { context: QaContext }).context, context_revision: 2 };
+      return row;
+    }
+    return row;
+  });
+  vi.mocked(qa.qaStream).mockReset().mockImplementation((_id, _cursor, _onEvent, onConnection) => {
+    onConnection(true);
+    return vi.fn();
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Hiding selection preserves local choices while the chat keeps the saved evidence scope. */
+it("hides selectors without changing evidence or losing draft choices", async () => {
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  const summary = await screen.findByRole("region", { name: "Attached evidence" });
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.click(screen.getByText("Tasks (1 selected)"));
+  await user.click(screen.getByLabelText("Broken runtime task"));
+  expect(within(summary).getByText("0 runs · 1 task · 0 reports")).toBeInTheDocument();
+  await user.type(input, "Keep this question");
+  await user.click(screen.getByRole("button", { name: "Hide selectors" }));
+  const edit = screen.getByRole("button", { name: "Edit selection" });
+  expect(edit).toHaveFocus();
+  expect(edit).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
+  expect(input).toHaveValue("Keep this question");
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
+  await user.click(edit);
+  expect(screen.getByLabelText("Broken runtime task")).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await waitFor(() => expect(within(summary).getByText("0 runs · 2 tasks · 0 reports")).toBeInTheDocument());
+});
+
+/** Format singular and plural model counts from either saved evidence source. */
+it.each([
+  { source: "Analyze snapshot", count: 1 },
+  { source: "Analyze snapshot", count: 2 },
+  { source: "saved model keys", count: 1 },
+  { source: "saved model keys", count: 2 },
+])("formats $count selected model rows from $source", async ({ source, count }) => {
+  const rows = Array.from({ length: count }, (_, index) => ({
+    id: `row-${index}`,
+    configuration: {
+      model_name: "gpt-6-luna",
+      model_provider: "openai",
+      reasoning_effort: null,
+      harness: "codex",
+      harness_version: "1",
+    },
+    run_ids: [],
+    trial_ids: [],
+  }));
+  row.context = source === "Analyze snapshot"
+    ? { ...context, analyze_snapshot: { group_name: "Group", rows } }
+    : {
+        ...context,
+        evidence_filter: {
+          comparison_id: "comparison",
+          model: "gpt-6-luna",
+          harness: "codex",
+          version: "1",
+          run_id: "run",
+          model_keys: rows.map(({ id }) => id),
+        },
+      };
+
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  const summary = await screen.findByRole("region", { name: "Attached evidence" });
+  expect(within(summary).getByText(`0 runs · 1 task · 0 reports · ${count} model row${count === 1 ? "" : "s"}`)).toBeInTheDocument();
+});
+
+/** Panel width collapses selection independently of the viewport or composer state. */
+it("collapses narrow selectors and keeps the composer available after reopening them", async () => {
+  observeLayoutWidth();
+  const { container } = mount();
+  await screen.findByText("Tasks (1 selected)");
+  act(() => resizeLayout([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
+  const edit = screen.getByRole("button", { name: "Edit selection" });
+  expect(edit).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  const user = userEvent.setup();
+  await user.click(edit);
+  expect(screen.getByRole("complementary", { name: "Task QA controls" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Hide selectors" })).toHaveFocus();
+  expect(screen.getByLabelText("Message action")).toHaveValue("question");
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep the composer available");
+  act(() => resizeLayout([{ contentRect: { width: 390 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(screen.getByRole("textbox", { name: "Message Task QA" })).toBe(input);
+  expect(input).toBeVisible();
+  expect(input).toHaveValue("Keep the composer available");
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Hide selectors" }));
+  expect(screen.getByRole("button", { name: "Edit selection" })).toHaveFocus();
+  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
+});
+
+/** Automatic collapse returns rail focus to its trigger without interrupting the composer. */
+it.each(["selectors", "composer"])("preserves usable focus when resizing with focus in %s", async (focused) => {
+  observeLayoutWidth();
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  const user = userEvent.setup();
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.click(focused === "selectors"
+    ? screen.getByRole("button", { name: "Use selected tasks" })
+    : input);
+  act(() => resizeLayout([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
+  expect(focused === "selectors"
+    ? screen.getByRole("button", { name: "Edit selection" })
+    : input).toHaveFocus();
+});

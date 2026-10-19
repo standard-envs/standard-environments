@@ -165,14 +165,27 @@ the tabs resizes benchmark details with pointer or arrow keys; Expand workspace 
 them, Show details restores them, and Reset layout clears the per-user, per-benchmark
 height preference. The masthead stays visible. Public benchmarks have no equivalent
 repository-details panel or Task QA tab, so this resize control is private-only.
-The conversation viewport, message bubbles and input use white paper with dark text in both themes.
+The conversation viewport and input use white paper with dark text in both themes.
+Assistant messages sit directly on paper; user messages use a light wash without
+separate paper mats or thick outlines.
 The evidence controls, composer action selector, conversation status, export links,
 and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
 dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
 The single composer selects Ask a question or Refine skills without clearing its text.
-Refine skills reveals compact skill-file controls; preparing uses the composer text
-without creating a chat turn or launching execution. Evidence and refinement controls
-share a capped scrolling region, preserving room for the conversation and composer.
+Refine skills opens the selector rail and skill-file controls; preparing uses the composer
+text without creating a chat turn or launching execution. Evidence selectors and skill
+files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
+chat the full width; the saved evidence summary stays above chat with Edit selection.
+The summary reads the saved context, independently of staged selector changes.
+Runs, tasks and reports are attached evidence; prompt proposal permissions and
+editable refinement skill files are labeled separately. Narrow workspaces collapse
+the rail by default; opening it reveals a bounded drawer over the upper transcript
+without reducing chat height. Short chat panes can scroll to reach the composer.
+Edit selection moves focus to Hide selectors; hiding the rail returns it to Edit selection.
+Automatic compact collapse returns focus there only when the rail held focus.
+The panel observer owns the compact breakpoint; CSS follows its data attribute.
+`web/qa/task-qa-drawer.check.js` checks actual narrow-screen geometry in a browser;
+jsdom tests cover selection state and focus, not rendered positioning.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
 messages; sequence numbers replay events without duplicating text. Stop interrupts
 the native turn and preserves the conversation. A closed SSE transport reconnects

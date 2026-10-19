@@ -24,6 +24,7 @@ export function EvidencePicker({
   saving,
   onSave,
   analyze,
+  initiallyOpen = false,
 }: {
   row: QaSession;
   benchmarkId?: string;
@@ -33,6 +34,7 @@ export function EvidencePicker({
   saving: boolean;
   onSave: (context: QaContext) => Promise<void>;
   analyze?: QaAnalyzeHandoff;
+  initiallyOpen?: boolean;
 }) {
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
@@ -119,17 +121,18 @@ export function EvidencePicker({
       return { ...current, ...(field === "editable_paths" || !current.analyze_selection ? {} : { analyze_selection: null, analyze_snapshot: undefined }), ...(field === "task_ids" ? taskScope(current, values) : { [field]: values }) };
     });
   }
+  // React writes `open` only when the prop changes; native summary toggles survive rerenders.
   return (
-    <details className="border-b border-border-soft p-3 text-sm">
+    <details open={initiallyOpen} className="border-b border-border-soft p-4 text-sm">
       <summary>
         Evidence · {row.context.group_ids.length + row.context.job_ids.length}{" "}
         runs · {row.context.task_ids.length} tasks ·{" "}
-        {row.context.editable_paths.length} editable prompts
+        {row.context.analysis_ids.length} reports
       </summary>
       <fieldset disabled={disabled} className="space-y-3 py-3">
         <p className="text-xs text-muted">
-          Selections apply to future messages. Reports and trajectories are
-          readable; only selected prompt text can be proposed for editing.
+          Runs, tasks and reports are attached evidence. Changes stay here until
+          Apply selection; previous messages keep their saved sources.
         </p>
         <AnalyzeSelection context={row.context} />
         {analyze?.data && selectionKey(analyze.data) !== selectionKey(row.context) ? <div className="space-y-2 rounded border border-border-soft p-3">
@@ -216,8 +219,9 @@ export function EvidencePicker({
         </details>
         <details>
           <summary>
-            Allow prompt proposals ({draft.editable_paths.length} selected)
+            Prompt proposal access ({draft.editable_paths.length} files)
           </summary>
+          <p className="py-2 text-xs text-muted">Separate from attached evidence: allow proposals for these prompt files. Skill refinements use the skill files below.</p>
           {prompts.data?.map((prompt) => (
             <label key={prompt.path} className="flex gap-2 py-1 text-xs">
               <input

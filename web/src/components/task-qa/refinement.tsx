@@ -210,7 +210,7 @@ export function Refinement({
   return (
     <details
       hidden={active === false}
-      className="shrink-0 border-b border-border-soft p-3 text-sm"
+      className="shrink-0 border-b border-border-soft p-4 text-sm"
       open={open}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
@@ -308,7 +308,7 @@ export function Refinement({
           {selectedParentId ? (
             <p>Using feedback from revision {selectedParentId.slice(0, 8)}. <button onClick={() => setParentId(null)}>Use current draft without older feedback</button></p>
           ) : null}
-          <p className="text-xs text-muted">Describe the improvement in the composer below, then prepare a refinement. Launching and applying a proposal each require your review.</p>
+          <p className="text-xs text-muted">Choose Refine skills in the chat composer, describe the improvement, then prepare a refinement. Launching and applying a proposal each require your review.</p>
           <p>
             {configured?.model
               ? `Refinement runs with ${configured.agent} · ${configured.model}`

@@ -1050,14 +1050,20 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
   expect(screen.queryByRole("button", { name: "Close Task QA" })).not.toBeInTheDocument();
   expect(routerReplace).toHaveBeenCalledWith("/?view=qa", { scroll: false });
   await user.click(await screen.findByRole("button", { name: "Start conversation" }));
-  await user.click(await screen.findByText(/^Evidence ·/));
-  await user.click(await screen.findByRole("checkbox", { name: "Task 1" }));
+  await user.click(await screen.findByRole("button", { name: "Hide selectors" }));
+  await user.click(screen.getByRole("button", { name: "Edit selection" }));
+  const selectors = screen.getByRole("complementary", { name: "Task QA controls" });
+  await user.click(within(selectors).getByText("Tasks (0 selected)"));
+  await user.click(await within(selectors).findByRole("checkbox", { name: "Task 1" }));
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
-  await user.click(screen.getByRole("button", { name: "Apply selection" }));
-  await screen.findByText(/runs · 1 tasks/);
-  await user.click(screen.getByText(/^Evidence ·/));
-  await user.click(screen.getByText(/Allow prompt proposals/));
-  expect(await screen.findByRole("checkbox", { name: "instruction.md" })).toBeInTheDocument();
+  await user.click(within(selectors).getByRole("button", { name: "Apply selection" }));
+  const summary = screen.getByRole("region", { name: "Attached evidence" });
+  await within(summary).findByText("0 runs · 1 task · 0 reports");
+  await user.click(screen.getByRole("button", { name: "Hide selectors" }));
+  expect(within(summary).getByText("0 runs · 1 task · 0 reports")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Edit selection" }));
+  await user.click(within(selectors).getByText("Prompt proposal access (0 files)"));
+  expect(await within(selectors).findByRole("checkbox", { name: "instruction.md" })).toBeVisible();
   localStorage.clear();
 });
 

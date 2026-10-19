@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest, type QaSession } from "@/data/task-qa-client";
 import { fetchAnalyses } from "@/data/analyses-client";
@@ -28,6 +29,37 @@ vi.mock("@/data/task-qa-client", async (importOriginal) => ({
 }));
 
 vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
+
+/** Native disclosure choices survive query completion and unchanged initial-open props. */
+it("keeps collapsed evidence closed through query and parent rerenders", async () => {
+  const previous = vi.mocked(qaRequest).getMockImplementation()!;
+  let resolvePrompts!: (prompts: { path: string }[]) => void;
+  const prompts = new Promise<{ path: string }[]>((resolve) => { resolvePrompts = resolve; });
+  vi.mocked(qaRequest).mockImplementation(async (path, ...args) =>
+    path.endsWith("/prompts") ? prompts : previous(path, ...args));
+  const row = { session_id: "disclosure", context_revision: 1, context: {
+    group_ids: [], task_ids: ["task"], job_ids: [], analysis_ids: [], editable_paths: [],
+  } } as unknown as QaSession;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const props = { row, taskIds: [], availableTasks: [], disabled: false, saving: false, onSave: vi.fn(), initiallyOpen: true };
+  try {
+    const view = render(<QueryClientProvider client={client}><EvidencePicker {...props} /></QueryClientProvider>);
+    const summary = screen.getByText(/^Evidence ·/);
+    const disclosure = summary.closest("details")!;
+    expect(disclosure).toHaveAttribute("open");
+    await userEvent.setup().click(summary);
+    expect(disclosure).not.toHaveAttribute("open");
+    resolvePrompts([{ path: "task/instruction.md" }]);
+    await screen.findByText("task/instruction.md");
+    expect(disclosure).not.toHaveAttribute("open");
+    view.rerender(<QueryClientProvider client={client}><EvidencePicker {...props} saving /></QueryClientProvider>);
+    expect(screen.getByRole("button", { name: "Saving selection…", hidden: true })).toBeInTheDocument();
+    expect(disclosure).not.toHaveAttribute("open");
+  } finally {
+    client.clear();
+    vi.mocked(qaRequest).mockImplementation(previous);
+  }
+});
 
 /** An empty preset cannot replace saved evidence, and the user can leave it. */
 it("blocks an empty group selection and lets the user recover to task-only evidence", async () => {

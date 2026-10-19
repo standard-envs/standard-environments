@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-sidebar"
+  at: "2026-10-19T20:43:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA architecture note; checked the Conversation and evidence section against conversation.tsx, evidence-picker.tsx, refinement.tsx, transcript.tsx and conversation.module.css. Other runtime, API, storage and evaluation claims were not revalidated."
+  details: "Move selection into a collapsible sidebar, retain saved evidence summary, bound narrow layouts, preserve one composer and remove message mats."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-sidebar"
+  at: "2026-10-19T20:44:06Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA architecture note; checked its Conversation and evidence section against the changed conversation, evidence-picker, refinement, transcript and CSS components. Other runtime, API, storage and evaluation claims were not revalidated."
+  details: "Selection rail and saved evidence summary; narrow rail is a bounded drawer over the transcript, with a scroll fallback for short panes. One composer and explicit Apply are preserved."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-sidebar"
+  at: "2026-10-19T21:19:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Conversation and evidence section against the updated selector focus effect and focused tests; runtime, storage and evaluation claims were not revalidated."
+  details: "Opening selectors focuses Hide selectors; automatic compact collapse restores Edit selection only when focus was in the rail."
