@@ -2,6 +2,7 @@
 
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
+import { FourRowScroll } from "@/components/four-row-scroll";
 
 import Link from "next/link";
 
@@ -33,6 +34,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
         <p>{row.usage.retained_metrics?.pricing_basis}</p>
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
+      <FourRowScroll label={`Task grades by round for ${row.configuration_id.slice(7, 19)}`}>
       <table className="w-full text-left">
         <caption className="text-left">Task grades by round</caption>
         <thead><tr><th>Task</th><th>Round</th><th>Grade</th><th>Completion</th><th>Evidence</th></tr></thead>
@@ -52,6 +54,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
           ))}
         </tbody>
       </table>
+      </FourRowScroll>
     </details>
   );
 }
