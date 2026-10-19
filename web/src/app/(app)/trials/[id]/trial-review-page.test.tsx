@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -8,6 +8,7 @@ import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import { trialDetail } from "@/data/trial.test-support";
 import * as hooks from "@/data/hooks";
+import { trialDetailQuery } from "@/data/trial-detail-query";
 
 import { TrialReview } from "./trial-review";
 
@@ -23,12 +24,20 @@ afterEach(() => {
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
 function renderPage(trialId: string, transcript?: Transcript) {
-  vi.spyOn(hooks, "useWorkspace").mockReturnValue({
-    resources: transcript ? { transcript } : {},
-    actions: {},
-    isLoading: false,
-    error: null,
-  } as unknown as ReturnType<typeof hooks.useWorkspace>);
+  /** Keep the detail observer the real workspace mounts while stubbing panel data. */
+  function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
+    useQuery({
+      ...trialDetailQuery(selectedTrialId ?? "", userId ?? ""),
+      enabled: Boolean(selectedTrialId && userId && api.isApiTrialId(selectedTrialId)),
+    });
+    return {
+      resources: transcript ? { transcript } : {},
+      actions: {},
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof hooks.useWorkspace>;
+  }
+  vi.spyOn(hooks, "useWorkspace").mockImplementation(useObservedWorkspace);
   if (api.isApiTrialId(trialId)) {
     vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { job_id: RUN_JOB }));
   }
