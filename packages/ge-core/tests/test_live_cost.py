@@ -106,8 +106,8 @@ def test_importing_the_worker_does_not_load_a_dotenv_into_the_process() -> None:
         "pre = set(os.environ)\n"
         "import ge_worker.service\n"
         "added = set(os.environ) - pre\n"
-        "own = ('LITELLM', 'TIKTOKEN', 'GRPC_VERBOSITY')\n"
-        "bad = [k for k in added if not k.startswith(own)]\n"
+        "own = ('LITELLM', 'TIKTOKEN')\n"
+        "bad = [k for k in added if not k.startswith(own) and k != 'GRPC_VERBOSITY']\n"
         "print('\\n'.join(sorted(bad)))\n"
     )
     result = subprocess.run(
