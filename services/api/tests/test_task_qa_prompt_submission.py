@@ -6,7 +6,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from test_plugin_runs_api import ADMIN
-from test_prompt_workspaces_api import ORCHESTRATOR, _linked
+from test_prompt_workspaces_api import ORCHESTRATOR, _linked, _view
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_selection import conversation
@@ -24,6 +24,8 @@ async def test_accepted_message_retries_do_not_resolve_prompt_sources(
     """An accepted request survives source outages without relaxing mismatch checks."""
     benchmark, _ = await _linked(client, repo)
     row = await conversation(client, benchmark)
+    saved = await _view(client, benchmark, {"open_paths": [ORCHESTRATOR]}, ADMIN)
+    assert saved.status_code == 200, saved.text
     route = f"/task-qa/sessions/{row['session_id']}/messages"
     body = {
         "request_id": str(uuid4()),

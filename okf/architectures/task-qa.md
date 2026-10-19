@@ -342,6 +342,9 @@ prompt sources before locking the session, then refresh ownership, context revis
 and active-turn state before admission. Creation and selection updates validate
 editable paths against that same eligible-file listing once in both repository
 benchmarks and My Tasks; a client-supplied baseline grants no file permissions.
+The latest prompt selection is applied only to the new turn's snapshot; sends
+leave the stored session context and its revision unchanged. Restoration retains
+the existing short session lock so history and its SSE cursor stay consistent.
 Each turn keeps its frozen prompt permissions and source bytes; changing Prompts
 affects future turns without changing historical evidence or an active turn.
 

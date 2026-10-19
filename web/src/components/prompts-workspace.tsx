@@ -44,6 +44,12 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
   const mounted = useRef(true);
   const saved = useRef<PromptView | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<string | null>(null);
+  /** Retain the last reconciled view when the workspace later unmounts. */
+  const rebase = useCallback((view: PromptView) => {
+    if (!inFlight.current) saved.current = view;
+  }, []);
   /** Puts *view* in the cached listing, which the next visit seeds from before its fetch. */
   const cache = useCallback(
     (view: PromptView) =>
@@ -67,6 +73,7 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
       pending.current = view;
       if (inFlight.current) return;
       inFlight.current = true;
+      setSaving(true);
       void (async () => {
         try {
           for (let next = pending.current; next !== null; next = pending.current) {
@@ -75,6 +82,7 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
               await savePromptView(benchmarkId, next);
               setFailure(null);
               saved.current = next;
+              setAcknowledged(viewKey(next));
               if (!mounted.current) cache(next);
               void queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
               void queryClient.invalidateQueries({ queryKey: ["task-qa", devUserId] });
@@ -84,12 +92,13 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
           }
         } finally {
           inFlight.current = false;
+          setSaving(false);
         }
       })();
     },
     [benchmarkId, cache, devUserId, queryClient],
   );
-  return { save, failure };
+  return { save, failure, saving, acknowledged, rebase };
 }
 
 /** Every path the listing lets an editor open: skill files, templates and instructions. */
@@ -151,48 +160,59 @@ function BenchmarkPromptsWorkspace({
     });
   }, []);
   const [picking, setPicking] = useState(false);
+  const viewSaver = useViewSaver(benchmarkId, devUserId);
+  const saveView = viewSaver.save;
+  const rebaseView = viewSaver.rebase;
+  const currentKey = viewKey({ openPaths: open, selectedTaskIds: [...selected] });
+  const locallySaved = currentKey === baseline || currentKey === viewSaver.acknowledged;
+  const [fetching, setFetching] = useState(listing.isFetching);
+  const [protectFetch, setProtectFetch] = useState(false);
+  if (listing.isFetching !== fetching) {
+    setFetching(listing.isFetching);
+    if (listing.isFetching) setProtectFetch(!locallySaved || viewSaver.saving);
+  }
+  if (baseline !== null && currentKey === viewSaver.acknowledged && baseline !== currentKey) setBaseline(currentKey);
   if (listing.data && baseline === null) {
     setBaseline(viewKey(listing.data.view));
     setOpen(listing.data.view.openPaths);
     setSelected(new Set(listing.data.view.selectedTaskIds));
   }
-  // The first listing fetched this visit drops ticks it no longer lists; untouched ticks
-  // take its view when saved there, and a failed fetch or an unsaved view changes nothing.
-  const [pruned, setPruned] = useState(false);
+  // Each fetched listing reconciles saved ticks; local changes made during its fetch win.
+  const [reconciled, setReconciled] = useState<PromptListing | null>(null);
   // Not while fetching: the last visit's saver can write the cache first, which already
   // counts as fetched after mount.
-  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && !pruned) {
+  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && reconciled !== listing.data) {
     const fresh = listing.data;
     const listed = openablePaths(fresh);
     const tasks = new Set(fresh.tasks.map((task) => task.taskId));
-    const reseed = !touched ? fresh.view : null;
-    setPruned(true);
+    const reseed = !protectFetch && !viewSaver.saving && locallySaved && (reconciled !== null || !touched) ? fresh.view : null;
+    setReconciled(fresh);
     if (reseed) setBaseline(viewKey(fresh.view));
     setOpen(
-      /** Keeps the ticks the fresh listing still has, and any editor holding a draft. */
+      /** Keep only listed permission ticks; dirty editors remain mounted independently. */
       (paths) => {
-        const base = reseed
-          ? [...reseed.openPaths, ...paths.filter((p) => dirty.has(p) && !reseed.openPaths.includes(p))]
-          : paths;
-        return base.filter((path) => listed.has(path) || dirty.has(path));
+        const base = reseed ? reseed.openPaths : paths;
+        return base.filter((path) => listed.has(path));
       },
     );
     setSelected((ids) => new Set([...(reseed ? reseed.selectedTaskIds : ids)].filter((id) => tasks.has(id))));
   }
-  const viewSaver = useViewSaver(benchmarkId, devUserId);
-  const saveView = viewSaver.save;
   const lastSent = useRef<string | null>(null);
+  useEffect(() => {
+    if (currentKey === baseline) rebaseView({ openPaths: open, selectedTaskIds: [...selected] });
+  }, [baseline, currentKey, open, rebaseView, selected]);
   useEffect(
     /** Saves the ticks whenever they differ from what the server last had. */
     () => {
       if (baseline === null) return;
       const view: PromptView = { openPaths: open, selectedTaskIds: [...selected] };
       const key = viewKey(view);
+      if (key === baseline && !viewSaver.saving) { lastSent.current = key; return; }
       if (key === (lastSent.current ?? baseline)) return;
       lastSent.current = key;
       saveView(view);
     },
-    [baseline, open, saveView, selected],
+    [baseline, open, saveView, selected, viewSaver.saving],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
@@ -204,15 +224,21 @@ function BenchmarkPromptsWorkspace({
   ) : null;
   if (!listing.data) return failed;
   const data = listing.data;
+  const editorPaths = [...new Set([...open, ...dirty])];
+  /** Protect checkbox intent from a listing request already in flight. */
+  function touchView() {
+    setTouched(true);
+    if (listing.isFetching) setProtectFetch(true);
+  }
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
-    setTouched(true);
+    touchView();
     setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
   };
   /** Adds or removes a task from the bulk edit's selection. */
   const toggleSelected = (taskId: string) => {
-    setTouched(true);
+    touchView();
     setSelected((ids) => {
       const next = new Set(ids);
       if (!next.delete(taskId)) next.add(taskId);
@@ -221,7 +247,7 @@ function BenchmarkPromptsWorkspace({
   };
   /** Ticks every listed task for the bulk edit, or clears them all. */
   const selectAllTasks = (ticked: boolean) => {
-    setTouched(true);
+    touchView();
     setSelected(new Set(ticked ? (listing.data?.tasks ?? []).map(/** The task's id. */ (task) => task.taskId) : []));
   };
 
@@ -268,12 +294,12 @@ function BenchmarkPromptsWorkspace({
           onSelectAll={selectAllTasks}
         />
         <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
-          {open.length === 0 ? (
+          {editorPaths.length === 0 ? (
             <p className="text-[13px] text-muted">
               Tick a file, or Open a task&apos;s instruction, to edit it here.
             </p>
           ) : (
-            open.map((path) => (
+            editorPaths.map((path) => (
               <PromptEditor
                 key={path}
                 benchmarkId={benchmarkId}
@@ -303,7 +329,7 @@ function BenchmarkPromptsWorkspace({
             devUserId={devUserId}
             tasks={data.tasks.filter((task) => selected.has(task.taskId))}
             onOpen={(path) => {
-              setTouched(true);
+              touchView();
               setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]));
             }}
           />

@@ -109,6 +109,37 @@ it.each([{ paths: [] }, { paths: ["review/SKILL.md"] }])("waits for saved prompt
   await waitFor(() => expect(within(summary).getByText(`Saved sources for future messages · ${paths.length} files allow prompt proposals`)).toBeInTheDocument());
 });
 
+/** Successful context writes advance the picker key before the next evidence-only Apply. */
+it("uses the new prompt baseline after applying prompt narrowing and then task evidence", async () => {
+  row = { ...row, context: { ...context, editable_paths: ["review/SKILL.md"], prompt_selection: ["review/SKILL.md"] } };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/prompts")) return [{ path: "review/SKILL.md" }];
+    if (path.endsWith("/context") && method === "PUT") {
+      const requested = (body as { context: QaContext }).context;
+      if (JSON.stringify(requested.prompt_selection) !== JSON.stringify(row.context.prompt_selection)) throw new Error("Prompt selection changed");
+      row = { ...row, context_revision: row.context_revision + 1,
+        context: { ...requested, prompt_selection: requested.editable_paths } };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(await screen.findByText("Prompt proposal access (1 files)"));
+  await user.click(screen.getByLabelText("review/SKILL.md"));
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await screen.findByText("Prompt proposal access (0 files)");
+  await user.click(screen.getByText("Tasks (1 selected)"));
+  await user.click(screen.getByLabelText("Broken runtime task"));
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await screen.findByText("0 runs · 2 tasks · 0 reports");
+  const saves = vi.mocked(qa.qaRequest).mock.calls.filter(([path, method]) => path.endsWith("/context") && method === "PUT");
+  expect(saves).toHaveLength(2);
+  expect(saves[1][2]).toMatchObject({ expected_revision: 2, context: { editable_paths: [], prompt_selection: [] } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 /** Hiding selection preserves local choices while the chat keeps the saved evidence scope. */
 it("hides selectors without changing evidence or losing draft choices", async () => {
   const user = userEvent.setup();

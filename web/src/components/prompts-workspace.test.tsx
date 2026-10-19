@@ -530,6 +530,57 @@ it("refreshes enabled prompt defaults from the current listing", async () => {
   client.clear();
 });
 
+/** Refetched shared selections replace saved ticks without saving them back or losing dirty editors. */
+it.each([
+  { paths: ["evals/tasks/ge-002/instruction.md"], dirty: false },
+  { paths: [], dirty: false },
+  { paths: ["evals/tasks/ge-002/instruction.md"], dirty: true },
+])("reconciles QA prompt selections after earlier local saves ($paths, dirty: $dirty)", async ({ paths, dirty }) => {
+  remember([SKILL]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  const user = userEvent.setup();
+  render(<QueryClientProvider client={client}><PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} /></QueryClientProvider>);
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([TASK]));
+  if (dirty) await user.type(editor, "unsaved correction");
+  const savesBeforeRefresh = calls.filter((call) => call.url.endsWith("/prompts/view")).length;
+  remember(paths, BENCHMARK, [TASK]);
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).not.toBeChecked());
+  expect(screen.getAllByRole("button", { name: "Open" })[1]).toHaveAttribute("aria-pressed", String(paths.length > 0));
+  if (dirty) expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\nunsaved correction");
+  else expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).not.toBeInTheDocument();
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toHaveLength(savesBeforeRefresh);
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  await waitFor(() => expect(views.get(BENCHMARK)).toEqual({ open_paths: paths, selected_task_ids: [TASK, OTHER_TASK], saved: true }));
+});
+
+/** A late listing cannot undo checkbox intent made after that request started. */
+it("keeps local ticks when an older mounted-workspace refetch finishes", async () => {
+  remember([SKILL]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  const user = userEvent.setup();
+  render(<QueryClientProvider client={client}><PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} /></QueryClientProvider>);
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
+  let arrive!: (response: Response) => void;
+  stubListing(() => new Promise<Response>((resolve) => { arrive = resolve; }));
+  const refresh = client.invalidateQueries({ queryKey: key });
+  await waitFor(() => expect(arrive).toBeTypeOf("function"));
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK]));
+  await act(async () => {
+    arrive(Response.json({ ...twoTasks(), view: { open_paths: [SKILL], selected_task_ids: [], saved: true } }));
+    await refresh;
+  });
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" })).toBeChecked();
+  expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK]);
+});
+
 it("says so when the ticks could not be saved, and keeps them on screen", async () => {
   const user = userEvent.setup();
   const base = vi.mocked(fetch).getMockImplementation()!;

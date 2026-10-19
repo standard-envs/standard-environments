@@ -123,6 +123,11 @@ async def test_send_snapshots_latest_prompt_ticks_without_rewriting_old_turns(
         turn_ids.append(turn_id)
         turn = await session.get(TaskQaTurn, turn_id, populate_existing=True)
         assert turn.context["editable_paths"] == selected
+        stored = await session.get(
+            TaskQaSession, UUID(row["session_id"]), populate_existing=True
+        )
+        assert stored.context == row["context"]
+        assert stored.context_revision == row["context_revision"]
         turn.status = "completed"
         await session.commit()
     first = await session.get(TaskQaTurn, turn_ids[0], populate_existing=True)

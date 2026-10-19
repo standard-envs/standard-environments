@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T23:54:36Z"
+  kind: reread
+  status: pass
+  method: "Read the complete note and compared the saved-view, refresh and dirty-editor paragraphs with useViewSaver and BenchmarkPromptsWorkspace. Ran the three QA refresh regressions red then green, all 51 owning Prompts cases, and the additional late-refetch guard. Backend and pull-request flows were not re-verified."
+  details: "Mounted Prompts reconciles each settled fresh saved view without rewriting it; pending local checkbox intent is protected and dirty editors remain mounted independently of proposal permission ticks."

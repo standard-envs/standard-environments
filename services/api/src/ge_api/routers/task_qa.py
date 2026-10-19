@@ -271,7 +271,8 @@ async def read_session(
         prompt_selection_error = str(workspace_error(exc).detail)
     except HTTPException as exc:
         prompt_selection_error = str(exc.detail)
-    # Remote prompt IO runs unlocked; history and its cursor use the latest row.
+    # This existing lock protects the history/cursor read against broker appends.
+    # It starts after remote prompt IO, which does not hold the session lock.
     refreshed = await db.get(
         TaskQaSession, session_id, with_for_update=True, populate_existing=True
     )
@@ -391,16 +392,17 @@ async def send_message(
     existing = await existing_message(db, row, body)
     if existing is not None:
         return _turn(existing)
+    context = row.context
     if (
         projected.get("prompt_selection") is not None
         and row.context_revision == projected_revision
     ):
-        row.context = {
-            **row.context,
+        context = {
+            **context,
             "editable_paths": projected["editable_paths"],
             "prompt_selection": projected["prompt_selection"],
         }
-    return _turn(await submit_message(db, principal, row, body))
+    return _turn(await submit_message(db, principal, row, body, context=context))
 
 
 @router.post("/sessions/{session_id}/interrupt")

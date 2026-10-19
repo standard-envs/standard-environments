@@ -674,13 +674,19 @@ async def existing_message(
 
 
 async def submit_message(
-    db: AsyncSession, principal: Principal, row: TaskQaSession, request: QaMessage
+    db: AsyncSession,
+    principal: Principal,
+    row: TaskQaSession,
+    request: QaMessage,
+    *,
+    context: dict[str, Any] | None = None,
 ) -> TaskQaTurn:
     """Queue exactly one turn, preserving the evidence revision the sender saw."""
     existing = await existing_message(db, row, request)
     if existing is not None:
         return existing
-    await validate_execution_capacity(db, row.context, principal)
+    context = row.context if context is None else context
+    await validate_execution_capacity(db, context, principal)
     await runtime_allowed(db, row, principal)
     if row.context_revision != request.context_revision:
         raise HTTPException(409, "Evidence selection changed; review it before sending")
@@ -690,7 +696,7 @@ async def submit_message(
         )
     ):
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
-    context = await authorize_context(db, principal, row.benchmark_id, row.context)
+    context = await authorize_context(db, principal, row.benchmark_id, context)
     await validate_execution_capacity(db, context, principal)
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)

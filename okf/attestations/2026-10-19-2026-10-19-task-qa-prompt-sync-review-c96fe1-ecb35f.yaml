@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T23:48:55Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prompt-selection paragraph against send_message, submit_message, existing_message, append_event, session_for and the prompt regressions. Compared read_session locking with the pre-PR implementation. Other note sections were not reread."
+  details: "New sends freeze current Prompts only in the turn snapshot without mutating stored context or revision; accepted retries retain their request identity. The existing short history/cursor lock remains after unlocked remote prompt IO. The mutation regression failed before and all 19 focused prompt tests passed after."
