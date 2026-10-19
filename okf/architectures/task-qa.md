@@ -178,7 +178,9 @@ files/history occupy a scrolling left rail beside the transcript. Hide selectors
 chat the full width; the saved evidence summary stays above chat with Edit selection.
 The summary reads the saved context, independently of staged selector changes.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
-editable refinement skill files are labeled separately. Narrow workspaces collapse
+editable refinement skill files are labeled separately. The skill-file list shows six
+rows before it scrolls; each folder's header stays pinned with its ticked count, and its
+files are named below the folder they share, wrapping at slashes. Narrow workspaces collapse
 the rail by default; opening it reveals a bounded drawer over the upper transcript
 without reducing chat height. Short chat panes can scroll to reach the composer.
 Edit selection moves focus to Hide selectors; hiding the rail returns it to Edit selection.

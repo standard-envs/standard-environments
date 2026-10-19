@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
@@ -516,6 +516,30 @@ it("defaults to every enabled Prompts skill without saved file choices and permi
   ));
 });
 
+/** Task instruction paths as Prompts lists them (Task QA, 2026-10-19): repo-relative and deep. */
+it("lists every file in a scrolling list that names files below their shared folder", async () => {
+  const user = userEvent.setup();
+  const root = "packages/plugins/code-review/evals/team-tasks/ge-x766-llm-judge";
+  const paths = [`${root}/instruction.md`, `${root}/steps/architecture/instruction.md`, `${root}/steps/validator/instruction.md`];
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [{
+      key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true, paths,
+    }];
+    return [];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.click(await screen.findByText(/^Skill files ·/));
+  const list = await screen.findByRole("region", { name: "Skill files" });
+  const architecture = within(list).getByRole("checkbox", { name: paths[1] });
+  expect(architecture).toBeChecked();
+  expect(architecture.closest("label")).toHaveTextContent(/^steps\/architecture\/instruction\.md$/);
+  expect(within(list).getByRole("group", { name: "packages" })).toHaveTextContent(`${root}/`);
+  expect(within(list).getByText("3/3")).toBeInTheDocument();
+  await user.click(architecture);
+  expect(within(list).getByText("2/3")).toBeInTheDocument();
+});
+
 it.each(["SKILL.md", "references/checklist.md"])("uses the sticky Prompts selection for editable %s while retaining all enabled skills", async (file) => {
   const user = userEvent.setup();
   const selected = `review-orchestrator/${file}`;
@@ -601,8 +625,8 @@ it("reconciles a narrowed file selection when Prompt targets refresh", async () 
   expect(screen.getByLabelText("review-security/SKILL.md")).not.toBeChecked();
   expect(screen.getByLabelText("review-security/EXAMPLES.md")).not.toBeChecked();
   expect(screen.getByLabelText("review-new/SKILL.md")).not.toBeChecked();
-  expect(screen.getByText("Choose files (0/2)")).toBeInTheDocument();
-  expect(screen.getByText("Choose files (0/1)")).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "review-security" })).toHaveTextContent("0/2");
+  expect(screen.getByRole("group", { name: "review-new" })).toHaveTextContent("0/1");
   expect(screen.getByLabelText("What should improve?")).toHaveValue("Check the cited evidence");
 
   await user.click(screen.getByLabelText("review-security/SKILL.md"));

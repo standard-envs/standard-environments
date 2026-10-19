@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-refinement-files-list"
+  at: "2026-10-19T22:25:01Z"
+  kind: reread
+  status: pass
+  method: "Read the selector-rail paragraph against refinement.tsx (FourRowScroll rows=6 over [data-file-row], sticky folder header with ticked/total, sharedFolder prefix, PathText wbr after slashes) and four-row-scroll.tsx's rows prop; drove Task QA on benchmark c01beb85 from the worktree in headless Chrome: 258px viewport over 70 rows, header pinned while scrolling. The rest of the note was not re-read."
+  details: "Refinement file list (2026-10-19): six visible rows, pinned folder headers with counts, paths named below their shared folder and wrapped at slashes."
