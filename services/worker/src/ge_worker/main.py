@@ -25,6 +25,10 @@ from typing import Any
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.worker import Worker
+from temporalio.worker.workflow_sandbox import (
+    SandboxedWorkflowRunner,
+    SandboxRestrictions,
+)
 
 from ge_api.db.session import (
     dispose_engine,
@@ -332,6 +336,20 @@ def split_activities(
     return job, [fn for fn in handlers if fn not in job]
 
 
+# Libraries, not workflow code: re-importing them for every new run held the loop past
+# Temporal's 2 s deadlock timer when several runs started together (#1075).
+WORKFLOW_RUNNER = SandboxedWorkflowRunner(
+    restrictions=SandboxRestrictions.default.with_passthrough_modules(
+        "ge_core",
+        "pydantic",
+        "pydantic_core",
+        "annotated_types",
+        "typing_inspection",
+        "typing_extensions",
+    )
+)
+
+
 def _worker(
     client: Client,
     scope: str,
@@ -351,6 +369,7 @@ def _worker(
             client,
             task_queue=queue,
             workflows=[RepoImportWorkflow],
+            workflow_runner=WORKFLOW_RUNNER,
             activities=list(imports),
             max_concurrent_activities=settings.max_concurrent_imports,
             graceful_shutdown_timeout=grace,
@@ -367,6 +386,7 @@ def _worker(
                 PluginRunWorkflow,
                 TaskQaWorkflow,
             ],
+            workflow_runner=WORKFLOW_RUNNER,
             activities=[*control, *imports, *plugin_runs],
             graceful_shutdown_timeout=grace,
         )
@@ -374,6 +394,7 @@ def _worker(
         client,
         task_queue=queue,
         workflows=[JobWorkflow],
+        workflow_runner=WORKFLOW_RUNNER,
         activities=job,
         max_concurrent_activities=settings.max_concurrent_activities,
         graceful_shutdown_timeout=grace,
