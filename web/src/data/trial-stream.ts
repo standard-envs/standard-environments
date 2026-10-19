@@ -1188,6 +1188,8 @@ const storedCriteriaSchema = z
 const trialExceptionSchema = z
   .object({
     task_id: z.string().uuid().nullable().optional(),
+    grading_retry_job_id: z.string().uuid().nullable().optional(),
+    grading_retry_trial_id: z.string().uuid().nullable().optional(),
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
     attempt_failure: z
@@ -1370,14 +1372,25 @@ async function fetchRecordedGrading(trialId: string): Promise<{
   }
 }
 
-/** Load recorded grading without hiding scores when an evidence read fails. */
+/** Load recorded grading without hiding scores when an evidence read fails; a
+ *  trial whose regrade succeeded shows that regrade's grading, marked as such. */
 export async function fetchTrialVerifier(
   trialId: string,
+  followRegrade = true,
 ): Promise<VerifierArtifacts | null> {
   const [rewardPayload, detailPayload] = await Promise.all([
     traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
     traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
+  const retry = trialExceptionSchema.safeParse(detailPayload).data;
+  const regradeTrialId = retry?.grading_retry_trial_id ?? null;
+  // A regrade's own detail names itself, so only another trial is followed, once.
+  if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
+    const regraded = await fetchTrialVerifier(regradeTrialId, false);
+    if (regraded !== null) {
+      return { ...regraded, regrade: { jobId: retry?.grading_retry_job_id ?? null } };
+    }
+  }
   if (rewardPayload === null) return null;
   const rows = z.array(rewardRowSchema).parse(rewardPayload);
   const scored = rows.filter(

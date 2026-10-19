@@ -1210,6 +1210,37 @@ describe("trial traces", () => {
     expect(verifier?.gradingType).toBe(readable ? "hybrid" : null);
   });
 
+  it("shows a succeeded regrade's grading for the trial it regraded", async () => {
+    const regrade = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
+    const job = "33e5168a-b0a0-4434-a517-d99bc2ebae91";
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [
+        { dimension: "reward", value: null, status: "errored" },
+      ],
+      [`/trials/${TRIAL}`]: {
+        exception_type: null,
+        grading_retry_job_id: job,
+        grading_retry_trial_id: regrade,
+      },
+      [`/trials/${regrade}/rewards`]: [
+        { dimension: "reward", value: 0, status: "scored" },
+        { dimension: "format", value: 1, status: "scored" },
+      ],
+      // A regrade's own detail names itself; that link is not followed again.
+      [`/trials/${regrade}`]: {
+        exception_type: null,
+        grading_retry_job_id: job,
+        grading_retry_trial_id: regrade,
+      },
+    }));
+
+    const verifier = await fetchTrialVerifier(TRIAL);
+
+    expect(verifier?.trialId).toBe(regrade);
+    expect(verifier?.reward).toEqual({ reward: 0, format: 1 });
+    expect(verifier?.regrade).toEqual({ jobId: job });
+  });
+
   it("reports a void trial as a null reward with its exception type", async () => {
     vi.stubGlobal(
       "fetch",

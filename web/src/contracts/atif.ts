@@ -262,6 +262,8 @@ export interface VerifierArtifacts {
     readonly message: string | null;
     readonly retryable: boolean;
   } | null;
+  /** Set when these results come from a succeeded regrade of the trial asked for. */
+  readonly regrade?: { readonly jobId: string | null } | null;
 }
 
 /**

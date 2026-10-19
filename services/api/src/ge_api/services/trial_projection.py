@@ -75,6 +75,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +216,13 @@ async def load_trial_detail(
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
             detail.grading_retry_job_status = str(retry_job.status)
+            if retry_job.status == RunStatus.SUCCEEDED:
+                detail.grading_retry_trial_id = await session.scalar(
+                    sa.select(Trial.trial_id)
+                    .where(Trial.job_id == retry_job.job_id)
+                    .order_by(Trial.finished_at.desc().nulls_last())
+                    .limit(1)
+                )
             if grading_replacement_is_active(retry_job):
                 detail.grading_retry_reason = GRADING_ACTIVE_REPLACEMENT
         if detail.grading_retry_reason is None:

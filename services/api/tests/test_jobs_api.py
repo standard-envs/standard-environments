@@ -4179,6 +4179,53 @@ async def test_failed_grading_replacement_can_be_retried_without_losing_history(
     assert detail.json()["grading_retry_job_status"] == "pending"
 
 
+async def test_a_succeeded_regrade_names_the_trial_it_graded(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Pages showing the source trial find the regrade's grading through this id;
+    a replacement that has not succeeded names none."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-succeeded"
+    )
+    retry = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert retry.status_code == 202, retry.text
+    pending = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert pending.json()["grading_retry_trial_id"] is None
+
+    replacement = await session.get(JobSubmission, retry.json()["job_id"])
+    assert replacement is not None
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}, n_total_trials=1))
+    regraded = Trial(
+        trial_id=uuid4(),
+        job_id=replacement.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+        finished_at=datetime.now(UTC),
+    )
+    session.add(regraded)
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_retry_job_status"] == "succeeded"
+    assert detail.json()["grading_retry_trial_id"] == str(regraded.trial_id)
+
+
 async def test_a_nonretryable_grading_replacement_no_longer_blocks_a_new_regrade(
     client, api_app, session, users, task, tmp_path
 ) -> None:
