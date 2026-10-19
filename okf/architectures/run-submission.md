@@ -2876,6 +2876,7 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses compute-amount-parts revision head `a4c2f90b1d37`, which
-gives each compute usage amount its part (`compute-usage-metering.md`) after the books
-revision `e689f6cb0dec`. It changes no run execution or evidence tables.
+Runtime schema readiness uses xAI-provider revision head `9e1a2b3c4d5f`, which adds
+`xai` to `credential_provider` for Grok sessions after compute-amount-parts `a4c2f90b1d37`
+(each compute usage amount's part, `compute-usage-metering.md`). Neither changes run
+execution or evidence tables.

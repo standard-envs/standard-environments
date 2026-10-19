@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:52Z"
+  kind: reread
+  status: pass
+  method: "Read Decision 1-2, Consequences and the vaulting note's selection and refresh sections against oauth_refresh.SUBSCRIPTION_REFRESH, refresh_grok_session, credentials.py (REFRESHABLE, sweep_lead, preflight_lead, _row_expiry, _reject_inadmissible_secret) and credential.env_for's XAI case; the rest of each note was not re-read."
+  details: "Refresh is a SUBSCRIPTION_REFRESH row per provider/kind; xAI's row refreshes grok sessions at auth.x.ai with a 5 h preflight and sweep lead; the vault accepts an xai grok login session, and a trial gets it without its refresh token."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:52Z"
+  kind: reread
+  status: pass
+  method: "Read Decision 1-2, Consequences and the vaulting note's selection and refresh sections against oauth_refresh.SUBSCRIPTION_REFRESH, refresh_grok_session, credentials.py (REFRESHABLE, sweep_lead, preflight_lead, _row_expiry, _reject_inadmissible_secret) and credential.env_for's XAI case; the rest of each note was not re-read."
+  details: "Refresh is a SUBSCRIPTION_REFRESH row per provider/kind; xAI's row refreshes grok sessions at auth.x.ai with a 5 h preflight and sweep lead; the vault accepts an xai grok login session, and a trial gets it without its refresh token."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:52Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 2 and 4 against cli_listing.ListingKind.MODELS_API, LISTING_ROWS and list_models_api, and worker cli_model_listing._list_one; read the matrix's Harbor 0.24 pin and new Grok section against pyproject pins, model_providers' grok row, GrokModelsCatalog and harbor_roster; other sections not re-read."
+  details: "MODELS_API replaces ANTHROPIC_MODELS_API and serves claude-code and grok-build; new Grok subscription section; pin 112aa97d."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:52Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 2 and 4 against cli_listing.ListingKind.MODELS_API, LISTING_ROWS and list_models_api, and worker cli_model_listing._list_one; read the matrix's Harbor 0.24 pin and new Grok section against pyproject pins, model_providers' grok row, GrokModelsCatalog and harbor_roster; other sections not re-read."
+  details: "MODELS_API replaces ANTHROPIC_MODELS_API and serves claude-code and grok-build; new Grok subscription section; pin 112aa97d."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:53Z"
+  kind: reread
+  status: pass
+  method: "Read each pin or schema-head passage against packages/ge-core and ge-criteria pyproject, uv.lock (112aa97d), harbor-patches 112aa97d's Patch trailer, and schema_revision.ALEMBIC_HEAD with the xai migration; nothing else re-read."
+  details: "Pin moves 870fd1c1 -> 112aa97d (harbor-patches#39, grok-session-auth); runtime schema head 9e1a2b3c4d5f."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:53Z"
+  kind: reread
+  status: pass
+  method: "Read each pin or schema-head passage against packages/ge-core and ge-criteria pyproject, uv.lock (112aa97d), harbor-patches 112aa97d's Patch trailer, and schema_revision.ALEMBIC_HEAD with the xai migration; nothing else re-read."
+  details: "Pin moves 870fd1c1 -> 112aa97d (harbor-patches#39, grok-session-auth); runtime schema head 9e1a2b3c4d5f."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:53Z"
+  kind: reread
+  status: pass
+  method: "Read each pin or schema-head passage against packages/ge-core and ge-criteria pyproject, uv.lock (112aa97d), harbor-patches 112aa97d's Patch trailer, and schema_revision.ALEMBIC_HEAD with the xai migration; nothing else re-read."
+  details: "Pin moves 870fd1c1 -> 112aa97d (harbor-patches#39, grok-session-auth); runtime schema head 9e1a2b3c4d5f."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the schema head ids, ALEMBIC_HEAD, the Harbor pin, codex expiry helpers, cli_model_listing and the Anthropic listing names; hits name only historical heads or the listing sweep's cadence, which did not change. Bodies not otherwise read."
+  details: "Named by schema_revision.py (head 9e1a2b3c4d5f), skill2env.py (codex_auth_expiry moved to oauth_refresh), cli_model_listing.py (MODELS_API dispatch) or uv.lock (Harbor pin only); no claim moves."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the schema head ids, ALEMBIC_HEAD, the Harbor pin, codex expiry helpers, cli_model_listing and the Anthropic listing names; hits name only historical heads or the listing sweep's cadence, which did not change. Bodies not otherwise read."
+  details: "Named by schema_revision.py (head 9e1a2b3c4d5f), skill2env.py (codex_auth_expiry moved to oauth_refresh), cli_model_listing.py (MODELS_API dispatch) or uv.lock (Harbor pin only); no claim moves."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the schema head ids, ALEMBIC_HEAD, the Harbor pin, codex expiry helpers, cli_model_listing and the Anthropic listing names; hits name only historical heads or the listing sweep's cadence, which did not change. Bodies not otherwise read."
+  details: "Named by schema_revision.py (head 9e1a2b3c4d5f), skill2env.py (codex_auth_expiry moved to oauth_refresh), cli_model_listing.py (MODELS_API dispatch) or uv.lock (Harbor pin only); no claim moves."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the schema head ids, ALEMBIC_HEAD, the Harbor pin, codex expiry helpers, cli_model_listing and the Anthropic listing names; hits name only historical heads or the listing sweep's cadence, which did not change. Bodies not otherwise read."
+  details: "Named by schema_revision.py (head 9e1a2b3c4d5f), skill2env.py (codex_auth_expiry moved to oauth_refresh), cli_model_listing.py (MODELS_API dispatch) or uv.lock (Harbor pin only); no claim moves."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the schema head ids, ALEMBIC_HEAD, the Harbor pin, codex expiry helpers, cli_model_listing and the Anthropic listing names; hits name only historical heads or the listing sweep's cadence, which did not change. Bodies not otherwise read."
+  details: "Named by schema_revision.py (head 9e1a2b3c4d5f), skill2env.py (codex_auth_expiry moved to oauth_refresh), cli_model_listing.py (MODELS_API dispatch) or uv.lock (Harbor pin only); no claim moves."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-grok-subscription"
+  at: "2026-10-19T14:02:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the schema head ids, ALEMBIC_HEAD, the Harbor pin, codex expiry helpers, cli_model_listing and the Anthropic listing names; hits name only historical heads or the listing sweep's cadence, which did not change. Bodies not otherwise read."
+  details: "Named by schema_revision.py (head 9e1a2b3c4d5f), skill2env.py (codex_auth_expiry moved to oauth_refresh), cli_model_listing.py (MODELS_API dispatch) or uv.lock (Harbor pin only); no claim moves."
