@@ -1,0 +1,35 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-codex-gateway-provider"
+  at: "2026-10-19T00:37:23Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (870fd1c1), and the codex row against Harbor's _build_effective_config at 870fd1c1 and codex rust-v0.162.1 model-provider/src/capabilities.rs."
+  details: "Pin moves from 04f3745a to 870fd1c1, harbor-patches#38 (patch codex-gateway-provider: a configured base URL is a named Codex provider, so Codex compacts locally); the codex compaction row says so."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-codex-gateway-provider"
+  at: "2026-10-19T00:37:23Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (870fd1c1), and the codex row against Harbor's _build_effective_config at 870fd1c1 and codex rust-v0.162.1 model-provider/src/capabilities.rs."
+  details: "Pin moves from 04f3745a to 870fd1c1, harbor-patches#38 (patch codex-gateway-provider: a configured base URL is a named Codex provider, so Codex compacts locally); the codex compaction row says so."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/fix-codex-gateway-provider"
+  at: "2026-10-19T00:37:23Z"
+  kind: reread
+  status: pass
+  method: "Read the pin passages against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (870fd1c1), and the codex row against Harbor's _build_effective_config at 870fd1c1 and codex rust-v0.162.1 model-provider/src/capabilities.rs."
+  details: "Pin moves from 04f3745a to 870fd1c1, harbor-patches#38 (patch codex-gateway-provider: a configured base URL is a named Codex provider, so Codex compacts locally); the codex compaction row says so."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix-codex-gateway-provider"
+  at: "2026-10-19T00:37:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff uv.lock shows only harbor and harbor-rewardkit source revs; searched both bodies for harbor, pin and uv.lock: no statement names a Harbor commit. Bodies not otherwise re-read."
+  details: "Attestation only: uv.lock moves the two Harbor rows to 870fd1c1; no other package changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-codex-gateway-provider"
+  at: "2026-10-19T00:37:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: git diff uv.lock shows only harbor and harbor-rewardkit source revs; searched both bodies for harbor, pin and uv.lock: no statement names a Harbor commit. Bodies not otherwise re-read."
+  details: "Attestation only: uv.lock moves the two Harbor rows to 870fd1c1; no other package changes."
