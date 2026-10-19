@@ -390,6 +390,10 @@ it("polls an active replacement to its terminal state without a remount", async 
           jobRow(REPLACEMENT_JOB, jobReads >= 2 ? "succeeded" : "running"),
         );
       }
+      // A regradable trial also asks for lane readiness (#1058); that is not a trial read.
+      if (String(input).includes("/run-groups/readiness")) {
+        return Response.json({ lanes: [] });
+      }
       trialReads += 1;
       const settled = jobReads >= 2;
       return Response.json({
