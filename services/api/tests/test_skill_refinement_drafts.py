@@ -300,10 +300,11 @@ async def test_oversized_unicode_candidate_cannot_write_drafts(
     assert not row.feedback
 
 
-async def test_active_private_baseline_refuses_draft_handoff(
-    client, session, candidate
+@pytest.mark.parametrize("historical_baseline", [False, True])
+async def test_draft_handoff_uses_saved_baselines_and_refuses_historical_private_ones(
+    client, session, candidate, historical_baseline
 ):
-    """A private activation cannot overwrite workspace drafts or append a receipt."""
+    """Only a retained historical private baseline requires a reset before handoff."""
     benchmark, base, body, active = candidate
     active.status = "active"
     session.add(
@@ -323,6 +324,8 @@ async def test_active_private_baseline_refuses_draft_handoff(
     assert prepared.status_code == 200, prepared.text
     row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
     row.status, row.candidate_overlay_id = "proposed", active.candidate_overlay_id
+    if historical_baseline:
+        row.base_overlay_id = active.candidate_overlay_id
     await session.commit()
     before = {
         path: await contents(client, benchmark, path)
@@ -335,6 +338,19 @@ async def test_active_private_baseline_refuses_draft_handoff(
     )
     revision = current.content_revision
     result = await apply(client, base, row)
+    if not historical_baseline:
+        assert result.status_code == 200, result.text
+        for path in (ORCHESTRATOR, SECURITY):
+            assert (
+                await contents(client, benchmark, path)
+                == b"Immutable reviewed candidate\n"
+            )
+        assert await contents(client, benchmark, REFERENCE) == before[REFERENCE]
+        await session.refresh(row)
+        assert row.feedback[-1]["decision"] == "apply_draft"
+        await session.refresh(current)
+        assert current.content_revision > revision
+        return
     assert result.status_code == 409, result.text
     assert "Reset the private skill default" in result.text
     for path, data in before.items():

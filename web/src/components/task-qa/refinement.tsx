@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import {
   fetchCustomBenchmarks,
   fetchCustomBenchmarkMembers,
@@ -62,6 +62,8 @@ type Revision = {
   evaluation: { group_ids?: string[]; benchmark_id?: string };
 };
 
+export type RefinementHandle = { prepare: (objective: string) => Promise<boolean> };
+
 /** Whether a retained revision still targets the currently available skill bundle. */
 function targetMatchesRevision(target: Target, revision: Revision): boolean {
   return target.prompt_workspace
@@ -75,11 +77,20 @@ function targetMatchesRevision(target: Target, revision: Revision): boolean {
 export function Refinement({
   row,
   benchmarkId,
+  active,
+  ref,
+  onObjectiveChange,
+  onAvailabilityChange,
 }: {
   row: QaSession;
   benchmarkId?: string;
+  active?: boolean;
+  ref?: Ref<RefinementHandle>;
+  onObjectiveChange: (objective: string) => void;
+  onAvailabilityChange?: (available: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const open = active ?? expanded;
   const [historyOffset, setHistoryOffset] = useState(0);
   const [activeOnly, setActiveOnly] = useState(false);
   const historyPageSize = 20;
@@ -89,8 +100,9 @@ export function Refinement({
     promptSelection: string;
     paths: string[];
   } | null>(null);
-  const [objective, setObjective] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
+  const [historyId, setHistoryId] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const attempt = useRef({ signature: "", id: "" });
   const [error, setError] = useState("");
@@ -145,11 +157,16 @@ export function Refinement({
     parentRevision.target.paths.every((path) => target.paths.includes(path))
     ? parentId
     : null;
+  const effectiveHistoryId = revisions.data?.some((revision) => revision.refinement_id === historyId)
+    ? historyId
+    : revisions.data?.[0]?.refinement_id ?? "";
   const folders = [...new Set(target?.paths.map((path) => path.split("/")[0]))];
+  const canPrepare = !busy && Boolean(target) && selectedPaths.length > 0;
+  useEffect(() => { onAvailabilityChange?.(canPrepare); }, [canPrepare, onAvailabilityChange]);
 
   /** Freeze the request first; launching it is a separate, explicit action. */
-  async function prepare() {
-    if (!target || busy) return;
+  async function prepare(objective: string) {
+    if (!target || !canPrepare || !objective.trim()) return false;
     const signature = JSON.stringify([
       selectedKey,
       target.paths,
@@ -174,27 +191,32 @@ export function Refinement({
         expected_context_revision: row.context_revision,
       });
       setParentId(null);
-      setObjective("");
       attempt.current = { signature: "", id: "" };
       setHistoryOffset(0);
       setActiveOnly(false);
+      setHistoryId("");
+      setHistoryOpen(true);
       if (historyOffset === 0 && !activeOnly) await revisions.refetch();
+      return true;
     } catch (cause) {
       setError(String(cause));
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  useImperativeHandle(ref, () => ({ prepare }));
 
   return (
     <details
-      className="border-b border-border-soft p-3 text-sm"
+      hidden={active === false}
+      className="shrink-0 border-b border-border-soft p-3 text-sm"
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary className="cursor-pointer font-semibold">Refine a skill</summary>
       {open ? (
-        <div className="mt-3 max-h-[65vh] space-y-3 overflow-y-auto">
+        <div className="mt-3 space-y-3">
           <p>
             Use the attached runs and reports to propose a focused skill
             revision. {benchmarkId
@@ -202,7 +224,8 @@ export function Refinement({
               : "Review its evidence and diff, compare both revisions on evaluation tasks, then choose whether to activate it privately."}
           </p>
           {target?.prompt_workspace ? (
-            <p className="font-medium">Skills from Prompts · {folders.length} enabled</p>
+            <div className="space-y-1"><p className="font-medium">Skills from Prompts · {folders.length} enabled</p>
+              <p className="text-xs text-muted">New refinements start from your latest saved Prompts draft.</p></div>
           ) : (
           <label className="block">
             Skill
@@ -236,6 +259,9 @@ export function Refinement({
           {targets.data?.length === 0 && benchmarkId ? (
             <p>No editable skills are enabled. Select skill folders with Pick prompts in this benchmark’s Prompts screen.</p>
           ) : null}
+          <details>
+            <summary className="cursor-pointer font-medium">Skill files · {folders.length} skills · {selectedPaths.length} files selected</summary>
+            <div className="max-h-48 space-y-3 overflow-y-auto py-3">
           {folders.map((folder) => {
             const files = target?.paths.filter((path) => path.startsWith(`${folder}/`)) ?? [];
             const allSelected = files.every((path) => selectedPaths.includes(path));
@@ -244,6 +270,7 @@ export function Refinement({
                 <legend className="font-medium">
                   <label className="flex gap-2">
                     <input type="checkbox" checked={allSelected}
+                      ref={(element) => { if (element) element.indeterminate = !allSelected && files.some((path) => selectedPaths.includes(path)); }}
                       onChange={() => setPathSelection({
                         targetKey: selectedKey,
                         promptSelection: promptSelectionKey,
@@ -276,26 +303,12 @@ export function Refinement({
               </fieldset>
             );
           })}
-          <label className="block">
-            What should improve?
-            <textarea
-              className="block w-full rounded border border-border-soft bg-panel p-2"
-              rows={3}
-              value={objective}
-              onChange={(event) => setObjective(event.target.value)}
-              placeholder="Describe the behavior and any corrections you want the skill to learn."
-            />
-          </label>
+            </div>
+          </details>
           {selectedParentId ? (
-            <p>Revising {selectedParentId.slice(0, 8)} with its recorded feedback.</p>
+            <p>Using feedback from revision {selectedParentId.slice(0, 8)}. <button onClick={() => setParentId(null)}>Use current draft without older feedback</button></p>
           ) : null}
-          <button
-            className="button-secondary"
-            disabled={busy || !target || !selectedPaths.length || !objective.trim()}
-            onClick={() => void prepare()}
-          >
-            Prepare refinement
-          </button>
+          <p className="text-xs text-muted">Describe the improvement in the composer below, then prepare a refinement. Launching and applying a proposal each require your review.</p>
           <p>
             {configured?.model
               ? `Refinement runs with ${configured.agent} · ${configured.model}`
@@ -324,26 +337,38 @@ export function Refinement({
               {error || revisions.error?.message}
             </p>
           ) : null}
+          <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer font-semibold">Refinement history · newest first</summary>
+          <div className="space-y-3 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex gap-2">
               <input type="checkbox" checked={activeOnly} onChange={(event) => {
-                setActiveOnly(event.target.checked); setHistoryOffset(0);
+                setActiveOnly(event.target.checked); setHistoryOffset(0); setHistoryId("");
               }} />
               Currently active only
             </label>
             <button className="button-secondary" disabled={revisions.isFetching || historyOffset === 0}
-              onClick={() => setHistoryOffset((offset) => Math.max(0, offset - historyPageSize))}>
+              onClick={() => { setHistoryOffset((offset) => Math.max(0, offset - historyPageSize)); setHistoryId(""); }}>
               Newer revisions
             </button>
             <button className="button-secondary" disabled={revisions.isFetching || (revisions.data?.length ?? 0) < historyPageSize}
-              onClick={() => setHistoryOffset((offset) => offset + historyPageSize)}>
+              onClick={() => { setHistoryOffset((offset) => offset + historyPageSize); setHistoryId(""); }}>
               Older revisions
             </button>
           </div>
           <p className="text-xs text-muted">
             Currently active revisions are the versions you chose for future private runs. This filter does not refer to skills enabled in Prompts.
           </p>
-          {revisions.data?.map((revision) => (
+          {revisions.data?.length ? <label className="block">Saved revision
+            <select aria-label="Saved revision" value={effectiveHistoryId}
+              className="block w-full rounded border border-border-soft bg-panel p-2"
+              onChange={(event) => setHistoryId(event.target.value)}>
+              {revisions.data.map((revision, index) => <option key={revision.refinement_id} value={revision.refinement_id}>
+                {historyOffset === 0 && index === 0 ? "Latest · " : ""}{revision.objective} · {revision.status}
+              </option>)}
+            </select>
+          </label> : <p className="text-xs text-muted">No saved revisions in this history.</p>}
+          {revisions.data?.filter((revision) => revision.refinement_id === effectiveHistoryId).map((revision) => (
             <RevisionCard
               key={revision.refinement_id}
               revision={revision}
@@ -359,7 +384,7 @@ export function Refinement({
                 if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
                   setTargetKey(selected.key);
                   setPathSelection({ targetKey: selected.key, promptSelection: selected.prompt_workspace ? JSON.stringify(selected.default_paths ?? null) : "", paths: revision.target.paths });
-                  setObjective(revision.objective);
+                  onObjectiveChange(revision.objective);
                   setParentId(revision.refinement_id);
                   setError("");
                   attempt.current = { signature: "", id: "" };
@@ -371,6 +396,8 @@ export function Refinement({
               }}
             />
           ))}
+          </div>
+          </details>
         </div>
       ) : null}
     </details>

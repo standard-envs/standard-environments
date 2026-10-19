@@ -30,6 +30,10 @@ class QaEvidenceExecution(QaModel):
     task_digest: str
     trial_id: UUID | None
     model: str
+    model_key: str | None = None
+    model_name: str | None = None
+    model_provider: str | None = None
+    reasoning_effort: str | None = None
     harness: str
     version: str
     status: str
@@ -54,10 +58,12 @@ class QaEvidenceChoices(QaModel):
 
 
 class QaEvidenceFilter(QaModel):
-    """Display choices for the frozen execution selection, not live group settings."""
+    """Frozen display choices; absent arrays mean all and empty arrays mean none."""
 
     comparison_id: str
     model: str = ""
+    model_keys: list[str] | None = None
+    task_ids: list[UUID] | None = None
     harness: str = ""
     version: str = ""
     run_id: str = ""

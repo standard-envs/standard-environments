@@ -3,6 +3,8 @@ import { requestErrorDetail } from "./client";
 
 export interface QaEvidenceFilter {
   comparison_id: string; model: string; harness: string; version: string; run_id: string;
+  model_keys?: string[] | null;
+  task_ids?: string[] | null;
 }
 export interface QaAnalyzeSelection {
   group_id: string;

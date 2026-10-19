@@ -474,19 +474,6 @@ async def create_refinement(
     if not set(request.editable_paths).issubset(allowed):
         raise HTTPException(422, "A selected file is not an editable instruction")
     activation = await db.get(SkillActivation, (principal.user_id, target["key"]))
-    if target.get("prompt_workspace") and activation and activation.refinement_id:
-        active = await owned_refinement(db, principal, activation.refinement_id)
-        if (
-            active.target.get("prompt_baseline_digest")
-            != target["prompt_baseline_digest"]
-        ):
-            raise HTTPException(
-                409,
-                "Prompts changed since the active revision; reset its private default "
-                "in Settings → Plugins before preparing a new refinement",
-            )
-        assert active.candidate_overlay_id is not None
-        baseline = await load_skill_overlay(db, principal, active.candidate_overlay_id)
     if target.get("plugin") and activation and activation.refinement_id:
         active = await owned_refinement(db, principal, activation.refinement_id)
         if active.candidate_overlay_id and active.target.get(

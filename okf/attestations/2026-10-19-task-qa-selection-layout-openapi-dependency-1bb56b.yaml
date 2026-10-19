@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:12:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each named note for QaEvidenceExecution, QaEvidenceFilter and the changed model_key, model_name, model_provider, reasoning_effort, model_keys, and task_ids fields; inspected matching excerpts. The rest of each note was not read."
+  details: "services/api/openapi.json adds four nullable model metadata fields to QaEvidenceExecution and nullable task_ids/model_keys plus absent-all and empty-none semantics to QaEvidenceFilter."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:12:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each named note for QaEvidenceExecution, QaEvidenceFilter and the changed model_key, model_name, model_provider, reasoning_effort, model_keys, and task_ids fields; inspected matching excerpts. The rest of each note was not read."
+  details: "services/api/openapi.json adds four nullable model metadata fields to QaEvidenceExecution and nullable task_ids/model_keys plus absent-all and empty-none semantics to QaEvidenceFilter."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:12:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each named note for QaEvidenceExecution, QaEvidenceFilter and the changed model_key, model_name, model_provider, reasoning_effort, model_keys, and task_ids fields; inspected matching excerpts. The rest of each note was not read."
+  details: "services/api/openapi.json adds four nullable model metadata fields to QaEvidenceExecution and nullable task_ids/model_keys plus absent-all and empty-none semantics to QaEvidenceFilter."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:12:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each named note for QaEvidenceExecution, QaEvidenceFilter and the changed model_key, model_name, model_provider, reasoning_effort, model_keys, and task_ids fields; inspected matching excerpts. The rest of each note was not read."
+  details: "services/api/openapi.json adds four nullable model metadata fields to QaEvidenceExecution and nullable task_ids/model_keys plus absent-all and empty-none semantics to QaEvidenceFilter."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:12:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each named note for QaEvidenceExecution, QaEvidenceFilter and the changed model_key, model_name, model_provider, reasoning_effort, model_keys, and task_ids fields; inspected matching excerpts. The rest of each note was not read."
+  details: "services/api/openapi.json adds four nullable model metadata fields to QaEvidenceExecution and nullable task_ids/model_keys plus absent-all and empty-none semantics to QaEvidenceFilter."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:12:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each named note for QaEvidenceExecution, QaEvidenceFilter and the changed model_key, model_name, model_provider, reasoning_effort, model_keys, and task_ids fields; inspected matching excerpts. The rest of each note was not read."
+  details: "services/api/openapi.json adds four nullable model metadata fields to QaEvidenceExecution and nullable task_ids/model_keys plus absent-all and empty-none semantics to QaEvidenceFilter."

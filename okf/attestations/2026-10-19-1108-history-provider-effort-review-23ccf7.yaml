@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/qa-selection-review"
+  at: "2026-10-19T19:42:45Z"
+  kind: reread
+  status: pass
+  method: "Read the evidence-choice and refinement-history sections against the changed API and UI paths and their regression tests; reviewed only these affected sections."
+  details: "Retain ambiguous configured identities, distinguish providers in accessible names, and fall back when the selected history revision disappears."

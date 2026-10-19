@@ -237,15 +237,19 @@ async def test_prepare_rejects_targets_outside_the_current_prompts_selection(
 
 
 @pytest.mark.parametrize("changed_prompts", [False, True])
-async def test_prepare_continues_the_active_candidate_or_refuses_changed_prompts(
-    client, session, bundle_storage, prompt_refinement, changed_prompts
+@pytest.mark.parametrize("with_parent", [False, True])
+async def test_prepare_uses_current_prompt_drafts_despite_a_historical_activation(
+    client, session, bundle_storage, prompt_refinement, changed_prompts, with_parent
 ):
-    """Preparing again never silently drops a privately active candidate's edits."""
+    """Historical activations and proposal parents never replace saved drafts."""
     from dataclasses import replace
 
     from ge_api.db.tables.skill_refinements import SkillActivation
 
     benchmark_id, base, body = prompt_refinement
+    current_content = b"Saved workspace instructions\n"
+    saved = await _put(client, benchmark_id, ORCHESTRATOR, current_content)
+    assert saved.status_code == 200, saved.text
     prepared = await client.post(
         base + "/refinements", headers=as_user(ADMIN), json=body
     )
@@ -269,6 +273,7 @@ async def test_prepare_continues_the_active_candidate_or_refuses_changed_prompts
     )
     row.candidate_overlay_id = candidate.overlay_id
     row.status = "active"
+    row.feedback = [{"decision": "reject", "reason": "Review previous evidence"}]
     session.add(
         SkillActivation(
             owner_id=ADMIN,
@@ -279,26 +284,36 @@ async def test_prepare_continues_the_active_candidate_or_refuses_changed_prompts
     )
     await session.commit()
     if changed_prompts:
-        edited = await _put(
-            client, benchmark_id, ORCHESTRATOR, b"New workspace instructions\n"
-        )
+        current_content = b"New workspace instructions\n"
+        edited = await _put(client, benchmark_id, ORCHESTRATOR, current_content)
         assert edited.status_code == 200, edited.text
     response = await client.post(
         base + "/refinements",
         headers=as_user(ADMIN),
-        json={**body, "request_id": str(uuid4())},
+        json={
+            **body,
+            "request_id": str(uuid4()),
+            "parent_id": str(row.refinement_id) if with_parent else None,
+        },
     )
-    if changed_prompts:
-        assert response.status_code == 409, response.text
-        assert "reset its private default" in response.json()["detail"]
-    else:
-        assert response.status_code == 200, response.text
-        revision = await session.get(
-            SkillRefinement, UUID(response.json()["refinement_id"])
-        )
-        assert revision.base_overlay_id == candidate.overlay_id
-        assert revision.target["expected_active_id"] == str(row.refinement_id)
-        assert revision.target["prompt_baseline_digest"] == baseline.manifest_digest
+    assert response.status_code == 200, response.text
+    revision = await session.get(
+        SkillRefinement, UUID(response.json()["refinement_id"])
+    )
+    current = await session.get(SkillOverlay, revision.base_overlay_id)
+    current_entries = await read_manifest(bundle_storage, current.manifest_digest)
+    current_file = await read_manifest_file(
+        bundle_storage, current_entries, "review-orchestrator/SKILL.md"
+    )
+    assert current_file.content == current_content.decode()
+    assert revision.base_overlay_id != candidate.overlay_id
+    assert revision.target["prompt_baseline_digest"] == current.manifest_digest
+    assert (current.manifest_digest != baseline.manifest_digest) == changed_prompts
+    assert revision.target["expected_active_id"] == str(row.refinement_id)
+    assert revision.parent_id == (row.refinement_id if with_parent else None)
+    assert revision.feedback == (row.feedback if with_parent else [])
+    await session.refresh(row)
+    assert row.status == "active" and row.candidate_overlay_id == candidate.overlay_id
 
 
 async def test_no_prompt_skills_gives_no_targets_and_cannot_prepare(

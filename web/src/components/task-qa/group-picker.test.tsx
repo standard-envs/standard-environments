@@ -76,6 +76,54 @@ const data: EvidenceChoices = {
     },
   ],
 };
+
+/** Explicit model and task subsets intersect without losing exact execution identities. */
+it("intersects multiple canonical models and specific tasks, including empty subsets", () => {
+  const choices = { ...data, executions: data.executions.map((row, index) => ({
+    ...row, model_key: index === 1 ? "canonical-b:high" : "canonical-a:high",
+    task_id: index === 2 ? "other-task" : "task",
+  })) };
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "",
+    model_keys: ["canonical-a:high", "canonical-b:high"], task_ids: ["task"] };
+  expect(filterExecutions(choices, filter).map((row) => row.trial_id)).toEqual(["trial-a", "trial-b"]);
+  expect(filterExecutions(choices, { ...filter, model_keys: [] })).toEqual([]);
+  expect(filterExecutions(choices, { ...filter, task_ids: [] })).toEqual([]);
+});
+
+/** Canonical aliases share one checkbox while reasoning and task subsets remain explicit. */
+it("deduplicates canonical model choices and freezes the checked task intersection", async () => {
+  inventory = async () => ({ ...data, executions: data.executions.map((row, index) => ({
+    ...row, model_key: index === 1 ? "canonical:medium" : "canonical:high",
+    model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: index === 1 ? "medium" : "high",
+    task_id: index === 2 ? "other-task" : "task", task_name: index === 2 ? "Other task" : "Review",
+  })) });
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  expect(screen.getAllByRole("checkbox", { name: /^Evidence model/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · medium · openai" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Other task" }));
+  const selected = JSON.parse(screen.getByTestId("selection").textContent!);
+  expect(selected.evidence_filter.model_keys).toEqual(["canonical:high"]);
+  expect(selected.evidence_filter.task_ids).toEqual(["task"]);
+  expect(selected.trial_ids).toEqual(["trial-a"]);
+  expect(selected.selected_jobs).toEqual({ "run-a": ["shared"] });
+});
+
+/** Provider names keep otherwise identical model choices individually accessible. */
+it("includes the provider in model checkbox names", async () => {
+  inventory = async () => ({ ...data, groups: data.groups.map((group) => ({ ...group, choices: [0, 1] })), executions: ["openai", "azure"].map((provider, index) => ({
+    ...data.executions[0],
+    model_key: `canonical:${provider}`,
+    model_name: "gpt-6-luna",
+    model_provider: provider,
+    reasoning_effort: "high",
+    trial_id: `trial-${index}`,
+  })) });
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  expect(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · high · openai" })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · high · azure" })).toBeInTheDocument();
+});
 /** Retain staged context exactly as the surrounding evidence picker does. */
 function Harness({ initial = context }: { initial?: QaContext }) {
   const [draft, setDraft] = useState(initial);
@@ -98,11 +146,9 @@ it("starts with a named group and narrows through model, harness version and one
   });
   expect(screen.getByText("2 runs · 1 task · 2 trials")).toBeInTheDocument();
   expect(
-    screen.getByText("Narrow selection").closest("details"),
+    screen.getByText("Harness and run").closest("details"),
   ).not.toHaveAttribute("open");
-  fireEvent.change(screen.getByLabelText("Evidence model"), {
-    target: { value: "model-a" },
-  });
+  fireEvent.click(screen.getByLabelText("Evidence model model-b"));
   fireEvent.change(screen.getByLabelText("Evidence harness"), {
     target: { value: "codex" },
   });
@@ -121,6 +167,53 @@ it("starts with a named group and narrows through model, harness version and one
   expect(
     JSON.parse(screen.getByTestId("selection").textContent!).trial_ids,
   ).toEqual(["trial-a", "trial-b"]);
+});
+
+/** Changing model or task subsets clears harness choices that may no longer apply. */
+it.each([
+  "All models",
+  "Clear models",
+  "All tasks",
+  "Clear tasks",
+])("clears narrower filters when %s changes its subset", async (action) => {
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  fireEvent.change(screen.getByLabelText("Evidence harness"), { target: { value: "claude-code" } });
+  fireEvent.change(screen.getByLabelText("Evidence harness version"), { target: { value: "2" } });
+
+  fireEvent.click(screen.getByRole("button", { name: action }));
+
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter)
+    .toMatchObject({ harness: "", version: "", run_id: "" });
+});
+
+/** Model and task subset changes clear harness filters from the previous scope. */
+it.each(["model", "task"] as const)("clears narrower filters when the %s checkbox changes its subset", async (subset) => {
+  const otherTask = {
+    ...data.executions[0],
+    run_id: "run-c",
+    job_id: "other-task-job",
+    task_id: "other-task",
+    task_name: "Other task",
+    trial_id: "trial-c",
+    harness: "opencode",
+    version: "3",
+  };
+  inventory = async () => ({
+    ...data,
+    groups: data.groups.map((group) => ({ ...group, choices: [0, 1, 2, 3] })),
+    executions: [...data.executions, otherTask],
+  });
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+
+  fireEvent.change(screen.getByLabelText("Evidence harness"), {
+    target: { value: subset === "model" ? "claude-code" : "codex" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence harness version"), { target: { value: "2" } });
+  fireEvent.click(screen.getByLabelText(subset === "model" ? "Evidence model model-b" : "Review"));
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter)
+    .toMatchObject({ harness: "", version: "", run_id: "" });
 });
 /** Changing scope drops reports instead of carrying them into another comparison. */
 it("keeps empty results empty and removes reports belonging to the previous scope", () => {
@@ -220,7 +313,7 @@ it("uses the server identity budget and permits narrowing an oversized group", a
     fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
     expect(screen.getByRole("alert")).toHaveTextContent("2 jobs and trials combined");
     expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
-    fireEvent.change(screen.getByLabelText("Evidence model"), { target: { value: "model-a" } });
+    fireEvent.click(screen.getByLabelText("Evidence model model-b"));
     fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(JSON.parse(screen.getByTestId("selection").textContent!).selected_jobs).toEqual({ "run-a": ["shared"] });
