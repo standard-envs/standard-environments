@@ -694,7 +694,7 @@ function GroupRow({
               </span>
             ) : null}
           </div>
-          <div className="mt-1"><FourRowScroll label="Jobs in this group" rowSelector="li[data-child-row]">
+          <div className="mt-1"><FourRowScroll label={`Jobs in group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-child-row]">
           <ul className="grid gap-1">
             {group.children.map((child) => (
               <li key={child.jobId} data-child-row className="flex flex-wrap gap-2">
@@ -740,7 +740,7 @@ function GroupRow({
               <p className="mt-1">No retained execution lineage.</p>
             ) : (
               <>
-                <div className="mt-1"><FourRowScroll label="Execution lineage" rowSelector="li[data-lineage-row]">
+                <div className="mt-1"><FourRowScroll key={lineagePageIndex} label={`Execution lineage of group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-lineage-row]">
                 <ul className="grid gap-1.5">
                   {lineage.data.items.map((execution) => (
                     <li

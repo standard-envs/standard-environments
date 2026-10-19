@@ -2202,8 +2202,55 @@ it("keeps a group's jobs and its execution lineage in four-row scroll viewports"
 
   fireEvent.click(await screen.findByText("63e9790c"));
 
-  const jobs = await screen.findByRole("region", { name: "Jobs in this group" });
+  const jobs = await screen.findByRole("region", { name: `Jobs in group ${GROUP_ID.slice(0, 8)}` });
   expect(within(jobs).getByRole("link", { name: "acme/add-cache" })).toBeInTheDocument();
-  const lineage = await screen.findByRole("region", { name: "Execution lineage" });
+  const lineage = await screen.findByRole("region", { name: `Execution lineage of group ${GROUP_ID.slice(0, 8)}` });
   expect(await within(lineage).findByText("current · pending")).toBeInTheDocument();
+});
+
+/** A lineage page opens at its first execution, even one React Query serves from cache. */
+it("opens each lineage page at its top", async () => {
+  const item = (job: string) => ({
+    slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    task_ordinal: 0,
+    target_ordinal: 0,
+    sample_ordinal: 0,
+    attempt_number: 0,
+    job_id: job,
+    predecessor_job_id: null,
+    status: "pending",
+    reason_code: null,
+    failure_reason: null,
+    operator_retry_reason: null,
+    next_attempt_at: null,
+    automatic_retry_decision: null,
+    automatic_retry_state: "not_applicable",
+    automatic_retry_error: null,
+    automatic_retry_evaluated_at: null,
+    is_current: true,
+  });
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (!url.includes("/lineage?")) return Promise.resolve(pageResponse(groupWire()));
+    const second = url.includes("cursor=page-2");
+    return Promise.resolve(new Response(JSON.stringify({
+      items: [item(second ? "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" : "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10")],
+      total: 51,
+      limit: 50,
+      next_cursor: second ? null : "page-2",
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+  }));
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  const name = `Execution lineage of group ${GROUP_ID.slice(0, 8)}`;
+
+  await screen.findByRole("region", { name });
+  fireEvent.click(screen.getByRole("button", { name: "Next lineage" }));
+  expect(await screen.findByText("page 2 · 51 retained executions")).toBeInTheDocument();
+  // Page 1 is cached now, so going back renders it without a loading state.
+  screen.getByRole("region", { name }).scrollTop = 120;
+  fireEvent.click(screen.getByRole("button", { name: "Previous lineage" }));
+  expect(await screen.findByText("page 1 · 51 retained executions")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name }).scrollTop).toBe(0);
 });
