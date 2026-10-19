@@ -39,3 +39,17 @@
   status: pass
   method: "Read optional URL propagation in both build-images.yml and Deploy recovery-build env, test parameterization and builder forwarding; unchanged runtime and runbook sections were not reverified."
   details: "Automatic and recovery image builds read the same optional repository endpoint variable."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T16:01:48Z"
+  kind: reread
+  status: pass
+  method: "Read approved development enablement and immutable image in dev.auto.tfvars against the Zero variables and explicit disabled/enabled Terraform test runs; candidate file was removed after promotion. Other note sections were not reread."
+  details: "Persist approved pilot configuration before the final saved plan and apply."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T16:01:48Z"
+  kind: reread
+  status: pass
+  method: "Read approved development enablement and immutable image in dev.auto.tfvars against the Zero variables and explicit disabled/enabled Terraform test runs; candidate file was removed after promotion. Other note sections were not reread."
+  details: "Persist approved pilot configuration before the final saved plan and apply."

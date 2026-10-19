@@ -1,7 +1,10 @@
 mock_provider "google" {}
 
-run "zero_default_off" {
+run "zero_disabled_contract" {
   command = plan
+  variables {
+    zero_enabled = false
+  }
   assert {
     condition     = !module.ge_database.logical_decoding_enabled && module.ge_database.connector_enforcement == "REQUIRED"
     error_message = "The default must preserve connector enforcement and leave logical decoding disabled."
