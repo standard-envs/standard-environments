@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-leaderboard-evidence-four-rows"
+  at: "2026-10-19T20:36:21Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard section's opening paragraphs against custom-benchmark-leaderboard.tsx Evidence (FourRowScroll around the Task grades by round table); the new region test red then green; measured on the live c01beb85 leaderboard in headless Chrome as dev-admin: each opened Details caps at header plus four rows (208px) over 20-80 grade rows. The rest of the note was not re-read."
+  details: "Leaderboard evidence (2026-10-19): one sentence says a ranked configuration's task grades by round show four rows and scroll the rest."

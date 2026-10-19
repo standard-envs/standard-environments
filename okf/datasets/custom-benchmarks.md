@@ -734,6 +734,8 @@ Private list/detail reads, leaderboard pages and saved group summaries use the
 Revision, group, partition and offset remain part of each query key. Settings
 choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
+A ranked configuration's Details shows its task grades by round with the header and
+first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19).
 
 
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
