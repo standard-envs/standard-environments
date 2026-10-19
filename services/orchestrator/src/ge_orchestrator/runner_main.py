@@ -10,7 +10,7 @@ import socket
 
 from temporalio.worker import Worker
 
-from ge_api.temporal_client import connect_temporal
+from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.config import get_settings
 from ge_core.process_logging import configure_process_logging
 from ge_core.runner_build_admission import admission_public_key
@@ -54,6 +54,7 @@ async def run() -> None:
         task_queue=settings.runner_image_task_queue,
         workflows=[RunnerImageWorkflow],
         activities=[activities.prepare],
+        workflow_runner=WORKFLOW_RUNNER,
     )
     logger.info(
         "runner signing worker starting namespace=%s queue=%s",
