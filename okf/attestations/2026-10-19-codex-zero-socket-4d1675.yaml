@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-socket"
+  at: "2026-10-19T16:09:35Z"
+  kind: reread
+  status: warning
+  method: "Read the note, launcher/config sources and pinned postgres.js/Zero socket factory. Rechecked the connector transport contract; hosted recovery and focused tests remain pending."
+  details: "Use hostless database URIs with PGHOST/PGPORT/PGUSER for the application-owned Cloud SQL socket; driver and Unix transport regressions are prepared but not yet run."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-socket"
+  at: "2026-10-19T16:16:13Z"
+  kind: reread
+  status: pass
+  method: "Read the note, launcher/config and pinned postgres.js/Zero transport sources. Original-helper driver regression failed as expected; fixed driver/Unix transport and existing config checks passed serially, and service TypeScript passed. Hosted recovery remains pending."
+  details: "Hostless URIs select PGHOST private socket for all three Zero databases. Actual exported Zero pgClient reached a disposable Unix listener; 4 focused tests passed on supported Node 24.21.0."

@@ -1,5 +1,13 @@
 import {dirname} from 'node:path';
 
+/** Configure the private connector socket for the pinned PostgreSQL driver's environment parser. */
+export function cloudSqlEnvironment(socketDirectory: string, user: string, database: string): NodeJS.ProcessEnv {
+  const url = new URL(`postgresql:///${encodeURIComponent(database)}`);
+  url.searchParams.set('sslmode', 'disable');
+  return {ZERO_UPSTREAM_DB: url.href, ZERO_CVR_DB: url.href, ZERO_CHANGE_DB: url.href,
+    PGHOST: socketDirectory, PGPORT: '5432', PGUSER: user, PGUSERNAME: user};
+}
+
 /** Reserve Zero's public/cache and internal change-streamer ports before binding queries. */
 export function queryServerPort(environment: NodeJS.ProcessEnv = process.env): number {
   const port = Number(environment.GE_ZERO_QUERY_PORT ?? 4870);
@@ -15,4 +23,9 @@ export function queryServerPort(environment: NodeJS.ProcessEnv = process.env): n
 export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): string {
   if (!environment.ZERO_REPLICA_FILE) throw new Error('ZERO_REPLICA_FILE is required');
   return dirname(environment.ZERO_REPLICA_FILE);
+}
+
+/** Keep SQLite spill files and operator databases on the replica disk. */
+export function storageEnvironment(directory: string): NodeJS.ProcessEnv {
+  return {ZERO_STORAGE_DB_TMP_DIR: directory, SQLITE_TMPDIR: directory, TMPDIR: directory};
 }

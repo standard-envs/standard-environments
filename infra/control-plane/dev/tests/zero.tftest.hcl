@@ -1,7 +1,10 @@
 mock_provider "google" {}
 
-run "zero_default_off" {
+run "zero_disabled_contract" {
   command = plan
+  variables {
+    zero_enabled = false
+  }
   assert {
     condition     = !module.ge_database.logical_decoding_enabled && module.ge_database.connector_enforcement == "REQUIRED"
     error_message = "The default must preserve connector enforcement and leave logical decoding disabled."
@@ -41,5 +44,29 @@ run "zero_pilot_contract" {
   assert {
     condition     = toset(keys(google_project_iam_member.zero)) == toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser", "roles/logging.logWriter"])
     error_message = "Zero must not inherit the control-plane runtime's credentials or storage roles."
+  }
+  assert {
+    condition     = toset(keys(google_monitoring_alert_policy.zero_storage)) == toset(["database_disk", "database_wal"])
+    error_message = "The enabled pilot needs both database disk and WAL capacity alerts."
+  }
+  assert {
+    condition     = google_monitoring_alert_policy.zero_storage["database_disk"].conditions[0].condition_threshold[0].threshold_value == 0.8 && google_monitoring_alert_policy.zero_storage["database_wal"].conditions[0].condition_threshold[0].threshold_value == 1073741824
+    error_message = "Pilot storage warnings must remain at 80 percent disk and 1 GiB WAL."
+  }
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.zero_storage["database_wal"].conditions[0].condition_threshold[0].filter, "metric.labels.data_type = \"Wal\"")
+    error_message = "The WAL condition must use the verified live Cloud SQL metric label."
+  }
+  assert {
+    condition     = alltrue([for policy in values(google_monitoring_alert_policy.zero_storage) : policy.conditions[0].condition_threshold[0].duration == "300s"])
+    error_message = "Both storage alerts must require five continuous minutes above their thresholds."
+  }
+  assert {
+    condition     = google_monitoring_alert_policy.zero_storage["database_disk"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/disk/utilization\""
+    error_message = "Disk monitoring must target only this project's GE database and disk utilization metric."
+  }
+  assert {
+    condition     = google_monitoring_alert_policy.zero_storage["database_wal"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/disk/bytes_used_by_data_type\" AND metric.labels.data_type = \"Wal\""
+    error_message = "WAL monitoring must target only this project's GE database and its verified WAL series."
   }
 }

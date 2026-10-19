@@ -87,6 +87,7 @@ jobs:
       payload: ${{ steps.payload.outputs.payload }}
     env:
       COMMIT: ${{ needs.pending.outputs.commit }}
+      NEXT_PUBLIC_GE_ZERO_URL: ${{ vars.NEXT_PUBLIC_GE_ZERO_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
