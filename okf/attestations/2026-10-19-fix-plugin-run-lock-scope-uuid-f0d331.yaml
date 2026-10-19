@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-plugin-run-lock-scope-uuid"
+  at: "2026-10-19T00:03:31Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for lock, launch, plugin run and queued-launch passages (lines 205, 371, 471-572, 691) and read them; none describes _active_launch's advisory-lock scope string. The diff only converts the round, group or refinement UUID to text before an existing concatenation, so the scope string is byte-identical. The rest of the note was not re-read."
+  details: "Type-only fix at plugin_runs.py:569 (mypy); no behaviour the note states changed."
