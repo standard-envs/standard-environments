@@ -29,6 +29,7 @@ COSTED_ID = UUID("0c0c0c0c-1111-4222-8333-444444444444")
 NO_USAGE_ID = UUID("0d0d0d0d-1111-4222-8333-444444444444")
 ZERO_RATE_ID = UUID("0e0e0e0e-1111-4222-8333-444444444444")
 STALE_ID = UUID("0f0f0f0f-1111-4222-8333-444444444444")
+PARTIAL_ID = UUID("0a0b0c0d-1111-4222-8333-444444444444")
 
 # Trial 046fe6f2 (gemini-4-argon, agy 1.4.0, 2026-10-17) as ingestion stored it.
 ARGON_TOKENS = (18_376_771, 17_218_461, 44_016)
@@ -201,14 +202,26 @@ async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
     stale = _trial(STALE_ID, "gemini-4-argon")
     stale.cost_usd = 4.4786261
     stale.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
-    session.add_all([stale, _trial(COSTED_ID, "gemini-3.8-flash", cost=5.59)])
+    # Some agent logs carried a cost at ingest, so the summary's known cost is partial.
+    partial = _trial(PARTIAL_ID, "gemini-4-argon")
+    partial.cost_usd = 4.4786261
+    partial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    partial.harbor_payload = {
+        RETAINED_METRICS_KEY: {
+            **partial.harbor_payload[RETAINED_METRICS_KEY],
+            "known_cost_usd": 1.25,
+            "cost_usd_covered_trajectories": 3,
+        }
+    }
+    session.add_all([stale, partial, _trial(COSTED_ID, "gemini-3.8-flash", cost=5.59)])
     await session.commit()
     assert not _cost_complete(stale)
+    assert not _cost_complete(partial)
 
     preview = await backfill_harbor_pricing(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP, dry_run=True
     )
-    assert (preview.would_update, preview.summaries_repaired) == (0, 1)
+    assert (preview.would_update, preview.summaries_repaired) == (0, 2)
     stale = await session.get(Trial, STALE_ID)
     assert stale.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] is None
 
@@ -216,11 +229,12 @@ async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
     )
     await session.commit()
-    assert (applied.updated, applied.summaries_repaired) == (0, 1)
-    await session.refresh(stale)
-    assert stale.cost_usd == 4.4786261
-    assert stale.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] == 4.4786261
-    assert _cost_complete(stale)
+    assert (applied.updated, applied.summaries_repaired) == (0, 2)
+    for trial in (stale, partial):
+        await session.refresh(trial)
+        assert trial.cost_usd == 4.4786261
+        assert trial.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] == 4.4786261
+        assert _cost_complete(trial)
 
     again = await backfill_harbor_pricing(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP

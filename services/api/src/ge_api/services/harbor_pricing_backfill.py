@@ -70,7 +70,7 @@ async def _repair_stale_summaries(
     session: AsyncSession, agent_name: str, *, dry_run: bool
 ) -> int:
     """Stamp costs this backfill wrote before it kept summaries in step; ingestion
-    always stamps its own, so only those trials still read as unpriced."""
+    always stamps its own, so only those trials still read as unpriced or partial."""
     summary = Trial.harbor_payload[RETAINED_METRICS_KEY]
     stale = list(
         await session.scalars(
@@ -79,7 +79,12 @@ async def _repair_stale_summaries(
                 Trial.cost_measurement_source == CostMeasurementSource.HARBOR_CONTEXT,
                 Trial.cost_usd > 0,
                 sa.func.jsonb_typeof(summary) == "object",
-                summary["known_cost_usd"].astext.is_(None),
+                sa.or_(
+                    summary["known_cost_usd"].astext.is_(None),
+                    summary["cost_usd_covered_trajectories"].astext.is_distinct_from(
+                        summary["total_trajectories"].astext
+                    ),
+                ),
             )
         )
     )
