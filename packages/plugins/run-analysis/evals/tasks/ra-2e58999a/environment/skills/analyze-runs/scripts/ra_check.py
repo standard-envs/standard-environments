@@ -50,7 +50,7 @@ def _suggestions(block: dict[str, Any]) -> list[dict[str, Any]] | None:
 
 #: A cost, token or time figure as the usage table prints it ($1.45, 96%, 15.8M, 243k, 29.7 minutes), so a
 #: model name such as gpt-5 does not count as citing a number.
-USAGE_NUMBER = re.compile(r"\$\d|\d(?:\.\d+)?\s*(?:%|[MkK]\b|min|minutes|hours|seconds|tokens)")
+USAGE_NUMBER = re.compile(r"\$\d|\d(?:\.\d+)?\s*(?:%|[MkK]\b|min(?:utes?)?\b|hours?\b|seconds?\b|tokens?\b)")
 
 
 def check_loop(
