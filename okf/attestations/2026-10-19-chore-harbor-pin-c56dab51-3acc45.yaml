@@ -1,21 +1,14 @@
-- note: "okf/architectures/harbor-fork-chain.md"
-  by: "claude/chore-harbor-pin-c56dab51"
-  at: "2026-10-19T17:31:20Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named through the Harbor pin lines in packages/ge-core/pyproject.toml and uv.lock. Searched each for the old and new pin commits (112aa97d, c56dab51) and for compose cp: harbor-fork-chain.md describes the pin mechanism with a placeholder sha and no specific commit; the other two do not mention either commit. Bodies not re-read."
-  details: "The Harbor pin moves 112aa97d -> c56dab51 (harbor-patches#40: compose cp gets absolute host paths); no pin mechanism changed."
 - note: "okf/research/aikido-2026-10-05.md"
   by: "claude/chore-harbor-pin-c56dab51"
-  at: "2026-10-19T17:31:20Z"
+  at: "2026-10-19T17:35:34Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named through the Harbor pin lines in packages/ge-core/pyproject.toml and uv.lock. Searched each for the old and new pin commits (112aa97d, c56dab51) and for compose cp: harbor-fork-chain.md describes the pin mechanism with a placeholder sha and no specific commit; the other two do not mention either commit. Bodies not re-read."
-  details: "The Harbor pin moves 112aa97d -> c56dab51 (harbor-patches#40: compose cp gets absolute host paths); no pin mechanism changed."
+  method: "Dependency-only: Named only through uv.lock. Searched each file for 112aa97d, c56dab51, harbor-patches@, harbor pin and compose cp: aikido-2026-10-05.md has no match; local-workos-setup.md matches only inside its frontmatter's earlier attestation records, none in the body. Bodies not re-read."
+  details: "The Harbor pin moves 112aa97d -> c56dab51 (harbor-patches#40); the notes that record the pin (harbor-fork-chain, harbor-harness-matrix, harness-library) are updated in this PR."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "claude/chore-harbor-pin-c56dab51"
-  at: "2026-10-19T17:31:20Z"
+  at: "2026-10-19T17:35:34Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named through the Harbor pin lines in packages/ge-core/pyproject.toml and uv.lock. Searched each for the old and new pin commits (112aa97d, c56dab51) and for compose cp: harbor-fork-chain.md describes the pin mechanism with a placeholder sha and no specific commit; the other two do not mention either commit. Bodies not re-read."
-  details: "The Harbor pin moves 112aa97d -> c56dab51 (harbor-patches#40: compose cp gets absolute host paths); no pin mechanism changed."
+  method: "Dependency-only: Named only through uv.lock. Searched each file for 112aa97d, c56dab51, harbor-patches@, harbor pin and compose cp: aikido-2026-10-05.md has no match; local-workos-setup.md matches only inside its frontmatter's earlier attestation records, none in the body. Bodies not re-read."
+  details: "The Harbor pin moves 112aa97d -> c56dab51 (harbor-patches#40); the notes that record the pin (harbor-fork-chain, harbor-harness-matrix, harness-library) are updated in this PR."
