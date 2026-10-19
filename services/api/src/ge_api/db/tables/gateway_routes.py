@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from ge_api.db.tables.jobs import JobSubmission
 
 
+#: The longest provider default effort a route stores (its check constraint).
+DEFAULT_EFFORT_MAX = 100
+
+
 class JobGatewayRoute(Base):
     __tablename__ = "job_gateway_routes"
     __table_args__ = (
@@ -58,7 +62,8 @@ class JobGatewayRoute(Base):
         ),
         sa.CheckConstraint(
             "model_default_reasoning_effort IS NULL OR "
-            "length(model_default_reasoning_effort) BETWEEN 1 AND 100",
+            "length(model_default_reasoning_effort) "
+            f"BETWEEN 1 AND {DEFAULT_EFFORT_MAX}",
             name="model_default_reasoning_effort_bounded",
         ),
         sa.CheckConstraint(

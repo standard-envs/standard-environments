@@ -65,6 +65,7 @@ from ge_api.db.tables import (
     User,
     UserCredential,
 )
+from ge_api.db.tables.gateway_routes import DEFAULT_EFFORT_MAX
 from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.continuation import (
     CONTINUATION_CONFIG_KEY,
@@ -467,7 +468,9 @@ def catalog_reasoning(model: CatalogModel | None) -> tuple[bool | None, str | No
     a row that lists no efforts says nothing, so both stay unknown."""
     if model is None or not model.efforts:
         return None, None
-    return True, model.default_effort
+    default = model.default_effort
+    # A default the route cannot store would fail the launch at flush (PR 1100 review).
+    return True, default if default and len(default) <= DEFAULT_EFFORT_MAX else None
 
 
 async def _with_catalog_reasoning(
@@ -3265,8 +3268,6 @@ async def submit_task_job(
             judge_credential_id=judge_credential_id,
             compaction=compaction,
         )
-        if gateway_intent is not None:
-            gateway_intent = await _with_catalog_reasoning(gateway_intent, catalogs)
     if (
         not may_spend_platform
         and gateway_intent is not None
@@ -3277,6 +3278,9 @@ async def submit_task_job(
         )
     ):
         raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
+    if gateway_intent is not None:
+        # After the spend check: only a launch that may use the route reads its catalog.
+        gateway_intent = await _with_catalog_reasoning(gateway_intent, catalogs)
     gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (
         list(dict.fromkeys(target.harness for target in normalized_targets))

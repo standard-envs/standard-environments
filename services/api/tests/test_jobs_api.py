@@ -697,6 +697,44 @@ async def test_launch_enqueues_and_returns_job_id(
     assert read_back.json()["trial_ids"] == []
 
 
+async def test_a_launch_refused_platform_spend_reads_no_catalog(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    """Codex security review (PR 1100): a user refused platform spend never waits on the
+    catalog read that freezes a route's reasoning; a stalled refresh holds nothing."""
+    import ge_api.services.jobs as jobs_module
+
+    asked: list[str] = []
+
+    async def recording(intent, catalogs):  # noqa: ANN001, ANN202
+        """Record the lookup and change nothing."""
+        asked.append(intent.plan.gateway_model)
+        return intent
+
+    monkeypatch.setattr(jobs_module, "_with_catalog_reasoning", recording)
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _hosted(api_app)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    assert asked == []
+
+
 async def test_explicit_litellm_gateway_persists_one_opaque_route(
     client, api_app, session, task, tmp_path
 ) -> None:
