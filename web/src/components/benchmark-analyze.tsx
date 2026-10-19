@@ -643,7 +643,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   })) });
   for (const read of ownerReads) if (read.data) owners.set(read.data.groupId, read.data.submittedBy);
   // A run, or a row of runs, may be launched only by the submitter of every run in it or an admin, as on the run list.
-  /** *c* with `launchable` set once every one of its runs' submitters is known. */
+  /** *c* with launch authority from the admin role or its known run submitters. */
   const withOwner = (c: Candidate) => { const runs = runsOf(c); return custom && runs.length ? { ...c, launchable: capabilities.isAdmin || runs.every((id) => owners.get(id) === identity.userId) } : c; };
   const available = flat.filter((c) => selected.includes(c.id)).map(withOwner);
   // Excluded or unavailable runs cannot remain the comparison baseline.
