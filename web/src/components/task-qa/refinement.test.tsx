@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
@@ -471,8 +471,113 @@ it("defaults history to its latest revision and opens older revisions explicitly
   await userEvent.click(screen.getByText("Refinement history · newest first"));
   await userEvent.selectOptions(screen.getByLabelText("Saved revision"), "revision-1");
   expect(screen.getByRole("heading", { name: "Older objective" })).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Latest objective" })).not.toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Current proposal" })).getByRole("heading", { name: "Latest objective" })).toBeInTheDocument();
+  expect(screen.getAllByRole("heading", { name: "Latest objective" })).toHaveLength(1);
   expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/decision") || path.endsWith("/refinements"))).toBe(false);
+});
+
+/** A restored conversation keeps its newest proposal visible without opening the selector history. */
+it("restores the newest proposal as the current card after remount", async () => {
+  let objective = "First saved proposal";
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ ...preparedRevision({ objective, editable_paths: [], prompt_workspace: true }), refinement_id: objective }];
+  });
+  const view = mount();
+  expect(await screen.findByRole("region", { name: "Current proposal" })).toHaveTextContent("First saved proposal");
+  view.unmount();
+  objective = "Newest saved proposal";
+  mount();
+  const current = await screen.findByRole("region", { name: "Current proposal" });
+  expect(within(current).getByRole("heading", { name: "Newest saved proposal" })).toBeInTheDocument();
+  expect(screen.getAllByRole("heading", { name: "Newest saved proposal" })).toHaveLength(1);
+  expect(screen.getByText("Refine a skill").closest("details")).not.toHaveAttribute("open");
+  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/decision"))).toBe(false);
+});
+
+/** Restored proposal actions load their file choices before checking eligibility. */
+it("loads skills before revising a restored proposal with collapsed controls", async () => {
+  const candidate = { ...preparedRevision({ objective: "Restored proposal", editable_paths: ["review/SKILL.md"], prompt_workspace: true }),
+    refinement_id: "candidate", status: "proposed" };
+  const options = [{ key: "prompts", label: "Prompts", prompt_workspace: true, paths: ["review/SKILL.md"] }];
+  let finish!: (value: typeof options) => void;
+  const loading = new Promise<typeof options>((resolve) => { finish = resolve; });
+  vi.mocked(qaRequest).mockImplementation(async (path, _method, body) => {
+    if (path.endsWith("refinement-targets")) return loading;
+    if (path.endsWith("/refinements")) return preparedRevision(body);
+    return [candidate];
+  });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByRole("region", { name: "Current proposal" });
+  expect(screen.getByText("Refine a skill").closest("details")).not.toHaveAttribute("open");
+  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("refinement-targets"))).toBe(false);
+  try {
+    await user.click(screen.getByRole("button", { name: "Revise proposal" }));
+    expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("refinement-targets"))).toBe(true);
+    expect(screen.queryByText(/outside the current Prompts selection/)).not.toBeInTheDocument();
+  } finally { await act(async () => { finish(options); }); }
+  expect(screen.getByRole("textbox", { name: "What should improve?" })).toHaveValue("Restored proposal");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST", expect.objectContaining({
+    parent_id: "candidate", editable_paths: ["review/SKILL.md"],
+  })));
+});
+
+/** Skill lookup failures stay visible on the restored card that initiated the action. */
+it("shows restored proposal skill-loading failures beside its revision action", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) throw new Error("Could not load the current skills");
+    return [{ ...preparedRevision({ objective: "Restored proposal", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "proposed" }];
+  });
+  const user = userEvent.setup();
+  mount();
+  const current = await screen.findByRole("region", { name: "Current proposal" });
+  await user.click(screen.getByRole("button", { name: "Revise proposal" }));
+  expect(await within(current).findByRole("alert")).toHaveTextContent("Could not load the current skills");
+  expect(within(current).queryByText(/outside the current Prompts selection/)).not.toBeInTheDocument();
+});
+
+/** Launched executions remain visible and refresh until terminal report state arrives. */
+it.each(["history", "current"])("polls a launched execution in the %s card", async (surface) => {
+  vi.useFakeTimers();
+  const prepared = preparedRevision({ objective: "Follow the launched execution", editable_paths: ["review/SKILL.md"], prompt_workspace: true });
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [{ key: "prompts", prompt_workspace: true, label: "Prompts", paths: ["review/SKILL.md"] }];
+    if (path.endsWith("/refinements")) return prepared;
+    if (surface === "history") return path.includes("offset=20")
+      ? [{ ...prepared, refinement_id: "older", status: "queued", execution_status: "launched" }]
+      : Array.from({ length: 20 }, (_, index) => ({ ...prepared, refinement_id: `recent-${index}` }));
+    return [{ ...prepared, status: "queued", execution_status: "launched" }];
+  });
+  try {
+    mount();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Refine a skill"));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    if (surface === "current") {
+      fireEvent.change(screen.getByRole("textbox", { name: "What should improve?" }), { target: { value: "Follow the launched execution" } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Prepare refinement" }));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText("Refine a skill"));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+    } else {
+      await act(async () => {
+        fireEvent.click(screen.getByText("Refinement history · newest first"));
+        fireEvent.click(screen.getByRole("button", { name: "Older revisions" }));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+    }
+    expect(screen.getByText(/execution launched/)).toBeVisible();
+    const before = vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh")).length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh")).length).toBeGreaterThan(before);
+  } finally { vi.useRealTimers(); }
 });
 
 /** Keep a visible history card when a refresh removes the selected revision. */
@@ -520,7 +625,8 @@ it("pages saved revisions and explicitly opens active history", async () => {
   await screen.findByText("Recent 0");
   await userEvent.click(screen.getByRole("button", { name: "Older revisions" }));
   await screen.findByText("Older revision");
-  expect(screen.queryByText("Recent 0")).not.toBeInTheDocument();
+  expect(within(screen.getByText("Refinement history · newest first").closest("details")!).queryByText("Recent 0")).not.toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "Current proposal" })).getByRole("heading", { name: "Recent 0" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Older revisions" })).toBeDisabled();
   await userEvent.click(screen.getByLabelText("Currently active only"));
   await screen.findByText("Active historical revision");

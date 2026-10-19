@@ -181,8 +181,11 @@ Its returned prepared record appears immediately in the transcript and receives 
 without waiting for history collection; the same current card follows launch and review
 while history can be paged separately. Preparation failures appear beside the composer
 and preserve its text. Launch, diff review and Apply to Prompts remain explicit actions.
+Reload restores the newest proposal in the transcript even with skill controls closed.
 Revise proposal selects the candidate and its file scope as the next proposal's parent,
 then returns focus to the shared composer for discussion before preparing again.
+It loads missing skill choices before checking scope; loading and failures appear on
+the proposal card instead of treating unloaded choices as an unavailable skill.
 Evidence selectors, skill files and history occupy a scrolling left rail beside
 the transcript. A vertical divider
 resizes the rail with pointer capture, Left/Right arrows, or Home/End; its 240–512px
@@ -709,7 +712,12 @@ This acceptance does not cover substituting another user’s private instruction
 which admission and execution reject through the credential-owner check.
 
 GET lists saved revisions without mutation in newest-first pages (20 by default,
-50 maximum). The panel exposes older/newer pages and an Activated revisions only
+50 maximum). A queued analysis with an execution handle and launch timestamp exposes
+`execution_status: launched`; these fields confirm submission, not provider start.
+It retains that label while awaiting its report, even if an end timestamp exists;
+ready, failed and cancelled analysis states take precedence. Missing launch fields
+retain queued, and an unlaunched preparation has no execution status.
+The panel exposes older/newer pages and an Activated revisions only
 filter using current activation pointers. The panel automatically POSTs refresh
 for the displayed page while polling; collection commits each revision separately and marks malformed outputs
 invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep

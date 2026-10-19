@@ -73,6 +73,7 @@ beforeEach(() => {
   vi.mocked(qa.qaRequest).mockReset().mockImplementation(async (path, method, body) => {
     if (path === "/sessions/session") return row;
     if (path.endsWith("/prompts")) return [];
+    if (path.includes("/refinements/refresh")) return [];
     if (path.includes("/task-runs")) return { items: [], next_offset: null };
     if (method === "PUT") {
       row = { ...row, context: (body as { context: QaContext }).context, context_revision: 2 };

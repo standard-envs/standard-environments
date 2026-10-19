@@ -135,19 +135,23 @@ export function Refinement({
     refetchInterval: (query) =>
       open &&
       query.state.data?.some((item) =>
-        item.artifact_unavailable || ["queued", "running"].includes(item.execution_status ?? ""),
+        item.artifact_unavailable || ["queued", "launched", "running"].includes(item.execution_status ?? ""),
       )
         ? 5000
         : false,
   });
   const currentRevisions = useQuery({
     queryKey: ["refinements", row.session_id, 0, false],
-    enabled: Boolean(prepared),
+    enabled: Boolean(row.session_id),
     queryFn: ({ signal }) => qaRequest<Revision[]>(`${base}/refinements/refresh?offset=0&limit=${historyPageSize}&active_only=false`, "POST", undefined, signal),
-    refetchInterval: (query) => query.state.data?.some((item) => item.refinement_id === prepared?.refinement_id &&
-      (item.artifact_unavailable || item.status === "queued" || ["queued", "running"].includes(item.execution_status ?? ""))) ? 5000 : false,
+    refetchInterval: (query) => {
+      const current = (prepared ? query.state.data?.find((item) => item.refinement_id === prepared.refinement_id) : query.state.data?.[0]) ?? prepared;
+      return current && (current.artifact_unavailable || current.status === "queued" ||
+        ["queued", "launched", "running"].includes(current.execution_status ?? "")) ? 5000 : false;
+    },
   });
-  const currentRevision = currentRevisions.data?.find((item) => item.refinement_id === prepared?.refinement_id) ?? prepared;
+  const currentRevision = (prepared ? currentRevisions.data?.find((item) => item.refinement_id === prepared.refinement_id)
+    : currentRevisions.data?.[0]) ?? prepared;
   const preparedId = prepared?.refinement_id;
 
   /** Put the newly prepared proposal in the chat's visible reading and keyboard path. */
@@ -199,8 +203,14 @@ export function Refinement({
   }
 
   /** Reuse the revision's file scope and feedback for the next explicit proposal. */
-  function revise(revision: Revision) {
-    const selected = targets.data?.find((item) => targetMatchesRevision(item, revision));
+  async function revise(revision: Revision) {
+    let available = targets.data;
+    if (!available) {
+      const loaded = await targets.refetch();
+      if (loaded.error) throw loaded.error;
+      available = loaded.data;
+    }
+    const selected = available?.find((item) => targetMatchesRevision(item, revision));
     if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
       setTargetKey(selected.key);
       setPathSelection({ targetKey: selected.key, promptSelection: selected.prompt_workspace ? JSON.stringify(selected.default_paths ?? null) : "", paths: revision.target.paths });
@@ -209,9 +219,9 @@ export function Refinement({
       setError("");
       attempt.current = { signature: "", id: "" };
     } else if (selected) {
-      setError("This revision includes files no longer enabled in Prompts. Select the available files above and prepare a new refinement.");
+      throw new Error("This revision includes files no longer enabled in Prompts. Select the available files above and prepare a new refinement.");
     } else {
-      setError("This revision targets a skill outside the current Prompts selection. Prepare a new refinement from the enabled skills above.");
+      throw new Error("This revision targets a skill outside the current Prompts selection. Prepare a new refinement from the enabled skills above.");
     }
   }
 
@@ -468,7 +478,7 @@ function RevisionCard({
   base: string;
   benchmarkId?: string;
   onRefresh: () => Promise<void>;
-  onRevise: () => void;
+  onRevise: () => Promise<void>;
   onUpdate?: (revision: Revision) => void;
 }) {
   const [reason, setReason] = useState("");
@@ -534,6 +544,19 @@ function RevisionCard({
     } catch (cause) {
       setError(String(cause));
       await onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Load revision controls before selecting a parent, with failures beside this action. */
+  async function requestRevision() {
+    setBusy(true);
+    setError("");
+    try {
+      await onRevise();
+    } catch (cause) {
+      setError(String(cause));
     } finally {
       setBusy(false);
     }
@@ -661,11 +684,11 @@ function RevisionCard({
           onBusyChange={setBusy}
           onClearError={() => setError("")}
           onRefresh={onRefresh}
-          onRevise={onRevise}
+          onRevise={() => void requestRevision()}
           renderEvidence={renderEvidence}
         />
       ) : renderEvidence(() => {})}
-      {ready ? <button className="button-secondary" onClick={onRevise}>Revise proposal</button> : null}
+      {ready ? <button className="button-secondary" disabled={busy} onClick={() => void requestRevision()}>{busy ? "Loading skills…" : "Revise proposal"}</button> : null}
       {ready && !revision.experiment ? (
         <>
           <label className="block">
@@ -827,7 +850,7 @@ function RevisionCard({
       {["rejected", "invalid", "rolled_back"].includes(revision.status) ||
       ["failed", "cancelled"].includes(revision.execution_status ?? "") ||
       revision.status === "no_candidate" ? (
-        <button className="button-secondary" onClick={onRevise} disabled={revision.evidence_unavailable}>
+        <button className="button-secondary" onClick={() => void requestRevision()} disabled={busy || revision.evidence_unavailable}>
           Revise with feedback
         </button>
       ) : null}

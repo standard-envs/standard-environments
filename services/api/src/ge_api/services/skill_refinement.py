@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, CustomBenchmark, RepoBenchmark, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
@@ -970,6 +971,14 @@ def refinement_record(
 ) -> dict[str, Any]:
     """Expose candidate state separately from execution and adoption."""
     discussion = row.context.get("refinement_discussion", {})
+    execution_status: str | None = analysis.status if analysis else None
+    if (
+        analysis is not None
+        and analysis.status == AnalysisStatus.QUEUED
+        and analysis.execution
+        and analysis.started_at is not None
+    ):
+        execution_status = "launched"
     return {
         "discussion": {
             name: discussion.get(name, [] if name == "turn_ids" else 0)
@@ -981,7 +990,7 @@ def refinement_record(
         "status": row.status,
         "candidate": row.candidate,
         "analysis_id": str(row.analysis_id) if row.analysis_id else None,
-        "execution_status": analysis.status if analysis else None,
+        "execution_status": execution_status,
         "error": analysis.error if analysis else None,
         "proposal_id": str(row.proposal_id) if row.proposal_id else None,
         "base_overlay_id": str(row.base_overlay_id),

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T23:24:58Z"
+  kind: reread
+  status: pass
+  method: "Read conversation UI paragraphs against refinement.tsx and focused reload, polling and target-loading regressions; verified latest proposal restoration in the actual preview. Other sections were not reread."
+  details: "Newest proposal restores in transcript; revision waits for target choices and surfaces errors on its card."

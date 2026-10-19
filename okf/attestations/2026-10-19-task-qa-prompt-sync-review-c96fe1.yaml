@@ -5,3 +5,10 @@
   status: pass
   method: "Read the changed selection and send paragraphs against existing_message, submit_message, send_message and prompt_context, plus the new prompt submission regressions. Other sections were not reread."
   details: "Accepted retries bypass unavailable prompt sources; fresh sends resolve before a session lock and recheck current state; selection validation reuses one authoritative eligible-file listing without trusting a client baseline."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T23:15:49Z"
+  kind: reread
+  status: pass
+  method: "Read the execution display paragraph against refinement_record, AnalysisStatus and worker plugin_runs launch persistence. Checked focused queued, launched, ended and terminal display regressions. Other note sections were not reread."
+  details: "Refinement execution display derives launched from a queued analysis with a nonempty execution handle and launch timestamp, without claiming provider start or changing the domain enum."
