@@ -2210,6 +2210,7 @@ it("keeps a group's jobs and its execution lineage in four-row scroll viewports"
 
 /** A lineage page opens at its first execution, even one React Query serves from cache. */
 it("opens each lineage page at its top", async () => {
+  /** One current lineage execution for `job`, the only field the two pages differ in. */
   const item = (job: string) => ({
     slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
     task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
