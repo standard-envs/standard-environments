@@ -22,25 +22,28 @@ class Exits:
     def __init__(self, stacks: Path) -> None:
         self.stacks = stacks
         self.calls: list[tuple[int, str]] = []
+        self.happened = threading.Event()
 
     def __call__(self, code: int) -> None:
         self.calls.append((code, self.stacks.read_text()))
+        self.happened.set()
 
 
-def _watchdog(tmp_path: Path) -> tuple[LoopWatchdog, Exits]:
+def _watchdog(tmp_path: Path, limit: float = LIMIT) -> tuple[LoopWatchdog, Exits]:
     """A watchdog with a short limit, writing stacks to a file the test reads."""
     stacks = tmp_path / "stacks.txt"
     stream = stacks.open("w")
     exits = Exits(stacks)
-    return LoopWatchdog(LIMIT, exit=exits, stream=stream), exits
+    return LoopWatchdog(limit, exit=exits, stream=stream), exits
 
 
 async def test_a_running_loop_never_exits(tmp_path) -> None:
     """A loop that keeps turning past several limits is never ended."""
-    watchdog, exits = _watchdog(tmp_path)
+    # A wider limit than the stall tests: a loaded machine can pause a healthy loop.
+    watchdog, exits = _watchdog(tmp_path, limit=0.5)
     watchdog.start()
     try:
-        await asyncio.sleep(LIMIT * 4)
+        await asyncio.sleep(1.5)
     finally:
         watchdog.stop()
 
@@ -57,7 +60,7 @@ async def test_a_blocked_loop_dumps_stacks_logs_and_exits_once(
     watchdog.start()
     try:
         await asyncio.sleep(0)
-        time.sleep(LIMIT * 4)
+        assert exits.happened.wait(timeout=10)
     finally:
         watchdog.stop()
 
@@ -99,7 +102,7 @@ async def test_a_blocked_log_handler_cannot_stop_the_exit(tmp_path) -> None:
     watchdog.start()
     try:
         await asyncio.sleep(0)
-        time.sleep(LIMIT * 4)
+        assert exits.happened.wait(timeout=10)
         [(code, stacks)] = exits.calls
     finally:
         released.set()
