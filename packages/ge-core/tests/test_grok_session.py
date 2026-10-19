@@ -244,3 +244,9 @@ async def test_an_out_of_range_lifetime_falls_back_to_the_token_s_own_expiry() -
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         refreshed = await refresh_grok_session(_session(), http=http)
     assert refreshed.expires_at == datetime.fromtimestamp(1_790_000_000, UTC)
+
+
+def test_a_deeply_nested_upload_is_a_shape_rejection_not_a_crash() -> None:
+    """JSON nested past the decoder's recursion limit is refused like any bad file."""
+    with pytest.raises(CredentialShapeRejected):
+        reject_wrong_grok_session("[" * 100_000 + "]" * 100_000)

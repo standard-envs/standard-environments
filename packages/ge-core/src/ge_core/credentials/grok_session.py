@@ -30,7 +30,7 @@ def grok_session_entry(blob: str) -> tuple[dict[str, Any], str, dict[str, Any]]:
     """The parsed file, its one entry's key, and that entry; raises when malformed."""
     try:
         parsed = json.loads(blob)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         raise GrokSessionInvalid("a grok session file is JSON") from None
     if not isinstance(parsed, dict) or len(parsed) != 1:
         raise GrokSessionInvalid("a grok session file holds exactly one sign-in")
