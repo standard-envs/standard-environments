@@ -169,3 +169,22 @@ it("opens a newly picked report's only group even after the previous report's gr
   rerender(<QueryClientProvider client={client}><GEAnalysisResults analysisId="second-report" /></QueryClientProvider>);
   await waitFor(() => expect(screen.getByRole("button", { name: /Unclassified/ })).toHaveAttribute("aria-expanded", "true"));
 });
+
+/** PR 1102 review: two versions of one task keep their own rows and reports. */
+it("keeps two task versions with one name as separate rows", async () => {
+  const csv = "task_id,task_name,passed,reward,analysis_path\nv1,task-b,True,1,sections/unclassified/tasks/task-b.md\nv2,task-b,False,0,sections/unclassified/tasks/task-b-2.md\n";
+  await citingReport({ "SUMMARY.md": "# Master", "results.csv": csv });
+  const tasks = await screen.findByRole("region", { name: /Task analyses/ });
+  expect(within(tasks).getAllByRole("button", { name: /task-b/ })).toHaveLength(2);
+});
+
+/** PR 1102 review: every execution shows its outcome, and an unrecorded one is not counted as a miss. */
+it("labels every execution of a task and leaves unrecorded outcomes out of its pass count", async () => {
+  const user = userEvent.setup();
+  const csv = "task_id,task_name,passed,reward,weaknesses,analysis_path\nt1,task-b,True,1,,sections/unclassified/tasks/task-b.md\nt1,task-b,,,,sections/unclassified/tasks/task-b.md\nt1,task-b,False,0,Missed the race,sections/unclassified/tasks/task-b.md\n";
+  await citingReport({ "SUMMARY.md": "# Master", "results.csv": csv, "sections/unclassified/tasks/task-b.md": "# Task B report" });
+  const row = await screen.findByRole("button", { name: /task-b/ });
+  expect(row).toHaveTextContent("1 of 2 passed · 1 not recorded");
+  await user.click(row);
+  for (const label of ["Execution 1 · passed · 1.00", "Execution 2 · not recorded", "Execution 3 · missed · 0.00"]) expect(screen.getByText(label)).toBeInTheDocument();
+});

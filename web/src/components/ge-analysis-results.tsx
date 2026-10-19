@@ -55,13 +55,13 @@ function TaskReport({ report, path, paths, onOpen, what = "task report" }: { rep
   return <div className="max-h-[min(28rem,55vh)] max-w-[75ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false} components={citations}>{withoutComments(report.data)}</Markdown></div>;
 }
 
-/** The results rows grouped by task in first-seen order, so each task shows once with all its executions. */
+/** The results rows grouped by task id (name in older reports) in first-seen order, one entry per task. */
 function byTask(rows: Record<string, string>[]) {
   const tasks = new Map<string, Record<string, string>[]>();
   for (const row of rows) {
-    const executions = tasks.get(row.task_name);
+    const key = row.task_id?.trim() || row.task_name, executions = tasks.get(key);
     if (executions) executions.push(row);
-    else tasks.set(row.task_name, [row]);
+    else tasks.set(key, [row]);
   }
   return [...tasks.values()];
 }
@@ -69,7 +69,8 @@ function byTask(rows: Record<string, string>[]) {
 /** An execution's outcome word and reward, as a task row shows it. */
 function outcome(row: Record<string, string>) {
   const passed = row.passed?.toLowerCase(), reward = Number.parseFloat(row.reward);
-  return { passed, word: passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded", reward: Number.isFinite(reward) ? reward.toFixed(2) : "–" };
+  const word = passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded";
+  return { passed, word, reward: Number.isFinite(reward) ? reward.toFixed(2) : "–", label: Number.isFinite(reward) ? `${word} · ${reward.toFixed(2)}` : word };
 }
 
 /** One task's row: its executions' outcomes and commonest cause at a glance, its task report on demand. */
@@ -87,7 +88,8 @@ function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen }: { a
   const recorded = outcomes.filter((o) => o.passed === "true" || o.passed === "false").length;
   const cause = (findingCounts(executions, "error_type")[0] ?? findingCounts(executions, "failure_mode")[0])?.[0];
   const dot = !recorded ? "bg-faint" : passes === recorded ? "bg-ok" : passes ? "bg-warn" : "bg-err";
-  const summary = executions.length === 1 ? `${outcomes[0].word}${outcomes[0].reward === "–" ? "" : ` · ${outcomes[0].reward}`}` : `${passes} of ${executions.length} passed · ${outcomes.map((o) => o.reward).join(" · ")}`;
+  const unrecorded = executions.length - recorded;
+  const summary = executions.length === 1 ? outcomes[0].label : `${passes} of ${recorded} passed${unrecorded ? ` · ${unrecorded} not recorded` : ""} · ${outcomes.map((o) => o.reward).join(" · ")}`;
   return <li>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 px-4 py-2.5 text-left text-sm hover:bg-elev2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
       <span className={`inline-block h-2 w-2 rounded-full ${dot}`} aria-hidden />
@@ -95,8 +97,8 @@ function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen }: { a
       <span className="tabular-nums text-muted">{summary}</span>
     </button>
     {open ? <div className="space-y-3 border-t border-border bg-panel px-4 py-4 text-sm">
-      {executions.map((row, index) => row.weaknesses || row.strengths || row.improvement ? <div key={`${row.trial_id}-${index}`} className="space-y-1.5">
-        {executions.length > 1 ? <p className="text-xs font-semibold text-muted">Execution {index + 1} · {outcomes[index].word} · {outcomes[index].reward}</p> : null}
+      {executions.map((row, index) => executions.length > 1 || row.weaknesses || row.strengths || row.improvement ? <div key={`${row.trial_id}-${index}`} className="space-y-1.5">
+        {executions.length > 1 ? <p className="text-xs font-semibold text-muted">Execution {index + 1} · {outcomes[index].label}</p> : null}
         {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
         {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
         {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
@@ -196,7 +198,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>
         <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {tasks.length} tasks · {rows.length} executions</span></>}>
-          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={`${analysisId}-${executions[0].task_name}`} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
+          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={`${analysisId}-${executions[0].task_id?.trim() || executions[0].task_name}`} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
         </ReportSection>
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
       {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>
