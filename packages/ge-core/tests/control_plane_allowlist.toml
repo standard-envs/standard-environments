@@ -308,7 +308,7 @@ reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, remove
 
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"
-function = "run"
+function = "serve"
 names = ["runner_work_dir"]
 host = "EH"
 reason = "host scope only: the host queue's marker and lock, made by a worker that serves `host`"
@@ -548,3 +548,9 @@ module = "packages/ge-core/src/ge_core/plugin_session.py"
 names = ["tempfile", "materialise_dir", "put_dir_layered"]
 host = "EH"
 reason = "conversational plugin HOME, native checkpoints and restore trees live only in the ge-plugin-run Cloud Run execution; the API and control worker never call run_session"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/agy_checkpoint.py"
+names = ["tempfile"]
+host = "EH"
+reason = "AGY checkpoint snapshot and restore trees, called only from plugin_exec and the AGY conversation in the ge-plugin-run Cloud Run job; each goes when its call returns"

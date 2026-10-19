@@ -50,6 +50,18 @@ SHARED_GUARD_INPUTS = {
         "uv.lock",
         "scripts/aws*",
     ),
+    "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
+        "services/api/src/ge_api/*",
+        "services/worker/src/ge_worker/*",
+    ),
+    "packages/ge-core/tests/test_run_plugins.py": (
+        "packages/plugins/run-analysis/plugin.toml",
+        "packages/plugins/run-analysis/src/*",
+    ),
+    "packages/ge-core/tests/test_plugin_exec.py": (
+        "packages/plugins/run-analysis/plugin.toml",
+        "packages/plugins/run-analysis/src/*",
+    ),
 }
 
 
