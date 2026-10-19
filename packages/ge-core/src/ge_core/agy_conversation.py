@@ -24,6 +24,13 @@ from ge_core.thread_work import shielded_thread
 MAX_MESSAGE = 4 * 1024 * 1024
 
 
+def _append_trace(path: Path, line: bytes) -> None:
+    """Persist one native event before it reaches the active turn."""
+    with path.open("a") as output:
+        output.write(line.decode())
+        output.flush()
+
+
 class AgyConversation:
     """Keep native execution isolated while only declared active tools reach GE."""
 
@@ -156,12 +163,10 @@ class AgyConversation:
         assert self.process is not None and self.process.stdout is not None
         stream = Path(self.cwd) / ".gemini/antigravity-cli/stream.jsonl"
         try:
-            with stream.open("a") as output:
-                while line := await self.process.stdout.readline():
-                    event = json.loads(line)
-                    output.write(line.decode())
-                    output.flush()
-                    await self.events.put(event)
+            while line := await self.process.stdout.readline():
+                event = json.loads(line)
+                await shielded_thread(_append_trace, stream, line)
+                await self.events.put(event)
         finally:
             await self.events.put({"event": "transport_error"})
 

@@ -45,6 +45,7 @@ covers:
   - "packages/ge-core/tests/test_agy_checkpoint_security.py"
   - "packages/ge-core/tests/test_agy_checkpoint_freshness.py"
   - "packages/ge-core/tests/test_agy_conversation.py"
+  - "packages/ge-core/tests/test_agy_trace_responsiveness.py"
   - "packages/ge-core/tests/test_plugin_atif_limits.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
@@ -132,8 +133,9 @@ value to Admins only for conversational plugins, matching the choice it submits.
 Public entry points and other harnesses are deferred. Settings offer only harnesses
 with an installed conversation adapter, native trace patterns and a Harbor converter.
 The catalog harness `antigravity-cli` resolves to the pinned `agy` binary through
-the shared CLI listing row. Run analysis, Skill refinement and Task QA use the same
-registry mapping; Antigravity keeps its own OAuth subscription, live model and effort choices.
+the registry row's existing Harbor agent identity. Run analysis, Skill refinement
+and Task QA share that mapping without importing the catalog back into the registry.
+Antigravity keeps its own OAuth subscription, live model and effort choices.
 The same capability check rejects unsupported settings and session creation.
 The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
 inside that viewport, which adjusts when summaries wrap. Settings navigation scrolls
@@ -338,7 +340,9 @@ satisfy freshness and resumability; AGY transcript or stream writes cannot subst
 for a changed SQLite snapshot. Both terminal outcomes allow a bounded two-second grace period for new native
 content before conversion/upload; unchanged traces then fail the turn. Fingerprint
 workers drain on cancellation before HOME cleanup. Fingerprinting, native resume
-and checkpoint staging share `thread_work.shielded_thread` for this lifecycle. Failed-turn recovery still
+and checkpoint staging share `thread_work.shielded_thread` for this lifecycle.
+AGY appends each native stream event through the same worker helper before publishing it;
+only one append is outstanding, and cancellation drains it before closing the file or HOME. Failed-turn recovery still
 retains partial evidence. An accepted turn stopped before any native write fails
 closed after the grace period; Stop consumed before dispatch remains interrupted
 without a checkpoint because no native turn ran. This gate does not prove every terminal line has flushed

@@ -284,21 +284,20 @@ def pinned_cli(name: str) -> PinnedCli | None:
     """Resolve a native command or its catalog harness to the same pinned row."""
     if found := next((row for row in PINNED_CLIS if row.name == name), None):
         return found
-    from ge_core.cli_listing import listing_row
-
-    listing = listing_row(name)
-    command = (listing.name or listing.provider_id) if listing else name
-    return next((row for row in PINNED_CLIS if row.name == command), None)
+    return next(
+        (
+            row
+            for row in PINNED_CLIS
+            if row.run is not None and row.run.harbor_agent == name
+        ),
+        None,
+    )
 
 
 def plugin_harnesses() -> tuple[str, ...]:
     """Offer catalog harness identities backed by installed plugin instructions."""
-    from ge_core.cli_listing import LISTING_ROWS
-
     return tuple(
-        harness
-        for harness in LISTING_ROWS
-        if (row := pinned_cli(harness)) is not None and row.run is not None
+        row.run.harbor_agent or row.name for row in PINNED_CLIS if row.run is not None
     )
 
 

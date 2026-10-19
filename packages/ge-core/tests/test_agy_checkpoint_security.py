@@ -140,6 +140,33 @@ def test_checkpoint_rejects_symlink_journals(
     assert output.getvalue() == ""
 
 
+@pytest.mark.parametrize("missing_suffix", ["-wal", "-shm"])
+def test_checkpoint_rejects_incomplete_wal_state(
+    native_database: Path, missing_suffix: str
+):
+    """A real SQLite WAL pair must stay complete before a checkpoint is retained."""
+    writer = sqlite3.connect(native_database)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute(
+            "INSERT INTO trajectory_meta VALUES ('live-wal-state', '', 1, 0)"
+        )
+        writer.commit()
+        wal = Path(str(native_database) + "-wal")
+        shm = Path(str(native_database) + "-shm")
+        assert wal.is_file()
+        assert shm.is_file()
+
+        Path(str(native_database) + missing_suffix).unlink()
+        output = io.StringIO()
+        with pytest.raises(ValueError, match="incomplete WAL state"):
+            masked_database(native_database, output, lambda text: text)
+        assert output.getvalue() == ""
+    finally:
+        writer.close()
+
+
 async def test_trace_upload_rejects_database_swap_after_descriptor_check(
     native_database: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
