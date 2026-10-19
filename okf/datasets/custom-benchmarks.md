@@ -416,6 +416,11 @@ the URL, displays frozen per-configuration metrics, and can queue individual mas
 reports followed by a comparison of their saved outputs. Reports without structured
 metrics remain readable; their dashboards can use current authorized group, job and trial records without another analysis. Automatic primary trace enrichment adds turn-level token charts with explicit coverage.
 
+Analyze reuses the benchmark's loaded run page for submitter checks; runs outside
+that page use the authorized run-detail read, and admins need no ownership reads.
+The [shared analysis reads](../strategy/ge-analyze-implementation.md#shared-analysis-reads)
+keep report controls, in-page results and standalone reports on the same per-user cache.
+
 A launch may name `task_drafts`, a map from member task id to the caller's draft of
 that task and its expected current revision (`with_task_drafts` in
 `services/run_groups.py`). The child job in that slot runs the revision's bundle

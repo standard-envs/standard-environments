@@ -1,11 +1,12 @@
 "use client";
 
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import Link from "next/link";
 import { z } from "zod";
 import { useId, useMemo, useRef, useState } from "react";
 import { AnalysisReport, readablePaths, useCitations, withoutComments, type OpenedFile } from "@/components/analysis-report";
-import { fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
+import { fetchAnalysisFile } from "@/data/analyses-client";
+import { analysisQuery } from "@/data/analysis-queries";
 import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
 import { Markdown } from "@/components/ui/markdown";
@@ -84,6 +85,7 @@ function TaskAnalysis({ analysisId, row, reportHref, paths, onOpen }: { analysis
 
 /** Read existing GE Analyze outputs without rerunning the analyst or altering the master report. */
 export function GEAnalysisResults({ analysisId, place }: { analysisId: string; place?: { index: number; total: number } }) {
+  const client = useQueryClient();
   const { identity } = useIdentity();
   const [field, setField] = useState("error_type");
   const uid = useId();
@@ -102,7 +104,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const query = useQuery({
     queryKey: ["ge-analysis-results", identity.userId, analysisId],
     queryFn: async ({ signal }) => {
-      const detail = await fetchAnalysis(analysisId, signal);
+      const detail = await client.fetchQuery(analysisQuery(identity.userId, analysisId));
       const paths = [detail.entryFile, "results.csv", "recommendations.json"].filter((path) => detail.files.some((f) => f.path === path));
       const files = await Promise.all(paths.map(async (path) => (await fetchAnalysisFile(analysisId, path, signal))));
       const recommendationFile = files.find((f) => f.path === "recommendations.json");

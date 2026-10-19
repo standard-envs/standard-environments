@@ -11,15 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import {
-  analysesKey,
   cancelAnalysis,
-  fetchAnalyses,
-  fetchAnalysis,
   analyzedTarget,
   type AnalysisDetail,
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
+import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
 import { formatViewerDate } from "@/lib/utils";
 
 /** The target an analysis read, as the list routes name it. */
@@ -66,8 +64,7 @@ function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title
 export function AnalysisView({ analysisId }: { analysisId: string }) {
   const { identity } = useIdentity();
   const analysis = useQuery({
-    queryKey: ["analyses", identity.userId, analysisId],
-    queryFn: ({ signal }) => fetchAnalysis(analysisId, signal),
+    ...analysisQuery(identity.userId, analysisId),
     // A launched analysis fills when its run is filed; until then, check back.
     refetchInterval: (query) => (query.state.data?.status === "queued" ? 5000 : false),
   });
@@ -82,8 +79,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   const detail = analysis.data;
   const target = detail ? targetOf(detail) : null;
   const others = useQuery({
-    queryKey: analysesKey(identity.userId, target!),
-    queryFn: ({ signal }) => fetchAnalyses(target!, signal),
+    ...analysesQuery(identity.userId, target!),
     enabled: target !== null,
   });
   // A jobs list holds every analysis naming any of these jobs; only the same set is this target's.

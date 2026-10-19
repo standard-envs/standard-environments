@@ -70,11 +70,18 @@ export function useRunGroups(
   page: { readonly limit: number; readonly offset: number },
 ) {
   return useQuery({
-    queryKey: ["run-groups", devUserId, sourceKey(source), page.limit, page.offset],
-    queryFn: ({ signal }) => fetchRunGroups(source, page, signal),
+    ...runGroupsQuery(devUserId, source, page),
     refetchInterval: (query) =>
       runGroupsPollingInterval(query.state.data?.items),
   });
+}
+
+/** Share the benchmark's current run page without adding a second polling owner. */
+export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page: { readonly limit: number; readonly offset: number }) {
+  return {
+    queryKey: ["run-groups", devUserId, sourceKey(source), page.limit, page.offset],
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroups(source, page, signal),
+  };
 }
 
 export function useRunGroup(devUserId: string, groupId?: string) {

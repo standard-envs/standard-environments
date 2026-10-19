@@ -8,7 +8,6 @@ import {
   analysesKey,
   analyzedTarget,
   cancelAnalysis,
-  fetchAnalyses,
   fetchAnalysisLaunchOptions,
   launchAnalysis,
   launchOptionsKey,
@@ -16,6 +15,7 @@ import {
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
+import { analysesQuery } from "@/data/analysis-queries";
 
 /** What to do about each refusal a launch can give, per its code. */
 const REPAIR: Record<string, string> = {
@@ -136,8 +136,8 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
   const queryClient = useQueryClient();
   const key = analysesKey(identity.userId, target);
   const analyses = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => fetchAnalyses(target, signal),
+    ...analysesQuery(identity.userId, target),
+    staleTime: 0,
     // Review (PR 817/819, raised five times), shown edge-case: a jobs list holds every analysis
     // naming these jobs, so only fifty newer ones of larger sets can push this target's past its
     // 50 rows, and a duplicate launch is still returned server-side as the running one.

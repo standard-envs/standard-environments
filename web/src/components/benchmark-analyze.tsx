@@ -25,6 +25,8 @@ import { AnalysisDeleteMenu } from "./analysis-delete";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
+import { runGroupsQuery } from "@/data/run-groups-hooks";
 
 const MAX_METRICS_RUNS = 8;
 const SELECTION_FIELDS = ["compare", "baseline", "baseline_configuration", "analysis"] as const;
@@ -159,9 +161,9 @@ async function report(candidate: Candidate, signal: AbortSignal, client: QueryCl
     catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(candidate, signal, client, userId, "saved", picked); }
     return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
-  const analyses = (await fetchAnalyses(target, signal)).filter((a) => analyzedTarget(a, target) && a.agent != null && a.targetKind !== "comparison" && a.producer.startsWith("run-analysis@"));
+  const analyses = (await client.fetchQuery(analysesQuery(userId ?? undefined, target))).filter((a) => analyzedTarget(a, target) && a.agent != null && a.targetKind !== "comparison" && a.producer.startsWith("run-analysis@"));
   const ready = analyses.find((a) => a.status === "ready" && a.analysisId === picked) ?? analyses.find((a) => a.status === "ready");
-  const detail = ready ? await fetchAnalysis(ready.analysisId, signal) : null;
+  const detail = ready ? await client.fetchQuery(analysisQuery(userId ?? undefined, ready.analysisId)) : null;
   const hasMetrics = detail?.files.some((file) => file.path === "metrics.json") ?? false;
   if (mode === "analysis") return { newest: analyses[0], ready, analyses, metrics: null, metricsRevision: ready?.analysisId, comparable: hasMetrics && analyses[0]?.status !== "queued" };
   const saved = ready && hasMetrics ? await client.fetchQuery({
@@ -633,14 +635,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
   const analyzeRows = custom && workspace === "analysis";
-  const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && (analyzeRows ? c.children !== undefined : selected.includes(c.id))).flatMap(runsOf))].map((groupId) => ({
-    queryKey: ["analyze-run-owner", identity.userId, groupId], staleTime: Infinity,
+  const knownRuns = useQuery({ ...runGroupsQuery(identity.userId, source, { limit: 50, offset: 0 }), enabled: false });
+  const owners = new Map(custom ? knownRuns.data?.items.map((run) => [run.groupId, run.submittedBy] as const) : []);
+  const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && !capabilities.isAdmin && (analyzeRows ? c.children !== undefined : selected.includes(c.id))).flatMap(runsOf))].filter((id) => !owners.has(id)).map((groupId) => ({
+    queryKey: ["run-group", identity.userId, groupId], staleTime: 30_000,
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
   })) });
-  const owners = new Map(ownerReads.flatMap((q) => q.data ? [[q.data.groupId, q.data.submittedBy] as const] : []));
+  for (const read of ownerReads) if (read.data) owners.set(read.data.groupId, read.data.submittedBy);
   // A run, or a row of runs, may be launched only by the submitter of every run in it or an admin, as on the run list.
   /** *c* with `launchable` set once every one of its runs' submitters is known. */
-  const withOwner = (c: Candidate) => { const runs = runsOf(c); return custom && runs.length && runs.every((id) => owners.has(id)) ? { ...c, launchable: capabilities.isAdmin || runs.every((id) => owners.get(id) === identity.userId) } : c; };
+  const withOwner = (c: Candidate) => { const runs = runsOf(c); return custom && runs.length ? { ...c, launchable: capabilities.isAdmin || runs.every((id) => owners.get(id) === identity.userId) } : c; };
   const available = flat.filter((c) => selected.includes(c.id)).map(withOwner);
   // Excluded or unavailable runs cannot remain the comparison baseline.
   const requestedBaseline = params.get("baseline") ?? selected[0];
@@ -714,8 +718,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       // Each run that launched a new analysis stops pinning its older pick; every other pick stays.
       const relaunched = results.flatMap((r, i) => r.status === "fulfilled" ? [`${launchable[i].id}:`] : []);
       dropPicks((p) => relaunched.some((run) => p.startsWith(run)));
-      await client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       await client.invalidateQueries({ queryKey: ["analyses", identity.userId] });
+      await client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       if (failed.length) throw new Error(`${failed.length} analysis launch(es) failed: ${failed.map((r) => String(r.reason)).join("; ")}`);
 
     },
@@ -803,7 +807,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     refetchInterval: (q) => q.state.data?.status === "queued" ? 5000 : false,
   });
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
-    <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => { setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
+    <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">
@@ -811,7 +815,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
       {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={filter} userId={identity.userId} /> : null}
-      <Button variant="ghost" onClick={() => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
+      <Button variant="ghost" onClick={async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
       <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>
@@ -828,7 +832,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
-    {custom ? <ModelRowSelector analyze={analyzeRows} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={() => void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] })} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
+    {custom ? <ModelRowSelector analyze={analyzeRows} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
       : null}
     {custom && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
     {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
