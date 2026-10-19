@@ -456,6 +456,13 @@ effort is recorded explicitly as `provider_default`, while an absent judge is
 `task_default`. Credential identifiers, worker lane, paths, registry coordinates,
 and rejected option values are never part of this public identity.
 
+A run's model identity comes from its route. A gateway-routed run must name the
+harness's gateway channel prefix; a run without a gateway route on a harness that also
+has a channel (grok-build's channel is `openai/`, its own provider `xai/`) resolves
+through that harness's provider row instead. Until 2026-10-19 such a native grok-build
+run was left unresolved, so its runs reached no leaderboard and no group editor listed
+the harness; `evaluation-config-backfill` fills in runs recorded before the fix.
+
 A harness version pinned through the release row's Harbor kwarg (see
 [Harness release catalog](harness-release-catalog.md)) is not an agent option: the
 projection lifts it, and agy's `version_digests`, out (`HarnessRelease.pin_kwargs`) before option admission and keeps the trial comparable
