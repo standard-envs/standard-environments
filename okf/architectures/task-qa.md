@@ -249,6 +249,8 @@ executions are selectable, including jobs without indexed trials. Changing model
 harness, harness version and run filters that may no longer apply. Running jobs are
 excluded. Partially indexed failed/cancelled jobs retain configured agents that never
 produced a trial; historical malformed agent entries do not break other choices.
+An observed trial suppresses a configured choice only when model, effort and any
+recorded harness version identify one configured identity; ambiguous choices remain.
 Agent/model and reasoning projections share the historical agent-entry filter.
 A terminal job with neither indexed trials nor valid configured agents remains selectable
 with an unknown identity, unless trial privacy excludes it.
@@ -291,7 +293,8 @@ Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Models and tasks support independent checkbox subsets within the selected group;
 their intersection freezes exact execution identities. Model choices use canonical
 model, provider and reasoning identity, merging aliases while keeping reasoning
-efforts distinct. Unset subsets mean all; explicitly empty subsets match nothing.
+efforts distinct. Checkbox accessible names include the provider. Unset subsets mean
+all; explicitly empty subsets match nothing.
 Explicit trial authorization applies the same visibility predicate as inventory,
 including owner-only restrictions for admins, both on admission and retained reads.
 Implicit all-trial tool listings use that predicate before pagination, retaining visible
@@ -535,7 +538,8 @@ returns an empty target list with guidance to Pick prompts. Attached analyst
 reports and traces are evidence, not a request to refine the analyst plugin.
 New benchmark preparations use the latest saved Prompts draft; older feedback is
 an explicit choice and does not replace that baseline. Refinement history is collapsed,
-newest first, and opens one selected revision for evidence review. Preparing reveals
+newest first, and opens one selected revision for evidence review. If refresh removes
+the selected revision, both the selector and details fall back to the first result. Preparing reveals
 history for explicit launch; unreviewed proposals are never activated automatically.
 
 The retained non-benchmark API supports registered plugins that opt in through

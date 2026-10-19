@@ -322,9 +322,14 @@ def _model_fields(
 def _matches_configuration(
     observed: dict[str, Any], configured: dict[str, Any]
 ) -> bool:
-    """Match known model and effort without inventing a second defaulted attempt."""
+    """Match retained model, effort and harness pin against a configured identity."""
     return (
         observed["harness"] == configured["harness"]
+        and (
+            not observed["harness_version"]
+            or not configured["harness_version"]
+            or observed["harness_version"] == configured["harness_version"]
+        )
         and all(
             observed["model_identity"][key] == configured["model_identity"][key]
             for key in ("model_name", "model_provider")
@@ -335,6 +340,15 @@ def _matches_configuration(
             or observed["model_identity"]["reasoning_effort"]
             == configured["model_identity"]["reasoning_effort"]
         )
+    )
+
+
+def _configuration_key(agent: dict[str, Any]) -> tuple[str, str | None, str]:
+    """Collapse configured aliases sharing a harness, pin and model identity."""
+    return (
+        agent["harness"],
+        agent["harness_version"],
+        agent["model_identity"]["model_key"],
     )
 
 
@@ -362,6 +376,7 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
         if matching_cells > leaderboard_budget.MAX_AGGREGATION_CELLS:
             raise capacity_error()
         observed = []
+        matched_configurations = set()
         for row in rows:
             if not row["trial_id"]:
                 continue
@@ -375,22 +390,29 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
                 effort=metadata.get("reasoning_effort"),
                 canonical=bool(metadata.get("model_provider")),
             )
-            matches = [
-                a
+            version = metadata.get("harness_version") or row["agent_version"]
+            matches = {
+                _configuration_key(a): a
                 for a in configured
                 if _matches_configuration(
-                    {"harness": harness, "model_identity": identity}, a
+                    {
+                        "harness": harness,
+                        "harness_version": version,
+                        "model_identity": identity,
+                    },
+                    a,
                 )
-            ]
-            pin = matches[0]["harness_version"] if len(matches) == 1 else None
-            if len(matches) == 1 and identity["reasoning_effort"] is None:
-                identity = matches[0]["model_identity"]
+            }
+            match = next(iter(matches.values())) if len(matches) == 1 else None
+            pin = match["harness_version"] if match else None
+            if match:
+                matched_configurations.add(_configuration_key(match))
+                if identity["reasoning_effort"] is None:
+                    identity = match["model_identity"]
             agent = {
                 "harness": harness,
                 "model_name": model,
-                "harness_version": metadata.get("harness_version")
-                or row["agent_version"]
-                or pin,
+                "harness_version": version or pin,
                 "model_identity": identity,
             }
             observed.append(agent)
@@ -399,14 +421,7 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
             not observed or first["status"] in {RunStatus.FAILED, RunStatus.CANCELLED}
         ):
             for agent in configured or ([{}] if not observed else []):
-                if not any(
-                    _matches_configuration(a, agent)
-                    and (
-                        not agent["harness_version"]
-                        or a["harness_version"] == agent["harness_version"]
-                    )
-                    for a in observed
-                ):
+                if not agent or _configuration_key(agent) not in matched_configurations:
                     choices.append(_execution_choice(first, agent, indexed=False))
         if len(choices) > leaderboard_budget.MAX_READ_ROWS:
             raise capacity_error()

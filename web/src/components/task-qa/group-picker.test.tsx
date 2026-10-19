@@ -100,13 +100,29 @@ it("deduplicates canonical model choices and freezes the checked task intersecti
   render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
   fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
   expect(screen.getAllByRole("checkbox", { name: /^Evidence model/ })).toHaveLength(2);
-  fireEvent.click(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · medium" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · medium · openai" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Other task" }));
   const selected = JSON.parse(screen.getByTestId("selection").textContent!);
   expect(selected.evidence_filter.model_keys).toEqual(["canonical:high"]);
   expect(selected.evidence_filter.task_ids).toEqual(["task"]);
   expect(selected.trial_ids).toEqual(["trial-a"]);
   expect(selected.selected_jobs).toEqual({ "run-a": ["shared"] });
+});
+
+/** Provider names keep otherwise identical model choices individually accessible. */
+it("includes the provider in model checkbox names", async () => {
+  inventory = async () => ({ ...data, groups: data.groups.map((group) => ({ ...group, choices: [0, 1] })), executions: ["openai", "azure"].map((provider, index) => ({
+    ...data.executions[0],
+    model_key: `canonical:${provider}`,
+    model_name: "gpt-6-luna",
+    model_provider: provider,
+    reasoning_effort: "high",
+    trial_id: `trial-${index}`,
+  })) });
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  expect(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · high · openai" })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · high · azure" })).toBeInTheDocument();
 });
 /** Retain staged context exactly as the surrounding evidence picker does. */
 function Harness({ initial = context }: { initial?: QaContext }) {

@@ -134,6 +134,58 @@ async def test_unstarted_reasoning_identity_stays_separate(session, client, user
     assert by_effort["low"]["trial_id"] is None
 
 
+@pytest.mark.parametrize(
+    ("configured", "observed_version", "observed_effort", "unstarted"),
+    [
+        ([("high", "1.0.0"), ("low", "1.0.0")], "1.0.0", None, {"high", "low"}),
+        ([("high", "1.0.0"), ("low", "2.0.0")], "1.0.0", "high", {"low"}),
+        ([("high", "1.0.0"), ("high", "1.0.0")], "1.0.0", "high", set()),
+        ([("high", "1.0.0"), ("low", "2.0.0")], None, None, {"high", "low"}),
+    ],
+    ids=[
+        "ambiguous-efforts",
+        "version-distinguishes",
+        "duplicate-identity",
+        "unknown-version",
+    ],
+)
+async def test_missing_reasoning_effort_only_consumes_unambiguous_configuration(
+    session, client, users, configured, observed_version, observed_effort, unstarted
+):
+    """Unknown effort consumes a planned identity only when retained facts prove it."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, trial = await _trial(
+        session, runs[0], versions[1][0], model="gpt-6-luna", failed=True
+    )
+    trial.evaluation_config = {
+        key: value
+        for key, value in trial.evaluation_config.items()
+        if key not in {"reasoning_effort", "harness_version"}
+    }
+    trial.agent_version = observed_version
+    job.harbor_job_config = {
+        "agents": [
+            {
+                "name": "codex",
+                "model_name": "openai/gpt-6-luna" if index else "gpt-6-luna",
+                "kwargs": {"version": version, "reasoning_effort": effort},
+            }
+            for index, (effort, version) in enumerate(configured)
+        ]
+    }
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    rows = [row for row in result["executions"] if row["job_id"] == str(job.job_id)]
+    indexed = next(row for row in rows if row["trial_id"] == str(trial.trial_id))
+    assert indexed["reasoning_effort"] == observed_effort
+    assert {
+        row["reasoning_effort"] for row in rows if row["trial_id"] is None
+    } == unstarted
+    assert len(rows) == 1 + len(unstarted)
+
+
 def test_model_identity_preserves_effort_provider_and_unknown_names():
     """Equal display names cannot merge different routes or reasoning levels."""
     from ge_api.services.task_qa_choices import _model_fields

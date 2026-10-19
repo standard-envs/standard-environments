@@ -157,6 +157,9 @@ export function Refinement({
     parentRevision.target.paths.every((path) => target.paths.includes(path))
     ? parentId
     : null;
+  const effectiveHistoryId = revisions.data?.some((revision) => revision.refinement_id === historyId)
+    ? historyId
+    : revisions.data?.[0]?.refinement_id ?? "";
   const folders = [...new Set(target?.paths.map((path) => path.split("/")[0]))];
   const canPrepare = !busy && Boolean(target) && selectedPaths.length > 0;
   useEffect(() => { onAvailabilityChange?.(canPrepare); }, [canPrepare, onAvailabilityChange]);
@@ -357,7 +360,7 @@ export function Refinement({
             Currently active revisions are the versions you chose for future private runs. This filter does not refer to skills enabled in Prompts.
           </p>
           {revisions.data?.length ? <label className="block">Saved revision
-            <select aria-label="Saved revision" value={historyId || revisions.data[0].refinement_id}
+            <select aria-label="Saved revision" value={effectiveHistoryId}
               className="block w-full rounded border border-border-soft bg-panel p-2"
               onChange={(event) => setHistoryId(event.target.value)}>
               {revisions.data.map((revision, index) => <option key={revision.refinement_id} value={revision.refinement_id}>
@@ -365,7 +368,7 @@ export function Refinement({
               </option>)}
             </select>
           </label> : <p className="text-xs text-muted">No saved revisions in this history.</p>}
-          {revisions.data?.filter((revision) => revision.refinement_id === (historyId || revisions.data[0]?.refinement_id)).map((revision) => (
+          {revisions.data?.filter((revision) => revision.refinement_id === effectiveHistoryId).map((revision) => (
             <RevisionCard
               key={revision.refinement_id}
               revision={revision}

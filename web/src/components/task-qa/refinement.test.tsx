@@ -434,6 +434,35 @@ it("defaults history to its latest revision and opens older revisions explicitly
   expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/decision") || path.endsWith("/refinements"))).toBe(false);
 });
 
+/** Keep a visible history card when a refresh removes the selected revision. */
+it("falls back to the first revision after the selected revision is rolled back", async () => {
+  let rolledBack = false;
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) { rolledBack = true; return { saved: true }; }
+    const selected = {
+      refinement_id: "selected-active", objective: "Selected active revision", status: "active",
+      active_refinement_id: "selected-active", candidate: {}, feedback: [], experiment: null,
+      evaluation: {}, target: {},
+    };
+    const latest = {
+      refinement_id: "latest", objective: "Latest remaining revision", status: "prepared",
+      active_refinement_id: null, candidate: {}, feedback: [], experiment: null,
+      evaluation: {}, target: {},
+    };
+    return rolledBack ? [latest] : [latest, selected];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Latest remaining revision");
+  await userEvent.selectOptions(screen.getByLabelText("Saved revision"), "selected-active");
+  await userEvent.type(screen.getByPlaceholderText("Explain your decision, including quality and regressions."), "Restore the default");
+  await userEvent.click(screen.getByRole("button", { name: "Roll back" }));
+  await screen.findByRole("heading", { name: "Latest remaining revision" });
+  expect(screen.getByLabelText("Saved revision")).toHaveValue("latest");
+  expect(screen.queryByRole("heading", { name: "Selected active revision" })).not.toBeInTheDocument();
+});
+
 it("pages saved revisions and explicitly opens active history", async () => {
   vi.mocked(qaRequest).mockImplementation(async (path) => {
     if (path.endsWith("refinement-targets")) return [];

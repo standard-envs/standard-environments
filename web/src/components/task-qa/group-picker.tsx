@@ -331,7 +331,7 @@ export function GroupPicker({
               </div>
               {models.map(([key, row]) => (
                 <label key={key} className="flex items-start gap-2 py-1 text-xs">
-                  <input type="checkbox" aria-label={`Evidence model ${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}`}
+                  <input type="checkbox" aria-label={`Evidence model ${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}${row.model_provider ? ` · ${row.model_provider}` : ""}`}
                     checked={selectedModels.includes(key)} onChange={() => change({ model: "",
                       model_keys: selectedModels.includes(key) ? selectedModels.filter((value) => value !== key) : [...selectedModels, key],
                       run_id: "" })} />
