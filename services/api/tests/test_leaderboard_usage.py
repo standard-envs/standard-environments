@@ -3,11 +3,18 @@
 from datetime import timedelta
 
 import pytest
+import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document
 from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _trial
+from test_custom_benchmark_rounds_api import (
+    FINISHED,
+    _benchmark,
+    _replaced_slot,
+    _trial,
+)
 from test_leaderboard_groups import _preview, _settings
 
+from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution
 from ge_api.services.leaderboard_usage import agent_seconds, aggregate_usage
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
@@ -254,6 +261,37 @@ async def test_retry_usage_sums_agent_receipts_and_regrade_preserves_original_ti
     assert usage["average_agent_seconds"] == 90
     assert usage["total_completion_seconds"] == 120
     assert usage["average_completion_seconds"] == 120
+
+
+@pytest.mark.parametrize("launch_started", [False, True])
+async def test_a_launch_that_never_started_leaves_its_replacement_usage_complete(
+    client, session, users, launch_started
+):
+    """A replaced launch with no trial spent nothing unless it started; a started one
+    may have spent tokens nobody recorded, so its replacement stays partial."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _replaced_slot(
+        session, group, tasks[0], reward=0.5, tokens=(200, 160, 20), cost=2
+    )
+    if launch_started:
+        launch = await session.scalar(
+            sa.select(JobSubmission)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+            )
+            .where(RunGroupAttemptExecution.attempt_number == 0)
+        )
+        launch.started_at = FINISHED - timedelta(hours=1)
+        await session.flush()
+    usage = (await _read(client, benchmark)).json()["items"][0]["usage"]
+    assert usage["scored_attempts"] == 1
+    assert usage["total_tokens"] == 220
+    assert usage["cost_usd"] == 2
+    covered = 0 if launch_started else 1
+    assert usage["total_tokens_covered_attempts"] == covered
+    assert usage["cost_complete_attempts"] == covered
 
 
 def test_shared_predecessor_receipts_are_counted_once_across_scored_roots():

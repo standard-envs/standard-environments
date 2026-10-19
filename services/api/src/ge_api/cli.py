@@ -3859,7 +3859,13 @@ async def _run_pricing_backfill(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             limit=args.limit,
         )
-    for field in ("scanned", "would_update", "updated", "skipped_unpriced"):
+    for field in (
+        "scanned",
+        "would_update",
+        "updated",
+        "skipped_unpriced",
+        "summaries_repaired",
+    ):
         print(f"{field.replace('_', ' '):20s} {getattr(report, field)}")
     return 0
 

@@ -14,6 +14,12 @@ import pytest
 from ge_api.cli import build_parser
 from ge_api.db.tables import CostAttribution, Trial
 from ge_api.services.harbor_pricing_backfill import backfill_harbor_pricing
+from ge_api.services.leaderboard_usage import aggregate_usage
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    summarize_trajectories,
+    with_measured_trial_cost,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 
@@ -22,6 +28,7 @@ UNPRICED_ID = UUID("0b0b0b0b-1111-4222-8333-444444444444")
 COSTED_ID = UUID("0c0c0c0c-1111-4222-8333-444444444444")
 NO_USAGE_ID = UUID("0d0d0d0d-1111-4222-8333-444444444444")
 ZERO_RATE_ID = UUID("0e0e0e0e-1111-4222-8333-444444444444")
+STALE_ID = UUID("0f0f0f0f-1111-4222-8333-444444444444")
 
 # Trial 046fe6f2 (gemini-4-argon, agy 1.4.0, 2026-10-17) as ingestion stored it.
 ARGON_TOKENS = (18_376_771, 17_218_461, 44_016)
@@ -31,6 +38,17 @@ _ARGON_RATES = {
     "cache_read_input_token_cost": 1e-07,
     "mode": "chat",
 }
+# Trial 9d06a0b3's eight agent logs (prompt, cached, completion): tokens, no cost.
+ARGON_TRAJECTORIES = (
+    (4_369_476, 4_162_729, 8_121),
+    (2_102_199, 1_951_447, 4_975),
+    (1_870_707, 1_749_137, 5_534),
+    (1_949_104, 1_820_846, 5_309),
+    (2_240_441, 2_100_169, 5_490),
+    (2_918_473, 2_682_540, 5_730),
+    (2_871_200, 2_717_013, 8_619),
+    (55_171, 34_580, 238),
+)
 # Argon as LiteLLM's published map lists it (2026-10-17): provider prefixes only.
 PUBLISHED_MAP = {
     "gemini/gemini-4-argon": dict(_ARGON_RATES, litellm_provider="gemini"),
@@ -38,6 +56,30 @@ PUBLISHED_MAP = {
     # A free preview listed with zero rates, which ingestion records as no cost.
     "free-preview-zz9": {"input_cost_per_token": 0, "output_cost_per_token": 0},
 }
+
+
+def _ingested_summary(cost: float | None) -> dict:
+    """The usage summary ingestion stores beside the trial: a measured cost covers
+    every agent log, and an unpriced one carries the catalog's no-price note."""
+    summary = summarize_trajectories(
+        [{}] * len(ARGON_TRAJECTORIES),
+        [
+            {
+                "total_prompt_tokens": prompt,
+                "total_cached_tokens": cached,
+                "total_completion_tokens": completion,
+            }
+            for prompt, cached, completion in ARGON_TRAJECTORIES
+        ],
+    )
+    if cost is not None:
+        return with_measured_trial_cost(summary, cost)
+    return {
+        **summary,
+        "pricing_basis": (
+            "No matching frozen or current advertised catalog price for retained usage"
+        ),
+    }
 
 
 def _trial(
@@ -63,8 +105,26 @@ def _trial(
             CostMeasurementSource.HARBOR_CONTEXT if cost is not None else None
         ),
         credential_source=CredentialSource.UNKNOWN,
-        harbor_payload={},
+        harbor_payload={RETAINED_METRICS_KEY: _ingested_summary(cost)},
     )
+
+
+def _cost_complete(trial: Trial) -> bool:
+    """Whether the leaderboard reads `trial`'s cost as known for its whole attempt."""
+    usage = aggregate_usage(
+        [
+            {
+                "usage_receipts": [
+                    {
+                        "receipt_trial_id": trial.trial_id,
+                        "retained_metrics": trial.harbor_payload[RETAINED_METRICS_KEY],
+                        "source_cost_usd": trial.cost_usd,
+                    }
+                ]
+            }
+        ]
+    )
+    return usage.cost_complete_attempts == 1
 
 
 def test_operator_names_the_agent_and_can_preview() -> None:
@@ -115,6 +175,11 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     attribution = await session.get(CostAttribution, ARGON_ID)
     assert attribution.cost_usd == pytest.approx(expected)
     assert attribution.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT
+    summary = argon.harbor_payload[RETAINED_METRICS_KEY]
+    assert summary["known_cost_usd"] == pytest.approx(expected)
+    assert summary["cost_usd_covered_trajectories"] == 8
+    assert summary["pricing_basis"] is None
+    assert _cost_complete(argon)
     assert (await session.get(Trial, UNPRICED_ID)).cost_usd is None
     assert (await session.get(Trial, COSTED_ID)).cost_usd == 5.59
     assert (await session.get(Trial, NO_USAGE_ID)).cost_usd is None
@@ -126,6 +191,41 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     )
     assert (again.scanned, again.updated) == (2, 0)
     assert "gemini/gemini-4-argon" not in litellm.model_cost
+
+
+async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
+    session, users
+) -> None:
+    """A rerun stamps a backfilled cost into a summary that still says unpriced; the
+    preview counts it, writes nothing, and trials ingest costed are left alone."""
+    stale = _trial(STALE_ID, "gemini-4-argon")
+    stale.cost_usd = 4.4786261
+    stale.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    session.add_all([stale, _trial(COSTED_ID, "gemini-3.8-flash", cost=5.59)])
+    await session.commit()
+    assert not _cost_complete(stale)
+
+    preview = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP, dry_run=True
+    )
+    assert (preview.would_update, preview.summaries_repaired) == (0, 1)
+    stale = await session.get(Trial, STALE_ID)
+    assert stale.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] is None
+
+    applied = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
+    )
+    await session.commit()
+    assert (applied.updated, applied.summaries_repaired) == (0, 1)
+    await session.refresh(stale)
+    assert stale.cost_usd == 4.4786261
+    assert stale.harbor_payload[RETAINED_METRICS_KEY]["known_cost_usd"] == 4.4786261
+    assert _cost_complete(stale)
+
+    again = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
+    )
+    assert again.summaries_repaired == 0
 
 
 async def test_limit_counts_priced_trials_not_unpriceable_ones(session, users) -> None:

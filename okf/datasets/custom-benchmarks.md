@@ -979,7 +979,10 @@ balanced, deduplicated scored attempts. In-progress samples and excluded evidenc
 no tokens or cost. Input, output and cached-input subtotals preserve unknown values;
 total tokens sums input and output, with cached input already included in input.
 Retained usage includes underlying agent retries, using the existing recorded and
-estimated costs and pricing basis. Each category reports complete-attempt coverage;
+estimated costs and pricing basis. A predecessor job (agent retry source or replaced
+slot execution) that never started and left no trial ran no agent, so it adds no usage;
+one that started without leaving a trial keeps its attempt partial on every lane.
+Each category reports complete-attempt coverage;
 cost also reports attempts with any known subtotal. Partial estimates remain labeled.
 The API sums each scored attempt's measured trial completion duration, including
 parallel attempts independently, and computes average agent and trial durations

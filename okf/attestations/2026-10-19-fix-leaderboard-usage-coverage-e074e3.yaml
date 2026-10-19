@@ -1,0 +1,69 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:57Z"
+  kind: reread
+  status: pass
+  method: "Read the usage, retry-lineage and pricing-backfill paragraphs against agent_receipts.agent_receipt_lineage, leaderboard_usage._source_cost, harbor_pricing_backfill and results.py's trial cost stamp; other sections not re-read."
+  details: "Never-started predecessor jobs add no usage receipt; the pricing backfill records its cost in the trial's usage summary and a rerun repairs earlier ones."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:57Z"
+  kind: reread
+  status: pass
+  method: "Read the usage, retry-lineage and pricing-backfill paragraphs against agent_receipts.agent_receipt_lineage, leaderboard_usage._source_cost, harbor_pricing_backfill and results.py's trial cost stamp; other sections not re-read."
+  details: "Never-started predecessor jobs add no usage receipt; the pricing backfill records its cost in the trial's usage summary and a rerun repairs earlier ones."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:57Z"
+  kind: reread
+  status: pass
+  method: "Read the usage, retry-lineage and pricing-backfill paragraphs against agent_receipts.agent_receipt_lineage, leaderboard_usage._source_cost, harbor_pricing_backfill and results.py's trial cost stamp; other sections not re-read."
+  details: "Never-started predecessor jobs add no usage receipt; the pricing backfill records its cost in the trial's usage summary and a rerun repairs earlier ones."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-leaderboard-usage-coverage"
+  at: "2026-10-19T16:02:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli.py (pricing-backfill output adds a summaries_repaired line) and results.py (ingest's trial cost stamp moved into with_measured_trial_cost, same fields); searched each for pricing-backfill and cost-stamp text, found none to change; notes not re-read."

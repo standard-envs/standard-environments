@@ -238,6 +238,7 @@ from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     cost_is_estimated,
     harness_estimate_total,
+    with_measured_trial_cost,
     with_recorded_job_cost,
 )
 from ge_core.harbor.verifier_details import (
@@ -2296,11 +2297,7 @@ async def ingest_trial_result(
                     else:
                         n_output = None
         if cost is not None:
-            retained["known_cost_usd"] = cost
-            retained["cost_usd_covered_trajectories"] = retained["total_trajectories"]
-            retained["estimated_cost_usd"] = None
-            retained["estimated_trajectories"] = 0
-            retained["pricing_basis"] = None
+            retained = with_measured_trial_cost(retained, cost)
         for field, value in (
             ("prompt_tokens", n_input),
             ("cached_tokens", n_cache),

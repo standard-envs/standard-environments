@@ -842,7 +842,9 @@ Trial details and run totals share measured-cost authority: positive historical
 costs are recorded, while zero is recorded only from explicit ATIF final metrics.
 `ge-ingest pricing-backfill --agent antigravity-cli|gemini-cli` gives an uncosted trial with
 stored tokens the cost its Harbor adapter's `aggregate_cost_usd` computes today, labelled
-`harbor_context`; a model LiteLLM does not list stays unknown.
+`harbor_context`, and records it in the trial's usage summary the way ingestion does
+(`with_measured_trial_cost`), so leaderboards and Run scores read the same cost; a rerun
+stamps summaries of trials it priced earlier. A model LiteLLM does not list stays unknown.
 Missing individual usage stays unknown:
 job totals are never allocated to trial rows or best-trial summaries. Historical
 promoted trial counters remain visible when no retained trajectory projection

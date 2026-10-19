@@ -386,7 +386,8 @@ and `870fd1c1` until 2026-10-19). What moved:
   and otherwise takes the consensus rate among `<provider>/<slug>` listings. Before this,
   `gemini-4-argon` (listed only as `gemini/…`, `vertex_ai/…`) recorded no cost.
   `ge-ingest pricing-backfill --agent <name>` prices already-ingested uncosted trials through the
-  same function and labels them `harbor_context`; codex is excluded because it prices per call.
+  same function, labels them `harbor_context` and records the cost in each trial's usage
+  summary, as ingestion does; codex is excluded because it prices per call.
 
 - 2026-10-14, harbor-patches#31: antigravity-cli runs every step of a multi-step task.
   A multi-step trial installs the agent once and calls `run()` per step; step one's
