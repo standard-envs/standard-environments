@@ -188,3 +188,124 @@ def test_two_outstanding_calls_each_keep_their_own_update() -> None:
     outputs = [s["observation"]["results"][0]["content"] for s in steps]
     assert "one" in outputs[0] and "two" in outputs[1]
     assert "one" not in outputs[1]
+
+
+#: A real grok 1.0.62 `security` step (job 15979071, 2026-10-19), cut verbatim: opening
+#: text, two tool calls with a streamed `thought` between them, closing text, `end`.
+FIXTURE_1062 = Path(__file__).parent / "fixtures" / "grok-build-1.0.62-stream.txt"
+
+
+def test_a_1062_stream_shows_reasoning_and_no_unrecognised_events() -> None:
+    """`thought`, `usage` and `end` are understood: the thought is the next call's
+    reasoning, and the total is the `end` event's, as Harbor reads it."""
+    lines = FIXTURE_1062.read_text().splitlines()
+    projection = GrokBuildProjector().project(lines)
+    messages = [s["message"] for s in projection.steps]
+    assert not [m for m in messages if m.startswith("Status: Unrecognized")]
+    reasoned = [s for s in projection.steps if "reasoning_content" in s]
+    assert [s["reasoning_content"] for s in reasoned] == [
+        "The skill file was truncated. I will read the remaining lines by line range."
+    ]
+    assert reasoned[0]["tool_calls"][0]["function_name"] == "run_terminal_command"
+    assert projection.total_tokens == 1_208_871
+
+
+def test_the_live_total_counts_calls_until_end_replaces_them() -> None:
+    """Before `end` the total is the calls so far; `end` then stands, as in Harbor."""
+    lines = FIXTURE_1062.read_text().splitlines()
+    projector = IncrementalGrokBuildProjector()
+    assert projector.feed(lines[:-1]).total_tokens == 14_796 + 21_421 + 69_757
+    late_call = _line(
+        type="usage",
+        usage={
+            "input_tokens": 100,
+            "output_tokens": 10,
+            "cache_read_input_tokens": 900,
+            "cache_creation_input_tokens": 0,
+            "reasoning_tokens": 0,
+        },
+    )
+    assert projector.feed([lines[-1], late_call]).total_tokens == 1_208_871
+
+
+def test_a_restored_total_carries_until_end() -> None:
+    """A restore seeds `total_usage`; later calls add to it and `end` replaces it."""
+    lines = FIXTURE_1062.read_text().splitlines()
+    projector = IncrementalGrokBuildProjector(next_step_id=9)
+    projector.total_usage = {"total_tokens": 500_000}
+    assert projector.feed([lines[35]]).total_tokens == 500_000 + 21_421
+    assert projector.feed([lines[-1]]).total_tokens == 1_208_871
+
+
+def test_live_cost_is_estimated_until_grok_reports_it() -> None:
+    """Calls are priced in the shared shape; then the `end` reported cost wins."""
+    seen: list[tuple[str | None, dict]] = []
+
+    def estimate(model: str | None, usage: dict) -> float:
+        """Record what the projector priced."""
+        seen.append((model, usage))
+        return 0.5
+
+    lines = FIXTURE_1062.read_text().splitlines()
+    projector = IncrementalGrokBuildProjector(estimate_cost=estimate)
+    assert projector.feed(lines[:-1]).estimated_cost_usd == 0.5
+    assert seen[-1][1] == {
+        "input_tokens": 5_039 + 9_600 + 20_179 + 1_152 + 362 + 69_376,
+        "cached_input_tokens": 9_600 + 1_152 + 69_376,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 157 + 90 + 19,
+        "total_tokens": 14_796 + 21_421 + 69_757,
+    }
+    assert projector.feed([lines[-1]]).estimated_cost_usd == 0.730674
+
+
+def test_a_partial_reported_cost_is_not_shown() -> None:
+    """An `end` marking its cost partial gives no cost, as Harbor reads it."""
+    projector = IncrementalGrokBuildProjector(estimate_cost=lambda _m, _u: 0.5)
+    end = _line(
+        type="end", total_cost_usd=3.0, cost_is_partial=True, usage_is_incomplete=True
+    )
+    assert projector.feed([end]).estimated_cost_usd is None
+
+
+def test_an_error_after_a_thought_closes_the_turn_with_its_totals() -> None:
+    """An `error` ends the run as `end` does: the thought shows, nothing stays open."""
+    projector = IncrementalGrokBuildProjector(estimate_cost=lambda _m, _u: 0.5)
+    error = _line(
+        type="error",
+        message="Internal error",
+        usage={
+            "input_tokens": 40,
+            "output_tokens": 2,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "reasoning_tokens": 0,
+        },
+        total_cost_usd=0.01,
+    )
+    steps = projector.feed_line(_line(type="thought", data="Checking the diff."))
+    steps += projector.feed_line(error)
+    assert not projector.has_pending
+    assert [s.get("reasoning_content") for s in steps] == ["Checking the diff.", None]
+    assert steps[-1]["message"] == "Error: Internal error"
+    snapshot = projector.feed([])
+    assert (snapshot.total_tokens, snapshot.estimated_cost_usd) == (42, 0.01)
+
+
+def test_a_plain_line_after_a_thought_leaves_nothing_pending() -> None:
+    """A tracing line closes the turn as text does, so the tail can commit past it."""
+    projector = IncrementalGrokBuildProjector()
+    steps = projector.feed_line(_line(type="thought", data="Reading the skill."))
+    steps += projector.feed_line("2026-10-19T21:57:36.249353Z  WARN session reaped")
+    assert not projector.has_pending
+    assert [s.get("reasoning_content") for s in steps] == ["Reading the skill.", None]
+    assert steps[-1]["message"] == "Status: WARN session reaped"
+
+
+def test_an_unknown_event_after_a_thought_leaves_nothing_pending() -> None:
+    """Every step that ends a turn closes the pending thought, not only `end`."""
+    projector = IncrementalGrokBuildProjector()
+    steps = projector.feed_line(_line(type="thought", data="Planning the review."))
+    steps += projector.feed_line(_line(type="mystery", payload=1))
+    assert not projector.has_pending
+    assert [s.get("reasoning_content") for s in steps] == ["Planning the review.", None]

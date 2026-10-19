@@ -21,6 +21,28 @@ CostEstimator = Callable[[str | None, dict[str, Any]], float | None]
 PENDING_JOIN_PARTS = 4096
 
 
+def estimate_cost(
+    estimator: CostEstimator | None, model_name: str | None, usage: dict[str, Any]
+) -> float | None:
+    """The estimator's price for *usage*, or None when there is none or it fails or
+    returns anything but a finite, non-negative number."""
+    if estimator is None:
+        return None
+    try:
+        candidate = estimator(model_name, usage)
+    except Exception:
+        logger.debug("unable to estimate live cost", exc_info=True)
+        return None
+    if (
+        isinstance(candidate, (int, float))
+        and not isinstance(candidate, bool)
+        and candidate >= 0
+        and math.isfinite(candidate)
+    ):
+        return float(candidate)
+    return None
+
+
 def join_loose_parts(parts: list[str], loose: int, separator: str = "") -> int:
     """Join the last *loose* pieces of *parts* with *separator* once PENDING_JOIN_PARTS
     have arrived; returns how many pieces stay loose."""
@@ -143,20 +165,9 @@ class IncrementalCodexProjector:
                 if isinstance(value, int) and not isinstance(value, bool)
                 else None
             )
-            if self._estimate_cost is not None:
-                try:
-                    candidate = self._estimate_cost(
-                        self.model_name, dict(self.total_usage)
-                    )
-                    if (
-                        isinstance(candidate, (int, float))
-                        and not isinstance(candidate, bool)
-                        and candidate >= 0
-                        and math.isfinite(candidate)
-                    ):
-                        estimated_cost = float(candidate)
-                except Exception:
-                    logger.debug("unable to estimate live Codex cost", exc_info=True)
+            estimated_cost = estimate_cost(
+                self._estimate_cost, self.model_name, dict(self.total_usage)
+            )
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={

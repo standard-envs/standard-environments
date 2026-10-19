@@ -1,16 +1,22 @@
-"""Deterministic grok-build JSONL to live-ATIF projection (414), moved from the
-browser: text deltas coalesce, a call waits for its update, tracing lines are steps."""
+"""Deterministic grok-build JSONL to live-ATIF projection (414): deltas coalesce, a call
+waits for its update, tracing lines are steps, and usage is read as Harbor reads it."""
 
 from __future__ import annotations
 
 import json
+import logging
+import math
 import re
 from typing import Any
+
+from harbor.agents.installed.grok_build import GrokBuild, GrokUsage
+from pydantic import ValidationError
 
 from ge_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    estimate_cost,
     join_loose_parts,
 )
 
@@ -20,6 +26,8 @@ _TRACING = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+((?:WARN|ERROR|INFO|DEBUG|TRACE)\b.*)$"
 )
 _BOOKKEEPING = frozenset({"available_commands"})
+
+logger = logging.getLogger(__name__)
 
 
 class GrokBuildProjector:
@@ -55,26 +63,65 @@ class IncrementalGrokBuildProjector:
         self.total_usage: dict[str, Any] | None = None
         self.pending_text: list[str] = []
         self.loose_text = 0  # deltas appended since `pending_text` was last joined
-        #: Outstanding calls by id, in order: grok may open a second call before
-        #: the first one's update arrives.
-        self.pending_calls: dict[str, tuple[dict[str, Any], str]] = {}
+        #: `thought` deltas: the reasoning behind the next call or text step.
+        self.pending_thought: list[str] = []
+        self.loose_thought = 0
+        #: Outstanding calls by id, in order, each with its title and reasoning: grok
+        #: may open a second call before the first one's update arrives.
+        self.pending_calls: dict[str, tuple[dict[str, Any], str, str | None]] = {}
+        #: Usage as Harbor reads it: the calls' running sum, then the latest `end` or
+        #: `error` total and reported cost, which replace it (subagents included).
+        self.summed: GrokUsage | None = None
+        self.terminal: GrokUsage | None = None
+        self.reported_cost: float | None = None
+        self.can_estimate = True
+        #: The usage as of the tailer's last commit point, which a restore resumes from.
+        self.settled: tuple[GrokUsage | None, GrokUsage | None, float | None, bool] = (
+            None,
+            None,
+            None,
+            True,
+        )
 
     @property
     def has_pending(self) -> bool:
-        return bool(self.pending_text) or bool(self.pending_calls)
+        """Whether text, reasoning or a tool call is still waiting to become a step."""
+        return (
+            bool(self.pending_text)
+            or bool(self.pending_thought)
+            or bool(self.pending_calls)
+        )
 
     def feed(self, lines: list[str], *, finalize: bool = False) -> Projection:
+        """Project *lines*, closing every pending step when *finalize*, and snapshot."""
         steps: list[dict[str, Any]] = []
         for line in lines:
             steps.extend(self.feed_line(line))
         if finalize:
             self._flush_text(steps)
-            self._flush_calls(steps)
+            self._close_turn(steps)
+            self.settled = self._accounting()
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
-        """Project one Grok Build line into the steps it completes; plain text becomes a
-        system step."""
+        """Project one line into the steps it completes; usage settles where the tailer
+        commits: past a quiet line, or before one that emits and stays open."""
+        before = self._accounting()
+        steps = self._project_line(line)
+        if not self.has_pending:
+            self.settled = self._accounting()
+        elif steps:
+            self.settled = before
+        return steps
+
+    def _accounting(
+        self,
+    ) -> tuple[GrokUsage | None, GrokUsage | None, float | None, bool]:
+        """The usage state now: calls' sum, terminal total, reported cost, estimable."""
+        return (self.summed, self.terminal, self.reported_cost, self.can_estimate)
+
+    def _project_line(self, line: str) -> list[dict[str, Any]]:
+        """Project one line into the steps it completes; plain text is a system step."""
         steps: list[dict[str, Any]] = []
         if not line:
             return steps
@@ -92,7 +139,27 @@ class IncrementalGrokBuildProjector:
             self.loose_text = join_loose_parts(self.pending_text, self.loose_text + 1)
             return steps
         self._flush_text(steps)
-        if kind == "tool_call" and isinstance(event.get("toolCallId"), str):
+        if kind in ("end", "error"):
+            self.terminal = _usage(event)
+            self.reported_cost = _reported_cost(event)
+            self.can_estimate = not (
+                event.get("usage_is_incomplete") is True
+                or event.get("cost_is_partial") is True
+            )
+        if kind == "thought" and isinstance(event.get("data"), str):
+            # A new model turn: like text, it closes calls still waiting for output.
+            self._flush_calls(steps)
+            self.pending_thought.append(event["data"])
+            self.loose_thought = join_loose_parts(
+                self.pending_thought, self.loose_thought + 1
+            )
+        elif kind == "usage":
+            usage = _usage(event)
+            if usage is not None:
+                self.summed = GrokUsage.sum([u for u in (self.summed, usage) if u])
+        elif kind == "end":
+            self._close_turn(steps)
+        elif kind == "tool_call" and isinstance(event.get("toolCallId"), str):
             # A second call may open before the first update; both stay pending.
             self._open_call(event)
         elif kind == "tool_call_update" and isinstance(event.get("toolCallId"), str):
@@ -104,12 +171,12 @@ class IncrementalGrokBuildProjector:
                 )
             # An update for a call already flushed is dropped, as the browser did.
         elif kind == "error" and isinstance(event.get("message"), str):
-            self._flush_calls(steps)
+            self._close_turn(steps)
             self._emit(steps, source="agent", message=f"Error: {event['message']}")
         elif kind in _BOOKKEEPING:
             pass
         else:
-            self._flush_calls(steps)
+            self._close_turn(steps)
             self._emit(
                 steps,
                 source="agent",
@@ -118,6 +185,42 @@ class IncrementalGrokBuildProjector:
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
+        """*steps* with the settled tokens and cost: the terminal event's when it has
+        come, else the calls on top of any total a restore carried over."""
+        summed, terminal, reported_cost, can_estimate = self.settled
+        usage = terminal or summed
+        restored = self.total_usage.get("total_tokens") if self.total_usage else None
+        carried = (
+            restored
+            if terminal is None
+            and isinstance(restored, int)
+            and not isinstance(restored, bool)
+            else None
+        )
+        total_tokens = None
+        if usage is not None or carried is not None:
+            total_tokens = (carried or 0) + (
+                usage.prompt_tokens + usage.completion_tokens if usage else 0
+            )
+        estimated_cost = reported_cost
+        if (
+            estimated_cost is None
+            and usage is not None
+            and carried is None
+            and can_estimate
+            and (terminal is None or summed == terminal)
+        ):
+            estimated_cost = estimate_cost(
+                self._estimate_cost,
+                self.model_name,
+                {
+                    "input_tokens": usage.prompt_tokens,
+                    "cached_input_tokens": usage.cache_read_input_tokens,
+                    "cache_write_input_tokens": usage.cache_creation_input_tokens,
+                    "output_tokens": usage.completion_tokens,
+                    "total_tokens": usage.prompt_tokens + usage.completion_tokens,
+                },
+            )
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -127,15 +230,15 @@ class IncrementalGrokBuildProjector:
                 "extra": self.agent_extra,
             },
             steps=steps,
-            total_tokens=None,
-            estimated_cost_usd=None,
+            total_tokens=total_tokens,
+            estimated_cost_usd=estimated_cost,
         )
 
     def _consume_plain(self, line: str, steps: list[dict[str, Any]]) -> None:
         """Close the turn and show a plain-text line as a system step (tracing as
         Status)."""
         self._flush_text(steps)
-        self._flush_calls(steps)
+        self._close_turn(steps)
         plain = _ANSI.sub("", line)
         captured = _TRACING.match(plain)
         message = f"Status: {captured.group(1)}" if captured else plain
@@ -160,6 +263,7 @@ class IncrementalGrokBuildProjector:
         self.pending_calls[call["tool_call_id"]] = (
             call,
             title if isinstance(title, str) else "",
+            self._take_thought(),
         )
 
     def _flush_text(self, steps: list[dict[str, Any]]) -> None:
@@ -170,7 +274,28 @@ class IncrementalGrokBuildProjector:
         self.pending_text.clear()
         self.loose_text = 0
         if message:
-            self._emit(steps, source="agent", message=message)
+            self._emit(
+                steps, source="agent", message=message, reasoning=self._take_thought()
+            )
+
+    def _close_turn(self, steps: list[dict[str, Any]]) -> None:
+        """A status, error or end closes the model turn: open calls and any reasoning
+        not yet tied to a step become steps, so nothing is left pending."""
+        self._flush_calls(steps)
+        self._flush_thought(steps)
+
+    def _take_thought(self) -> str | None:
+        """The joined pending reasoning, cleared; None when there is none."""
+        reasoning = "".join(self.pending_thought).strip()
+        self.pending_thought.clear()
+        self.loose_thought = 0
+        return reasoning or None
+
+    def _flush_thought(self, steps: list[dict[str, Any]]) -> None:
+        """A run ended on reasoning alone: show it as its own agent step."""
+        reasoning = self._take_thought()
+        if reasoning:
+            self._emit(steps, source="agent", message="", reasoning=reasoning)
 
     def _flush_calls(self, steps: list[dict[str, Any]]) -> None:
         """Text or a new turn arrived: every outstanding call closes without output."""
@@ -180,11 +305,13 @@ class IncrementalGrokBuildProjector:
     def _flush_call(
         self, steps: list[dict[str, Any]], call_id: str, output: str | None
     ) -> None:
-        call, title = self.pending_calls.pop(call_id)
+        """Emit the pending call *call_id* as one step carrying *output*."""
+        call, title, reasoning = self.pending_calls.pop(call_id)
         self._emit(
             steps,
             source="agent",
             message=title,
+            reasoning=reasoning,
             tool_calls=[call],
             observation={
                 "results": [
@@ -202,17 +329,20 @@ class IncrementalGrokBuildProjector:
         *,
         source: str,
         message: str,
+        reasoning: str | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
         observation: dict[str, Any] | None = None,
     ) -> None:
-        """Append one ATIF step with the next step id, and its calls and observation if
-        given."""
+        """Append one ATIF step with the next step id, and its reasoning, calls and
+        observation if given."""
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": None,
             "source": source,
             "message": message,
         }
+        if reasoning:
+            step["reasoning_content"] = reasoning
         if tool_calls:
             step["tool_calls"] = tool_calls
         if observation is not None:
@@ -230,3 +360,33 @@ def _update_output(event: dict[str, Any]) -> str:
     if raw is None:
         return json.dumps(event.get("content"))
     return json.dumps(raw)
+
+
+def _usage(event: dict[str, Any]) -> GrokUsage | None:
+    """An event's `usage` payload as Harbor reads it; None when absent or malformed."""
+    payload = event.get("usage")
+    if not isinstance(payload, dict):
+        return None
+    try:
+        return GrokUsage.model_validate(payload)
+    except ValidationError:
+        return None
+
+
+def _reported_cost(event: dict[str, Any]) -> float | None:
+    """The run cost a terminal event reports, read as Harbor reads it; None when
+    partial or absent."""
+    if event.get("cost_is_partial") is True:
+        return None
+    ticks = event.get("total_cost_usd_ticks")
+    if isinstance(ticks, int) and not isinstance(ticks, bool) and ticks >= 0:
+        return ticks / GrokBuild._USD_TICKS_PER_DOLLAR
+    cost = event.get("total_cost_usd")
+    if (
+        isinstance(cost, (int, float))
+        and not isinstance(cost, bool)
+        and math.isfinite(cost)
+        and cost >= 0
+    ):
+        return float(cost)
+    return None
