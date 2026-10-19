@@ -64,6 +64,7 @@ Nine skills in `src/plugin/skills/` make up the team:
   - runs the team with the GitHub token removed from its environment;
   - posts one review with inline comments, plus a summary comment that is updated on every push, through `review_core.ci.github`. That step refuses to post text containing the Codex login, the API key or the token.
 - **Signing in.** `CODE_REVIEW_AUTH` (a repository variable) picks how Codex signs in: the ChatGPT subscription (the `CODEX_AUTH_JSON_B64` secret) or an API key (`OPENAI_API_KEY`).
+- **Model and effort.** This repository reviews with `gpt-6-luna` at `xhigh`, chosen by the principal on 2026-10-19 from the code-review benchmark runs on this repository's own PRs. `code-review.yml` passes them to the action, and the repository variables `CODE_REVIEW_MODEL` and `CODE_REVIEW_EFFORT` override them without a code change. The action's own defaults (`gpt-6-luna`, `high`) stay as they are for other repositories.
 
 ## The evals
 
