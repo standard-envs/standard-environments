@@ -59,6 +59,7 @@ covers:
   - "packages/ge-core/tests/test_trace_module_boundaries.py"
   - "packages/ge-core/tests/test_agy_mcp_bridge.py"
   - "packages/ge-core/tests/test_agy_broker_lifecycle.py"
+  - "packages/ge-core/tests/test_agy_event_shapes.py"
   - "packages/ge-core/src/ge_core/plugin_session.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "packages/plugins/task-qa/README.md"
@@ -373,7 +374,10 @@ trusted broker independently checks the declared tool and active turn. Its stdio
 relay exchanges bounded, link-free files through the sandbox's existing HOME mount,
 without exposing the broker capability or opening another network listener. The broker
 keeps at most eight request tasks active and releases path bookkeeping when each
-task finishes, including failures and cancellation. Control
+task finishes, including failures and cancellation. Syntactically valid AGY events
+remain in native traces, but non-object events and malformed step/result payloads
+are skipped while awaiting the next valid event; invalid JSON retains the transport
+disconnection behavior. Control
 messages from the Claude protocol are unsupported and are never sent to Antigravity.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret
@@ -411,7 +415,12 @@ and produced trajectory to 8 MiB before parsing. A pre-parse scan limits nesting
 to 64 and unquoted structural delimiters to 100,000. Verified, bounded descriptor
 reads create converter snapshots, so growth after a size check cannot bypass the
 byte limit. Over-limit ATIF keeps the native trace uncapped and records failure
-through the one-shot receipt or conversation artifact status.
+through the one-shot receipt or conversation artifact status. An over-limit optional
+auxiliary stream is omitted while the selected session may still convert. If that
+valid trajectory has no Harbor usage counters, bounded parsing of the same verified
+stream supplies terminal counts once per shared stream identity; partial counters
+or a missing/failed trajectory remain unknown. Selected session limits still fail
+conversion.
 Antigravity separately declares SQLite resume-state paths. The trusted parent takes
 a WAL-consistent snapshot through private hardlinks to checked database and journal
 inodes. Directory traversal and file opens refuse symlinks; the uploader passes its

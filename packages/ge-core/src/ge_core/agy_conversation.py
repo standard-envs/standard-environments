@@ -173,7 +173,8 @@ class AgyConversation:
             while line := await self.process.stdout.readline():
                 event = json.loads(line)
                 await shielded_thread(_append_trace, stream, line)
-                await self.events.put(event)
+                if isinstance(event, dict):
+                    await self.events.put(event)
         finally:
             await self.events.put({"event": "transport_error"})
 
@@ -257,7 +258,11 @@ class AgyConversation:
             for line in event_lines(stream):
                 try:
                     event = json.loads(line)
-                    if event.get("event") == "result":
+                    if (
+                        isinstance(event, dict)
+                        and event.get("event") == "result"
+                        and isinstance(event.get("result"), dict)
+                    ):
                         self.native_usage.update(
                             agy_counters(event["result"].get("usage"))
                         )
@@ -347,11 +352,15 @@ class AgyConversation:
         try:
             while True:
                 event = await self.events.get()
+                if not isinstance(event, dict):
+                    continue
                 kind = event.get("event")
                 if kind == "transport_error":
                     raise RuntimeError("Antigravity disconnected during a turn")
                 if kind == "step_update":
-                    step = event["step_update"]
+                    step = event.get("step_update")
+                    if not isinstance(step, dict):
+                        continue
                     if step.get("step_type") == "agent_response" and step.get(
                         "text_delta"
                     ):
@@ -371,7 +380,9 @@ class AgyConversation:
                             },
                         }
                 elif kind == "result":
-                    result = event["result"]
+                    result = event.get("result")
+                    if not isinstance(result, dict):
+                        continue
                     previous = agy_usage(self.native_usage)
                     counters = agy_counters(result.get("usage"))
                     self.native_usage.update(counters)

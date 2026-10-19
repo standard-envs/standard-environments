@@ -41,7 +41,7 @@ from ge_core.pinned_clis import (
     plain_file,
     plugin_binary,
 )
-from ge_core.plugin_atif import atif_bytes
+from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes
 from ge_core.plugin_atif import mask_trajectory as mask_trajectory
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
@@ -154,15 +154,17 @@ class TraceStore(Protocol):
 MAX_TOKEN_COUNT = 2**63 - 1
 
 
-def parse_usage(events: Path) -> dict[str, int] | None:
+def parse_usage(
+    events: Path, *, identity: tuple[int, int] | None = None
+) -> dict[str, int] | None:
     """Sum terminal token counts, excluding streamed duplicates and cumulative repeats.
     Return None for absent usage or a total that overflows the column."""
     totals: dict[str, int] = {}
     cumulative: dict[str, int] = {}
-    for line in event_lines(events):
+    for line in event_lines(events, identity):
         try:
             event = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue  # banners and warnings are plain text
         if not isinstance(event, dict):
             continue
@@ -558,6 +560,7 @@ def harbor_conversion(
         return None
     logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
     usage_source = None
+    limited_events = None
     try:
         linked = logs / run.harbor_logs / (run.harbor_filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
@@ -569,7 +572,12 @@ def harbor_conversion(
         ):
             stream_info = events.stat()
             usage_source = (stream_info.st_dev, stream_info.st_ino)
-            (logs / run.harbor_stream).write_bytes(atif_bytes(events, usage_source))
+            try:
+                stream = atif_bytes(events, usage_source)
+            except AtifLimitExceeded:
+                limited_events = events
+            else:
+                (logs / run.harbor_stream).write_bytes(stream)
         made = AgentFactory.get_agent_class(AgentName(run.harbor_agent))(
             logs_dir=logs, model_name=model
         )
@@ -582,6 +590,15 @@ def harbor_conversion(
         )
         out = logs / "trajectory.json"
         if out.is_file():
+            if limited_events is not None and counts == (None, None, None):
+                # A valid transcript may depend entirely on the omitted run stream;
+                # use its bounded terminal counters without mixing partial counts.
+                usage = parse_usage(limited_events, identity=usage_source) or {}
+                counts = (
+                    usage.get("input_tokens"),
+                    usage.get("cached_input_tokens"),
+                    usage.get("output_tokens"),
+                )
             return Converted(out, *counts, usage_source=usage_source)
     except BaseException:
         shutil.rmtree(logs, ignore_errors=True)

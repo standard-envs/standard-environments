@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -11,10 +13,19 @@ from ge_core.scrubber import scrub
 MAX_EVENT_LINE = 4 * 1024 * 1024
 
 
-def event_lines(events: Path) -> Iterable[str]:
-    """The lines of a JSONL stream, each read with a bound; one past `MAX_EVENT_LINE` is
-    drained in pieces and skipped, so no line is ever held whole."""
-    with events.open(encoding="utf-8", errors="replace") as handle:
+def event_lines(events: Path, identity: tuple[int, int] | None = None) -> Iterable[str]:
+    """Bound JSONL lines, optionally verifying the regular descriptor's identity.
+    Drain and skip lines past `MAX_EVENT_LINE` without holding them whole."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    with (
+        events.open(encoding="utf-8", errors="replace")
+        if identity is None
+        else os.fdopen(os.open(events, flags), encoding="utf-8", errors="replace")
+    ) as handle:
+        if identity is not None:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
+                raise ValueError("not the file that was checked")
         while line := handle.readline(MAX_EVENT_LINE):
             if line.endswith("\n") or len(line) < MAX_EVENT_LINE:
                 yield line

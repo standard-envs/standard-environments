@@ -1988,3 +1988,75 @@ def test_agy_converter_unwraps_only_selected_native_transcripts(tmp_path: Path) 
     info = stream.stat()
     assert conversion(stream, (info.st_dev, info.st_ino)) is None
     assert list(tmp_path.glob("harbor-*")) == []
+
+
+async def test_optional_agy_stream_limit_keeps_run_usage_and_trajectories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capped auxiliary stream preserves valid session ATIFs and known stdout usage
+    in the one-shot result, including when two transcripts share that stream."""
+    from ge_core import plugin_atif, plugin_exec
+    from ge_core.pinned_clis import pinned_cli
+
+    codex, agy = pinned_cli("codex"), pinned_cli("antigravity-cli")
+    assert codex is not None and codex.run is not None
+    assert agy is not None and agy.run is not None
+    adapted = dataclasses.replace(
+        codex,
+        run=dataclasses.replace(
+            codex.run,
+            traces=agy.run.traces,
+            harbor_agent=agy.run.harbor_agent,
+            harbor_logs=agy.run.harbor_logs,
+            harbor_source=agy.run.harbor_source,
+            harbor_filename=agy.run.harbor_filename,
+            harbor_stream=agy.run.harbor_stream,
+        ),
+    )
+    monkeypatch.setattr(
+        plugin_exec,
+        "pinned_cli",
+        lambda name: adapted if name == "codex" else pinned_cli(name),
+    )
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 4096)
+    transcript = (
+        json.dumps({"step_index": 0, "type": "PLANNER_RESPONSE", "content": "Finished"})
+        + "\n"
+    )
+    write_transcripts = (
+        "for index in range(2):\n"
+        "    transcript = (home / '.gemini/antigravity-cli/brain' / "
+        "f'thread-{index}/transcript_full.jsonl')\n"
+        "    transcript.parent.mkdir(parents=True)\n"
+        f"    transcript.write_text({transcript!r})\n"
+    )
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=write_transcripts,
+        events=[
+            {"event": "step_update", "content": "x" * 5000},
+            {
+                "event": "result",
+                "result": {
+                    "usage": {
+                        "input_tokens": 15,
+                        "cache_read_tokens": 3,
+                        "output_tokens": 2,
+                    }
+                },
+            },
+        ],
+        traces=store,
+    )
+    assert result.error is None
+    assert result.report is not None
+    assert result.usage == {
+        "input_tokens": 18,
+        "cached_input_tokens": 3,
+        "output_tokens": 2,
+    }
+    kept = _kept(tmp_path / "bucket")
+    assert sum(name.endswith(".trajectory.json") for name in kept) == 2
+    assert not any(name.endswith(".atif-status.json") for name in kept)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -85,17 +86,14 @@ def test_masking_bounds_a_source_that_grows_after_descriptor_verification(
     assert grown
 
 
-@pytest.mark.parametrize("auxiliary", [False, True])
 def test_conversion_rejects_large_sources_before_entering_harbor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auxiliary: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Native and auxiliary event sources share the same bounded conversion boundary."""
+    """A selected native source must fit the bounded conversion boundary."""
     from harbor.agents.factory import AgentFactory
 
     source = tmp_path / "rollout.jsonl"
-    source.write_text("{}\n" if auxiliary else '{"message":"' + "x" * 100 + '"}\n')
-    events = tmp_path / "events.jsonl"
-    events.write_text('{"message":"' + "x" * 100 + '"}\n')
+    source.write_text('{"message":"' + "x" * 100 + '"}\n')
     monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 64, raising=False)
 
     def forbidden(*args: object, **kwargs: object) -> None:
@@ -113,11 +111,9 @@ def test_conversion_rejects_large_sources_before_entering_harbor(
                 argv=(),
                 harbor_agent="codex",
                 harbor_logs="sessions/run",
-                harbor_stream="stream.jsonl" if auxiliary else None,
             ),
             model="gpt-6-luna",
             scratch=tmp_path,
-            events=events if auxiliary else None,
         )
     assert not list(tmp_path.glob("harbor-*"))
 
@@ -194,3 +190,189 @@ def test_malformed_stream_prefix_cannot_hide_later_json_depth(
     monkeypatch.setattr(plugin_atif, "MAX_ATIF_DEPTH", 4)
     with pytest.raises(ValueError, match="ATIF"):
         plugin_atif.atif_bytes(source)
+
+
+@pytest.mark.parametrize(
+    ("bound", "limit", "extra"),
+    [
+        ("MAX_ATIF_BYTES", 512, {"content": "x" * 1024}),
+        ("MAX_ATIF_DEPTH", 4, {"content": [[[[[0]]]]]}),
+        ("MAX_ATIF_TOKENS", 50, {"content": list(range(100))}),
+    ],
+)
+@pytest.mark.parametrize("known_usage", [False, True])
+def test_optional_stream_limits_preserve_agy_atif_and_shared_known_usage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bound: str,
+    limit: int,
+    extra: dict,
+    known_usage: bool,
+) -> None:
+    """Oversized auxiliary events leave both native ATIFs intact and count their
+    shared terminal usage once; without terminal counters usage stays unknown."""
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    for index in range(2):
+        transcript = home / (
+            f".gemini/antigravity-cli/brain/thread-{index}/transcript_full.jsonl"
+        )
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(
+            json.dumps(
+                {"step_index": 0, "type": "PLANNER_RESPONSE", "content": "Finished"}
+            )
+            + "\n"
+        )
+    events = logs / "stdout.jsonl"
+    terminal = {
+        "event": "result",
+        "result": {
+            "usage": {"input_tokens": 15, "cache_read_tokens": 3, "output_tokens": 2}
+        },
+    }
+    events.write_text(
+        json.dumps(extra) + "\n" + (json.dumps(terminal) + "\n" if known_usage else "")
+    )
+    monkeypatch.setattr(plugin_atif, bound, limit)
+    conversion = plugin_exec._conversion(
+        row.run, "gemini-4-argon", tmp_path, events=events
+    )
+    assert conversion is not None
+    conversions = plugin_exec.convert_traces(home, logs, row.run.traces, conversion)
+    try:
+        assert len(conversions) == 2
+        stream_info = events.stat()
+        for converted in conversions.values():
+            assert converted.error is None
+            assert converted.trajectory is not None
+            trajectory = json.loads(converted.trajectory.read_text())
+            assert trajectory["steps"][0]["message"] == "Finished"
+            assert converted.usage_source == (stream_info.st_dev, stream_info.st_ino)
+        assert plugin_exec.session_usage(conversions) == (
+            {"input_tokens": 18, "cached_input_tokens": 3, "output_tokens": 2}
+            if known_usage
+            else None
+        )
+    finally:
+        for converted in conversions.values():
+            if converted.trajectory is not None:
+                shutil.rmtree(converted.trajectory.parent)
+
+
+def test_optional_stream_identity_errors_still_fail_conversion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An optional source failing descriptor verification is not a limit refusal."""
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None
+    source, events = tmp_path / "transcript_full.jsonl", tmp_path / "events.jsonl"
+    source.write_text("{}\n")
+    events.write_text("{}\n")
+    read = plugin_exec.atif_bytes
+
+    def changed_stream(path: Path, identity: tuple[int, int] | None = None) -> bytes:
+        """Preserve selected-source reading and reject the auxiliary identity."""
+        if path == events:
+            raise ValueError("not the file that was checked")
+        return read(path, identity)
+
+    monkeypatch.setattr(plugin_exec, "atif_bytes", changed_stream)
+    info = source.stat()
+    with pytest.raises(ValueError, match="not the file"):
+        plugin_exec.harbor_conversion(
+            source,
+            (info.st_dev, info.st_ino),
+            run=row.run,
+            model="gemini-4-argon",
+            scratch=tmp_path,
+            events=events,
+        )
+    assert not list(tmp_path.glob("harbor-*"))
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_capped_optional_stream_cannot_reopen_a_replaced_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, symlink: bool
+) -> None:
+    """Fallback counters must belong to the checked stream, even after a limit
+    refusal gives the child an opportunity to replace its original path."""
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None
+    source = tmp_path / "transcript_full.jsonl"
+    source.write_text(
+        '{"step_index":0,"type":"PLANNER_RESPONSE","content":"Finished"}\n'
+    )
+    events, replacement = tmp_path / "events.jsonl", tmp_path / "other.jsonl"
+    events.write_text(json.dumps({"content": "x" * 5000}) + "\n")
+    replacement.write_text(
+        '{"event":"result","result":{"usage":'
+        '{"input_tokens":100,"cache_read_tokens":0,"output_tokens":1}}}\n'
+    )
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 4096)
+    read = plugin_exec.atif_bytes
+
+    def replaced_stream(path: Path, identity: tuple[int, int] | None = None) -> bytes:
+        """Swap the refused stream before the usage reader can reopen it."""
+        try:
+            return read(path, identity)
+        except plugin_atif.AtifLimitExceeded:
+            assert path == events
+            if symlink:
+                events.unlink()
+                events.symlink_to(replacement)
+            else:
+                replacement.replace(events)
+            raise
+
+    monkeypatch.setattr(plugin_exec, "atif_bytes", replaced_stream)
+    info = source.stat()
+    with pytest.raises((OSError, ValueError)):
+        plugin_exec.harbor_conversion(
+            source,
+            (info.st_dev, info.st_ino),
+            run=row.run,
+            model="gemini-4-argon",
+            scratch=tmp_path,
+            events=events,
+        )
+    assert not list(tmp_path.glob("harbor-*"))
+
+
+def test_deep_optional_events_preserve_valid_agy_atif_and_terminal_usage(
+    tmp_path: Path,
+) -> None:
+    """A malformed event exceeding JSON's recursion depth cannot hide the terminal
+    usage of a successfully converted native transcript."""
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None
+    source, events = tmp_path / "transcript_full.jsonl", tmp_path / "events.jsonl"
+    source.write_text(
+        '{"step_index":0,"type":"PLANNER_RESPONSE","content":"Finished"}\n'
+    )
+    events.write_text(
+        "[" * 1500 + "0" + "]" * 1500 + "\n"
+        '{"event":"result","result":{"usage":'
+        '{"input_tokens":15,"cache_read_tokens":3,"output_tokens":2}}}\n'
+    )
+    info = source.stat()
+    converted = plugin_exec.harbor_conversion(
+        source,
+        (info.st_dev, info.st_ino),
+        run=row.run,
+        model="gemini-4-argon",
+        scratch=tmp_path,
+        events=events,
+    )
+    try:
+        assert converted is not None and converted.trajectory is not None
+        assert plugin_exec.session_usage({(info.st_dev, info.st_ino): converted}) == {
+            "input_tokens": 18,
+            "cached_input_tokens": 3,
+            "output_tokens": 2,
+        }
+    finally:
+        if converted is not None and converted.trajectory is not None:
+            shutil.rmtree(converted.trajectory.parent)
