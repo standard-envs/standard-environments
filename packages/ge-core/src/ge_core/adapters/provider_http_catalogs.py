@@ -482,7 +482,7 @@ class GrokModelsCatalog(_CachedHttpCatalog):
             model = self._model(model_id, str(item.get("name") or model_id))
             if model is None:
                 continue
-            # Each effort is an object (`{"value": "high", "label": ...}`), recorded 2026-10-19.
+            # Each effort is an object (`{"value": "high", ...}`), recorded 2026-10-19.
             listed = item.get("reasoning_efforts")
             efforts = tuple(
                 effort["value"]
