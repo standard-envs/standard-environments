@@ -180,6 +180,8 @@ Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. Narrow workspaces collapse
 the rail by default; opening it reveals a bounded drawer over the upper transcript
 without reducing chat height. Short chat panes can scroll to reach the composer.
+Edit selection moves focus to Hide selectors; hiding the rail returns it to Edit selection.
+Automatic compact collapse returns focus there only when the rail held focus.
 The panel observer owns the compact breakpoint; CSS follows its data attribute.
 `web/qa/task-qa-drawer.check.js` checks actual narrow-screen geometry in a browser;
 jsdom tests cover selection state and focus, not rendered positioning.

@@ -41,14 +41,19 @@ function mount() {
 
 /** Capture only the observer attached to the conversation layout element. */
 function observeLayoutWidth() {
-  vi.stubGlobal("ResizeObserver", class {
+  /** Expose width notifications without observing browser layout in jsdom. */
+  class LayoutResizeObserver {
     private callback: ResizeObserverCallback;
+    /** Retain the callback supplied by the conversation. */
     constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+    /** Capture the layout observer while ignoring child observers. */
     observe(element: HTMLElement) {
       if (element.hasAttribute("data-task-qa-layout")) resizeLayout = this.callback;
     }
+    /** No browser subscription needs cleanup in this test double. */
     disconnect() {}
-  });
+  }
+  vi.stubGlobal("ResizeObserver", LayoutResizeObserver);
 }
 
 beforeEach(() => {
@@ -125,6 +130,7 @@ it("collapses narrow selectors and keeps the composer available after reopening 
   const user = userEvent.setup();
   await user.click(edit);
   expect(screen.getByRole("complementary", { name: "Task QA controls" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Hide selectors" })).toHaveFocus();
   expect(screen.getByLabelText("Message action")).toHaveValue("question");
   const input = screen.getByRole("textbox", { name: "Message Task QA" });
   await user.type(input, "Keep the composer available");
@@ -136,4 +142,21 @@ it("collapses narrow selectors and keeps the composer available after reopening 
   await user.click(screen.getByRole("button", { name: "Hide selectors" }));
   expect(screen.getByRole("button", { name: "Edit selection" })).toHaveFocus();
   expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
+});
+
+/** Automatic collapse returns rail focus to its trigger without interrupting the composer. */
+it.each(["selectors", "composer"])("preserves usable focus when resizing with focus in %s", async (focused) => {
+  observeLayoutWidth();
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  const user = userEvent.setup();
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.click(focused === "selectors"
+    ? screen.getByRole("button", { name: "Use selected tasks" })
+    : input);
+  act(() => resizeLayout([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
+  expect(focused === "selectors"
+    ? screen.getByRole("button", { name: "Edit selection" })
+    : input).toHaveFocus();
 });

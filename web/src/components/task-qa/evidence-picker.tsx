@@ -121,6 +121,8 @@ export function EvidencePicker({
       return { ...current, ...(field === "editable_paths" || !current.analyze_selection ? {} : { analyze_selection: null, analyze_snapshot: undefined }), ...(field === "task_ids" ? taskScope(current, values) : { [field]: values }) };
     });
   }
+  // React writes `open` only when the prop changes; native summary toggles survive rerenders.
+  // The disclosure regression covers both query completion and parent updates.
   return (
     <details open={initiallyOpen} className="border-b border-border-soft p-4 text-sm">
       <summary>

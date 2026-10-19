@@ -76,6 +76,7 @@ export function Conversation({
   const [submitted, setSubmitted] = useState<QaTurn | null>(null);
   const [savingContext, setSavingContext] = useState(false);
   const layout = useRef<HTMLDivElement>(null);
+  const selectors = useRef<HTMLElement>(null);
   const editSelection = useRef<HTMLButtonElement>(null);
   const hideSelectors = useRef<HTMLButtonElement>(null);
   const focusSelectors = useRef(false);
@@ -106,11 +107,13 @@ export function Conversation({
   );
   const ready = Boolean(row);
 
-  /** Move focus as the selectors open, before the user continues typing. */
+  /** Keep focus on visible controls when selectors open or collapse. */
   useLayoutEffect(() => {
     if (selectorsOpen && focusSelectors.current) {
       hideSelectors.current?.focus();
       focusSelectors.current = false;
+    } else if (!selectorsOpen && selectors.current?.contains(document.activeElement)) {
+      editSelection.current?.focus();
     }
   }, [selectorsOpen]);
 
@@ -312,7 +315,7 @@ export function Conversation({
     <AssistantRuntimeProvider runtime={runtime}>
       <div ref={layout} data-task-qa-layout className={styles.workspaceFrame}>
       <ThreadPrimitive.Root className={styles.workspace} data-compact={compact}>
-        <aside id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} aria-label="Task QA controls">
+        <aside ref={selectors} id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} aria-label="Task QA controls">
           <div className={styles.selectorsHeader}>
             <h2>Selection</h2>
             <button ref={hideSelectors} type="button" className="button-secondary" onClick={() => {
