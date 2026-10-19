@@ -24,3 +24,8 @@ export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): 
   if (!environment.ZERO_REPLICA_FILE) throw new Error('ZERO_REPLICA_FILE is required');
   return dirname(environment.ZERO_REPLICA_FILE);
 }
+
+/** Keep SQLite spill files and operator databases on the replica disk. */
+export function storageEnvironment(directory: string): NodeJS.ProcessEnv {
+  return {ZERO_STORAGE_DB_TMP_DIR: directory, SQLITE_TMPDIR: directory, TMPDIR: directory};
+}
