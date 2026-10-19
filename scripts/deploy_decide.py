@@ -24,6 +24,9 @@ DEPLOYABLE = (
     "scripts/build_hosted_image.py",
     "scripts/temporal-dev.sh",
     "scripts/build_batch_runner_image.py",
+    # Beast's units, release.sh and the release healer run from its release worktree.
+    "infra/beast/",
+    "scripts/release_healer.py",
     "okf/research/gateway-smokes.json",
 )
 MIGRATION_RUNBOOK = "okf/runbooks/approved-database-migrations.md"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check every 5 minutes for a stalled release chain
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+Unit=ge-release-healer.service
+
+[Install]
+WantedBy=timers.target

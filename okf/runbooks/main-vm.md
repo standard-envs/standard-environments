@@ -29,6 +29,9 @@ sources:
   - resource: "infra/main-vm/set-release.sh"
   - resource: "infra/beast/ge-dataset-orchestrator.service"
   - resource: "infra/beast/env.example"
+  - resource: "infra/beast/ge-release-healer.service"
+  - resource: "infra/beast/ge-release-healer.timer"
+  - resource: "scripts/release_healer.py"
   - resource: "infra/temporal/tls.sh"
   - resource: "infra/control-plane/dev/main_vm.tf"
   - resource: "infra/control-plane/dev/deployer.tf"
@@ -348,6 +351,37 @@ chain (re-run its failed jobs, or dispatch Migrate). To deploy `main` by hand, r
 asks for the migration approval only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
 
+When GitHub drops an event, beast's release healer restarts the chain.
+`ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
+`~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
+the orchestrator restarts, `infra/beast/release.sh` links both units from that worktree and
+enables the timer when the released commit has them. A rollback to an older commit stops
+and unlinks the timer, since that commit has no healer to run.
+
+The healer acts only when `main`'s tip has a green push CI by actor `130847618`, a
+successful Build images run, and no chain run still moving; an open Build counts as
+successful only when every job ended in success or skipped. If, 20 minutes after that CI
+started and 5 minutes after Build finished, no Migrate run names the tip or no Deploy
+names it, it dispatches
+`migrate-database.yml` as the owner through beast's `gh` login. Healthy chains started
+Migrate within 13.6 minutes across 56 merges. A run counts as moving while a job is
+unfinished, it waits on approval, or its last job ended under 5 minutes ago: healthy runs
+closed within 8 seconds of their last job, but on 2026-10-19 a Build run read in progress
+for 22 minutes after its jobs ended, and Migrate never started.
+
+The healer dispatches at most once per commit. It records each dispatch under the
+worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A tip with
+no Build images run, a Build that did not succeed (an open run with a failed job counts),
+or a Migrate that failed or was cancelled is left for the owner: Migrate waits on a
+successful Build on purpose, and without one it would migrate before any image exists.
+Just before dispatching, the healer re-reads `main`'s tip and `DEPLOY_PAUSED` and sends
+nothing if either changed, so the next tick judges again. Nothing runs while
+`DEPLOY_PAUSED` is `true`; an unset variable reads as not paused, as in the workflows. A tip with no push CI is only logged, since Migrate's guard
+would refuse it. The landing site gets the same rule: when `landing/` changed since the
+last successful `deploy-landing.yml` run and the tip has no landing run, the healer
+dispatches that workflow once. Its decisions are in
+`journalctl --user -u ge-release-healer` on beast.
+
 Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
 afterwards, because the migration may already have committed; a pause stops the next
 merge's chain. An admitted chain that reaches `apply` while paused ships only if its
@@ -390,15 +424,18 @@ When `main` moves mid-chain:
 Deploy reuses the merge's `sha-<commit>` digest when the registry says it exists, builds
 when it answers "not found", and stops on any other registry error rather than overwrite
 the tag. The root `pyproject.toml`, `.python-version` and `.nvmrc` count as deployable, since the
-image builds and beast's `uv sync` read them.
+image builds and beast's `uv sync` read them, and so do `infra/beast/` and
+`scripts/release_healer.py`, which beast runs from its release worktree: a healer-only fix
+reaches beast through Deploy's `release.sh` like any other.
 
 #### Tracing a merge's release
 
 Start from the merge commit (`gh pr view <n> --json mergeCommit,mergedAt`) and list each
 workflow's runs (`gh run list --workflow <file> --limit 20 --json
 databaseId,displayTitle,headSha,status,conclusion,url`). Build images and Migrate database
-name the commit in their run titles; a Deploy run's `headSha` can be a newer `main` tip,
-so read the commit it released from its log (`gh run view <id> --log`, the
+name the commit in their run titles, and a Deploy run's title names the Migrate run it
+followed (or a rollback's release); a Deploy run's `headSha` can be a newer `main` tip, so
+read the commit it released from its log (`gh run view <id> --log`, the
 `"commit":"<sha>"` fields). A badge is not evidence: Migrate is proven by its log's
 repository head and `0 pending` or by its pending job deciding nothing changed, and Deploy
 by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job

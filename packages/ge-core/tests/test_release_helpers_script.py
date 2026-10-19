@@ -211,6 +211,19 @@ case " $* " in
     fi
     echo "$count" ;;
   *" is-active "*) [[ -z "${FAKE_CRASHLOOP:-}" ]] ;;
+  *" link "*)
+    # As on beast: "Failed to link unit: Unit <path> does not exist", exit 1;
+    # otherwise each unit is linked into the user unit directory.
+    units="${XDG_CONFIG_HOME}/systemd/user"
+    mkdir -p "$units"
+    for arg in "$@"; do
+      if [[ "$arg" == /* ]]; then
+        [[ -e "$arg" ]] || exit 1
+        ln -sfn "$arg" "$units/$(basename "$arg")"
+      fi
+    done ;;
+  *" disable "*)
+    for arg in "$@"; do rm -f "${XDG_CONFIG_HOME}/systemd/user/$arg"; done ;;
 esac
 """
 
@@ -249,6 +262,7 @@ def beast(tmp_path: Path) -> dict[str, object]:
         "GE_CHECKOUT": str(checkout),
         "GE_RELEASE_WORKTREE": str(tmp_path / "ge-release"),
         "GE_RELEASE_SETTLE_SECONDS": "0",
+        "XDG_CONFIG_HOME": str(tmp_path / "config"),
     }
     return {"env": env, "commits": commits, "root": tmp_path}
 
@@ -419,3 +433,47 @@ def test_a_hand_written_env_in_the_worktree_is_kept(beast: dict[str, object]) ->
     assert done.returncode == 0, done.stderr
     assert not (worktree / ".env").is_symlink()
     assert (worktree / ".env").read_text() == "GE_API_DATABASE_URL=beast\n"
+
+
+def test_a_rollback_to_a_release_without_the_healer_still_restarts(
+    beast: dict[str, object],
+) -> None:
+    """Review P2: a rollback releases a commit older than the healer's units; linking
+    them there would fail, so the orchestrator still moves and the timer is removed."""
+    root: Path = beast["root"]  # type: ignore[assignment]
+    first = beast["commits"][0]  # type: ignore[index]
+    origin = root / "origin"
+    units = origin / "infra" / "beast"
+    units.mkdir(parents=True)
+    for name in ("ge-release-healer.service", "ge-release-healer.timer"):
+        (units / name).write_text("[Unit]\n")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-q", "-m", "healer")
+    healer = _git(origin, "rev-parse", "HEAD")
+
+    assert _release(beast, healer).returncode == 0
+    log = root / "tools.log"
+    # A release that carries the units links them from its worktree after the restart.
+    linked = f"{root}/ge-release/infra/beast/ge-release-healer"
+    installed = [call.split(" @ ")[0] for call in log.read_text().splitlines()]
+    assert installed[-3:] == [
+        f"systemctl --user link {linked}.service {linked}.timer",
+        "systemctl --user daemon-reload",
+        "systemctl --user enable --now ge-release-healer.timer",
+    ]
+    log.write_text("")
+    rolled_back = _release(beast, first)
+
+    assert rolled_back.returncode == 0, rolled_back.stderr
+    calls = [call.split(" @ ")[0] for call in log.read_text().splitlines()]
+    assert [call for call in calls if " link " in call] == []
+    assert "systemctl --user restart ge-dataset-orchestrator" in calls
+    # Codex review: the timer it can no longer run is stopped and unlinked.
+    assert calls[-3:] == [
+        "systemctl --user stop ge-release-healer.timer",
+        "systemctl --user disable ge-release-healer.timer ge-release-healer.service",
+        "systemctl --user daemon-reload",
+    ]
+    assert not (
+        root / "config" / "systemd" / "user" / "ge-release-healer.timer"
+    ).exists()

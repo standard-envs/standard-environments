@@ -1,0 +1,493 @@
+"""scripts/release_healer.py on runs recorded from GitHub on 2026-10-19."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+FIXTURE = Path(__file__).parent / "fixtures" / "release_healer" / "runs-2026-10-19.json"
+INCIDENT = "4d8daa516b51aadb28c4d3b271ca95b52cd3b0a8"
+HEALTHY = "f4b6307086d3db1ec72ffa77590f8246ae26df2b"
+BUILD = 39282403824
+
+
+def _load():
+    """The script as a module, with scripts/ importable for its deploy_decide import."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "release_healer", ROOT / "scripts" / "release_healer.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+healer = _load()
+RECORDED = json.loads(FIXTURE.read_text())
+#: The commit the last successful landing deploy before the tip shipped.
+LANDED = next(
+    entry["run"]["head_sha"]
+    for entry in RECORDED["runs"]
+    if entry["run"]["id"] == 39268906577
+)
+
+
+def _at(moment: str) -> datetime:
+    """A UTC instant from an ISO string."""
+    return datetime.fromisoformat(moment.replace("Z", "+00:00"))
+
+
+def _snap(
+    tip: str,
+    moment: str,
+    *,
+    overrides: dict[int, dict[str, Any]] | None = None,
+    drop: tuple[int, ...] = (),
+    paused: bool = False,
+):
+    """GitHub as it read at `moment`: runs created by then, with the fields that
+    were different at that time overridden from the recorded final state."""
+    runs: dict[str, list[dict[str, Any]]] = {
+        workflow: [] for workflow in (*healer.CHAIN, healer.LANDING)
+    }
+    for entry in RECORDED["runs"]:
+        run = dict(entry["run"])
+        if run["created_at"] > moment or run["id"] in drop:
+            continue
+        run.update((overrides or {}).get(run["id"], {}))
+        runs[entry["workflow"]].append(run)
+    jobs = {int(key): value for key, value in RECORDED["jobs"].items()}
+    return healer.Snapshot(tip=tip, paused=paused, runs=runs, jobs=jobs)
+
+
+#: Deploy's run-name, which names the Migrate run a Deploy followed.
+RUN_NAME = yaml.safe_load((ROOT / ".github" / "workflows" / "deploy.yml").read_text())[
+    "run-name"
+]
+#: The title that run-name gives f4b630708's Deploy (recorded before it as "Deploy").
+DEPLOYED = {
+    39311005316: {
+        "display_title": RUN_NAME.replace(
+            "${{ github.event.workflow_run.display_title || inputs.release }}",
+            f"Migrate database Build images {HEALTHY}",
+        )
+    }
+}
+#: At 16:10 GitHub still showed the Build run open, though both its jobs had ended.
+STUCK_BUILD = {
+    BUILD: {
+        "status": "in_progress",
+        "conclusion": None,
+        "updated_at": "2026-10-19T16:05:19Z",
+    }
+}
+
+
+def _never(since: str, head: str) -> bool:
+    """A landing check that must not be reached."""
+    raise AssertionError(f"landing compared {since}...{head}")
+
+
+def test_the_incident_build_github_never_closed_dispatches_migrate() -> None:
+    """2026-10-19: Build images for 4d8daa516 finished at 16:05 but read in_progress
+    until 16:27, and Migrate never started; past the settle, at 16:12, it is sent."""
+    snap = _snap(INCIDENT, "2026-10-19T16:12:00Z", overrides=STUCK_BUILD)
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:12:00Z"))
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"Migrate never started for {INCIDENT}")
+
+
+def test_a_run_with_an_unfinished_job_is_still_moving() -> None:
+    """The same Build with its last job still running is a chain at work."""
+    snap = _snap(INCIDENT, "2026-10-19T16:10:00Z", overrides=STUCK_BUILD)
+    snap.jobs[BUILD] = [
+        {**snap.jobs[BUILD][0]},
+        {**snap.jobs[BUILD][1], "status": "in_progress"},
+    ]
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:10:00Z"))
+
+    assert decision.dispatch is None
+    assert decision.reason == f"run {BUILD} is still moving"
+
+
+def test_a_ci_github_has_not_closed_dispatches_nothing() -> None:
+    """At 15:50 the incident's CI still read in_progress, so Migrate's guard would
+    refuse a dispatch; the healer waits for a green CI."""
+    snap = _snap(
+        INCIDENT,
+        "2026-10-19T15:50:00Z",
+        overrides={39279153673: {"status": "in_progress", "conclusion": None}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T15:50:00Z"))
+
+    assert decision == healer.Decision(None, f"CI for {INCIDENT} is in_progress/None")
+
+
+def test_a_chain_that_reached_deploy_is_left_alone() -> None:
+    """f4b630708's Migrate (titled by commit, not head_sha) was followed by Deploy."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
+
+    assert decision == healer.Decision(None, f"{HEALTHY} reached Deploy")
+
+
+def test_a_migrate_no_deploy_followed_is_dispatched_again_after_the_stall() -> None:
+    """Migrate finished at 19:26:26 and its Deploy event was lost."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", drop=(39311005316,))
+
+    early = healer.chain_decision(snap, _at("2026-10-19T19:40:00Z"))
+    late = healer.chain_decision(snap, _at("2026-10-19T19:47:00Z"))
+
+    assert early.dispatch is None
+    assert late.dispatch == healer.MIGRATE
+    assert late.reason.startswith(f"Deploy never started for {HEALTHY}")
+
+
+def test_a_migrate_waiting_on_approval_is_still_moving() -> None:
+    """An approval can wait for hours; the healer never queues a second request."""
+    snap = _snap(
+        HEALTHY,
+        "2026-10-19T20:00:00Z",
+        drop=(39311005316,),
+        overrides={39310945866: {"status": "waiting", "conclusion": None}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-20T02:00:00Z"))
+
+    assert decision == healer.Decision(None, "run 39310945866 is still moving")
+
+
+def test_a_failed_migrate_is_left_for_the_owner() -> None:
+    """At 16:50 the newest Migrate for 4d8daa516 (16:27) had failed."""
+    snap = _snap(INCIDENT, "2026-10-19T16:50:00Z")
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:50:00Z"))
+
+    assert decision.dispatch is None
+    assert decision.reason == (
+        f"Migrate run 39285579674 for {INCIDENT} ended failure; left for the owner"
+    )
+
+
+def test_a_commit_is_dispatched_at_most_once() -> None:
+    """A dispatched Migrate that succeeded with no Deploy after it is not sent again."""
+    snap = _snap(
+        INCIDENT,
+        "2026-10-19T17:10:00Z",
+        drop=(39285579674, 39284629015),
+        overrides={39283875782: {"conclusion": "success"}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T17:10:00Z"))
+
+    assert decision == healer.Decision(
+        None, f"Migrate was already dispatched for {INCIDENT}"
+    )
+
+
+def test_a_commit_another_actor_pushed_is_not_released() -> None:
+    """The chain runs only for the owner's merges; the healer keeps that rule."""
+    snap = _snap(
+        HEALTHY,
+        "2026-10-19T20:00:00Z",
+        drop=(39311005316,),
+        overrides={39310436887: {"actor": {"id": 49699333}}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
+
+    assert decision == healer.Decision(None, f"{HEALTHY} was not pushed by the owner")
+
+
+def test_a_tip_with_no_push_ci_is_only_logged() -> None:
+    """A dropped push event leaves nothing Migrate's guard would accept."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", drop=(39310436887,))
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
+
+    assert decision == healer.Decision(None, f"no push CI run for {HEALTHY}")
+
+
+def test_a_pause_holds_both_decisions() -> None:
+    """DEPLOY_PAUSED stops the healer before any landing check."""
+    snap = _snap(INCIDENT, "2026-10-19T16:10:00Z", overrides=STUCK_BUILD, paused=True)
+
+    decisions = list(healer.decide(snap, _at("2026-10-19T16:10:00Z"), _never))
+
+    assert decisions == [healer.Decision(None, "DEPLOY_PAUSED is true")]
+
+
+def test_a_landing_change_with_no_deploy_dispatches_landing() -> None:
+    """The last landing deploy was 29655f58c; the tip changed landing/ since."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z")
+    asked: list[tuple[str, str]] = []
+
+    def changed(since: str, head: str) -> bool:
+        """Record the range and say landing/ changed."""
+        asked.append((since, head))
+        return True
+
+    decision = healer.landing_decision(snap, _at("2026-10-19T20:00:00Z"), changed)
+
+    assert decision.dispatch == healer.LANDING
+    assert asked == [(LANDED, HEALTHY)]
+
+
+def test_an_unchanged_landing_dispatches_nothing() -> None:
+    """No landing/ path between the last landing deploy and the tip."""
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z")
+
+    decision = healer.landing_decision(
+        snap, _at("2026-10-19T20:00:00Z"), lambda since, head: False
+    )
+
+    assert decision == healer.Decision(
+        None, "landing/ is unchanged since its last deploy"
+    )
+
+
+def test_a_dispatch_github_has_not_shown_yet_is_not_sent_again() -> None:
+    """A dispatched run can appear late in an incident; the healer's own record of
+    the dispatch keeps the next tick from sending a second one."""
+    moment = "2026-10-19T16:12:00Z"
+    snap = _snap(INCIDENT, moment, overrides=STUCK_BUILD)
+    sent = healer.Snapshot(
+        tip=snap.tip,
+        paused=snap.paused,
+        runs=snap.runs,
+        jobs=snap.jobs,
+        dispatched=frozenset({healer.MIGRATE}),
+    )
+
+    decision = healer.chain_decision(sent, _at(moment))
+
+    assert decision == healer.Decision(
+        None, f"Migrate was already dispatched for {INCIDENT}"
+    )
+
+
+def test_the_chain_is_acted_on_before_landing_is_checked(tmp_path: Path) -> None:
+    """A landing check that fails (a git fetch racing a release) never costs the
+    tick its Migrate dispatch, and the dispatch is recorded."""
+    moment = "2026-10-19T16:12:00Z"
+    snap = _snap(INCIDENT, moment, overrides=STUCK_BUILD)
+    sent: list[str] = []
+
+    def failing(since: str, head: str) -> bool:
+        """A landing check whose fetch failed."""
+        raise RuntimeError("cannot lock ref")
+
+    decisions = healer.decide(snap, _at(moment), failing)
+    first = next(decisions)
+
+    def send(workflow: str) -> bool:
+        """Record the dispatch and report it sent."""
+        sent.append(workflow)
+        return True
+
+    healer.act(first, tmp_path, snap.tip, send)
+
+    assert sent == [healer.MIGRATE]
+    assert healer.recorded(tmp_path, snap.tip) == frozenset({healer.MIGRATE})
+
+
+def test_a_dispatch_main_moved_past_is_neither_sent_nor_recorded(
+    tmp_path: Path,
+) -> None:
+    """Security review: the decision checked one tip, so a send that finds
+    main moved sends nothing and records nothing; the next tick judges the new tip."""
+    decision = healer.Decision(healer.MIGRATE, "Migrate never started")
+
+    healer.act(decision, tmp_path, INCIDENT, lambda workflow: False)
+
+    assert healer.recorded(tmp_path, INCIDENT) == frozenset()
+
+
+def test_a_build_that_failed_is_left_for_the_owner() -> None:
+    """Review P1: a failed Build stops Migrate on purpose; dispatching it would apply a
+    migration for images that never built, so the healer leaves it."""
+    snap = _snap(
+        HEALTHY,
+        "2026-10-19T20:00:00Z",
+        drop=(39310945866, 39311005316),
+        overrides={39310459822: {"conclusion": "failure"}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
+
+    assert decision == healer.Decision(
+        None,
+        f"Build images run 39310459822 for {HEALTHY} did not succeed; "
+        "left for the owner",
+    )
+
+
+def test_a_build_inside_the_settle_window_is_still_moving() -> None:
+    """Codex review: a run closes about a second after its last job; at 16:08 the
+    incident's Build had ended under 5 minutes before, so it is not yet stuck."""
+    snap = _snap(INCIDENT, "2026-10-19T16:08:00Z", overrides=STUCK_BUILD)
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:08:00Z"))
+
+    assert decision == healer.Decision(None, f"run {BUILD} is still moving")
+
+
+def test_a_lost_ci_to_build_event_is_left_for_the_owner() -> None:
+    """Codex review P1: with no Build run, Migrate would migrate before any image
+    exists, so a green CI with no Build is reported, never dispatched."""
+    snap = _snap(INCIDENT, "2026-10-19T15:58:00Z")
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T15:58:00Z"))
+
+    assert decision == healer.Decision(
+        None, f"no Build images run for {INCIDENT}; left for the owner"
+    )
+
+
+def test_an_open_build_with_a_failed_job_is_left_for_the_owner() -> None:
+    """A Build still shown open after its build job failed is a failure, not a stall."""
+    snap = _snap(INCIDENT, "2026-10-19T16:12:00Z", overrides=STUCK_BUILD)
+    failed = {**snap.jobs[BUILD][1], "conclusion": "failure"}
+    snap.jobs[BUILD] = [snap.jobs[BUILD][0], failed]
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:12:00Z"))
+
+    assert decision == healer.Decision(
+        None,
+        f"Build images run {BUILD} for {INCIDENT} did not succeed; left for the owner",
+    )
+
+
+def test_a_deploy_for_another_commit_does_not_count() -> None:
+    """Review: a later Deploy that followed an older Migrate is not this tip's."""
+    title = "Deploy Migrate database Build images 0a7aacc86"
+    snap = _snap(
+        HEALTHY,
+        "2026-10-19T20:00:00Z",
+        overrides={39311005316: {"display_title": title}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"Deploy never started for {HEALTHY}")
+
+
+def _gh_answers(tip: str, paused: str):
+    """A gh stand-in answering main's tip and the pause variable."""
+
+    def gh(path: str) -> dict[str, str]:
+        """The recorded body shape for each path the dispatch re-reads."""
+        if path.endswith("/commits/main"):
+            return {"sha": tip}
+        return {"name": "DEPLOY_PAUSED", "value": paused}
+
+    return gh
+
+
+def test_dispatch_sends_only_while_the_tip_and_pause_still_hold() -> None:
+    """Review: a pause set, or main moved, after the tick read GitHub stops the send;
+    otherwise the owner's gh dispatches the workflow on main."""
+    ran: list[list[str]] = []
+
+    def run(command: list[str], check: bool) -> None:
+        """Record the command instead of running it."""
+        ran.append(command)
+
+    repo, migrate = healer.REPO, healer.MIGRATE
+    paused = healer.dispatch(
+        repo, INCIDENT, migrate, _gh_answers(INCIDENT, "true"), run
+    )
+    moved = healer.dispatch(repo, INCIDENT, migrate, _gh_answers(HEALTHY, "false"), run)
+    sent = healer.dispatch(repo, INCIDENT, migrate, _gh_answers(INCIDENT, "false"), run)
+
+    assert (paused, moved, sent) == (False, False, True)
+    assert ran == [["gh", "workflow", "run", migrate, "--ref", "main", "-R", repo]]
+
+
+def test_a_build_that_just_closed_waits_for_its_migrate() -> None:
+    """Graphite review: Migrate starts seconds after Build closes, so a Build that
+    closed under 5 minutes ago is not a stall even when CI started long before."""
+    closed = {BUILD: {"updated_at": "2026-10-19T16:27:27Z"}}
+    snap = _snap(
+        INCIDENT,
+        "2026-10-19T16:30:00Z",
+        overrides=closed,
+        drop=(39283875782, 39284629015, 39285579674),
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:30:00Z"))
+
+    assert decision.dispatch is None
+    assert (
+        decision.reason
+        == f"Build images for {INCIDENT} closed under {healer.SETTLE} ago"
+    )
+
+
+def test_an_open_build_with_no_jobs_is_not_taken_as_built() -> None:
+    """Review P1: a Build stuck before any job ran built no images; Migrate is not
+    dispatched on the absence of a failure."""
+    stuck = {BUILD: {"status": "queued", "conclusion": None}}
+    snap = _snap(
+        INCIDENT,
+        "2026-10-19T16:40:00Z",
+        overrides=stuck,
+        drop=(39283875782, 39284629015, 39285579674),
+    )
+    del snap.jobs[BUILD]
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:40:00Z"))
+
+    assert decision == healer.Decision(
+        None,
+        f"Build images run {BUILD} for {INCIDENT} did not succeed; left for the owner",
+    )
+
+
+def test_an_unset_pause_variable_reads_as_unpaused() -> None:
+    """Review: the workflows read an unset DEPLOY_PAUSED as not paused; a 404 for it
+    must not stop every tick."""
+    import subprocess
+
+    def gh(path: str) -> dict[str, str]:
+        """GitHub's answer for a variable that does not exist."""
+        raise subprocess.CalledProcessError(
+            1, ["gh", "api", path], stderr="gh: Not Found (HTTP 404)"
+        )
+
+    assert healer._paused(healer.REPO, gh) is False
+
+
+def test_deploy_names_the_migrate_run_it_followed() -> None:
+    """Review: the healer matches a Deploy by its title, so the title is pinned to
+    Deploy's run-name, not written by hand in the fixture."""
+    assert DEPLOYED[39311005316]["display_title"].endswith(HEALTHY)
+
+
+def test_what_beast_runs_from_its_release_worktree_is_deployable() -> None:
+    """Codex review P1: Deploy runs release.sh only for a deployable change, so a
+    healer-only fix must count or it never reaches beast."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import deploy_decide
+
+    beast = sorted(
+        str(path.relative_to(ROOT)) for path in (ROOT / "infra" / "beast").iterdir()
+    )
+    runs = ["scripts/release_healer.py", *beast]
+
+    assert deploy_decide.deployable(runs) == runs
