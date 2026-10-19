@@ -1095,3 +1095,5 @@ page and prints its next cursor; pass that UUID with `--after` for the next page
 `--drain` prepares queued work serially, and `--dry-run` rolls back the enqueue writes.
 Use the release's worker restart after deploying this code; an old worker process has
 no display consumer. Raw task bundles and run artifacts remain in their original stores.
+
+Focused display-consumer lifecycle tests cover control-only startup, unexpected completion or cancellation, and SIGINT/SIGTERM draining before resource cleanup.

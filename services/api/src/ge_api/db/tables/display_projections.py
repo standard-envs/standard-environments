@@ -54,6 +54,10 @@ class TrialDisplayProjection(Base):
     projector_version: Mapped[int] = mapped_column(sa.Integer)
     scrub_version: Mapped[int] = mapped_column(sa.Integer)
     scrub_fingerprint: Mapped[str] = mapped_column(sa.Text)
+    scrub_owner_id: Mapped[str | None] = mapped_column(sa.Text)
+    scrub_generation: Mapped[int] = mapped_column(
+        sa.BigInteger, default=0, server_default="0"
+    )
     state: Mapped[str] = mapped_column(sa.Text)
     metadata_document: Mapped[dict[str, Any] | None] = mapped_column(
         "metadata", JSONB(none_as_null=True)

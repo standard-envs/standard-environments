@@ -41,6 +41,9 @@ test('prepared documents require the supported projector and scrub versions', as
   const ast = JSON.stringify(result.queries[0].ast);
   assert.ok(ast.includes('projector_version'));
   assert.ok(ast.includes('scrub_version'));
+  assert.ok(ast.includes('scrub_generation'));
+  assert.ok(ast.includes('display_scrub_generation'));
+  assert.ok(ast.includes('scrub_owner_id'));
   assert.ok(ast.includes('ready'));
   assert.ok(ast.includes('sync_authorization_epoch'));
 });

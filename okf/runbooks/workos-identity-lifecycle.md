@@ -245,3 +245,11 @@ their user; a revoked key's row stays. Apply it before the API revision that ser
 ## Skill2Env integration (2026-10-01)
 
 Apply schema head `2ea34cde8901` before starting this API/worker revision. Skill2Env source, generation, lineage, and sharing records use restricted foreign keys to preserve retained owner history and publication containment. WorkOS subject mapping and identity reconciliation are unchanged; generation remains disabled until separate runtime acceptance.
+
+## Prepared display credential generation
+
+Migration `a9e6c023d710` adds `users.display_scrub_generation`, defaulting to zero.
+Credential mutations increment this indexed counter so prepared transcript readers can
+reject stale scrub material without scanning the owner's run history. The counter is
+internal display state; WorkOS subject mapping and deletion reconciliation keep their
+existing behavior. See [prepared reads](../architectures/prepared-display-reads.md).

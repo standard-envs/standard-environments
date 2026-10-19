@@ -10,6 +10,10 @@ depends_on = None
 
 def upgrade() -> None:
     """Add derived displays and enqueue new publications and terminal ingests."""
+    op.execute(
+        "ALTER TABLE users ADD COLUMN "
+        "display_scrub_generation BIGINT NOT NULL DEFAULT 0"
+    )
     op.execute("""
 CREATE TABLE task_display_projections (
 	task_id UUID NOT NULL, 
@@ -37,6 +41,8 @@ CREATE TABLE trial_display_projections (
 	projector_version INTEGER NOT NULL, 
 	scrub_version INTEGER NOT NULL, 
 	scrub_fingerprint TEXT NOT NULL, 
+	scrub_owner_id TEXT,
+	scrub_generation BIGINT DEFAULT 0 NOT NULL,
 	state TEXT NOT NULL, 
 	metadata JSONB, 
 	chunk_count INTEGER NOT NULL, 
@@ -168,10 +174,11 @@ CREATE TRIGGER trial_display_enqueue
 trials
  FOR EACH ROW EXECUTE FUNCTION enqueue_display_projection();
 CREATE TRIGGER job_display_enqueue
- AFTER UPDATE OF output_dir,purged_at,log_redaction_by_pattern ON
+ AFTER UPDATE OF output_dir,purged_at,log_redaction_by_pattern,submitted_by ON
 job_submissions
  FOR EACH ROW WHEN (OLD.output_dir IS DISTINCT FROM NEW.output_dir
   OR OLD.purged_at IS DISTINCT FROM NEW.purged_at
+  OR OLD.submitted_by IS DISTINCT FROM NEW.submitted_by
   OR OLD.log_redaction_by_pattern IS DISTINCT FROM
 NEW.log_redaction_by_pattern)
  EXECUTE FUNCTION enqueue_display_projection();
@@ -199,8 +206,8 @@ DECLARE subject uuid; owner_id text; context uuid;
 BEGIN
  IF TG_TABLE_NAME = 'user_credentials' THEN
   owner_id=CASE WHEN TG_OP='DELETE' THEN OLD.user_id ELSE NEW.user_id END;
-  FOR subject IN SELECT job_id FROM job_submissions WHERE submitted_by=owner_id
-  LOOP PERFORM invalidate_display_job(subject); END LOOP;
+  UPDATE users SET display_scrub_generation=display_scrub_generation+1
+   WHERE user_id=owner_id;
  ELSIF TG_TABLE_NAME = 'job_log_redaction_credentials' THEN
   context=CASE WHEN TG_OP='DELETE' THEN OLD.context_id ELSE NEW.context_id END;
   SELECT job_id INTO subject FROM job_log_redaction_contexts
@@ -250,3 +257,4 @@ def downgrade() -> None:
     op.drop_table("trial_display_chunks")
     op.drop_table("trial_display_projections")
     op.drop_table("task_display_projections")
+    op.drop_column("users", "display_scrub_generation")

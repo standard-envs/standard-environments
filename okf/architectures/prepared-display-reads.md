@@ -9,6 +9,7 @@ sources:
   - "services/api/src/ge_api/services/task_display.py"
   - "services/api/src/ge_api/services/trial_display.py"
   - "services/api/src/ge_api/services/display_preparation.py"
+  - "services/api/src/ge_api/services/display_scrub.py"
   - "services/api/src/ge_api/db/tables/display_projections.py"
   - "services/api/src/ge_api/services/sync_reads.py"
   - "services/api/src/ge_api/db/tables/sync_reads.py"
@@ -43,6 +44,21 @@ during a lease; expired leases can be retried. Five failed attempts leave a visi
 failure state until re-enqueued. Historical backfill scans bounded UUID-ordered pages.
 A failed scrub-material lookup withholds content. Purge deletes derived playback as
 well as pending preparation work.
+
+Credential mutations increment one indexed user scrub generation, without deleting
+or enqueuing that user's historical trials. Every prepared REST metadata or chunk
+read compares the projection's captured job owner and generation to the current
+owner row under a shared lock. Stale content stays hidden and the first requested
+trial durably enqueues its own preparation; repeated reads coalesce that request.
+Preparation checks the generation before cache reuse and publication, and failures
+stamp the current generation so their retry state remains visible. A generation
+change detected during active preparation requeues only that trial; expired final
+leases retain their visible failure and explicit Retry contract. Job-specific
+scrub-context changes still invalidate that job's scopes and queue generation.
+This rule applies to all retained trajectory scopes, harnesses and execution lanes.
+The optional replica joins each captured owner generation to the same current user
+generation, so a replicated credential mutation removes stale metadata rows.
+Previously downloaded content remains subject to the browser revocation boundary.
 
 The page shell no longer waits for its transcript. Transcript loading and errors stay
 inside the viewer. Viewport loading requests later chunk pages; offscreen transcript

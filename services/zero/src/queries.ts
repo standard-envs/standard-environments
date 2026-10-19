@@ -29,6 +29,7 @@ export const queries = defineQueries({
         .whereExists('activeEpoch', e => e.where('id', 1))).limit(100)),
     display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
       ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 1).where('scrubVersion', 1).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
+        .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner')))
         .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'trial')
           .whereExists('activeEpoch', e => e.where('id', 1))).one()),
   },

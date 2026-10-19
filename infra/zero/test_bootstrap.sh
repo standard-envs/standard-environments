@@ -43,7 +43,7 @@ DECLARE names text[];
 BEGIN
  SELECT array_agg(tablename::text ORDER BY tablename) INTO names
  FROM pg_publication_tables WHERE pubname='ge_zero_display';
- IF names <> ARRAY['job_submissions','run_groups','sync_authorization_epoch','sync_read_grants','task_display_projections','tasks','trial_display_projections','trials'] THEN
+ IF names <> ARRAY['job_submissions','run_groups','sync_authorization_epoch','sync_read_grants','task_display_projections','tasks','trial_display_projections','trials','users'] THEN
   RAISE EXCEPTION 'Unexpected publication tables: %', names;
  END IF;
  IF EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname='ge_zero_display'
@@ -51,7 +51,8 @@ BEGIN
   RAISE EXCEPTION 'Sensitive payload column was published';
  END IF;
  IF has_column_privilege('ge_zero_bootstrap_test','trials','harbor_payload','SELECT')
-  OR has_column_privilege('ge_zero_bootstrap_test','job_submissions','harbor_job_config','SELECT') THEN
+  OR has_column_privilege('ge_zero_bootstrap_test','job_submissions','harbor_job_config','SELECT')
+  OR has_column_privilege('ge_zero_bootstrap_test','users','email','SELECT') THEN
   RAISE EXCEPTION 'Sensitive payload column was granted';
  END IF;
 END $$;

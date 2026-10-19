@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     Trial,
     TrialDisplayProjection,
 )
+from ge_api.services.display_scrub import DisplayScrubChanged, scrub_generation
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.task_display import (
     PROJECTOR_VERSION,
@@ -84,6 +85,8 @@ async def backfill_display_jobs(
             or cached_trial.source_revision != source_revision(trial, job)
             or cached_trial.projector_version != PROJECTOR_VERSION
             or cached_trial.scrub_version != SCRUB_VERSION
+            or cached_trial.scrub_owner_id != job.submitted_by
+            or cached_trial.scrub_generation != await scrub_generation(session, job)
             or cached_trial.state != "ready"
         ):
             await enqueue_display(session, trial_id=trial.trial_id, retry_failed=True)
@@ -113,6 +116,7 @@ async def _record_failure(
         loaded = await finished_trial(session, trial_id, lock=True)
         if loaded:
             source = source_revision(*loaded)
+            epoch = await scrub_generation(session, loaded[1], lock=True)
             await session.execute(
                 sa.delete(TrialDisplayProjection).where(
                     TrialDisplayProjection.trial_id == trial_id
@@ -127,6 +131,8 @@ async def _record_failure(
                     projector_version=PROJECTOR_VERSION,
                     scrub_version=SCRUB_VERSION,
                     scrub_fingerprint="unavailable",
+                    scrub_owner_id=loaded[1].submitted_by,
+                    scrub_generation=epoch,
                     state="failed",
                     reason="preparation_failed",
                     metadata_document=None,
@@ -174,6 +180,8 @@ async def prepare_one_display(
         request.attempts += int(not exhausted)
         await session.commit()
     failed = False
+    scrub_changed = False
+    attempted_scrub: tuple[str | None, int] | None = None
     async with factory() as session:
         try:
             async with asyncio.timeout(LEASE_SECONDS - 30):
@@ -195,6 +203,12 @@ async def prepare_one_display(
                         if current and revision == task_source_revision(current):
                             await store_task_display(session, current, projection)
                 elif trial_id:
+                    loaded = await finished_trial(session, trial_id)
+                    if loaded:
+                        attempted_scrub = (
+                            loaded[1].submitted_by,
+                            await scrub_generation(session, loaded[1]),
+                        )
                     await save_trial_display(
                         session,
                         trial_id,
@@ -204,19 +218,36 @@ async def prepare_one_display(
                         lane_output_storage=lane_outputs,
                     )
                 await session.commit()
+        except DisplayScrubChanged:
+            scrub_changed = True
+            await session.rollback()
         except Exception:  # noqa: BLE001 -- durable requests retain bounded retries
-            failed = True
             logger.exception("display preparation failed for %s", job_id)
             await session.rollback()
-            await _record_failure(session, task_id, trial_id)
-            await session.commit()
+            if trial_id and attempted_scrub is not None:
+                current_trial = await finished_trial(session, trial_id, lock=True)
+                current_scrub = (
+                    (
+                        current_trial[1].submitted_by,
+                        await scrub_generation(session, current_trial[1], lock=True),
+                    )
+                    if current_trial
+                    else None
+                )
+                scrub_changed = current_scrub != attempted_scrub
+            if scrub_changed:
+                await session.rollback()
+            else:
+                failed = True
+                await _record_failure(session, task_id, trial_id)
+                await session.commit()
     async with factory() as session:
         request = await session.get(
             DisplayProjectionJob, job_id, with_for_update=True, populate_existing=True
         )
         if request is None or request.lease_id != lease:
             return True
-        if request.generation != generation:
+        if request.generation != generation or scrub_changed:
             request.available_at = datetime.now(UTC)
             request.attempts = 0
             request.lease_id = None

@@ -5,6 +5,7 @@ import {queryServerPort} from './config.ts';
 
 const authorizationURL = process.env.GE_ZERO_AUTHORIZE_URL;
 if (!authorizationURL) throw new Error('GE_ZERO_AUTHORIZE_URL is required');
+/** Serve health checks and bounded query requests through live API authorization. */
 const server = createServer(async (incoming, outgoing) => {
   try {
     if (incoming.url === '/health' && incoming.method === 'GET') {

@@ -7,6 +7,9 @@ const grants = table('syncReadGrants').from('sync_read_grants').columns({
 const epoch = table('syncAuthorizationEpoch').from('sync_authorization_epoch').columns({
   id: number(), version: number(),
 }).primaryKey('id');
+const scrubOwners = table('scrubOwners').from('users').columns({
+  userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),
+}).primaryKey('userId');
 const tasks = table('tasks').columns({
   taskId: string().from('task_id'), org: string(), name: string(), version: number(),
   digest: string(), state: string(), visibility: string(),
@@ -28,6 +31,7 @@ const trialDisplay = table('trialDisplay').from('trial_display_projections').col
   trialId: string().from('trial_id'), artifactPath: string().from('artifact_path'), revision: string(),
   sourceRevision: string().from('source_revision'), projectorVersion: number().from('projector_version'),
   scrubVersion: number().from('scrub_version'), scrubFingerprint: string().from('scrub_fingerprint'),
+  scrubOwnerId: string().from('scrub_owner_id').optional(), scrubGeneration: number().from('scrub_generation'),
   state: string(), metadata: json().optional(), chunkCount: number().from('chunk_count'),
   totalBytes: number().from('total_bytes'), reason: string().optional(), updatedAt: number().from('updated_at'),
 }).primaryKey('trialId', 'artifactPath');
@@ -60,10 +64,11 @@ const trialRelations = relationships(trials, ({many}) => ({
   readGrants: many({sourceField: ['trialId'], destField: ['resourceId'], destSchema: grants}),
 }));
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
+  currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
   readGrants: many({sourceField: ['trialId'], destField: ['resourceId'], destSchema: grants}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [grants, epoch, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [grants, epoch, scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups],
   relationships: [grantEpoch, taskRelations, taskDisplayRelations, trialRelations, trialDisplayRelations, jobRelations, groupRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]};
