@@ -68,15 +68,15 @@ class IncrementalGrokBuildProjector:
         #: Outstanding calls by id, in order, each with its title and reasoning: grok
         #: may open a second call before the first one's update arrives.
         self.pending_calls: dict[str, tuple[dict[str, Any], str, str | None]] = {}
-        #: Usage as Harbor reads it: every call, then the latest `end` or `error`
-        #: total and reported cost, which replace the calls' sum (subagents included).
-        self.calls: list[GrokUsage] = []
+        #: Usage as Harbor reads it: the calls' running sum, then the latest `end` or
+        #: `error` total and reported cost, which replace it (subagents included).
+        self.summed: GrokUsage | None = None
         self.terminal: GrokUsage | None = None
         self.reported_cost: float | None = None
         self.can_estimate = True
         #: The usage as of the tailer's last commit point, which a restore resumes from.
-        self.settled: tuple[int, GrokUsage | None, float | None, bool] = (
-            0,
+        self.settled: tuple[GrokUsage | None, GrokUsage | None, float | None, bool] = (
+            None,
             None,
             None,
             True,
@@ -114,9 +114,11 @@ class IncrementalGrokBuildProjector:
             self.settled = before
         return steps
 
-    def _accounting(self) -> tuple[int, GrokUsage | None, float | None, bool]:
-        """The usage state now: calls seen, terminal total, reported cost, estimable."""
-        return (len(self.calls), self.terminal, self.reported_cost, self.can_estimate)
+    def _accounting(
+        self,
+    ) -> tuple[GrokUsage | None, GrokUsage | None, float | None, bool]:
+        """The usage state now: calls' sum, terminal total, reported cost, estimable."""
+        return (self.summed, self.terminal, self.reported_cost, self.can_estimate)
 
     def _project_line(self, line: str) -> list[dict[str, Any]]:
         """Project one line into the steps it completes; plain text is a system step."""
@@ -154,7 +156,7 @@ class IncrementalGrokBuildProjector:
         elif kind == "usage":
             usage = _usage(event)
             if usage is not None:
-                self.calls.append(usage)
+                self.summed = GrokUsage.sum([u for u in (self.summed, usage) if u])
         elif kind == "end":
             self._flush_calls(steps)
             self._flush_thought(steps)
@@ -187,8 +189,7 @@ class IncrementalGrokBuildProjector:
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """*steps* with the settled tokens and cost: the terminal event's when it has
         come, else the calls on top of any total a restore carried over."""
-        count, terminal, reported_cost, can_estimate = self.settled
-        summed = GrokUsage.sum(self.calls[:count])
+        summed, terminal, reported_cost, can_estimate = self.settled
         usage = terminal or summed
         restored = self.total_usage.get("total_tokens") if self.total_usage else None
         carried = (
@@ -256,6 +257,7 @@ class IncrementalGrokBuildProjector:
         Status)."""
         self._flush_text(steps)
         self._flush_calls(steps)
+        self._flush_thought(steps)
         plain = _ANSI.sub("", line)
         captured = _TRACING.match(plain)
         message = f"Status: {captured.group(1)}" if captured else plain

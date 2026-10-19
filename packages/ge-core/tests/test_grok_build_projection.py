@@ -290,3 +290,13 @@ def test_an_error_after_a_thought_closes_the_turn_with_its_totals() -> None:
     assert steps[-1]["message"] == "Error: Internal error"
     snapshot = projector.feed([])
     assert (snapshot.total_tokens, snapshot.estimated_cost_usd) == (42, 0.01)
+
+
+def test_a_plain_line_after_a_thought_leaves_nothing_pending() -> None:
+    """A tracing line closes the turn as text does, so the tail can commit past it."""
+    projector = IncrementalGrokBuildProjector()
+    steps = projector.feed_line(_line(type="thought", data="Reading the skill."))
+    steps += projector.feed_line("2026-10-19T21:57:36.249353Z  WARN session reaped")
+    assert not projector.has_pending
+    assert [s.get("reasoning_content") for s in steps] == ["Reading the skill.", None]
+    assert steps[-1]["message"] == "Status: WARN session reaped"
