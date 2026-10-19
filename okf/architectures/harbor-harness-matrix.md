@@ -366,10 +366,10 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `112aa97d`
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `c56dab51`
 (fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
 2026-10-15, `c507634d` until 2026-10-17, `42931676`, `739a29aa`, `04f3745a` until 2026-10-18,
-and `870fd1c1` until 2026-10-19). What moved:
+and `870fd1c1`, `112aa97d` until 2026-10-19). What moved:
 
 - 2026-10-18, harbor-patches#36, patch `prompt-cache-writes`: Harbor's LiteLLM client
   records each call's cache writes, and every Terminus-2 agent step carries them as
