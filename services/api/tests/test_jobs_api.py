@@ -519,7 +519,7 @@ async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
     )
     assert route.input_cost_per_token == pytest.approx(0.30e-6)
     assert route.output_cost_per_token == pytest.approx(1.20e-6)
-    assert route.cache_read_input_token_cost is None
+    assert route.cache_read_input_token_cost == pytest.approx(0.006e-6)
     assert route.catalog_endpoint == "https://api.deepseek.com/models"
     assert route.catalog_observed_at is not None
     job = await session.get(JobSubmission, route.job_id)
