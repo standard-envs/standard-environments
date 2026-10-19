@@ -84,10 +84,11 @@ not touch.
    `https://auth.x.ai/oauth2/token` and writes the rotated `key`, `refresh_token`
    and `expires_at` back into the `grok login` file (shape probed live 2026-10-18,
    refresh exercised live 2026-10-19).
-2. **Two triggers.** The worker sweeps every non-revoked credential of a
-   `SUBSCRIPTION_REFRESH` pair (Codex's `openai/oauth_subscription` and Grok's
-   `xai/oauth_subscription`) once per reconcile pass and rotates any whose
-   expiry is within `GE_WORKER_CREDENTIAL_REFRESH_LEAD_SECONDS`
+2. **Two triggers.** Once per reconcile pass the worker selects due, non-revoked
+   credentials across every `SUBSCRIPTION_REFRESH` pair (Codex's
+   `openai/oauth_subscription` and Grok's `xai/oauth_subscription`), at most
+   `SWEEP_BATCH_LIMIT` a pass and skipping ones in refusal backoff or held by a
+   running native-auth job, and rotates any whose expiry is within `GE_WORKER_CREDENTIAL_REFRESH_LEAD_SECONDS`
    (default six hours) or unknown, or within its row's `sweep_lead` when that is
    shorter: a Grok token lives six hours, so the worker's lead alone would rotate
    it on every five-minute pass, and its row sets five hours. Submit runs a
