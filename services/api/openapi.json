@@ -1261,6 +1261,14 @@
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
           },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          },
           "unpacked_bytes": {
             "anyOf": [
               {
@@ -1507,6 +1515,14 @@
           },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
           },
           "unpacked_bytes": {
             "anyOf": [
@@ -15091,6 +15107,14 @@
               }
             ],
             "title": "Round Id"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
           }
         },
         "title": "PluginRunLaunch",
