@@ -16,7 +16,10 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
     assert gate.touched_surfaces(["services/worker/src/ge_worker/main.py"]) == (
-        ["services/worker/tests"],
+        [
+            "packages/ge-core/tests/test_control_plane_stores_nothing.py",
+            "services/worker/tests",
+        ],
         False,
         [],
     )
@@ -275,6 +278,36 @@ def test_generic_storage_guard_follows_its_shared_inputs(path: str) -> None:
     assert "packages/ge-core/tests/test_storage_removal_guard.py" in roots
     if path.startswith("images/") or path == "Dockerfile":
         assert "packages/ge-core/tests" not in roots
+
+
+@pytest.mark.parametrize(
+    ("path", "guard"),
+    [
+        (
+            "services/worker/src/ge_worker/main.py",
+            "packages/ge-core/tests/test_control_plane_stores_nothing.py",
+        ),
+        (
+            "services/api/src/ge_api/main.py",
+            "packages/ge-core/tests/test_control_plane_stores_nothing.py",
+        ),
+        (
+            "packages/plugins/run-analysis/plugin.toml",
+            "packages/ge-core/tests/test_run_plugins.py",
+        ),
+        (
+            "packages/plugins/run-analysis/plugin.toml",
+            "packages/ge-core/tests/test_plugin_exec.py",
+        ),
+    ],
+)
+def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
+    path: str, guard: str
+) -> None:
+    """Worker and API code and shipped plugin manifests select the ge-core tests
+    that read them."""
+    roots, _, _ = gate.touched_surfaces([path])
+    assert guard in roots
 
 
 def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
