@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
-import { FourRowScroll } from "@/components/four-row-scroll";
+import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { useTargetPick } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
@@ -36,14 +36,11 @@ const PLUGINS_KEY = ["settings", "plugins"] as const;
 /** Measure a run's wrapped summary while leaving its expanded files below the cap. */
 function collapsedPluginRunHeight(row: HTMLElement, index: number): number {
   const summary = row.querySelector<HTMLElement>("[data-run-summary]");
-  if (!summary) return row.getBoundingClientRect().height;
+  if (!summary) return listedHeight(row, index);
   const style = getComputedStyle(row);
-  const rowGap = index > 0 && row.parentElement
-    ? Number.parseFloat(getComputedStyle(row.parentElement).rowGap) || 0
-    : 0;
   const padding = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
   const border = (Number.parseFloat(style.borderTopWidth) || 0) + (Number.parseFloat(style.borderBottomWidth) || 0);
-  return summary.getBoundingClientRect().height + padding + border + rowGap;
+  return summary.getBoundingClientRect().height + padding + border + rowGapBefore(row, index);
 }
 
 /** A save with nothing picked: the plugin waits until an admin picks. */

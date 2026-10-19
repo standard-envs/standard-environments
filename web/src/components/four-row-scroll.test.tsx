@@ -73,3 +73,19 @@ it("measures selected summaries when list rows include expandable details", () =
   rerender(<FourRowScroll label="Recent runs" rowSelector="li[data-run-row]" rowHeight={rowHeight}>{rows()}</FourRowScroll>);
   expect(viewport).toHaveStyle({ maxHeight: "232px" });
 });
+
+/** A selected list's own row gap counts between rows, so the fourth row is never clipped. */
+it("adds the list's row gap between selected rows by default", () => {
+  vi.stubGlobal("ResizeObserver", class {
+    /** Layout never changes in this test. */
+    observe = vi.fn();
+    disconnect = vi.fn();
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { height: this.tagName === "LI" ? 40 : 0 } as DOMRect;
+  });
+  render(<FourRowScroll label="Jobs" rowSelector="li[data-row]"><ul style={{ rowGap: "6px" }}>
+    {Array.from({ length: 6 }, (_, index) => <li data-row key={index}>job {index + 1}</li>)}
+  </ul></FourRowScroll>);
+  expect(screen.getByRole("region", { name: "Jobs" })).toHaveStyle({ maxHeight: "178px" });
+});
