@@ -16,7 +16,7 @@ import ra_report
 from ra_common import EXIT_OK, cli, emit
 
 #: What a task analysis may suggest. In a run of several tasks, how the agent works is left to
-#: the master summary, which sees which habits recur; one job has no master, so it keeps all four.
+#: the master summary, which sees which habits recur; one job has no master, so it keeps every kind.
 SCOPE_TASK = (
     "`where` is "
     + " or ".join(f"`{kind}`" for kind in ra_common.TASK_SUGGESTION_WHERE)
