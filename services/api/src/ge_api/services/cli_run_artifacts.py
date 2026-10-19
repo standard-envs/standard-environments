@@ -1290,6 +1290,10 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial failed or has no result")
     if _analysis_finished_at(candidate) is None:
         raise ValueError("trial has no valid completion timestamp")
+    # Review (Gitar, PR 1110): an attestation refusal no longer blocks publication, by
+    # the principal's choice (2026-10-19): only a cancelled trial is refused. The stamp
+    # stays on the trial and the Grades panel marks invalid evidence, so a curator
+    # still sees it; it labels a score, it does not hide one.
     if not timeout_grade_evidence(candidate.evidence.authority):
         raise ValueError("trial evidence is unavailable: the trial was cancelled")
     if _completed_grade_attempt_failure(candidate, graded_timeout=scored_timeout):
