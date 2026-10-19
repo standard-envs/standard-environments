@@ -57,6 +57,7 @@ covers:
   - "packages/ge-core/src/ge_core/native_trace.py"
   - "packages/ge-core/tests/test_trace_module_boundaries.py"
   - "packages/ge-core/tests/test_agy_mcp_bridge.py"
+  - "packages/ge-core/tests/test_agy_broker_lifecycle.py"
   - "packages/ge-core/src/ge_core/plugin_session.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "packages/plugins/task-qa/README.md"
@@ -369,7 +370,9 @@ a turn. Its custom primary agent has no built-in tools and enables only the GE M
 server. A PreToolUse hook denies every other native tool, server or tool name; the
 trusted broker independently checks the declared tool and active turn. Its stdio MCP
 relay exchanges bounded, link-free files through the sandbox's existing HOME mount,
-without exposing the broker capability or opening another network listener. Control
+without exposing the broker capability or opening another network listener. The broker
+keeps at most eight request tasks active and releases path bookkeeping when each
+task finishes, including failures and cancellation. Control
 messages from the Claude protocol are unsupported and are never sent to Antigravity.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret

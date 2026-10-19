@@ -1,12 +1,24 @@
 """Antigravity plugin admission, native usage and isolated tool authorization."""
 
 import json
+import sqlite3
 
 import pytest
+from test_agy_checkpoint import NATIVE_SCHEMA
 
 from ge_core.conversation import conversation_clis
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import last_message, parse_usage
+
+
+def _create_native_database(path):
+    """Create a conversation database using the measured native schema."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(NATIVE_SCHEMA)
+        connection.execute(
+            "INSERT INTO trajectory_meta VALUES (?, '', 1, 0)", (path.stem,)
+        )
 
 
 def test_agy_plugins_share_the_catalog_harness_identity():
@@ -224,8 +236,7 @@ async def test_incomplete_results_preserve_warm_and_restored_usage(tmp_path, res
     if resumed:
         runtime = tmp_path / ".gemini/antigravity-cli"
         database = runtime / "conversations/native-agy.db"
-        database.parent.mkdir(parents=True)
-        database.write_bytes(b"SQLite format 3\x00")
+        _create_native_database(database)
         (runtime / "stream.jsonl").write_text(
             "\n".join(
                 json.dumps({"event": "result", "result": result})
@@ -267,9 +278,6 @@ def send(value):
 config = json.loads(pathlib.Path('.gemini/config/mcp_config.json').read_text())
 mailbox = pathlib.Path(config['mcpServers']['ge']['args'][1])
 stream = pathlib.Path('.gemini/antigravity-cli/stream.jsonl')
-state = pathlib.Path('.gemini/antigravity-cli/conversations/native-agy.db')
-state.parent.mkdir(parents=True, exist_ok=True)
-state.write_bytes(b'SQLite format 3\x00')
 count = 0
 if stream.exists():
     for line in stream.read_text().splitlines():
@@ -326,6 +334,9 @@ async def test_native_stream_resume_interrupt_and_usage(tmp_path):
     from ge_core.agy_conversation import AgyConversation
     from ge_core.conversation_tools import TOOL_SPEC
 
+    _create_native_database(
+        tmp_path / ".gemini/antigravity-cli/conversations/native-agy.db"
+    )
     started, cancelled = asyncio.Event(), asyncio.Event()
 
     async def tool(name, args):
@@ -409,8 +420,7 @@ async def test_established_thread_refuses_missing_state_or_changed_native_id(tmp
     for identifier, expected in (("missing", "checkpoint"), ("wrong-id", "identity")):
         if identifier == "wrong-id":
             database = tmp_path / ".gemini/antigravity-cli/conversations/wrong-id.db"
-            database.parent.mkdir(parents=True, exist_ok=True)
-            database.write_bytes(b"SQLite format 3\x00")
+            _create_native_database(database)
         harness = AgyConversation(
             [sys.executable, "-u", "-c", SERVER], tool, cwd=str(tmp_path)
         )

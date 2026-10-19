@@ -54,3 +54,10 @@
   status: pass
   method: "Read shared trace/ATIF module boundaries and SQLite encode/restore implementation against the runtime retention sections; inspected subprocess MCP tests and streaming codec regressions. Hosted provider flows were not rerun."
   details: "Shared readers and masking no longer depend on execution orchestration. SQLite masking uses disk snapshots and row cursors; v1 encoding and validated atomic restoration use bounded chunks, with per-value masking memory retained."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-19T01:22:42Z"
+  kind: reread
+  status: pass
+  method: "Read broker task completion and focused lifecycle/subprocess regressions against the AGY transport section; checked native conversation fixtures use measured schema and native rows."
+  details: "Completed broker tasks release request path bookkeeping on success, cancellation and failure while preserving eight-request concurrency and active-path deduplication."

@@ -153,6 +153,12 @@ class AgyConversation:
                     task = asyncio.create_task(self._serve(path))
                     self.tool_tasks.add(task)
                     task.add_done_callback(self._finished)
+
+                    def release(_: asyncio.Task[None], path: Path = path) -> None:
+                        """Release this request path once its serving task finishes."""
+                        pending.discard(path)
+
+                    task.add_done_callback(release)
                 await asyncio.sleep(0.02)
         except asyncio.CancelledError:
             raise
