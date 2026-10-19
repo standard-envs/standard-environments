@@ -133,7 +133,9 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
             ),
         ),
         "grok-build": HarnessHosts(
-            # x.ai/cli/install.sh downloads the `grok` binary from this bucket.
+            # x.ai/cli/install.sh downloads the `grok` binary from this bucket: the same
+            # unpinned install every grok-build run already does on ordinary tasks. The
+            # allowlist limits egress; pinning grok waits on an xAI release feed.
             setup=("storage.googleapis.com",),
             # A signed-in run calls the chat proxy; auth.x.ai issued its session. Like
             # chatgpt.com for codex and cloudcode-pa for agy, it stays open on a routed
