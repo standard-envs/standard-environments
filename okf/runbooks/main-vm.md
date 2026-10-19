@@ -29,6 +29,9 @@ sources:
   - resource: "infra/main-vm/set-release.sh"
   - resource: "infra/beast/ge-dataset-orchestrator.service"
   - resource: "infra/beast/env.example"
+  - resource: "infra/beast/ge-release-healer.service"
+  - resource: "infra/beast/ge-release-healer.timer"
+  - resource: "scripts/release_healer.py"
   - resource: "infra/temporal/tls.sh"
   - resource: "infra/control-plane/dev/main_vm.tf"
   - resource: "infra/control-plane/dev/deployer.tf"
@@ -342,6 +345,26 @@ chain (re-run its failed jobs, or dispatch Migrate). To deploy `main` by hand, r
 `gh workflow run migrate-database.yml`: it makes the same decision as a merge, so it
 asks for the migration approval only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
+
+When GitHub drops an event, beast's release healer restarts the chain.
+`ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
+`~/ge-release`; `infra/beast/release.sh` links both units from that worktree and enables
+the timer on every release. The healer acts only when `main`'s tip has a green push CI by
+actor `130847618` and no chain run is still moving. If, 20 minutes after that CI started,
+no Migrate run names the tip or no Deploy followed the newest one, it dispatches
+`migrate-database.yml` as the owner through beast's `gh` login. Healthy chains started
+Migrate within 13.6 minutes across 56 merges. A run counts as moving only while a job is
+unfinished or it waits on approval: on 2026-10-19 a Build run read in progress for 22
+minutes after its jobs ended, and Migrate never started.
+
+The healer dispatches at most once per commit. It records each dispatch under the
+worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A Migrate
+that failed or was cancelled is left for the owner, and nothing runs while
+`DEPLOY_PAUSED` is `true`. A tip with no push CI is only logged, since Migrate's guard
+would refuse it. The landing site gets the same rule: when `landing/` changed since the
+last successful `deploy-landing.yml` run and the tip has no landing run, the healer
+dispatches that workflow once. Its decisions are in
+`journalctl --user -u ge-release-healer` on beast.
 
 Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
 afterwards, because the migration may already have committed; a pause stops the next

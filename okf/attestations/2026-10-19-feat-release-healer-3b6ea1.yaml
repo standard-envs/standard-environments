@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-healer"
+  at: "2026-10-19T20:07:15Z"
+  kind: reread
+  status: pass
+  method: "Read the new release-healer paragraph and its resources against scripts/release_healer.py (chain_decision, landing_decision, _active, STALL, OWNER_ID), infra/beast/ge-release-healer.service/.timer and the link/enable lines in infra/beast/release.sh; test_release_healer.py (13 cases on runs recorded 2026-10-19) and test_release_helpers_script.py pass. The rest of the note was not re-read."
+  details: "2026-10-19 Actions incident: Build images for 4d8daa516 read in_progress 22 min after its jobs ended and Migrate never started; beast now dispatches Migrate once for such a stall."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-healer"
+  at: "2026-10-19T20:07:16Z"
+  kind: reread
+  status: pass
+  method: "Read the dispatch paragraph against scripts/release_healer.py's dispatch (gh workflow run migrate-database.yml --ref main as the owner's gh login) and Migrate's actor_id 130847618 condition; the probe on beast (systemd-run --user gh api user) returned 130847618. The rest of the note was not re-read."
+  details: "Adds that beast's release healer dispatches Migrate as the owner."

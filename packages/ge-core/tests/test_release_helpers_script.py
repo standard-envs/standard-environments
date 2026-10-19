@@ -287,8 +287,17 @@ def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
         f"{pinned} check --bindir .ge-data/tools/clis/bin"
         f" --home-base .ge-data/secrets/cli-homes @ {worktree}"
     )
-    assert calls[3].startswith("systemctl --user restart ge-dataset-orchestrator @ ")
-    assert [call for call in calls if " restart " in call] == calls[3:4]
+    # The release healer's units are linked from this worktree and its timer enabled.
+    units = f"{worktree}/infra/beast/ge-release-healer"
+    assert calls[3].startswith(
+        f"systemctl --user link {units}.service {units}.timer @ "
+    )
+    assert calls[4].startswith("systemctl --user daemon-reload @ ")
+    assert calls[5].startswith(
+        "systemctl --user enable --now ge-release-healer.timer @ "
+    )
+    assert calls[6].startswith("systemctl --user restart ge-dataset-orchestrator @ ")
+    assert [call for call in calls if " restart " in call] == calls[6:7]
 
 
 def test_a_later_release_moves_the_worktree_and_leaves_the_dev_checkout(

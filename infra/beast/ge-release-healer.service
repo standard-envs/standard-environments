@@ -1,0 +1,12 @@
+# Beast's release healer (okf/runbooks/main-vm.md): dispatches Migrate once for a merge
+# whose chain a dropped GitHub event stalled; a user unit run from the release worktree.
+[Unit]
+Description=GE release healer
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ge-release
+# gh is logged in as the owner, the one actor Migrate's trust policy accepts.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/ge-release/.venv/bin/python scripts/release_healer.py
