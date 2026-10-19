@@ -18,9 +18,7 @@ from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
-    RunGroupAttemptExecution,
     RunGroupAttemptSlot,
-    RunGroupJob,
 )
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
@@ -45,6 +43,7 @@ from ge_api.services.regrade import (
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
 )
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
@@ -558,12 +557,7 @@ async def _own_launch_spend_limit(
     another contributor's limit is theirs, so the caller's Settings number applies."""
     if job.submitted_by != principal.user_id:
         return None
-    launches = sa.union(
-        sa.select(RunGroupJob.group_id).where(RunGroupJob.job_id == job.job_id),
-        sa.select(RunGroupAttemptExecution.group_id).where(
-            RunGroupAttemptExecution.job_id == job.job_id
-        ),
-    )
+    launches = sa.select(group_job_membership(job_ids=[job.job_id]).c.group_id)
     return await session.scalar(
         sa.select(RunGroup.max_spend_per_run_usd).where(RunGroup.group_id.in_(launches))
     )

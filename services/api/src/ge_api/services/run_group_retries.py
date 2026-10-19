@@ -1189,6 +1189,8 @@ def _build_frozen_replacement(
     has_estimate = source.estimated_usd is not None or source.model_route is not None
     slot_estimate = _estimated_slot_spend(source) if has_estimate else None
     replacement_job_id = uuid4()
+    # No retry_of_job_id and no run_group_jobs row: the replacement's group and source
+    # come from run_group_attempt_executions (group_job_membership, _parent_job).
     resolved_credentials = (
         credentials
         if credentials is not None

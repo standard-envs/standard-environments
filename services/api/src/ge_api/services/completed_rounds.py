@@ -20,10 +20,10 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.db.tables.run_groups import RunGroupJob
 from ge_api.schemas import CompletedRoundMemberRead
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.evaluation_config import round_identity_digest
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import job_visible_to
 from ge_core.ports.identity import Principal
 
@@ -193,17 +193,19 @@ async def round_members(
 ) -> list[CompletedRoundMemberRead]:
     """Each unpurged member `principal` may see, by trial id: the run routes' own rule,
     so a task made private or a run purged since the sweep drops out."""
+    jobs = sa.select(Trial.job_id).where(Trial.trial_id.in_(round_row.member_trial_ids))
+    membership = group_job_membership(job_ids=jobs)
     rows = await session.execute(
         sa.select(
             Trial.trial_id,
             Trial.task_id,
             Task.version,
             Trial.job_id,
-            RunGroupJob.group_id,
+            membership.c.group_id,
         )
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .outerjoin(Task, Task.task_id == Trial.task_id)
-        .outerjoin(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
+        .outerjoin(membership, membership.c.job_id == Trial.job_id)
         .where(
             Trial.trial_id.in_(round_row.member_trial_ids),
             JobSubmission.purged_at.is_(None),

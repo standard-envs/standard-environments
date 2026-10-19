@@ -12,6 +12,7 @@ from test_custom_benchmark_rounds_api import (
     _benchmark,
     _digest,
     _group,
+    _replaced_slot,
     _slot_revision,
     _trial,
 )
@@ -74,6 +75,20 @@ async def test_ten_single_task_launches_complete_one_round(client, session, user
     assert row["mean_score"] == pytest.approx(0.18)
     assert row["pass_at_k"] == {}
     assert len(row["evidence"]) == 10
+
+
+async def test_a_slot_replacement_completes_the_round(client, session, users):
+    """A graded replacement of a launch that failed before any trial covers its task."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0], reward=1)
+    replaced = await _replaced_slot(session, group, tasks[1], reward=0)
+    page = (await _read(client, benchmark)).json()
+    assert page["incomplete"] == []
+    row = page["items"][0]
+    assert row["completed_rounds"] == 1
+    assert row["mean_score"] == pytest.approx(0.5)
+    assert str(replaced.trial_id) in {e["trial_id"] for e in row["evidence"]}
 
 
 async def test_balanced_samples_mean_and_standard_pass_at_k(client, session, users):

@@ -27,7 +27,13 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptInitialJob,
+    RunGroupAttemptSlot,
     RunGroupJob,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
     Task,
@@ -35,6 +41,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.completed_rounds import round_members
 from ge_api.services.custom_benchmark_run_scores import (
     custom_benchmark_rounds,
     private_group_scope,
@@ -247,6 +254,97 @@ async def _trial(
     return job, trial
 
 
+async def _replaced_slot(
+    session,
+    group: RunGroup,
+    task: Task,
+    *,
+    failures: int = 1,
+    errored: bool = False,
+    **trial,
+) -> Trial:
+    """A slot whose first `failures` executions failed (with an errored trial when
+    `errored`) and whose next replacement is graded, as the retry service writes it."""
+
+    async def failed(member: bool) -> JobSubmission:
+        """One failed execution; only the launch is a `run_group_jobs` member."""
+        if errored:
+            job, _ = await _trial(session, group, task, failed=True, member=member)
+            return job
+        job = JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=group.submitted_by,
+            task_id=task.task_id,
+            status=RunStatus.FAILED,
+            harbor_job_config={},
+            estimated_usd=None,
+        )
+        session.add(job)
+        await session.flush()
+        if member:
+            session.add(
+                RunGroupJob(
+                    group_id=group.group_id, task_id=task.task_id, job_id=job.job_id
+                )
+            )
+        return job
+
+    launch = await failed(member=True)
+    if await session.get(RunGroupTarget, (group.group_id, 0)) is None:
+        session.add(
+            RunGroupTarget(
+                group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
+            )
+        )
+        session.add(
+            RunGroupSampleOrdinal(
+                group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
+            )
+        )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    session.add(slot)
+    await session.flush()
+    ids = dict(slot_id=slot.slot_id, group_id=group.group_id, task_id=task.task_id)
+    session.add(RunGroupAttemptInitialJob(**ids, job_id=launch.job_id))
+    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=launch.job_id))
+    await session.flush()
+    current = RunGroupAttemptCurrentExecution(
+        slot_id=slot.slot_id, attempt_number=0, job_id=launch.job_id
+    )
+    session.add(current)
+    await session.flush()
+    previous, graded = launch, None
+    # A replacement carries no retry_of_job_id and no run_group_jobs row.
+    for attempt in range(1, failures + 1):
+        if attempt < failures:
+            job = await failed(member=False)
+        else:
+            job, graded = await _trial(session, group, task, member=False, **trial)
+        session.add(
+            RunGroupAttemptExecution(
+                **ids,
+                attempt_number=attempt,
+                job_id=job.job_id,
+                predecessor_attempt_number=attempt - 1,
+                predecessor_job_id=previous.job_id,
+            )
+        )
+        await session.flush()
+        current.attempt_number, current.job_id = attempt, job.job_id
+        await session.flush()
+        previous = job
+    assert graded is not None
+    return graded
+
+
 async def _slot_revision(session, group: RunGroup, task: Task) -> str:
     """A draft revision of `task` that `group` ran in its slot, recorded as
     `run_groups.finalize_run_group` records it; returns its Harbor digest."""
@@ -340,6 +438,56 @@ async def test_a_retry_job_outside_the_group_still_scores_its_task(
     assert row["score"] == 0.75
     assert row["attempt_count"] == 3
     assert row["error_trials"] == 0
+
+
+async def test_a_slot_replacement_scores_its_task_in_the_round(
+    client, session, users
+) -> None:
+    """A replacement of a launch that failed before any trial completes the round."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _replaced_slot(session, group, tasks[1], reward=0.5)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    assert page["total"] == 1
+    row = page["items"][0]
+    assert row["covered_tasks"] == 2 and row["complete"] is True
+    assert row["score"] == 0.75
+
+
+async def test_a_replaced_slots_failed_attempts_are_not_errors_or_lost_attempts(
+    client, session, users
+) -> None:
+    """Errored attempts a later replacement superseded leave no error and still count
+    as attempts, as an agent retry's failed ancestors do."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _replaced_slot(session, group, tasks[1], failures=2, errored=True, reward=0.5)
+
+    page = (await _rounds(client, benchmark)).json()
+
+    row = page["items"][0]
+    assert row["covered_tasks"] == 2 and row["complete"] is True
+    assert row["score"] == 0.75
+    assert row["error_trials"] == 0
+    assert row["attempt_count"] == 4
+    assert page["unattributed_failures"] == []
+
+
+async def test_a_completed_round_names_a_replacements_run_group(session, users):
+    """A completed round's member that a slot replacement ran names that run group."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    replaced = await _replaced_slot(session, group, tasks[0])
+    members = await round_members(
+        session,
+        CompletedRound(member_trial_ids=[replaced.trial_id]),
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+    )
+    assert [m.run_group_id for m in members] == [group.group_id]
 
 
 async def test_a_draft_trial_counts_in_the_slot_its_group_ran_it_in(
@@ -645,7 +793,9 @@ async def test_the_community_scope_keeps_the_public_task_clause(session) -> None
     sql = str(eligible_round_trials(community_scope(UUID(int=1))).compile())
 
     assert "canonical_dataset_tasks" in sql
-    assert "run_group" not in sql
+    # Retry lineage reads slot executions; only private scopes pool by a group's pins.
+    for private_join in ("run_group_jobs", "run_group_tasks", "scored_group"):
+        assert private_join not in sql
     assert "'community'" in sql
 
 
