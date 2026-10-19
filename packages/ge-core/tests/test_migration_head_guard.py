@@ -9,6 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/migrate-database.yml"
+SCRIPT = "infra/main-vm/require-migration-head.sh"
 REPO = "repos/davidbzyk/general-environments"
 TESTED = "a" * 40
 MAIN = "b" * 40
@@ -88,15 +89,20 @@ def _guard(
         "steps"
     ]
     (step,) = [s for s in steps if s.get("name") == name]
+    # A checkout of a commit that predates the script, with the guard beside it.
+    workspace = github / "workspace"
+    guard = workspace / ".migration-guard" / SCRIPT
+    guard.parent.mkdir(parents=True, exist_ok=True)
+    guard.symlink_to(ROOT / SCRIPT)
     return subprocess.run(
         ["bash", "-c", step["run"]],
-        cwd=ROOT,
+        cwd=workspace,
         env={
             **os.environ,
             "PATH": f"{github / 'bin'}:{os.environ['PATH']}",
             "FAKE_API": str(github / "api"),
             "GITHUB_REPOSITORY": "davidbzyk/general-environments",
-            "GITHUB_WORKSPACE": str(ROOT),
+            "GITHUB_WORKSPACE": str(workspace),
             "MIGRATION_SHA": sha,
         },
         capture_output=True,
