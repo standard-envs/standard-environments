@@ -97,7 +97,7 @@ from ge_api.services.sandbox_stage import (
     run_group_phase_stage,
 )
 from ge_api.services.task_storage import task_storage_reachable
-from ge_api.services.trial_policy import counted_evidence
+from ge_api.services.trial_policy import complete_grade, counted_evidence
 from ge_api.services.visibility import runnable_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
@@ -1410,7 +1410,7 @@ async def read_run_group_cohort(
     limit: int,
     offset: int,
 ) -> RunGroupCohortRead:
-    """Page receipt-eligible comparisons that respect private run ownership."""
+    """Page fully graded comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
     if anchor is None or group_id not in await _evidence_readable_group_ids(
         session, (anchor,), principal
@@ -1464,7 +1464,15 @@ async def read_run_group_cohort(
         sa.select(
             Trial.job_id,
             sa.func.count(Trial.trial_id).label("receipt_count"),
-            sa.func.bool_and(counted_evidence(Trial)).label("receipt_eligible"),
+            # A finished, completely graded trial; the stamp alone no longer
+            # decides, so an errored grade is checked here (Codex PR 1110).
+            sa.func.bool_and(
+                sa.and_(
+                    counted_evidence(Trial),
+                    Trial.finished_at.is_not(None),
+                    complete_grade(),
+                )
+            ).label("receipt_eligible"),
         )
         .where(Trial.job_id.is_not(None))
         .group_by(Trial.job_id)

@@ -37418,7 +37418,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Read receipt-eligible comparable run-group membership",
+        "summary": "Read graded comparable run-group membership",
         "tags": [
           "run-groups"
         ]

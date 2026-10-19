@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     RunGroup,
     Task,
     Trial,
+    TrialReward,
     UserCredential,
 )
 from ge_api.services import run_group_lanes as _run_group_lanes
@@ -38,6 +39,7 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.model_gateway import GatewayKind
 from ge_core.ports.runner import RunStatus
 
@@ -227,7 +229,10 @@ async def _finish_with_receipt_evidence(
     group: dict[str, object],
     tasks: list[Task],
     evidence: dict[str, str] | None = None,
+    reward_status: RewardStatus = RewardStatus.SCORED,
 ) -> None:
+    """Finish every child with one trial per slot, each with its primary `reward`
+    row as ingest writes it (scored unless *reward_status* says otherwise)."""
     task_by_id = {str(task.task_id): task for task in tasks}
     children = group["children"]
     assert isinstance(children, list) and children
@@ -241,9 +246,10 @@ async def _finish_with_receipt_evidence(
         submission.status = RunStatus.SUCCEEDED
         session.add(Job(job_id=job_id, harbor_payload={}))
         for ordinal in range(slots_per_child):
+            trial_id = uuid4()
             session.add(
                 Trial(
-                    trial_id=uuid4(),
+                    trial_id=trial_id,
                     job_id=job_id,
                     trial_name=f"receipt-{job_id}-{ordinal}",
                     task_id=task.task_id,
@@ -254,6 +260,18 @@ async def _finish_with_receipt_evidence(
                     credential_source=CredentialSource.UNKNOWN,
                     harbor_payload=evidence
                     or {"_ge_evidence_authority": "host_attested"},
+                    finished_at=datetime.now(UTC),
+                )
+            )
+            scored = reward_status is RewardStatus.SCORED
+            session.add(
+                TrialReward(
+                    trial_id=trial_id,
+                    dimension="reward",
+                    value=1.0 if scored else None,
+                    status=reward_status,
+                    error=None if scored else "verifier failed",
+                    kind=None if scored else "verifier_error",
                 )
             )
     await session.commit()

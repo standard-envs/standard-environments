@@ -380,7 +380,7 @@ it("names the prompts each sibling of a prompt comparison ran", async () => {
   );
 });
 
-it("presents receipt-eligible cohort counts with the exact visible comparison inputs", async () => {
+it("presents graded cohort counts with the exact visible comparison inputs", async () => {
   const taskSetDigest = `sha256:${"b".repeat(64)}`;
   const fingerprintDigest = `sha256:${"c".repeat(64)}`;
   const completed = groupWire({
@@ -456,7 +456,7 @@ it("presents receipt-eligible cohort counts with the exact visible comparison in
 
   expect(await screen.findByText("comparable cohort")).toBeVisible();
   expect(
-    await screen.findByText("3 receipt-eligible runs · 2 contributors"),
+    await screen.findByText("3 graded runs · 2 contributors"),
   ).toBeVisible();
   expect(screen.getByText(taskSetDigest)).toBeVisible();
   expect(screen.getByText("grok-build · openrouter/acme/model")).toBeVisible();
