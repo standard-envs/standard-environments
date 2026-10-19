@@ -21,7 +21,6 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  container: task-qa / inline-size;
 }
 
 .workspace {
@@ -115,15 +114,13 @@
 .assistantMessage, .userMessage { border: 0; box-shadow: none; }
 .composerFooter { border-top: 1px solid var(--border-soft); }
 .composer { background: var(--elev); }
-@container task-qa (width < 760px) {
-  .selectors {
-    position: absolute;
-    inset: 0 0 auto;
-    z-index: 10;
-    width: 100%;
-    max-height: 45%;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
-  }
+.workspace[data-compact="true"] .selectors {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 10;
+  width: 100%;
+  max-height: 45%;
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
 }

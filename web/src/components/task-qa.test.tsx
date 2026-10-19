@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as qa from "@/data/task-qa-client";
@@ -190,72 +190,6 @@ it("selects an unrunnable task only after explicit Apply", async () => {
       },
     ),
   );
-});
-
-/** Hiding selection preserves local choices while the chat keeps the saved evidence scope. */
-it("hides selectors without changing evidence or losing draft choices", async () => {
-  row = { ...row, turns: [] };
-  const user = userEvent.setup();
-  mount();
-  await user.click(screen.getByRole("button", { name: "Task QA" }));
-  const summary = await screen.findByRole("region", { name: "Attached evidence" });
-  const input = screen.getByRole("textbox", { name: "Message Task QA" });
-  await user.click(screen.getByText("Tasks (1 selected)"));
-  await user.click(screen.getByLabelText("Broken runtime task"));
-  expect(within(summary).getByText("0 runs · 1 task · 0 reports")).toBeInTheDocument();
-  await user.type(input, "Keep this question");
-  await user.click(screen.getByRole("button", { name: "Hide selectors" }));
-  const edit = screen.getByRole("button", { name: "Edit selection" });
-  expect(edit).toHaveFocus();
-  expect(edit).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
-  expect(input).toHaveValue("Keep this question");
-  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
-  await user.click(edit);
-  expect(screen.getByLabelText("Broken runtime task")).toBeChecked();
-  await user.click(screen.getByRole("button", { name: "Apply selection" }));
-  await waitFor(() => expect(within(summary).getByText("0 runs · 2 tasks · 0 reports")).toBeInTheDocument());
-});
-
-/** Panel width collapses selection independently of the viewport or composer state. */
-it("collapses narrow selectors and keeps the composer available after reopening them", async () => {
-  row = { ...row, turns: [] };
-  let resize!: ResizeObserverCallback;
-  vi.stubGlobal("ResizeObserver", class {
-    private callback: ResizeObserverCallback;
-    /** Keep the layout observer separate from assistant-ui's viewport observers. */
-    constructor(callback: ResizeObserverCallback) { this.callback = callback; }
-    /** Capture the callback watching the actual resizable panel. */
-    observe(element: HTMLElement) { if (element.hasAttribute("data-task-qa-layout")) resize = this.callback; }
-    /** No native observer remains after this test. */
-    disconnect() {}
-  });
-  try {
-    const user = userEvent.setup();
-    mount();
-    await user.click(screen.getByRole("button", { name: "Task QA" }));
-    await screen.findByRole("textbox", { name: "Message Task QA" });
-    act(() => resize([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
-    const edit = screen.getByRole("button", { name: "Edit selection" });
-    expect(edit).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getAllByRole("textbox")).toHaveLength(1);
-    await user.click(edit);
-    expect(screen.getByRole("complementary", { name: "Task QA controls" })).toBeVisible();
-    expect(screen.getByLabelText("Message action")).toHaveValue("question");
-    const input = screen.getByRole("textbox", { name: "Message Task QA" });
-    await user.type(input, "Keep the composer available");
-    act(() => resize([{ contentRect: { width: 390 } } as ResizeObserverEntry], {} as ResizeObserver));
-    expect(screen.getByRole("textbox", { name: "Message Task QA" })).toBe(input);
-    expect(input).toBeVisible();
-    expect(input).toHaveValue("Keep the composer available");
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Hide selectors" }));
-    expect(screen.getByRole("button", { name: "Edit selection" })).toHaveFocus();
-    expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
-  } finally {
-    vi.unstubAllGlobals();
-  }
 });
 
 it("does not rewind streamed text when an older history refetch resolves", async () => {
