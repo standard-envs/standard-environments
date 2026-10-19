@@ -13,6 +13,7 @@ from ge_api.db.tables import Task, Trial
 from ge_api.services import regrade
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
 
 
 def _choices(count: int = 9) -> tuple[AsyncMock, Trial, list[Task]]:
@@ -31,12 +32,12 @@ def _choices(count: int = 9) -> tuple[AsyncMock, Trial, list[Task]]:
 async def test_bundle_reads_overlap_with_at_most_four_and_preserve_order(monkeypatch):
     """All versions and recorded evidence survive out-of-order storage completion."""
     session, trial, versions = _choices()
-    storage = object()
+    storage = AsyncMock(spec=ObjectStorage)
     entered = asyncio.Event()
     release = asyncio.Event()
     active = 0
     peak = 0
-    completed = []
+    completed: list[int] = []
 
     async def inspect(task, *, storage: object, recorded):
         """Hold four reads together, then complete them out of order."""
@@ -89,7 +90,7 @@ async def test_bundle_errors_keep_the_existing_retry_policy(monkeypatch, failure
     session, trial, versions = _choices(3)
     failed = versions[0] if failure == "own" else versions[1]
     error = (
-        TaskStorageUnreachable("offline")
+        TaskStorageUnreachable()
         if failure == "outage"
         else regrade.RegradeEligibilityUnavailable("unreadable")
     )
@@ -105,7 +106,7 @@ async def test_bundle_errors_keep_the_existing_retry_policy(monkeypatch, failure
         session,
         trial,
         principal=Principal(user_id="owner", role=Role.CONTRIBUTOR),
-        storage=object(),
+        storage=AsyncMock(spec=ObjectStorage),
     )
     if failure != "sibling":
         with pytest.raises(type(error)) as raised:
@@ -143,7 +144,7 @@ async def test_cancelling_choices_drains_active_bundle_reads(monkeypatch):
             session,
             trial,
             principal=Principal(user_id="owner", role=Role.CONTRIBUTOR),
-            storage=object(),
+            storage=AsyncMock(spec=ObjectStorage),
         )
     )
     try:
