@@ -1,0 +1,118 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { z } from "zod";
+import type { UseQueryResult } from "@tanstack/react-query";
+
+import { comparisonArgs, comparisonRequestKey, type ComparisonArgs } from "../../../services/zero/src/comparison";
+import { benchmarkFromWire, benchmarkWireSchema } from "@/data/custom-benchmarks-client";
+import { groupsSchema, pageSchema } from "@/data/custom-benchmark-leaderboard";
+import { API_BASE_URL } from "@/lib/api-base";
+import { useIdentity } from "@/lib/identity";
+import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
+
+const documentSchema = z.object({
+  version: z.literal(1), benchmark: benchmarkWireSchema.transform(benchmarkFromWire),
+  groups: groupsSchema.pick({ archived: true, groups: true }), page: pageSchema,
+  metrics: z.record(z.string(), z.unknown()),
+});
+const rowSchema = z.object({
+  userId: z.string(), benchmarkId: z.string(), requestKey: z.string(), state: z.literal("ready"),
+  generation: z.number(), publishedGeneration: z.number(), updatedAt: z.number(), document: documentSchema,
+});
+type ComparisonRow = z.infer<typeof rowSchema>;
+
+/** Render only the current viewer's live comparison; cold or revoked reads require fresh REST fallback. */
+export function useZeroComparison(input: ComparisonArgs, enabled = true) {
+  const zero = useZeroReadClient();
+  const { identity } = useIdentity();
+  const valid = comparisonArgs.safeParse(input);
+  const requestKey = valid.success ? comparisonRequestKey(valid.data) : "";
+  const key = JSON.stringify([identity.userId, requestKey]);
+  const args = useMemo(() => requestKey ? comparisonArgs.parse(input) : undefined, [requestKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
+  const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: ComparisonRow; removedAt: number }>();
+  const [denial, setDenial] = useState<{ key: string; zero: typeof zero }>();
+  const denied = denial?.key === key && denial.zero === zero;
+  const [fallbackKey, setFallbackKey] = useState("");
+  if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
+  if (!enabled && fallbackKey) setFallbackKey("");
+  useEffect(() => {
+    let active = true;
+    // Bind provider changes after connection callbacks have flushed, including an offline replacement.
+    queueMicrotask(() => {
+      if (active) setSnapshot((previous) => previous && previous.zero !== zero
+        ? { ...previous, zero, row: undefined, removedAt: previous.removedAt || Date.now() } : previous);
+    });
+    const unsubscribe = zero?.connection.state.subscribe((state) => {
+      setConnection({ zero, connected: state.name === "connected" });
+      if (state.name !== "connected") setSnapshot((previous) => previous ? { ...previous, row: undefined, removedAt: Date.now() } : previous);
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, [zero]);
+  useEffect(() => {
+    if (!enabled || !zero || !connected || !args || denied) return;
+    let active = true;
+    const view = zero.materialize(zeroReadQueries.comparisons.page(args), { ttl: 60 });
+    const unsubscribe = view.addListener((value) => {
+      if (!active) return;
+      const parsed = rowSchema.safeParse(value);
+      const row = parsed.success && parsed.data.userId === identity.userId && parsed.data.benchmarkId === args.benchmarkId && parsed.data.requestKey === requestKey && parsed.data.document.benchmark.benchmarkId === args.benchmarkId && parsed.data.document.page.offset === args.offset ? parsed.data : undefined;
+      setSnapshot((previous) => ({ key, zero, row, removedAt: row ? previous?.key === key ? previous.removedAt : 0 : previous?.key === key && previous.row ? Date.now() : previous?.key === key ? previous.removedAt : 0 }));
+    });
+    return () => { active = false; unsubscribe(); view.destroy(); };
+  }, [zero, connected, enabled, args, key, requestKey, identity.userId, denied]);
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setTimeout(() => setFallbackKey(key), 750);
+    return () => clearTimeout(timer);
+  }, [enabled, key]);
+  useEffect(() => {
+    if (!enabled || !connected || !requestKey) return;
+    const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1000;
+    let inFlight = false;
+    /** Renew this mounted viewport without doing comparison work or gating its render. */
+    const renew = () => {
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
+      if (retry) { clearTimeout(retry); retry = undefined; }
+      void fetch(`${API_BASE_URL}/sync/comparisons/renew`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requestKeys: [requestKey] }), signal: controller.signal,
+    }).then((response) => {
+      if ([401, 403, 404].includes(response.status)) {
+        if (response.status !== 404) void zero?.close();
+        setDenial((previous) => previous?.key === key && previous.zero === zero ? previous : { key, zero });
+        setSnapshot((previous) => previous?.key === key ? { ...previous, row: undefined, removedAt: previous.removedAt || Date.now() } : previous);
+      } else if (!response.ok) throw new Error("Renewal unavailable");
+      delay = 1000;
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      retry = setTimeout(renew, delay); delay = Math.min(delay * 2, 30_000);
+    }).finally(() => { inFlight = false; });
+    };
+    if (snapshot?.key === key && snapshot.removedAt > 0) renew();
+    const timer = setInterval(renew, 60_000);
+    return () => { clearInterval(timer); if (retry) clearTimeout(retry); controller.abort(); };
+  }, [enabled, connected, requestKey, key, snapshot?.removedAt, snapshot?.key, zero]);
+  const row = enabled && !denied && connected && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
+  const freshAfter = snapshot?.key === key ? snapshot.zero !== zero || !connected && snapshot.row ? Infinity : snapshot.removedAt : 0;
+  return {
+    document: row?.document, updatedAt: row?.updatedAt, revision: row ? `${row.publishedGeneration}:${row.updatedAt}` : undefined,
+    updating: !!row && row.generation > row.publishedGeneration,
+    fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || fallbackKey === key || freshAfter > 0),
+    freshAfter: enabled ? freshAfter : 0,
+  };
+}
+
+/** Overlay a ready replica value without persisting it or exposing a pre-revocation REST result. */
+export function comparisonReadResult<T>(query: UseQueryResult<T, Error>, data: T | undefined, freshAfter: number, updating = false, updatedAt = 0): UseQueryResult<T, Error> {
+  if (data !== undefined) return { ...query, data, error: null, status: "success", isError: false, isPending: false, isSuccess: true,
+    isLoading: false, isFetching: updating, isPlaceholderData: false, dataUpdatedAt: updatedAt } as UseQueryResult<T, Error>;
+  if (freshAfter > 0 && query.isPlaceholderData) return { ...query, data: undefined, status: "pending", isSuccess: false,
+    isPending: true, isError: false, error: null, isPlaceholderData: false } as UseQueryResult<T, Error>;
+  return query;
+}

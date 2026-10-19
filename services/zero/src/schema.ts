@@ -45,6 +45,15 @@ const runGroups = table('runGroups').from('run_groups').columns({
   totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
   cancelRequestedAt: number().from('cancel_requested_at').optional(), createdAt: number().from('created_at'),
 }).primaryKey('groupId');
+const comparisonReads = table('comparisonReads').from('comparison_reads').columns({
+  snapshotId: string().from('snapshot_id'), userId: string().from('user_id'), benchmarkId: string().from('benchmark_id'),
+  requestKey: string().from('request_key'), generation: number(), publishedGeneration: number().from('published_generation'),
+  authorizationEpoch: number().from('authorization_epoch'), state: string(), document: json().optional(), updatedAt: number().from('updated_at'),
+}).primaryKey('snapshotId');
+const comparisonRelations = relationships(comparisonReads, ({many}) => ({
+  readGrants: many({sourceField: ['snapshotId'], destField: ['resourceId'], destSchema: grants}),
+  activeEpoch: many({sourceField: ['authorizationEpoch'], destField: ['version'], destSchema: epoch}),
+}));
 const jobRelations = relationships(jobs, ({many}) => ({
   readGrants: many({sourceField: ['jobId'], destField: ['resourceId'], destSchema: grants}),
 }));
@@ -68,10 +77,10 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   readGrants: many({sourceField: ['trialId'], destField: ['resourceId'], destSchema: grants}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [grants, epoch, scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups],
-  relationships: [grantEpoch, taskRelations, taskDisplayRelations, trialRelations, trialDisplayRelations, jobRelations, groupRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [grants, epoch, scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, comparisonReads],
+  relationships: [grantEpoch, taskRelations, taskDisplayRelations, trialRelations, trialDisplayRelations, jobRelations, groupRelations, comparisonRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedComparisons?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

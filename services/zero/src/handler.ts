@@ -4,12 +4,14 @@ import {z} from 'zod';
 import {queries} from './queries.ts';
 import {schema} from './schema.ts';
 import {readRequestBody} from './body.ts';
+import {comparisonArgs, comparisonRequestKey} from './comparison.ts';
 
-const queryNames = z.enum(['tasks.get', 'tasks.display', 'tasks.viewport', 'trials.get', 'trials.display', 'trials.viewport', 'jobs.get', 'jobs.viewport', 'runGroups.get', 'runGroups.viewport']);
+const queryNames = z.enum(['comparisons.page', 'tasks.get', 'tasks.display', 'tasks.viewport', 'trials.get', 'trials.display', 'trials.viewport', 'jobs.get', 'jobs.viewport', 'runGroups.get', 'runGroups.viewport']);
 const wireRequest = z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: queryNames, args: z.tuple([z.unknown()]),
 })).max(100)]);
 const authorization = z.object({user_id: z.string().min(1), epoch: z.number().int().nonnegative(),
+  comparisons: z.array(z.object({request_key: z.string(), snapshot_id: z.uuid()})).max(8).default([]),
   allowed: z.array(z.object({kind: z.enum(['task', 'trial', 'job', 'run_group']), id: z.uuid()})).max(100)});
 const resourceArgs = z.object({jobId: z.uuid().optional(), groupId: z.uuid().optional(),
   jobIds: z.array(z.uuid()).max(100).optional(), groupIds: z.array(z.uuid()).max(100).optional(), taskId: z.uuid().optional(), trialId: z.uuid().optional(),
@@ -26,8 +28,15 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   try {json = JSON.parse(text);} catch {return Response.json({error: 'Invalid JSON'}, {status: 400});}
   const body = wireRequest.safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
+  const comparisons = new Map<string, z.output<typeof comparisonArgs>>();
   const resources = new Map<string, {kind: 'task' | 'trial' | 'job' | 'run_group'; id: string}>();
   for (const query of body.data[1]) {
+    if (query.name === 'comparisons.page') {
+      const selection = comparisonArgs.safeParse(query.args[0]);
+      if (!selection.success) return Response.json({error: 'Invalid comparison arguments'}, {status: 400});
+      comparisons.set(comparisonRequestKey(selection.data), selection.data);
+      continue;
+    }
     const parsedArgs = resourceArgs.safeParse(query.args[0]);
     if (!parsedArgs.success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
     const args = parsedArgs.data;
@@ -38,20 +47,21 @@ export async function handleRequest(request: Request, authorizationURL: string, 
       : [...(args.groupIds ?? []), ...(args.groupId ? [args.groupId] : [])];
     for (const id of ids) resources.set(`${kind}:${id}`, {kind, id});
   }
-  if (resources.size > 100) return Response.json({error: 'Too many resources'}, {status: 400});
+  if (resources.size > 100 || comparisons.size > 8) return Response.json({error: 'Too many resources'}, {status: 400});
   const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
     headers: {'Content-Type': 'application/json', Authorization: bearer},
-    body: JSON.stringify({resources: [...resources.values()]}), signal: AbortSignal.timeout(10000)}).catch(() => null);
+    body: JSON.stringify({resources: [...resources.values()], ...(comparisons.size ? {comparisons: [...comparisons.values()]} : {})}), signal: AbortSignal.timeout(10000)}).catch(() => null);
   if (!auth) return Response.json({error: 'Authorization unavailable'}, {status: 503});
   if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
     {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
   const result = authorization.parse(await auth.json());
+  const allowedComparisons = result.comparisons.map(r => r.request_key).filter(key => comparisons.has(key));
   const allowedTasks = result.allowed.filter(r => r.kind === 'task').map(r => r.id);
   const allowedTrials = result.allowed.filter(r => r.kind === 'trial').map(r => r.id);
   const allowedJobs = result.allowed.filter(r => r.kind === 'job').map(r => r.id);
   const allowedGroups = result.allowed.filter(r => r.kind === 'run_group').map(r => r.id);
   const response = await handleQueryRequest({schema, userID: result.user_id,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
-    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: result.user_id, allowedTasks, allowedTrials, allowedJobs, allowedGroups}})});
+    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: result.user_id, allowedTasks, allowedTrials, allowedJobs, allowedGroups, allowedComparisons}})});
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }

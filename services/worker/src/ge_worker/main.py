@@ -210,6 +210,7 @@ async def serve(settings: WorkerSettings) -> None:
         raise
 
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+    from ge_api.services.comparison_reads import run_comparison_preparation
     from ge_api.services.display_preparation import run_display_preparation
 
     stop = asyncio.Event()
@@ -239,15 +240,36 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            comparison_preparation = (
+                asyncio.create_task(
+                    run_comparison_preparation(
+                        sessionmaker, services.identity.principal_for, stop
+                    )
+                )
+                if "control" in queues
+                and getattr(get_api_settings(), "zero_enabled", False)
+                else None
+            )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
             watched: set[asyncio.Task[Any]] = {stopped, failed}
             if preparation is not None:
                 watched.add(preparation)
+            if comparison_preparation is not None:
+                watched.add(comparison_preparation)
             try:
                 completed, _pending = await asyncio.wait(
                     watched, return_when=asyncio.FIRST_COMPLETED
                 )
+                if (
+                    comparison_preparation is not None
+                    and comparison_preparation in completed
+                    and not stop.is_set()
+                ):
+                    comparison_preparation.result()
+                    raise WorkerFailFast(
+                        "comparison preparation consumer stopped unexpectedly"
+                    )
                 if (
                     preparation is not None
                     and preparation in completed
@@ -265,6 +287,11 @@ async def serve(settings: WorkerSettings) -> None:
                 stop.set()
                 if preparation is not None and not preparation.done():
                     await preparation
+                if (
+                    comparison_preparation is not None
+                    and not comparison_preparation.done()
+                ):
+                    await comparison_preparation
                 stopped.cancel()
                 failed.cancel()
                 await asyncio.gather(stopped, failed, return_exceptions=True)

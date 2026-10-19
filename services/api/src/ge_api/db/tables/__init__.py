@@ -207,6 +207,7 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "ComparisonRead",
     "SyncAuthorizationEpoch",
     "SyncReadGrant",
     "TaskDisplayProjection",
@@ -395,6 +396,7 @@ __all__ = [
     "ValidityGateRun",
 ]
 
+from ge_api.db.tables.comparison_reads import ComparisonRead
 from ge_api.db.tables.orgs import Org, OrgMember
 from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspace,

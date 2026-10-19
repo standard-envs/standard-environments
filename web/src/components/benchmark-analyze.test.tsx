@@ -10,8 +10,12 @@ import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunObservability, fetchTrialSetObservability, loadRunTraces, ObservabilitySizeError } from "@/data/run-observability";
+import { comparisonReplica, comparisonRow, COMPARISON_CANDIDATE } from "@/lib/zero-comparison.test-support";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
+
+const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 /** Model rows of the recorded Group 2 page: gpt-6-luna at xhigh and at low. */
@@ -62,15 +66,17 @@ vi.mock("@/data/analyses-client", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
+  synced.zero = undefined;
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   // jsdom has no layout; viewing a GE Analyze report scrolls it into view.
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   localStorage.clear();
   vi.clearAllMocks();
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage);
   vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 /** Mount the real comparison view with isolated query state. */
 function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
@@ -1370,4 +1376,73 @@ it("hands Task QA no saved report while Metrics ignores an analysis URL pick", a
     expect(selection?.analysis_ids).toEqual([]);
   });
   expect(fetchAnalyses).not.toHaveBeenCalled();
+});
+
+/** A warm replica replaces rows and indexed metrics even when every replaced GET is stalled. */
+it("renders bare Analyze from a ready synced page and streams numeric updates without REST refetch", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  synced.zero = replica;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(fetchTrialSetObservability).mockImplementation(() => new Promise(() => {}));
+  mount("custom");
+  expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(groupsSummary.groups[0].group_id);
+  expect(await screen.findByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
+  expect(screen.getByText("Output tokens: 0 (1/1 complete)")).toBeInTheDocument();
+  expect(screen.getByText("Reported cost subtotal ($): Unknown (0/1 complete)")).toBeInTheDocument();
+  expect(screen.getByText(/of 81/)).toBeInTheDocument();
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+  expect(replica.requests).toHaveLength(1);
+  expect(replica.requests[0].candidateIds).toBeNull();
+  expect(new URLSearchParams(window.location.search).has("compare")).toBe(false);
+  act(() => replica.publish((args) => ({ ...comparisonRow(args, 120, 81, 1, "dev-contributor"), generation: 2 })));
+  expect(screen.getByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
+  act(() => replica.publish((args) => comparisonRow(args, 240, 82, 2, "dev-contributor")));
+  expect(screen.getByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
+  expect(await screen.findByText("Input tokens (includes cache): 240 (1/1 complete)")).toBeInTheDocument();
+  expect(screen.getByText(/of 82/)).toBeInTheDocument();
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByText("Input tokens (includes cache): 240 (1/1 complete)")).not.toBeInTheDocument();
+  expect(screen.queryByText(/of 82/)).not.toBeInTheDocument();
+  await waitFor(() => expect(fetchCustomBenchmarkJson).toHaveBeenCalled());
+});
+
+/** An explicit supported selection is the same bounded key in the subscription and Metrics projector. */
+it("projects explicitly selected synced Metrics without calling trial observability", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&compare=${COMPARISON_CANDIDATE}`);
+  const replica = comparisonReplica((args) => comparisonRow(args, 300, 81, 1, "dev-contributor"));
+  synced.zero = replica;
+  mount("custom");
+  expect(await screen.findByText("Input tokens (includes cache): 300 (1/1 complete)")).toBeInTheDocument();
+  expect(replica.requests.some((args) => JSON.stringify(args.candidateIds) === JSON.stringify([COMPARISON_CANDIDATE]))).toBe(true);
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+});
+
+/** Choosing another row keeps its authorized page visible while only the new metrics selection warms. */
+it("retains the synced page through a cold selection and replaces only selected Metrics", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = comparisonReplica((args) => args.candidateIds === null ? comparisonRow(args, 120, 81, 1, "dev-contributor") : undefined);
+  synced.zero = replica;
+  const mounted = mount("custom");
+  expect(await screen.findByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${LOW_ROW}`);
+  mounted.rerender(<BenchmarkAnalyze source={{ kind: "custom", id: FIRST }} hasPrompts />);
+  expect(screen.getByRole("table", { name: "Model rows" })).toBeInTheDocument();
+  expect(screen.getByText(/of 81/)).toBeInTheDocument();
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+  act(() => replica.publish((args) => {
+    const row = comparisonRow(args, 120, 81, 2, "dev-contributor");
+    return args.candidateIds === null ? row : { ...row, document: { ...row.document,
+      metrics: { [LOW_ROW]: row.document.metrics[COMPARISON_CANDIDATE] } } };
+  }));
+  expect(await screen.findByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });

@@ -1,0 +1,120 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as benchmarkApi from "@/data/custom-benchmarks-client";
+import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import { useCustomBenchmark } from "@/data/custom-benchmarks-hooks";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { comparisonReplica, comparisonRow, COMPARISON_BENCHMARK } from "./zero-comparison.test-support";
+import { useZeroComparison } from "./zero-comparison";
+
+const context = vi.hoisted(() => ({ userId: "alice", zero: undefined as unknown }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: context.userId } }) }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => context.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+
+/** Display the actual parsed hook output and its fallback boundary. */
+function Probe({ benchmarkId = COMPARISON_BENCHMARK, candidateIds = null, enabled = true }: { benchmarkId?: string; candidateIds?: string[] | null; enabled?: boolean }) {
+  const value = useZeroComparison({ benchmarkId, candidateIds }, enabled);
+  return <output>{JSON.stringify(value)}</output>;
+}
+beforeEach(() => { context.userId = "alice"; context.zero = undefined; vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 }))); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+it("renders ready data immediately, preserves authorized rebuilding data, and replaces streamed counts", () => {
+  const replica = comparisonReplica(); context.zero = replica;
+  render(<Probe />);
+  expect(screen.getByRole("status")).toHaveTextContent("Synced private benchmark");
+  act(() => replica.publish((args) => ({ ...comparisonRow(args), generation: 2 })));
+  expect(screen.getByRole("status")).toHaveTextContent('"updating":true');
+  expect(screen.getByRole("status")).toHaveTextContent("Synced private benchmark");
+  act(() => replica.publish((args) => comparisonRow(args, 240, 123, 2)));
+  expect(screen.getByRole("status")).toHaveTextContent('"total":123');
+  expect(screen.getByRole("status")).toHaveTextContent('"n_input_tokens":240');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["removal", "disconnect"])("hides private content on %s and requires fresh fallback", async (event) => {
+  const replica = comparisonReplica(); context.zero = replica;
+  render(<Probe />);
+  expect(screen.getByRole("status")).toHaveTextContent("Synced private benchmark");
+  act(() => event === "removal" ? replica.publish(() => undefined) : replica.disconnect());
+  expect(screen.getByRole("status")).not.toHaveTextContent("Synced private benchmark");
+  expect(screen.getByRole("status")).toHaveTextContent('"fallbackReady":true');
+  expect(screen.getByRole("status")).toHaveTextContent('"freshAfter":');
+  if (event === "removal") await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/ge/sync/comparisons/renew", expect.objectContaining({ method: "POST", body: expect.stringContaining("requestKeys") })));
+});
+
+it("isolates viewers and exact viewport keys, rejects malformed rows, and bounds cold fallback", async () => {
+  const replica = comparisonReplica(); context.zero = replica;
+  const view = render(<Probe />);
+  context.userId = "bob";
+  view.rerender(<Probe />);
+  expect(screen.getByRole("status")).not.toHaveTextContent("Synced private benchmark");
+  context.userId = "alice";
+  view.rerender(<Probe candidateIds={[]} />);
+  expect(replica.requests.at(-1)?.candidateIds).toEqual([]);
+  act(() => replica.publish((args) => ({ ...comparisonRow(args), requestKey: "wrong" })));
+  expect(screen.getByRole("status")).not.toHaveTextContent("Synced private benchmark");
+  context.zero = undefined;
+  view.rerender(<Probe benchmarkId="22222222-2222-4222-8222-222222222222" />);
+  expect(screen.getByRole("status")).toHaveTextContent('"fallbackReady":false');
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent('"fallbackReady":true'));
+});
+
+it("deduplicates in-flight renewal and hides ready content on an authenticated refusal", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const replica = comparisonReplica(); context.zero = replica;
+    let finish!: (response: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<Probe />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(new Response(null, { status: 403 })); });
+    expect(screen.getByRole("status")).not.toHaveTextContent("Synced private benchmark");
+    expect(screen.getByRole("status")).toHaveTextContent('"fallbackReady":true');
+    act(() => replica.publish(comparisonRow));
+    expect(screen.getByRole("status")).not.toHaveTextContent("Synced private benchmark");
+  } finally { vi.useRealTimers(); }
+});
+
+it("discards a disabled viewport before resubscribing to a changed replica", () => {
+  const replica = comparisonReplica(); context.zero = replica;
+  const view = render(<Probe />);
+  expect(screen.getByRole("status")).toHaveTextContent("Synced private benchmark");
+  view.rerender(<Probe enabled={false} />);
+  act(() => replica.publish(() => undefined));
+  view.rerender(<Probe />);
+  expect(screen.getByRole("status")).not.toHaveTextContent("Synced private benchmark");
+});
+
+/** Match the header's live display and epoch-keyed background authorization read. */
+function RestFallbackProbe() {
+  const live = useZeroComparison({ benchmarkId: COMPARISON_BENCHMARK });
+  const fallback = useCustomBenchmark(context.userId, COMPARISON_BENCHMARK, live.freshAfter);
+  return <><output>{JSON.stringify(live)}</output><span>{live.document?.benchmark.name ?? fallback.data?.name ?? "waiting"}</span></>;
+}
+
+it.each(["removed", "offline replacement"])("enables fresh authorized REST after a ready provider is %s", async (transition) => {
+  context.zero = comparisonReplica();
+  const detail = vi.spyOn(benchmarkApi, "fetchCustomBenchmark")
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue(customBenchmark({ name: "Fresh authorized REST", benchmarkId: COMPARISON_BENCHMARK }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><RestFallbackProbe /></QueryClientProvider>);
+  expect(screen.getByText("Synced private benchmark")).toBeInTheDocument();
+  await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+  const replacement = comparisonReplica();
+  replacement.disconnect();
+  context.zero = transition === "removed" ? undefined : replacement;
+  view.rerender(<QueryClientProvider client={client}><RestFallbackProbe /></QueryClientProvider>);
+  expect(screen.queryByText("Synced private benchmark")).not.toBeInTheDocument();
+  expect(await screen.findByText("Fresh authorized REST")).toBeInTheDocument();
+  const state = JSON.parse(screen.getByRole("status").textContent ?? "{}");
+  expect(state.fallbackReady).toBe(true);
+  expect(Number.isFinite(state.freshAfter)).toBe(true);
+  expect(state.freshAfter).toBeGreaterThan(0);
+  expect(detail).toHaveBeenCalledTimes(2);
+});

@@ -1,6 +1,7 @@
 import {defineQueries, defineQuery} from '@rocicorp/zero';
 import {z} from 'zod';
 import {zql} from './schema.ts';
+import {comparisonArgs, comparisonRequestKey} from './comparison.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 const trialId = z.object({trialId: z.uuid()});
@@ -9,6 +10,14 @@ const trialIds = z.object({trialIds: z.array(z.uuid()).min(1).max(100)});
 
 // Every root query joins grants to the current epoch; revocation removes rows via replication.
 export const queries = defineQueries({
+  comparisons: {
+    page: defineQuery(comparisonArgs, ({args, ctx}) => zql.comparisonReads
+      .where('userId', ctx.userId).where('requestKey', comparisonRequestKey(args))
+      .where('requestKey', 'IN', ctx.allowedComparisons ?? []).where('state', 'ready')
+      .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'comparison')
+        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
+  },
   tasks: {
     get: defineQuery(taskId, ({args, ctx}) => zql.tasks.where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId])
       .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'task')

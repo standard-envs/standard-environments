@@ -87,7 +87,7 @@ export async function fetchTaxonomyRegistry(
 
 /* ── benchmarks ────────────────────────────────────────────────────────── */
 
-const benchmarkWireSchema = z.object({
+export const benchmarkWireSchema = z.object({
   benchmark_id: z.string().uuid(),
   owner_id: z.string(),
   can_edit: z.boolean().optional(),
@@ -129,7 +129,7 @@ export interface CustomBenchmark extends CustomBenchmarkFields {
 }
 
 /** Maps a benchmark read to its camel-cased client shape. */
-function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): CustomBenchmark {
+export function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): CustomBenchmark {
   return {
     benchmarkId: wire.benchmark_id,
     ownerId: wire.owner_id,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -8,7 +8,7 @@ import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { zipStore } from "@/data/zip";
-import { fetchRunObservability, fetchTrialSetObservability, ObservabilitySizeError } from "@/data/run-observability";
+import { fetchRunObservability, fetchTrialSetObservability, snapshotReport, ObservabilitySizeError } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { FourRowScroll } from "@/components/four-row-scroll";
@@ -144,21 +144,30 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
   });
 }
 
+interface ComparisonReport {
+  newest?: Analysis;
+  ready?: Analysis;
+  analyses: Analysis[];
+  metrics: MetricsReport | null;
+  metricsRevision?: number | string;
+  comparable: boolean;
+}
+
 /** Load live metrics or saved analysis; explicit size refusals never use stale fallback.
     It shows the *picked* analysis when that is a ready one of this target, else the newest ready. */
-async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, mode: "metrics" | "analysis" | "saved" = "analysis", picked?: string) {
+async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, mode: "metrics" | "analysis" | "saved" = "analysis", picked?: string, freshAfter = 0): Promise<ComparisonReport> {
   const target = candidate.target;
   if (mode === "metrics" && candidate.trialIds) {
-    const query = trialObservability(userId, candidate);
+    const query = trialObservability(userId, candidate, freshAfter);
     const metrics = await client.fetchQuery(query);
     return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
   if (!target) return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics: null, metricsRevision: undefined, comparable: false };
   if (mode === "metrics" && (target.kind === "run_group" || target.kind === "round")) {
-    const query = indexedObservability(userId, target);
+    const query = indexedObservability(userId, target, freshAfter);
     let metrics: MetricsReport;
     try { metrics = await client.fetchQuery(query); }
-    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(candidate, signal, client, userId, "saved", picked); }
+    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(candidate, signal, client, userId, "saved", picked, freshAfter); }
     return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
   const analyses = (await client.fetchQuery(analysesQuery(userId ?? undefined, target))).filter((a) => analyzedTarget(a, target) && a.agent != null && a.targetKind !== "comparison" && a.producer.startsWith("run-analysis@"));
@@ -414,11 +423,6 @@ function MetricsWorkspace({ chosen, reports, baseline }: WorkspaceProps & {
   </>;
 }
 
-/** Whether *key* is this run's report query in this workspace, whatever analysis it picked. */
-function sameRun(key: QueryKey | undefined, prefix: readonly unknown[]): boolean {
-  return key !== undefined && JSON.stringify(key.slice(0, prefix.length)) === JSON.stringify(prefix);
-}
-
 /** The analysis a `run:analysis` pick in *picks* shows for *runId*, if one names that run. */
 function pickedFor(picks: readonly string[], runId: string): string | undefined {
   return picks.find((p) => p.startsWith(`${runId}:`))?.slice(runId.length + 1);
@@ -475,23 +479,28 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
 }
 
 /** Key authorized run-group or round snapshots by user and target for shared chart/export reads. */
-function indexedObservability(userId: string | null, target: Extract<AnalysisTarget, { kind: "run_group" | "round" }>) {
+function indexedObservability(userId: string | null, target: Extract<AnalysisTarget, { kind: "run_group" | "round" }>, freshAfter = 0) {
   const kind = target.kind, groupId = kind === "run_group" ? target.groupId : target.roundId;
-  return { queryKey: ["indexed-observability", userId, groupId, kind], staleTime: 300_000,
+  return { queryKey: ["indexed-observability", userId, groupId, kind, freshAfter], staleTime: 300_000,
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal, kind) };
 }
 
 /** Key a model row's or run's exact trial set; completed trials do not change, so it never goes stale. */
-function trialObservability(userId: string | null, candidate: Candidate) {
+function trialObservability(userId: string | null, candidate: Candidate, freshAfter = 0) {
   const trialIds = [...(candidate.trialIds ?? [])].sort();
-  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(",")], staleTime: Infinity,
+  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(","), freshAfter], staleTime: Infinity,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const metrics = await fetchTrialSetObservability(candidate.id, trialIds, signal);
-      return { ...metrics, executions: metrics.executions.map((e) => {
-        const run = e.trial_id ? candidate.trialRuns?.[e.trial_id] : undefined;
-        return { ...e, ...(candidate.comparison ? { comparison: candidate.comparison } : {}), ...(run ? { lineage: { ...e.lineage, ...run } } : {}) };
-      }) };
+      return candidateMetrics(candidate, metrics);
     } };
+}
+
+/** Preserve the selected model grouping and run lineage for REST and replica metrics alike. */
+function candidateMetrics(candidate: Candidate, metrics: MetricsReport): MetricsReport {
+  return { ...metrics, executions: metrics.executions.map((entry) => {
+    const run = entry.trial_id ? candidate.trialRuns?.[entry.trial_id] : undefined;
+    return { ...entry, ...(candidate.comparison ? { comparison: candidate.comparison } : {}), ...(run ? { lineage: { ...entry.lineage, ...run } } : {}) };
+  }) };
 }
 
 /** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
@@ -615,7 +624,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const client = useQueryClient();
   const custom = source.kind === "custom";
   // A custom benchmark compares its leaderboard group's model rows; a public dataset keeps its runs and rounds.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, devUserId: identity.userId, canEdit, enabled: custom, poll: false });
+  const group = useLeaderboardComparison({ benchmarkId: source.id, devUserId: identity.userId, canEdit, enabled: custom, poll: false, candidateIds: params.has("compare") ? [...new Set(requested)].slice(0, MAX_METRICS_RUNS) : null });
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom });
   const groupRows = useMemo(() => group.query.data ? rowCandidates(group.query.data) : undefined, [group.query.data]);
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
@@ -623,7 +632,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and an edited group or a Refresh starts over, so a row the leaderboard dropped is not kept.
   const [refreshes, setRefreshes] = useState(0);
-  const comparisonKey = JSON.stringify([group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
+  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
@@ -635,7 +644,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     pages.set(group.query.data.offset, shown);
     setPaged({ key: comparisonKey, shown, pages });
   }
-  const flat = custom ? [...new Map([...paged.pages.values(), shown].flat().map((c) => [c.id, c] as const)).values()] : shown;
+  const flat = custom ? [...new Map([...(paged.key === comparisonKey ? paged.pages.values() : []), shown].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
@@ -686,12 +695,21 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
-    queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace, pickedFor(picked, c.id), c.trialIds?.join(",")],
-    queryFn: ({ signal }: { signal: AbortSignal }) => report(c, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", pickedFor(picked, c.id)),
+    queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace, pickedFor(picked, c.id), c.trialIds?.join(","), group.live.freshAfter, workspace === "metrics" && group.live.document?.metrics[c.id] !== undefined ? group.live.revision : null, comparisonKey],
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const raw = workspace === "metrics" ? group.live.document?.metrics[c.id] : undefined;
+      if (raw !== undefined) {
+        const metrics = candidateMetrics(c, await snapshotReport(raw, c.id, "round", signal));
+        return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: group.live.revision, comparable: false };
+      }
+      return report(c, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", pickedFor(picked, c.id), group.live.freshAfter);
+    },
+    enabled: workspace !== "metrics" || group.live.document?.metrics[c.id] !== undefined || group.live.fallbackReady,
     // A row's trial set is fixed, so its metrics never go stale; its analyses do, since a launch adds one.
     staleTime: workspace === "metrics" && c.trialIds ? Infinity : undefined,
     // A new pick keeps this run's current report on screen until the picked one loads.
-    placeholderData: <T,>(previous: T | undefined, previousQuery?: { queryKey: QueryKey }) => sameRun(previousQuery?.queryKey, ["analyze-metrics", identity.userId, c.target ?? c.id, workspace]) ? previous : undefined,
+    placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace] })
+      .findLast(([key, data]) => data !== undefined && key[5] === c.trialIds?.join(",") && key[6] === group.live.freshAfter && key[8] === comparisonKey)?.[1],
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   });
   const reports = useQueries({ queries: chosen.map(reportQuery) });
@@ -836,6 +854,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
+    {custom && workspace === "metrics" && group.live.document && chosen.some((candidate) => group.live.document?.metrics[candidate.id] === undefined) ? <p className="text-xs text-muted">Selected rows outside this synced page load Metrics separately.</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
     {custom ? <ModelRowSelector analyze={analyzeRows} viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />

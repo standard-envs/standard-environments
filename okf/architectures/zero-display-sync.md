@@ -17,6 +17,16 @@ sources:
   - resource: "infra/zero/bootstrap.sql"
   - resource: "infra/control-plane/dev/zero.tf"
 covers:
+  - "services/api/src/ge_api/services/comparison_reads.py"
+  - "services/api/src/ge_api/services/sync_reads.py"
+  - "services/api/src/ge_api/routers/sync_reads.py"
+  - "services/api/src/ge_api/db/tables/comparison_reads.py"
+  - "services/api/migrations/versions/20261019_comparison_reads.py"
+  - "services/worker/src/ge_worker/main.py"
+  - "web/src/lib/zero-comparison*"
+  - "web/src/components/benchmark-analyze.tsx"
+  - "web/src/components/leaderboard-group-bar.tsx"
+  - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "services/zero/**"
   - "infra/zero/**"
   - "infra/control-plane/dev/zero.tf"
@@ -48,3 +58,9 @@ The Node query ingress and Web Request handler count incoming bytes and stop upl
 VM startup installs its retrying systemd service before secret access. Each start fetches a fresh ADC token, atomically installs a published environment secret, and pulls/starts Compose; an unpublished secret retries every 30 seconds without a reboot. SQLite sort spills and other child temporary files use the same protected operator directory on the replica disk through `SQLITE_TMPDIR` and `TMPDIR`, so the container root stays read-only. The service refuses to start until the dedicated SSD is mounted; fstab and a Docker service mount dependency also guard container restoration on every boot. First-boot Docker installation verifies a pinned repository-key digest before adding the package source. The Terraform variable defaults the pilot off; development configuration records the explicitly approved enablement and image digest. Enabling it creates an e2-standard-2 in us-east1-b, a 50 GiB SSD replica disk and a separate IAM service account. It also enables Cloud SQL logical decoding, which requires a reviewed restart window. The working monthly estimate is about $63 before variable traffic, logging and WAL/storage growth; region-specific pricing must be confirmed before provisioning. The enabled pilot adds email alerts for Cloud SQL disk utilization above 80% and WAL storage above 1 GiB for five minutes, using the live-verified `Wal` metric label. Slot retention and consumer backlog still require the runbook SQL checks; no automatic logical-slot lag alert is provided. The new VM accepts cache traffic only from the main VM and SSH only from IAP. The main VM tunnel must route only the Zero sync path, leaving inspector, statz and the query endpoint private.
 
 `services/zero/README.md` defines the shared schema/query contract. `infra/zero/README.md` records the publication/bootstrap sequence, deployment prerequisites, cost assumptions and rollback. Infrastructure activation, publication bootstrap and live browser activation are separately verified operational steps. Static checks and mocked authorization tests cannot establish provider replication or browser acceptance.
+
+Custom-benchmark Leaderboard and Analyze can now consume `comparisons.page` directly: a viewer-scoped, versioned benchmark display, group summary, exact leaderboard page and supported selected-row observability inputs. The worker calls the existing authoritative readers rather than duplicating scoring. REST still handles cold/unsupported reads, fresh mutation/editor authorization, analysis reports/history, public catalogs and other lists. A ready replica page removes its corresponding aggregate GETs as rendering prerequisites; source implementation alone does not prove hosted browser delivery or navigation latency.
+
+Comparison requests have a stable route/selection key, fixed page size 50, at most eight selected candidate IDs, a 4 MiB document cap, 32 active keys per viewer and 256 globally. Source triggers enqueue dependent benchmarks through OLD/NEW membership/task-family and retry/regrade lineage. Ordinary updates retain the last authorized consistent document during rebuilding; generation/lease/epoch checks prevent stale publication. Epoch changes require a fresh authorized publication, including conservative topology changes that may briefly withhold the page. Purge/deletion clears data synchronously; deleting benchmarks refuse preparation. Mounted-key renewal is independent of rendering, runs every 60 seconds and reacts promptly to authorization loss. Inactive requests expire after ten minutes; dirty failures stop serving an old document after ten minutes.
+
+The application migration/release and the existing pilot's publication/image upgrade remain distinct. `upgrade-comparisons.sql` extends only the derived display allowlist and is repeatable through the existing migrator connector. The Zero image still needs a separately reviewed immutable-digest metadata rollout, followed by runtime/browser acceptance; no new VM, IAM permission or spending change is introduced by this path.

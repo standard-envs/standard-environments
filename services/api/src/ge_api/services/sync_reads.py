@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, RunGroup, Task, Trial
 from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
+from ge_api.services.comparison_reads import ComparisonSelection
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.task_access import visible_to
@@ -38,6 +39,7 @@ class SyncAuthorizationRequest(BaseModel):
     """A bounded set; empty requests still revalidate the caller's identity."""
 
     resources: list[SyncResource] = Field(default_factory=list, max_length=100)
+    comparisons: list[ComparisonSelection] = Field(default_factory=list, max_length=8)
 
 
 def signing_key(settings: ApiSettings) -> str:
