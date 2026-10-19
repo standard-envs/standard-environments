@@ -263,6 +263,8 @@ export function Refinement({
           <details>
             <summary className="cursor-pointer font-medium">Skill files · {folders.length} skills · {selectedPaths.length} files selected</summary>
             <div className="mt-2 overflow-hidden rounded-[10px] border border-border-soft">
+              {/* Rows span several fieldsets, but the viewport is observed and every render
+                  re-measures, so a rail resize or new rows still recompute the six-row height. */}
               <FourRowScroll label="Skill files" rows={6} rowSelector="[data-file-row]">
                 {folders.map((folder) => {
                   const files = target?.paths.filter((path) => path.startsWith(`${folder}/`)) ?? [];

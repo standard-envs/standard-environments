@@ -529,6 +529,7 @@ it("lists every file in a scrolling list that names files below their shared fol
   });
   mount();
   await user.click(screen.getByText("Refine a skill"));
+  await user.click(await screen.findByText(/^Skill files ·/));
   const list = await screen.findByRole("region", { name: "Skill files" });
   const architecture = within(list).getByRole("checkbox", { name: paths[1] });
   expect(architecture).toBeChecked();
