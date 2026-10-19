@@ -13,7 +13,6 @@ import re
 import statistics
 import sys
 from collections.abc import Callable
-from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +111,7 @@ class Run:
         self.by_task = ra_common.rounds(self.index)
         self.results = ra_check.check_all(out, self.index)
         self.judged: dict[str, dict[str, Any]] = {}
+        self.measured: dict[str, dict[str, Any]] = {}
         self.blocks: dict[str, dict[str, Any]] = {}
         for task_id, (state, _) in self.results.items():
             if state != "valid":
@@ -174,10 +174,13 @@ class Run:
             "error_types": dict(sorted(errors.items(), key=lambda item: (-item[1], item[0]))),
         }
 
-    @cached_property
-    def measured(self) -> dict[str, dict[str, Any]]:
-        """Each execution's usage measures, read once by the extractor that writes metrics.json."""
-        return {e["execution_id"]: ra_metrics.execution(self.out, e)["metrics"] for e in self.index["executions"]}
+    def measure(self, execution: dict[str, Any]) -> dict[str, Any]:
+        """One execution's usage measures, read by the extractor that writes metrics.json and only
+        when a table needs them, so a one-group step reads only that group's files."""
+        found = self.measured.get(execution["execution_id"])
+        if found is None:
+            found = self.measured[execution["execution_id"]] = ra_metrics.execution(self.out, execution)["metrics"]
+        return found
 
     def target(self, execution: dict[str, Any]) -> str:
         """The harness, model and reasoning effort an execution ran on, as one table cell."""
@@ -197,7 +200,7 @@ class Run:
         lines = ["| " + " | ".join(headings) + " |", "|" + "---|" * len(headings)]
         for name, executions in sorted(targets.items()):
             rewards = [e["reward"] for e in executions if e["outcome"] == "scored" and e["reward"] is not None]
-            measured = [self.measured[e["execution_id"]] for e in executions]
+            measured = [self.measure(e) for e in executions]
             cells = [usage_cell(measured, key, combine, unit) for _, key, combine, unit in USAGE_COLUMNS]
             reward = round(statistics.mean(rewards), 4) if rewards else UNKNOWN
             lines.append(f"| {name} | {len(executions)} | {reward} | " + " | ".join(cells) + " |")
@@ -248,7 +251,7 @@ class Run:
 
     def execution_usage(self, execution: dict[str, Any]) -> str:
         """One execution's agent minutes and cost, for the task table."""
-        measured = [self.measured[execution["execution_id"]]]
+        measured = [self.measure(execution)]
         minutes = usage_cell(measured, "agent_execution_seconds", "sum", "minutes")
         return f"{minutes} agent min, {usage_cell(measured, 'cost_usd', 'sum', 'usd')}"
 
@@ -497,9 +500,13 @@ class Run:
         return self.master_current() and not self.run_block_problems()
 
 
-def write_metrics(run: Run) -> None:
-    """metrics.json from what is on disk now, so the summary agents can read it; finish rewrites it."""
-    ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
+def write_metrics(run: Run, *, only_if_stale: bool = False) -> None:
+    """metrics.json from what is on disk now, so the summary agents can read it; finish rewrites it.
+    A group step skips it while it is newer than run.json, since every group would write the same file."""
+    path = run.out / "metrics.json"
+    if only_if_stale and path.is_file() and path.stat().st_mtime >= (run.out / ra_common.INDEX_NAME).stat().st_mtime:
+        return
+    ra_common.write_json(path, ra_metrics.report(run.out, run.index, run.judged))
 
 
 def file_list(run: Run, paths: list[Path]) -> str:
@@ -509,7 +516,7 @@ def file_list(run: Run, paths: list[Path]) -> str:
 
 def write_group_briefs(run: Run, only: str | None = None) -> dict[str, Any]:
     """Write a brief for each capability group (or just `only`) whose reports are missing or out of date."""
-    write_metrics(run)
+    write_metrics(run, only_if_stale=True)
     briefs, reused = [], []
     for capability in run.reported():
         if only is not None and capability != only:

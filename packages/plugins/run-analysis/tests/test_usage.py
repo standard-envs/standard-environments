@@ -8,7 +8,9 @@ import statistics
 from pathlib import Path
 
 import ra_common
+import ra_metrics
 import ra_plan
+import ra_report
 from ra_test_support import TASK_PASSED_ONCE
 from test_habits import _finish, _reports
 
@@ -99,3 +101,35 @@ def test_a_run_setup_suggestion_needs_no_habits_but_must_cite_a_number(analyzed,
         "habits": [],
         **cited,
     }
+
+
+def test_two_writers_of_one_file_do_not_take_each_others_temporary_file(tmp_path, monkeypatch):
+    """Review (Codex P1, #1107): up to three group steps run at once and each writes metrics.json; a shared
+    `.part` path let one writer's replace take the other's file, which then failed with FileNotFoundError."""
+    target, replace, nested = tmp_path / "metrics.json", ra_common.os.replace, []
+
+    def replace_after_another_writer(source, dest):
+        """Let a second writer finish between this writer's write and its replace."""
+        if not nested:
+            nested.append(True)
+            ra_common.write_text(target, "theirs\n")
+        replace(source, dest)
+
+    monkeypatch.setattr(ra_common.os, "replace", replace_after_another_writer)
+    ra_common.write_text(target, "mine\n")
+    assert target.read_text() == "mine\n" and [p.name for p in tmp_path.iterdir()] == ["metrics.json"]
+
+
+def test_one_groups_step_reads_only_its_own_executions_files(analyzed, out, capsys, monkeypatch):
+    """Review (Codex P2, #1107): each `groups --capability` step read every execution's files, twice, so the
+    work grew with tasks times groups. It now reads only its group's, once metrics.json is current."""
+    _reports(out, capsys, {"suggestions": [], "verdicts": []})
+    run = ra_report.Run(out)
+    capability, task_ids = next(iter(run.capabilities().items()))
+    mine = {e["execution_id"] for t in task_ids for e in run.by_task[t]}
+    read, extract = [], ra_metrics.execution
+    monkeypatch.setattr(ra_metrics, "execution", lambda o, e: read.append(e["execution_id"]) or extract(o, e))
+    (out / "sections" / capability / "summary.md").unlink()
+
+    assert ra_report.main(["groups", "--out", str(out), "--capability", capability, "--json"]) == 0
+    assert read and set(read) <= mine and len(read) == len(set(read))

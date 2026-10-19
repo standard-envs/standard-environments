@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -40,6 +41,8 @@ TASK_SUGGESTION_WHERE = ("grader", "environment")
 #: How the run is configured (model, effort, harness, caching); it rests on the usage table, not on habits.
 RUN_SETUP = "run_setup"
 RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt", RUN_SETUP)
+#: One job has no master, so every kind stays task-scoped there, run_setup as agent_setup has since
+#: 0.5.0; the next one-job analysis judges it by task name (prior_suggestions), so none is lost.
 SUGGESTION_WHERE = ("task_prompt", *TASK_SUGGESTION_WHERE, "agent_setup", RUN_SETUP)
 #: A run suggestion cites this many tasks that recorded its habit, or every task in a smaller run.
 RUN_SUGGESTION_TASKS = 2
@@ -79,11 +82,19 @@ def load_config(name: str) -> dict[str, Any]:
 
 
 def write_text(path: Path, text: str) -> None:
-    """Write a file whole or not at all."""
+    """Write a file whole or not at all; each writer has its own temporary file, so group steps
+    running at once never replace one another's half-written copy."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
-    part.write_text(text, encoding="utf-8")
-    os.replace(part, path)
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".part")
+    part = Path(name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        part.chmod(0o644)
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def write_json(path: Path, value: Any) -> None:
