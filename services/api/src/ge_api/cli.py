@@ -609,7 +609,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Agent whose uncosted trials are priced.",
     )
     pricing_backfill.add_argument(
-        "--limit", type=int, default=None, help="Price at most this many trials."
+        "--limit",
+        type=int,
+        default=None,
+        help="Change at most this many trials: summary repairs first, then pricing.",
     )
     pricing_backfill.add_argument(
         "--dry-run", action="store_true", help="Report without changing rows."
@@ -3859,7 +3862,13 @@ async def _run_pricing_backfill(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             limit=args.limit,
         )
-    for field in ("scanned", "would_update", "updated", "skipped_unpriced"):
+    for field in (
+        "scanned",
+        "would_update",
+        "updated",
+        "skipped_unpriced",
+        "summaries_repaired",
+    ):
         print(f"{field.replace('_', ' '):20s} {getattr(report, field)}")
     return 0
 

@@ -285,6 +285,22 @@ def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:
     return metric_number(sum(costs)) if estimated else None
 
 
+def with_measured_trial_cost(
+    summary: Mapping[str, Any], cost: int | float
+) -> dict[str, Any]:
+    """`summary` with the trial's measured cost covering every trajectory and any
+    estimate cleared, as ingestion and the pricing backfill both record it."""
+    result = dict(summary)
+    result.update(
+        known_cost_usd=cost,
+        cost_usd_covered_trajectories=result.get("total_trajectories", 0),
+        estimated_cost_usd=None,
+        estimated_trajectories=0,
+        pricing_basis=None,
+    )
+    return result
+
+
 def with_recorded_job_cost(
     summary: Mapping[str, Any] | None, cost: int | float | None
 ) -> dict[str, Any] | None:

@@ -20,6 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Trial
 from ge_api.services.cost_metrics_backfill import sync_cost_attribution
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    with_measured_trial_cost,
+)
 from ge_core.models.trial import CostMeasurementSource
 
 #: Agents whose Harbor adapter prices aggregate tokens, with that adapter's slug
@@ -48,6 +52,49 @@ class HarborPricingBackfillReport:
     would_update: int = 0
     updated: int = 0
     skipped_unpriced: int = 0
+    summaries_repaired: int = 0
+
+
+def _stamp_summary(trial: Trial) -> None:
+    """Record the trial's cost in its usage summary, as ingestion does, so readers
+    that trust the summary see the same cost as the trial row."""
+    summary = trial.harbor_payload.get(RETAINED_METRICS_KEY)
+    if isinstance(summary, dict) and trial.cost_usd is not None:
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            RETAINED_METRICS_KEY: with_measured_trial_cost(summary, trial.cost_usd),
+        }
+
+
+async def _repair_stale_summaries(
+    session: AsyncSession, agent_name: str, *, dry_run: bool, limit: int | None
+) -> int:
+    """Stamp costs this backfill wrote before it kept summaries in step; ingestion
+    always stamps its own, so only those trials still read as unpriced or partial."""
+    summary = Trial.harbor_payload[RETAINED_METRICS_KEY]
+    stale = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(
+                Trial.agent_name == agent_name,
+                Trial.cost_measurement_source == CostMeasurementSource.HARBOR_CONTEXT,
+                Trial.cost_usd > 0,
+                sa.func.jsonb_typeof(summary) == "object",
+                sa.or_(
+                    summary["known_cost_usd"].astext.is_(None),
+                    summary["cost_usd_covered_trajectories"].astext.is_distinct_from(
+                        summary["total_trajectories"].astext
+                    ),
+                ),
+            )
+            .order_by(Trial.ingested_at, Trial.trial_id)
+            .limit(limit)
+        )
+    )
+    if not dry_run:
+        for trial in stale:
+            _stamp_summary(trial)
+    return len(stale)
 
 
 async def backfill_harbor_pricing(
@@ -58,8 +105,8 @@ async def backfill_harbor_pricing(
     dry_run: bool = False,
     limit: int | None = None,
 ) -> HarborPricingBackfillReport:
-    """Give up to `limit` uncosted trials with tokens their Harbor adapter's cost,
-    labelled `harbor_context`; unpriced models stay empty."""
+    """Repair stale summaries, then give uncosted trials with tokens their Harbor
+    adapter's cost (`harbor_context`), changing at most `limit` trials in all."""
     decorations = AGGREGATE_PRICED_AGENTS[agent_name]
     statement = (
         sa.select(Trial)
@@ -75,7 +122,11 @@ async def backfill_harbor_pricing(
         .order_by(Trial.ingested_at, Trial.trial_id)
     )
     trials = list(await session.scalars(statement))
-    report = HarborPricingBackfillReport()
+    report = HarborPricingBackfillReport(
+        summaries_repaired=await _repair_stale_summaries(
+            session, agent_name, dry_run=dry_run, limit=limit
+        )
+    )
     published = {**litellm.model_cost, **price_map}
 
     def price(trial: Trial) -> float | None:
@@ -94,8 +145,10 @@ async def backfill_harbor_pricing(
             litellm.model_cost = bundled
 
     for trial in trials:
-        # The limit counts priced trials, so unpriceable rows never fill the window.
-        if limit is not None and report.would_update + report.updated >= limit:
+        # The limit counts changed trials (repairs first), so unpriceable rows never
+        # fill the window.
+        changed = report.summaries_repaired + report.would_update + report.updated
+        if limit is not None and changed >= limit:
             break
         report.scanned += 1
         cost = price(trial)
@@ -108,6 +161,7 @@ async def backfill_harbor_pricing(
             continue
         trial.cost_usd = cost
         trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+        _stamp_summary(trial)
         await sync_cost_attribution(session, trial)
         report.updated += 1
     return report

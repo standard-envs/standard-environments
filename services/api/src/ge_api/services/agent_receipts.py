@@ -47,8 +47,18 @@ def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
     )
     receipt_root = sa.orm.aliased(Trial, name="receipt_root")
     receipt = sa.orm.aliased(Trial, name="agent_receipt")
+    lineage_job = sa.orm.aliased(JobSubmission, name="agent_receipt_job")
+    # A job never started (no attempt charged) with no trial ran no agent, so it adds
+    # no receipt instead of an unknown one; a started job without a trial stays unknown.
     receipt_jobs = (
         sa.select(agent_lineage.c.root_trial_id, agent_lineage.c.lineage_job_id)
+        .join(lineage_job, lineage_job.job_id == agent_lineage.c.lineage_job_id)
+        .where(
+            sa.or_(
+                lineage_job.started_at.is_not(None),
+                sa.exists().where(Trial.job_id == lineage_job.job_id),
+            )
+        )
         .distinct()
         .cte("distinct_agent_receipt_jobs")
     )
