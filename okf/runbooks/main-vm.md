@@ -680,7 +680,7 @@ The main VM alone sets `GE_WORKER_BILLING_SYNC_ENABLED=true`, so its worker impo
 
 ## Alerts (2026-10-18)
 
-Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The alerts read the `gcplogs` lines of `api`, `worker` and `identity-sync`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`).
+Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The channel is keyed `primary`, so a new address updates it in place; keyed by address, the change failed because GCP refuses to delete a channel its policies still name. The alerts read the `gcplogs` lines of `api`, `worker` and `identity-sync`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`).
 
 - **GE critical log line**: a CRITICAL line, at most one email per 5 minutes. Expect `worker refused to poll`, `worker crashed` or `worker stalled`. A stall is followed by every thread's stack in the same container's lines; the worker then exits 70 and compose restarts it.
 - **GE error log lines**: ERROR lines in a 5-minute window, one incident per service and logger, closed after 30 quiet minutes. Read the lines with `jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR "` on that service.

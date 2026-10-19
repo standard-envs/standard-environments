@@ -1,0 +1,26 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-alert-channel-key"
+  at: "2026-10-19T14:38:01Z"
+  kind: reread
+  status: pass
+  method: "Read the alert_email sentences in both notes against main.tf's notification channel, its moved block and main_vm.tftest.hcl; the rest of each note was not re-read."
+  details: "The alert channel is keyed primary instead of by address, so a new alert_email updates it in place."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-alert-channel-key"
+  at: "2026-10-19T14:38:01Z"
+  kind: reread
+  status: pass
+  method: "Read the alert_email sentences in both notes against main.tf's notification channel, its moved block and main_vm.tftest.hcl; the rest of each note was not re-read."
+  details: "The alert channel is keyed primary instead of by address, so a new alert_email updates it in place."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/fix-alert-channel-key"
+  at: "2026-10-19T14:38:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because main.tf changed. Searched the note for alert, notification and main.tf: no passage names the alert channel. Not otherwise re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/fix-alert-channel-key"
+  at: "2026-10-19T14:38:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed (one clause on the alert channel key). Searched the note for alert and notification: no passage names the alert channel. Not otherwise re-read."

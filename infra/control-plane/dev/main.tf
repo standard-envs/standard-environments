@@ -61,12 +61,18 @@ module "ge_database" {
 }
 
 # Where every alert in this root emails; the address is in dev.auto.tfvars.
+# Keyed by a fixed name, so a new address edits the channel instead of replacing it under its policies.
 resource "google_monitoring_notification_channel" "alerts" {
-  for_each     = var.alert_email != null ? toset([var.alert_email]) : toset([])
+  for_each     = var.alert_email != null ? { primary = var.alert_email } : {}
   display_name = "GE dev alerts"
   type         = "email"
   labels = {
     email_address = each.value
   }
   depends_on = [google_project_service.required]
+}
+
+moved {
+  from = google_monitoring_notification_channel.alerts["davidbzyk@gmail.com"]
+  to   = google_monitoring_notification_channel.alerts["primary"]
 }
