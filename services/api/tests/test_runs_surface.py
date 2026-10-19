@@ -2011,7 +2011,7 @@ async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
 async def test_a_catalog_route_reports_the_providers_default_effort(
     client, session: AsyncSession, users
 ) -> None:
-    """A platform route freezes only its catalog reasoning; nothing self-hosted shows."""
+    """A platform route freezes only its catalog reasoning, no self-hosted fields."""
     from decimal import Decimal
 
     from ge_api.db.tables import JobGatewayRoute
