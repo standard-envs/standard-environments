@@ -22,7 +22,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { API_BASE_URL } from "@/lib/api-base";
 import { EvidencePicker } from "./evidence-picker";
-import { Refinement } from "./refinement";
+import { Refinement, type RefinementHandle } from "./refinement";
 import { Experiment } from "./experiment";
 import { AssistantMessage, UserMessage, messages } from "./transcript";
 import styles from "./conversation.module.css";
@@ -68,6 +68,10 @@ export function Conversation({
   const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState<QaTurn | null>(null);
   const [savingContext, setSavingContext] = useState(false);
+  const [mode, setMode] = useState("question");
+  const [canRefine, setCanRefine] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const refinement = useRef<RefinementHandle>(null);
   const contextSavePending = useRef(false);
   const pending = useRef<{ message: string; id: string } | null>(null);
   const [activity, setActivity] = useState("");
@@ -248,14 +252,20 @@ export function Conversation({
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
-    isSendDisabled: savingContext || !row,
+    isSendDisabled: savingContext || preparing || !row || (mode === "refine" && (!canRefine || active || sending)),
     onNew: async (message) => {
-      await send(
-        message.content
+      const text = message.content
           .filter((part) => part.type === "text")
           .map((part) => part.text)
-          .join("\n"),
-      );
+          .join("\n");
+      if (mode === "refine") {
+        setPreparing(true);
+        try {
+          if (!await refinement.current?.prepare(text)) throw new MessageNotSentError("Refinement was not prepared. Review the controls and try again.");
+        } finally {
+          setPreparing(false);
+        }
+      } else await send(text);
     },
     onCancel: async () => {
       await action("/interrupt");
@@ -269,7 +279,8 @@ export function Conversation({
     );
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="max-h-[40%] shrink-0 overflow-y-auto" aria-label="Task QA controls">
         {row ? (
           <EvidencePicker
             key={row.context_revision}
@@ -283,9 +294,11 @@ export function Conversation({
             analyze={analyze}
           />
         ) : null}
-        {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}
+        {row ? <Refinement ref={refinement} row={row} benchmarkId={benchmarkId} active={mode === "refine"}
+          onAvailabilityChange={setCanRefine} onObjectiveChange={(objective) => runtime.thread.composer.setText(objective)} /> : null}
+        </div>
         <ThreadPrimitive.Viewport
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto rounded-t-xl rounded-b-none border border-border-soft border-b-0 p-3"
+          className={`paper ${styles.chatPaper} min-h-20 flex-1 space-y-4 overflow-y-auto rounded-t-xl rounded-b-none border border-border-soft border-b-0 p-3`}
         >
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
@@ -451,7 +464,7 @@ export function Conversation({
           className="shrink-0 space-y-2 rounded-t-none rounded-b-xl border border-border-soft border-t-0 p-3"
         >
           <div aria-live="polite" className="text-xs text-muted">
-            {sending
+            {preparing ? "Preparing refinement…" : sending
               ? "Sending…"
               : active
                 ? activity || "Task QA is working…"
@@ -465,17 +478,26 @@ export function Conversation({
             </p>
           ) : null}
           <ComposerPrimitive.Root className="rounded border border-border-soft p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1">
+            <label className="flex items-center gap-2 pb-2 text-xs">
+              Action
+              <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
+                className="min-w-0 rounded border border-border-soft bg-panel px-2 py-1 text-sm"
+                onChange={(event) => setMode(event.target.value)}>
+                <option value="question">Ask a question</option>
+                <option value="refine">Refine skills</option>
+              </select>
+            </label>
             <ComposerPrimitive.Input
               aria-label="Message Task QA"
-              placeholder="Ask about the selected tasks and runs…"
+              placeholder={mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…"}
               className={`paper ${styles.chatPaper} min-h-20 w-full resize-none rounded p-2 text-sm caret-accent outline-none placeholder:text-faint`}
             />
             <div className="flex justify-end gap-2">
-              <ComposerPrimitive.Cancel disabled={sending} className="button-secondary">
+              <ComposerPrimitive.Cancel disabled={sending || preparing} className="button-secondary">
                 Stop
               </ComposerPrimitive.Cancel>
               <ComposerPrimitive.Send className="button-primary">
-                Send
+                {mode === "refine" ? "Prepare refinement" : "Send"}
               </ComposerPrimitive.Send>
             </div>
           </ComposerPrimitive.Root>

@@ -28,8 +28,10 @@ from ge_api.leaderboard_budget import (
 )
 from ge_api.schemas import BenchmarkLeaderboardSettings, LeaderboardGroupsRead
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT, public_reasoning_effort
 from ge_api.services.leaderboard_groups import comparison_exclusion, read_groups
 from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.runs import config_agent_entries
 from ge_api.services.visibility import (
     job_evidence_allowed,
@@ -38,6 +40,9 @@ from ge_api.services.visibility import (
 )
 from ge_api.task_qa_schemas import MAX_SELECTED_RUNS
 from ge_core.harbor.harness_releases import pinned_version
+from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -204,6 +209,8 @@ async def _load_executions(
             Trial.trial_id.label("trial_id"),
             Trial.agent_name.label("agent_name"),
             Trial.model_name.label("model_name"),
+            Trial.model_provider.label("model_provider"),
+            Trial.resolved_model_name.label("resolved_model_name"),
             Trial.agent_version.label("agent_version"),
             Trial.evaluation_config.label("evaluation_config"),
             Trial.task_digest.label("trial_task_digest"),
@@ -252,16 +259,83 @@ def _configured_agents(config: dict[str, Any] | None) -> list[dict[str, Any]]:
         name, model = entry.get("name"), entry.get("model_name")
         if not isinstance(name, str) or not name:
             continue
+        effort = public_reasoning_effort(harness=name, kwargs=entry.get("kwargs"))
         agents.append(
             {
                 "harness": name,
                 "model_name": model if isinstance(model, str) else None,
                 "harness_version": pinned_version(name, entry.get("kwargs")),
+                "model_identity": _model_fields(
+                    name,
+                    model,
+                    effort=effort,
+                ),
+                "effort_explicit": effort not in (None, PROVIDER_DEFAULT),
             }
         )
         if len(agents) > leaderboard_budget.MAX_READ_ROWS:
             raise capacity_error()
     return agents
+
+
+def _model_fields(
+    harness: str,
+    model: object,
+    *,
+    provider: str | None = None,
+    effort: str | None = None,
+    canonical: bool = False,
+) -> dict[str, Any]:
+    """Use the leaderboard's model and effort identity, retaining unproven names."""
+    name = model if isinstance(model, str) and model else None
+    if not canonical and name:
+        known_prefixes = {
+            row.harbor_model_prefix for row in MODEL_PROVIDERS.values()
+        } | {SELF_HOSTED_MODEL_PREFIX}
+        row = provider_row_for_harness(harness)
+        if row is not None:
+            prefix = next(
+                (
+                    prefix
+                    for prefix in (row.harbor_model_prefix, *row.earlier_prefixes)
+                    if name.startswith(f"{prefix}/")
+                ),
+                None,
+            )
+            candidate = name.removeprefix(f"{prefix}/") if prefix else name
+            if row.admits_model(candidate) and (
+                provider is None
+                or provider in (row.harbor_model_prefix, *row.earlier_prefixes)
+            ):
+                name, provider = candidate, row.harbor_model_prefix
+        prefix, separator, candidate = name.partition("/")
+        if separator and prefix in known_prefixes and provider in (None, prefix):
+            name, provider = candidate, prefix
+    identity = {
+        "model_name": name,
+        "model_provider": provider,
+        "reasoning_effort": effort,
+    }
+    return {**identity, "model_key": canonical_run_group_digest(identity)}
+
+
+def _matches_configuration(
+    observed: dict[str, Any], configured: dict[str, Any]
+) -> bool:
+    """Match known model and effort without inventing a second defaulted attempt."""
+    return (
+        observed["harness"] == configured["harness"]
+        and all(
+            observed["model_identity"][key] == configured["model_identity"][key]
+            for key in ("model_name", "model_provider")
+        )
+        and (
+            not configured["effort_explicit"]
+            or observed["model_identity"]["reasoning_effort"] is None
+            or observed["model_identity"]["reasoning_effort"]
+            == configured["model_identity"]["reasoning_effort"]
+        )
+    )
 
 
 def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
@@ -294,18 +368,30 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
             metadata = row["evaluation_config"] or {}
             harness = metadata.get("harness") or row["agent_name"]
             model = metadata.get("model_name") or row["model_name"]
+            identity = _model_fields(
+                harness,
+                metadata.get("model_name") or row.get("resolved_model_name") or model,
+                provider=metadata.get("model_provider") or row.get("model_provider"),
+                effort=metadata.get("reasoning_effort"),
+                canonical=bool(metadata.get("model_provider")),
+            )
             matches = [
                 a
                 for a in configured
-                if a["harness"] == harness and a["model_name"] == model
+                if _matches_configuration(
+                    {"harness": harness, "model_identity": identity}, a
+                )
             ]
             pin = matches[0]["harness_version"] if len(matches) == 1 else None
+            if len(matches) == 1 and identity["reasoning_effort"] is None:
+                identity = matches[0]["model_identity"]
             agent = {
                 "harness": harness,
                 "model_name": model,
                 "harness_version": metadata.get("harness_version")
                 or row["agent_version"]
                 or pin,
+                "model_identity": identity,
             }
             observed.append(agent)
             choices.append(_execution_choice(row, agent, indexed=True))
@@ -314,8 +400,7 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
         ):
             for agent in configured or ([{}] if not observed else []):
                 if not any(
-                    a["harness"] == agent["harness"]
-                    and a["model_name"] == agent["model_name"]
+                    _matches_configuration(a, agent)
                     and (
                         not agent["harness_version"]
                         or a["harness_version"] == agent["harness_version"]
@@ -344,6 +429,7 @@ def _execution_choice(
         or row["job_task_digest"],
         "trial_id": str(row["trial_id"]) if indexed else None,
         "model": agent.get("model_name") or "Unspecified model",
+        **agent.get("model_identity", _model_fields("", None)),
         "harness": agent.get("harness") or "Unknown",
         "version": agent.get("harness_version") or "Unknown",
         "status": row["status"].value,

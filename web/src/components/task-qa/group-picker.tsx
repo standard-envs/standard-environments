@@ -24,8 +24,14 @@ export interface EvidenceExecution {
   job_id: string;
   task_id: string;
   task_name: string;
+  task_org?: string;
+  task_version?: number;
   trial_id: string | null;
   model: string;
+  model_key?: string | null;
+  model_name?: string | null;
+  model_provider?: string | null;
+  reasoning_effort?: string | null;
   harness: string;
   version: string;
   status: string;
@@ -47,6 +53,8 @@ const emptyFilter: QaEvidenceFilter = {
   harness: "",
   version: "",
   run_id: "",
+  model_keys: null,
+  task_ids: null,
 };
 
 /** Narrow a saved group's executions without changing its comparison settings. */
@@ -60,6 +68,8 @@ export function filterExecutions(
     .filter(
       (row) =>
         (!filter.model || row.model === filter.model) &&
+        (filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
+        (filter.task_ids == null || filter.task_ids.includes(row.task_id)) &&
         (!filter.harness || row.harness === filter.harness) &&
         (!filter.version || row.version === filter.version) &&
         (!filter.run_id || row.run_id === filter.run_id),
@@ -237,10 +247,20 @@ export function GroupPicker({
     harness: "",
     version: "",
     run_id: "",
+    model_keys: null,
+    task_ids: null,
   });
   const modelRows = base.filter(
-    (row) => !filter.model || row.model === filter.model,
+    (row) => (!filter.model || row.model === filter.model) &&
+      (filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
+      (filter.task_ids == null || filter.task_ids.includes(row.task_id)),
   );
+  const models = [...new Map(base.map((row) => [row.model_key ?? row.model, row])).entries()];
+  const tasks = [...new Map(base.map((row) => [row.task_id,
+    `${row.task_org ? `${row.task_org}/` : ""}${row.task_name}${row.task_version == null ? "" : ` · v${row.task_version}`}`,
+  ])).entries()];
+  const selectedModels = filter.model_keys ?? models.filter(([, row]) => !filter.model || row.model === filter.model).map(([key]) => key);
+  const selectedTasks = filter.task_ids ?? tasks.map(([id]) => id);
   const harnessRows = modelRows.filter(
     (row) => !filter.harness || row.harness === filter.harness,
   );
@@ -295,31 +315,50 @@ export function GroupPicker({
         </p>
       )}
       {group && (
+        <>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <details className="min-w-0">
+            <summary className="cursor-pointer">Models ({selectedModels.length}/{models.length})</summary>
+            <div className="max-h-48 space-y-1 overflow-y-auto py-2">
+              <div className="flex gap-3 text-xs">
+                <button onClick={() => change({ model: "", model_keys: null, run_id: "" })}>All models</button>
+                <button onClick={() => change({ model: "", model_keys: [], run_id: "" })}>Clear models</button>
+              </div>
+              {models.map(([key, row]) => (
+                <label key={key} className="flex items-start gap-2 py-1 text-xs">
+                  <input type="checkbox" aria-label={`Evidence model ${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}`}
+                    checked={selectedModels.includes(key)} onChange={() => change({ model: "",
+                      model_keys: selectedModels.includes(key) ? selectedModels.filter((value) => value !== key) : [...selectedModels, key],
+                      run_id: "" })} />
+                  <span className="min-w-0 break-words">{row.model_name ?? displayModelName(row.model) ?? row.model}
+                    {row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}
+                    {row.model_provider ? <span className="block text-muted">{row.model_provider}</span> : null}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </details>
+          <details className="min-w-0">
+            <summary className="cursor-pointer">Tasks ({selectedTasks.length}/{tasks.length})</summary>
+            <div className="max-h-48 space-y-1 overflow-y-auto py-2">
+              <div className="flex gap-3 text-xs">
+                <button onClick={() => change({ task_ids: null, run_id: "" })}>All tasks</button>
+                <button onClick={() => change({ task_ids: [], run_id: "" })}>Clear tasks</button>
+              </div>
+              {tasks.map(([id, name]) => (
+                <label key={id} className="flex items-start gap-2 py-1 text-xs">
+                  <input type="checkbox" checked={selectedTasks.includes(id)}
+                    onChange={() => change({ task_ids: selectedTasks.includes(id)
+                      ? selectedTasks.filter((value) => value !== id) : [...selectedTasks, id], run_id: "" })} />
+                  <span className="min-w-0 break-words">{name}</span>
+                </label>
+              ))}
+            </div>
+          </details>
+        </div>
         <details>
-          <summary className="cursor-pointer">Narrow selection</summary>
+          <summary className="cursor-pointer">Harness and run</summary>
           <div className="grid gap-3 py-3 sm:grid-cols-2">
-            <label>
-              Model{" "}
-              <select
-                aria-label="Evidence model"
-                value={filter.model}
-                onChange={(event) =>
-                  change({
-                    model: event.target.value,
-                    harness: "",
-                    version: "",
-                    run_id: "",
-                  })
-                }
-              >
-                <option value="">All models</option>
-                {[...new Set(base.map((row) => row.model))].map((model) => (
-                  <option key={model} value={model}>
-                    {displayModelName(model) ?? model}
-                  </option>
-                ))}
-              </select>
-            </label>
             <label>
               Harness{" "}
               <select
@@ -386,6 +425,7 @@ export function GroupPicker({
             Use whole group
           </button>
         </details>
+        </>
       )}
       {group && draft.group_ids.length === 0 && (
         <p role="status">

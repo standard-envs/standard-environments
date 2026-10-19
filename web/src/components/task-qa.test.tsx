@@ -377,6 +377,86 @@ it.each([
     .toHaveAttribute("href", expect.stringContaining("/artifacts/0"));
 });
 
+/** Mode changes reuse the visible composer and do not submit a chat turn. */
+it("uses one composer for questions and refinement objectives", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], default_paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) return { refinement_id: "prepared" };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Check evidence before proposing changes");
+  await user.selectOptions(screen.getByLabelText("Message action"), "refine");
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  expect(input).toHaveValue("Check evidence before proposing changes");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective: "Check evidence before proposing changes", parent_id: null })));
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/launch"))).toBe(false);
+});
+
+/** A refused preparation leaves the shared objective available for correction or retry. */
+it("restores the shared composer after a rejected refinement preparation", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) throw new Error("Current draft changed; retry");
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Review evidence first");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await screen.findByText("Error: Current draft changed; retry");
+  await waitFor(() => expect(input).toHaveValue("Review evidence first"));
+  await user.selectOptions(screen.getByLabelText("Message action"), "question");
+  expect(input).toHaveValue("Review evidence first");
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
+});
+
+/** Preparation keeps the shared composer in its original mode until the request settles. */
+it("locks the composer action while preparing a refinement", async () => {
+  row = { ...row, turns: [] };
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) { await pending; return { refinement_id: "prepared" }; }
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Review evidence first");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await screen.findByText("Preparing refinement…");
+  expect(screen.getByLabelText("Message action")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeDisabled();
+  await act(async () => { finish(); });
+  await waitFor(() => expect(screen.getByLabelText("Message action")).toBeEnabled());
+});
+
 it("sends an open question without selected evidence", async () => {
   row = { ...row, context: { ...context, task_ids: [] }, turns: [] };
   const user = userEvent.setup();
@@ -590,15 +670,15 @@ it("persists narrowed group evidence through the chat Apply request", async () =
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await user.click(await screen.findByText(/^Evidence ·/));
   await user.selectOptions(await screen.findByLabelText("Evidence group"), "comparison");
-  await user.click(screen.getByText("Narrow selection"));
-  await user.selectOptions(screen.getByLabelText("Evidence model"), "model-a");
+  await user.click(screen.getByText("Models (2/2)"));
+  await user.click(screen.getByLabelText("Evidence model model-b"));
   await user.click(screen.getByRole("button", { name: "Apply selection" }));
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/context", "PUT", {
     expected_revision: 1,
     context: {
       group_ids: ["run"], task_ids: ["task"], job_ids: [], analysis_ids: [], editable_paths: [],
       selected_jobs: { run: ["shared-job"] }, trial_ids: ["trial-0"],
-      evidence_filter: { comparison_id: "comparison", model: "model-a", harness: "", version: "", run_id: "" },
+      evidence_filter: { comparison_id: "comparison", model: "", model_keys: ["model-a"], task_ids: null, harness: "", version: "", run_id: "" },
     },
   }));
 });

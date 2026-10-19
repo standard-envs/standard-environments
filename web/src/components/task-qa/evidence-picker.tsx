@@ -120,7 +120,7 @@ export function EvidencePicker({
     });
   }
   return (
-    <details className="max-h-[30%] shrink-0 overflow-y-auto border-b border-border-soft p-3 text-sm">
+    <details className="border-b border-border-soft p-3 text-sm">
       <summary>
         Evidence · {row.context.group_ids.length + row.context.job_ids.length}{" "}
         runs · {row.context.task_ids.length} tasks ·{" "}
@@ -186,7 +186,7 @@ export function EvidencePicker({
             </div>
           </>
         )}
-        <details>
+        {!benchmarkId || !draft.evidence_filter?.comparison_id ? <details>
           <summary>Tasks ({draft.task_ids.length} selected)</summary>
           {availableTasks.map((task) => (
             <label key={task.id} className="flex gap-2 text-xs">
@@ -198,7 +198,7 @@ export function EvidencePicker({
               {task.title}
             </label>
           ))}
-        </details>
+        </details> : null}
         <details>
           <summary>
             Analysis reports ({draft.analysis_ids.length} selected)

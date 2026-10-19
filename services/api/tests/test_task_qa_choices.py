@@ -14,6 +14,176 @@ from ge_api.services.task_qa_choices import evidence_choices
 from ge_core.ports.identity import Principal, Role
 
 
+@pytest.mark.parametrize(
+    ("harness", "provider", "name", "aliases"),
+    [
+        ("codex", "openai", "gpt-6-luna", ["gpt-6-luna", "openai/gpt-6-luna"]),
+        (
+            "antigravity-cli",
+            "antigravity",
+            "gemini-4-argon",
+            ["gemini-4-argon", "antigravity/gemini-4-argon"],
+        ),
+        (
+            "terminus-2",
+            "self-hosted",
+            "NVIDIA-Nemotron-3-Nano",
+            ["unsloth/NVIDIA-Nemotron-3-Nano", "NVIDIA-Nemotron-3-Nano"],
+        ),
+    ],
+)
+async def test_model_choices_use_canonical_leaderboard_identity(
+    session, client, users, harness, provider, name, aliases
+):
+    """Different retained aliases share the proven leaderboard model and effort."""
+    from ge_api.services.run_groups import canonical_run_group_digest
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    jobs = []
+    for alias in aliases:
+        job, trial = await _trial(session, runs[0], versions[1][0], model=alias)
+        trial.agent_name = harness
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "harness": harness,
+            "model_provider": provider,
+            "model_name": name,
+        }
+        jobs.append(str(job.job_id))
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    rows = [row for row in result["executions"] if row["job_id"] in jobs]
+    assert len(rows) == 2
+    assert {row["model_key"] for row in rows} == {
+        canonical_run_group_digest(
+            {"model_provider": provider, "model_name": name, "reasoning_effort": "high"}
+        )
+    }
+    assert {row["model_name"] for row in rows} == {name}
+    assert {row["model_provider"] for row in rows} == {provider}
+    assert {row["reasoning_effort"] for row in rows} == {"high"}
+    assert {row["harness"] for row in rows} == {harness}
+
+
+@pytest.mark.parametrize(
+    ("harness", "provider", "model"),
+    [
+        ("codex", "openai", "gpt-6-luna"),
+        ("antigravity-cli", "antigravity", "gemini-4-argon"),
+    ],
+)
+async def test_failed_configured_alias_does_not_add_duplicate_choice(
+    session, client, users, harness, provider, model
+):
+    """Canonical trial identity consumes its configured provider-prefixed alias."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, trial = await _trial(
+        session, runs[0], versions[1][0], model=model, failed=True
+    )
+    trial.agent_name = harness
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "harness": harness,
+        "model_provider": provider,
+    }
+    job.harbor_job_config = {
+        "agents": [
+            {
+                "name": harness,
+                "model_name": f"{provider}/{model}",
+                "kwargs": {"version": "1.0.0", "reasoning_effort": "high"},
+            }
+        ]
+    }
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    rows = [row for row in result["executions"] if row["job_id"] == str(job.job_id)]
+    assert len(rows) == 1
+    assert rows[0]["trial_id"] == str(trial.trial_id)
+
+
+async def test_unstarted_reasoning_identity_stays_separate(session, client, users):
+    """An indexed high-effort trial cannot consume an unstarted low-effort target."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, trial = await _trial(
+        session, runs[0], versions[1][0], model="gpt-6-luna", failed=True
+    )
+    job.harbor_job_config = {
+        "agents": [
+            {
+                "name": "codex",
+                "model_name": "openai/gpt-6-luna",
+                "kwargs": {"version": "1.0.0", "reasoning_effort": effort},
+            }
+            for effort in ("high", "low")
+        ]
+    }
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    rows = [row for row in result["executions"] if row["job_id"] == str(job.job_id)]
+    assert len(rows) == 2
+    assert len({row["model_key"] for row in rows}) == 2
+    by_effort = {row["reasoning_effort"]: row for row in rows}
+    assert by_effort["high"]["trial_id"] == str(trial.trial_id)
+    assert by_effort["low"]["trial_id"] is None
+
+
+def test_model_identity_preserves_effort_provider_and_unknown_names():
+    """Equal display names cannot merge different routes or reasoning levels."""
+    from ge_api.services.task_qa_choices import _model_fields
+
+    identities = [
+        _model_fields(
+            "codex", "gpt-6-luna", provider="openai", effort="high", canonical=True
+        ),
+        _model_fields(
+            "codex", "gpt-6-luna", provider="openai", effort="low", canonical=True
+        ),
+        _model_fields(
+            "codex", "gpt-6-luna", provider="other", effort="high", canonical=True
+        ),
+        _model_fields("unknown", "unsloth/NVIDIA-Nemotron-3-Nano"),
+        _model_fields("unknown", "NVIDIA-Nemotron-3-Nano"),
+    ]
+    assert len({identity["model_key"] for identity in identities}) == len(identities)
+    assert _model_fields(
+        "antigravity-cli", "google/gemini-4-argon", effort="high"
+    ) == _model_fields(
+        "antigravity-cli",
+        "gemini-4-argon",
+        provider="antigravity",
+        effort="high",
+        canonical=True,
+    )
+
+
+@pytest.mark.parametrize("selection", [None, [], ["sha256:" + "a" * 64]])
+def test_evidence_filter_arrays_preserve_unrestricted_and_empty_selection(selection):
+    """Frozen display filters retain explicit none without widening old contexts."""
+    from ge_api.task_qa_schemas import QaContext, QaEvidenceFilter
+
+    task_ids = None if selection is None else [uuid4() for _ in selection]
+    original = QaContext(
+        evidence_filter=QaEvidenceFilter(
+            comparison_id="all",
+            model="legacy-model",
+            model_keys=selection,
+            task_ids=task_ids,
+        )
+    )
+    frozen = QaContext.model_validate(original.model_dump(mode="json"))
+    assert frozen.evidence_filter is not None
+    assert frozen.evidence_filter.model == "legacy-model"
+    assert frozen.evidence_filter.model_keys == selection
+    assert frozen.evidence_filter.task_ids == task_ids
+
+
 async def test_group_choices_keep_failures_and_fixed_versions(client, session, users):
     """Unscored failures remain selectable; newer versions and foreign tasks do not."""
     benchmark, versions, runs = await seed_comparison_evidence(session)

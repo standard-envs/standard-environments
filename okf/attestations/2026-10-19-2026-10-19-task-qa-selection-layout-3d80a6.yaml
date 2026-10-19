@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:02:26Z"
+  kind: reread
+  status: pass
+  method: "Read conversation/evidence and refinement/draft sections against GroupPicker, Conversation, Refinement, task_qa_choices schemas and producer, prepare_refinement, draft application and owning regression fixtures; searched both notes for active baseline and revision claims; unrelated runtime infrastructure sections were not revalidated."
+  details: "Document task/model intersections and canonical reasoning identity, one composer with capped controls and white chat, explicit history, and latest saved benchmark Prompts baseline while preserving plugin and historical draft rules."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:02:26Z"
+  kind: reread
+  status: pass
+  method: "Read conversation/evidence and refinement/draft sections against GroupPicker, Conversation, Refinement, task_qa_choices schemas and producer, prepare_refinement, draft application and owning regression fixtures; searched both notes for active baseline and revision claims; unrelated runtime infrastructure sections were not revalidated."
+  details: "Document task/model intersections and canonical reasoning identity, one composer with capped controls and white chat, explicit history, and latest saved benchmark Prompts baseline while preserving plugin and historical draft rules."

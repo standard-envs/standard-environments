@@ -227,7 +227,10 @@ Reviewed skill handoffs batch declared file edits from the authorized repository
 snapshot while keeping the workspace lock through validation and persistence.
 
 Benchmark Task QA skill refinement uses the same enabled skill roots and current
-workspace edits. Its editable-file defaults follow the files checked in Prompts,
+workspace edits. Each new benchmark preparation uses the latest saved draft;
+an older active private revision does not override it. Explicit revision history
+can supply prior feedback while preserving the current draft baseline.
+Its editable-file defaults follow the files checked in Prompts,
 using the caller's persisted `PromptWorkspaceView.open_paths` and the API's exact
 source-to-overlay path mapping. The former browser-local selection helper is removed. An explicit empty saved selection stays empty;
 without a saved view it selects all eligible prose. Successful view saves invalidate

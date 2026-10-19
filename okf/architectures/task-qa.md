@@ -164,10 +164,14 @@ the tabs resizes benchmark details with pointer or arrow keys; Expand workspace 
 them, Show details restores them, and Reset layout clears the per-user, per-benchmark
 height preference. The masthead stays visible. Public benchmarks have no equivalent
 repository-details panel or Task QA tab, so this resize control is private-only.
-Message bubbles and the message input use white paper with dark text in both themes.
-The empty suggestions, conversation status, evidence and proposal details, export
-links, and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
+The conversation viewport, message bubbles and input use white paper with dark text in both themes.
+The evidence controls, composer action selector, conversation status, export links,
+and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
 dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
+The single composer selects Ask a question or Refine skills without clearing its text.
+Refine skills reveals compact skill-file controls; preparing uses the composer text
+without creating a chat turn or launching execution. Evidence and refinement controls
+share a capped scrolling region, preserving room for the conversation and composer.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
 messages; sequence numbers replay events without duplicating text. Stop interrupts
 the native turn and preserves the conversation. A closed SSE transport reconnects
@@ -283,6 +287,10 @@ so Clear followed by Apply cannot erase them while recovering from rejected stag
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
+Models and tasks support independent checkbox subsets within the selected group;
+their intersection freezes exact execution identities. Model choices use canonical
+model, provider and reasoning identity, merging aliases while keeping reasoning
+efforts distinct. Unset subsets mean all; explicitly empty subsets match nothing.
 Explicit trial authorization applies the same visibility predicate as inventory,
 including owner-only restrictions for admins, both on admission and retained reads.
 Implicit all-trial tool listings use that predicate before pagination, retaining visible
@@ -524,6 +532,10 @@ files. Standalone prompt files, task instructions and unrelated plugin/uploaded
 overlays are not skill targets. A benchmark without enabled repository skills
 returns an empty target list with guidance to Pick prompts. Attached analyst
 reports and traces are evidence, not a request to refine the analyst plugin.
+New benchmark preparations use the latest saved Prompts draft; older feedback is
+an explicit choice and does not replace that baseline. Refinement history is collapsed,
+newest first, and opens one selected revision for evidence review. Preparing reveals
+history for explicit launch; unreviewed proposals are never activated automatically.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
@@ -558,7 +570,8 @@ rows, so restoring repository bytes or discarding a new edit cannot revive a sta
 review. Any such workspace save invalidates the snapshot, including template saves
 outside the selected skills. Both target discovery and snapshots use the overlay
 builder's shared source mapping; only discovery filters out ineligible prose.
-An existing private active baseline must be reset before this draft handoff. Retained proposals
+Historical proposals prepared from a private active baseline cannot apply drafts
+when that baseline differs from their frozen Prompts snapshot. Retained proposals
 prepared before provenance snapshots remain readable but require fresh preparation
 to apply drafts. Snapshots without a workspace content revision also require fresh
 preparation. A receipt in feedback permits retries only while the saved drafts
@@ -579,10 +592,11 @@ evidence packet is checked during staging before Cloud Run starts; adding eviden
 can still exceed that cap. Uploaded report-only analyses lack analyst execution and
 are refused for refinement, while remaining usable in ordinary Task QA.
 Prompts preparation validates requested editable paths against the enabled targets,
-then freezes the current edited full skill overlay. A continuation uses the active
-private candidate when its recorded Prompts baseline still matches;
-a changed Prompts baseline requires resetting the active revision before preparing
-another candidate, so neither workspace changes nor private changes are discarded. A request UUID deduplicates preparation. Staging retains one
+then freezes the current edited full skill overlay. New benchmark preparations use
+the latest saved Prompts draft, including when an older private revision is active.
+An explicitly linked older revision contributes its candidate and feedback without
+replacing this baseline. Plugin preparations retain their compatible private active
+candidate behavior. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
 file paths and byte counts, full source artifacts, the complete baseline bundle and prior feedback.
 The plugin publisher combines retained and synthesized input directories without

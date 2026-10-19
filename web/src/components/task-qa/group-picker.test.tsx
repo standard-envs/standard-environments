@@ -76,6 +76,38 @@ const data: EvidenceChoices = {
     },
   ],
 };
+
+/** Explicit model and task subsets intersect without losing exact execution identities. */
+it("intersects multiple canonical models and specific tasks, including empty subsets", () => {
+  const choices = { ...data, executions: data.executions.map((row, index) => ({
+    ...row, model_key: index === 1 ? "canonical-b:high" : "canonical-a:high",
+    task_id: index === 2 ? "other-task" : "task",
+  })) };
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "",
+    model_keys: ["canonical-a:high", "canonical-b:high"], task_ids: ["task"] };
+  expect(filterExecutions(choices, filter).map((row) => row.trial_id)).toEqual(["trial-a", "trial-b"]);
+  expect(filterExecutions(choices, { ...filter, model_keys: [] })).toEqual([]);
+  expect(filterExecutions(choices, { ...filter, task_ids: [] })).toEqual([]);
+});
+
+/** Canonical aliases share one checkbox while reasoning and task subsets remain explicit. */
+it("deduplicates canonical model choices and freezes the checked task intersection", async () => {
+  inventory = async () => ({ ...data, executions: data.executions.map((row, index) => ({
+    ...row, model_key: index === 1 ? "canonical:medium" : "canonical:high",
+    model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: index === 1 ? "medium" : "high",
+    task_id: index === 2 ? "other-task" : "task", task_name: index === 2 ? "Other task" : "Review",
+  })) });
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  expect(screen.getAllByRole("checkbox", { name: /^Evidence model/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Evidence model gpt-6-luna · medium" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Other task" }));
+  const selected = JSON.parse(screen.getByTestId("selection").textContent!);
+  expect(selected.evidence_filter.model_keys).toEqual(["canonical:high"]);
+  expect(selected.evidence_filter.task_ids).toEqual(["task"]);
+  expect(selected.trial_ids).toEqual(["trial-a"]);
+  expect(selected.selected_jobs).toEqual({ "run-a": ["shared"] });
+});
 /** Retain staged context exactly as the surrounding evidence picker does. */
 function Harness({ initial = context }: { initial?: QaContext }) {
   const [draft, setDraft] = useState(initial);
@@ -98,11 +130,9 @@ it("starts with a named group and narrows through model, harness version and one
   });
   expect(screen.getByText("2 runs · 1 task · 2 trials")).toBeInTheDocument();
   expect(
-    screen.getByText("Narrow selection").closest("details"),
+    screen.getByText("Harness and run").closest("details"),
   ).not.toHaveAttribute("open");
-  fireEvent.change(screen.getByLabelText("Evidence model"), {
-    target: { value: "model-a" },
-  });
+  fireEvent.click(screen.getByLabelText("Evidence model model-b"));
   fireEvent.change(screen.getByLabelText("Evidence harness"), {
     target: { value: "codex" },
   });
@@ -220,7 +250,7 @@ it("uses the server identity budget and permits narrowing an oversized group", a
     fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
     expect(screen.getByRole("alert")).toHaveTextContent("2 jobs and trials combined");
     expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
-    fireEvent.change(screen.getByLabelText("Evidence model"), { target: { value: "model-a" } });
+    fireEvent.click(screen.getByLabelText("Evidence model model-b"));
     fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(JSON.parse(screen.getByTestId("selection").textContent!).selected_jobs).toEqual({ "run-a": ["shared"] });
