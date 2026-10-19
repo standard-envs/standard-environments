@@ -3,7 +3,10 @@
 # isort: off
 # First, so litellm's load_dotenv() is disarmed before anything imports litellm.
 from ge_core.pytest_isolation import LIVE_MARKERS as _LIVE_MARKERS
-from ge_core.pytest_isolation import isolated_data_dir  # noqa: F401
+from ge_core.pytest_isolation import (  # noqa: F401
+    fresh_runner_snapshot,
+    isolated_data_dir,
+)
 
 # isort: on
 import ast

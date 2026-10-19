@@ -23,7 +23,7 @@ from ge_core.runner_contract import (
     hosted_metadata,
     image_contract_digest,
     repo_root,
-    source_commit,
+    worker_checkout_commit,
     worker_runner_contract_digest,
 )
 
@@ -327,7 +327,7 @@ def build_request(provider: str, reference: str) -> RunnerImageRequest:
     source = metadata.get("source_commit")
     if not source and root is not None:
         try:
-            source = source_commit(root)
+            source = worker_checkout_commit(root)
         except CheckoutSourceUnavailable as exc:
             raise RunnerPublicationConfigurationError(
                 f"runner source metadata is unavailable: {exc}"

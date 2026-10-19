@@ -44,6 +44,7 @@ from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
 from ge_core.process_logging import configure_process_logging
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
+from ge_core.runner_contract import worker_runner_contract_digest
 from ge_worker.activities import (
     JOB_ACTIVITY_PREFIX,
     JobActivities,
@@ -385,14 +386,18 @@ def activity_name(fn: object) -> str | None:
 
 
 async def warm_runner_code(runners: Mapping[str, object]) -> None:
-    """Build the wheels batch VMs install before the first claim, so the code a
-    VM runs is the code this process started with, not a later edit."""
+    """Build the wheels and read the runner contract batch VMs need before the first
+    claim, so both are what this process started with, not a later pull."""
     if not REMOTE_PHASE_LANES & set(runners):
         return
     try:
         await asyncio.to_thread(process_wheels)
     except CodeBundleUnavailable as exc:
         logger.error("batch phases will fail runner_code_unavailable: %s", exc)
+    try:
+        await asyncio.to_thread(worker_runner_contract_digest)
+    except (OSError, ValueError) as exc:
+        logger.error("runner contract unread at startup: %s", exc)
 
 
 def main() -> None:

@@ -33,10 +33,8 @@ def _git(cwd: Path, *args: str) -> str:
 @pytest.fixture(autouse=True)
 def _fresh_caches():
     """Each test resolves from scratch."""
-    source_commit.cache_clear()
     runner_contract._checkout_root.cache_clear()
     yield
-    source_commit.cache_clear()
     runner_contract._checkout_root.cache_clear()
 
 
@@ -108,14 +106,15 @@ def test_commit_on_a_detached_head(repo: Path, no_git: None) -> None:
     assert source_commit(repo) == expected
 
 
-def test_commit_is_resolved_once_per_process(repo: Path) -> None:
-    """A second call is served from the cache even after the branch moves."""
+def test_commit_reads_the_branch_as_it_is_now(repo: Path) -> None:
+    """Only the worker snapshot keeps a commit; this reader follows the branch."""
     first = source_commit(repo)
     (repo / "b.txt").write_text("b")
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "two")
 
-    assert source_commit(repo) == first
+    assert source_commit(repo) != first
+    assert source_commit(repo) == _git(repo, "rev-parse", "HEAD")
 
 
 def test_files_this_reader_cannot_interpret_fall_back_to_git(
@@ -152,6 +151,7 @@ def test_build_request_uses_the_checkout_commit_when_git_aborts(
     """build_request no longer shells out to git on every admit."""
     monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
     monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
+    monkeypatch.setattr(runner_contract, "runner_contract_digest", lambda: "c" * 16)
     monkeypatch.setattr(
         "ge_core.runner_images.worker_runner_contract_digest", lambda: "c" * 16
     )
@@ -167,6 +167,43 @@ def test_build_request_uses_the_checkout_commit_when_git_aborts(
     request = build_request("gcpbatch", "registry.test/ge/runner:old")
 
     assert request.source_commit == source_commit(repo)
+
+
+def test_build_request_keeps_the_commit_its_contract_was_read_with(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pull under a running worker cannot pair the old commit with the new toolchain
+    (job eb7c41d2: commit 36762ee0 sent with a later checkout's contract, exit 42)."""
+    monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
+    monkeypatch.delenv("GE_RUNNER_CONTRACT", raising=False)
+    monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
+    monkeypatch.setattr(runner_contract, "repo_root", lambda cwd=None: repo)
+    toolchain = {"bootstrap": "1" * 16}
+    monkeypatch.setattr(
+        runner_contract, "bootstrap_ingredient", lambda: toolchain["bootstrap"]
+    )
+    monkeypatch.setattr(runner_contract, "requirements_ingredient", lambda: "2" * 16)
+    monkeypatch.setattr(runner_contract, "harbor_commit_ingredient", lambda: "3" * 40)
+    monkeypatch.setattr(runner_contract, "recipe_ingredient", lambda: "4" * 16)
+    monkeypatch.setattr(
+        "ge_core.runner_publications.public_key", lambda: object(), raising=False
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_publications.publication_authority",
+        lambda key: "a" * 64,
+        raising=False,
+    )
+    first = build_request("gcpbatch", "registry.test/ge/runner:old")
+
+    (repo / "a.txt").write_text("pulled")
+    _git(repo, "commit", "-qam", "two")
+    toolchain["bootstrap"] = "5" * 16
+    second = build_request("gcpbatch", "registry.test/ge/runner:old")
+
+    assert (second.source_commit, second.contract) == (
+        first.source_commit,
+        first.contract,
+    )
 
 
 def test_hosted_metadata_still_wins_over_the_checkout(

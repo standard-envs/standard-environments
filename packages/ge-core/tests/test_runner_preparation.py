@@ -21,6 +21,7 @@ def test_source_process_abort_uses_configuration_hold(monkeypatch, tmp_path):
     monkeypatch.setattr(
         runner_images, "worker_runner_contract_digest", lambda: "b" * 16
     )
+    monkeypatch.setattr(runner_contract, "runner_contract_digest", lambda: "b" * 16)
     key = Ed25519PrivateKey.generate().public_key()
     monkeypatch.setattr(runner_publications, "public_key", lambda: key)
     calls = 0
@@ -35,7 +36,6 @@ def test_source_process_abort_uses_configuration_hold(monkeypatch, tmp_path):
             raise subprocess.CalledProcessError(-6, command)
         return subprocess.CompletedProcess(command, 0, stdout="a" * 40 + "\n")
 
-    runner_contract.source_commit.cache_clear()
     monkeypatch.setattr(runner_contract.subprocess, "run", git_head)
     with pytest.raises(RunnerPublicationConfigurationError, match="SIGABRT"):
         runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
@@ -419,33 +419,26 @@ def test_recipe_tracks_only_runner_build_inputs(tmp_path, monkeypatch, change):
         'build-backend="hatchling.build"\n'
     )
     monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
-    runner_contract.recipe_ingredient.cache_clear()
-    try:
-        before = runner_contract.recipe_ingredient()
-        if change == "comment":
-            recipe = "# Clarify image build documentation\n" + recipe
-        elif change == "catalog":
-            recipe = recipe.replace(
-                '"-m", "ge_core.adapters.cheaperinference_sync_cli"',
-                '"-u", "-m", "ge_core.adapters.cheaperinference_sync_cli"',
-            )
-        elif change == "toolchain":
-            recipe = recipe.replace(
-                "ARG DENO_VERSION=v2.9.5", "ARG DENO_VERSION=v2.9.6"
-            )
-        elif change == "provider":
-            recipe = recipe.replace(
-                '"ge_core.gcp_batch.runner"', '"ge_core.gcp_batch.changed_runner"'
-            )
-        else:
-            recipe = "# syntax=docker/dockerfile:1.7\n" + recipe
-        path.write_text(recipe)
-        runner_contract.recipe_ingredient.cache_clear()
-        assert (runner_contract.recipe_ingredient() != before) == (
-            change not in {"comment", "catalog"}
+    before = runner_contract.recipe_ingredient()
+    if change == "comment":
+        recipe = "# Clarify image build documentation\n" + recipe
+    elif change == "catalog":
+        recipe = recipe.replace(
+            '"-m", "ge_core.adapters.cheaperinference_sync_cli"',
+            '"-u", "-m", "ge_core.adapters.cheaperinference_sync_cli"',
         )
-    finally:
-        runner_contract.recipe_ingredient.cache_clear()
+    elif change == "toolchain":
+        recipe = recipe.replace("ARG DENO_VERSION=v2.9.5", "ARG DENO_VERSION=v2.9.6")
+    elif change == "provider":
+        recipe = recipe.replace(
+            '"ge_core.gcp_batch.runner"', '"ge_core.gcp_batch.changed_runner"'
+        )
+    else:
+        recipe = "# syntax=docker/dockerfile:1.7\n" + recipe
+    path.write_text(recipe)
+    assert (runner_contract.recipe_ingredient() != before) == (
+        change not in {"comment", "catalog"}
+    )
 
 
 def test_recipe_contract_public_exports_are_complete():
