@@ -625,7 +625,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
-  // its box keeps a screen's height while it loads, so that scroll can reach it.
+  // its box keeps at least a screen's height while a row is viewed, so that scroll can reach it.
   useEffect(() => { if (viewed) viewedReport.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [viewed]);
   const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; pages: ReadonlyMap<number, Candidate[]> }>({ key: "", shown: [], pages: new Map() });
   if (custom && groupRows && group.query.data && (paged.key !== comparisonKey || paged.shown !== shown)) {
