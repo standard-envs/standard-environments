@@ -358,7 +358,7 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
     </table></FourRowScroll></div>
   </div>;
   return <div className="overflow-x-auto rounded-lg border border-border-soft p-3">
-    <p className="text-xs text-muted">Rows follow the selected leaderboard group: one per model and reasoning setting, pooling every graded attempt it admits. Expand a row to compare one of its runs; each row's GE Analyze reports are on the GE Analyze tab.</p>
+    <p className="text-xs text-muted">Rows follow the selected leaderboard group: one per model and reasoning setting, pooling every graded attempt it admits. Expand a row to compare one of its runs; each row&apos;s GE Analyze reports are on the GE Analyze tab.</p>
     <div className="mt-2"><FourRowScroll label="Model rows"><table aria-label="Model rows" className="w-full text-left text-sm">
       <thead className="sticky top-0 z-10 bg-bg"><tr><SelectHeader selectedCount={selectedCount} limit={limit} /><th className="pr-3">Baseline</th><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Runs</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} className="border-t border-border-soft align-top">
