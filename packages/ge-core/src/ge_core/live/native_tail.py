@@ -272,14 +272,20 @@ class RawTextNativeTailer:
         self._tails.pop(trial, None)
 
     def tail(
-        self, trial: Path, *, last_step_id: int, agent_name: str
+        self,
+        trial: Path,
+        *,
+        last_step_id: int,
+        agent_name: str,
+        model_name: str | None = None,
     ) -> NativeTailResult:
-        """Tail `agent/<agent_name>.txt`, structured when a projector is
-        registered for *agent_name* (181), raw text otherwise."""
+        """Tail `agent/<agent_name>.txt`, structured when a projector is registered for
+        *agent_name* (181); *model_name* names the model until the log does."""
         return self._tail_source(
             trial,
             last_step_id=last_step_id,
             agent_name=agent_name,
+            model_name=model_name,
             opened=_open_agent_transcript(trial, agent_name),
             step_source="agent",
             step_extra=None,
@@ -317,7 +323,9 @@ class RawTextNativeTailer:
         step_extra: dict[str, str] | None,
         announce_phase: bool,
         structured: bool,
+        model_name: str | None = None,
     ) -> NativeTailResult:
+        """Tail *opened* from the cursor, restoring or starting the tail as needed."""
         if last_step_id < 0:
             raise ValueError("last_step_id cannot be negative")
         if opened is None:
@@ -340,6 +348,7 @@ class RawTextNativeTailer:
                 step_extra=step_extra,
                 announce_phase=announce_phase,
                 structured=structured,
+                model_name=model_name,
             )
         except TailLimitError:
             self.evict(trial)
@@ -366,6 +375,7 @@ class RawTextNativeTailer:
         step_extra: dict[str, str] | None,
         announce_phase: bool,
         structured: bool,
+        model_name: str | None = None,
     ) -> NativeTailResult:
         """Project the lines past this trial's offset in the open log, raw or
         structured."""
@@ -411,6 +421,8 @@ class RawTextNativeTailer:
                 if structured
                 else None
             )
+            if projector is not None and model_name and projector.model_name is None:
+                projector.model_name = model_name
             state = _RawTailState(
                 source=source,
                 identity=identity,

@@ -1,6 +1,5 @@
-"""Deterministic grok-build JSONL to live-ATIF projection (414), moved from the
-browser: text and thought deltas coalesce, a call waits for its update, tracing lines
-are steps, and usage is counted the way Harbor's `GrokUsage` reads it."""
+"""Deterministic grok-build JSONL to live-ATIF projection (414): deltas coalesce, a call
+waits for its update, tracing lines are steps, and usage is read as Harbor reads it."""
 
 from __future__ import annotations
 
@@ -75,6 +74,13 @@ class IncrementalGrokBuildProjector:
         self.terminal: GrokUsage | None = None
         self.reported_cost: float | None = None
         self.can_estimate = True
+        #: The usage as of the tailer's last commit point, which a restore resumes from.
+        self.settled: tuple[int, GrokUsage | None, float | None, bool] = (
+            0,
+            None,
+            None,
+            True,
+        )
 
     @property
     def has_pending(self) -> bool:
@@ -94,11 +100,26 @@ class IncrementalGrokBuildProjector:
             self._flush_text(steps)
             self._flush_calls(steps)
             self._flush_thought(steps)
+            self.settled = self._accounting()
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
-        """Project one Grok Build line into the steps it completes; plain text becomes a
-        system step."""
+        """Project one line into the steps it completes; usage settles where the tailer
+        commits: past a quiet line, or before one that emits and stays open."""
+        before = self._accounting()
+        steps = self._project_line(line)
+        if not self.has_pending:
+            self.settled = self._accounting()
+        elif steps:
+            self.settled = before
+        return steps
+
+    def _accounting(self) -> tuple[int, GrokUsage | None, float | None, bool]:
+        """The usage state now: calls seen, terminal total, reported cost, estimable."""
+        return (len(self.calls), self.terminal, self.reported_cost, self.can_estimate)
+
+    def _project_line(self, line: str) -> list[dict[str, Any]]:
+        """Project one line into the steps it completes; plain text is a system step."""
         steps: list[dict[str, Any]] = []
         if not line:
             return steps
@@ -150,6 +171,7 @@ class IncrementalGrokBuildProjector:
             # An update for a call already flushed is dropped, as the browser did.
         elif kind == "error" and isinstance(event.get("message"), str):
             self._flush_calls(steps)
+            self._flush_thought(steps)
             self._emit(steps, source="agent", message=f"Error: {event['message']}")
         elif kind in _BOOKKEEPING:
             pass
@@ -163,14 +185,15 @@ class IncrementalGrokBuildProjector:
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
-        """*steps* with the run's tokens and cost: the terminal event's when it has
-        come, else the calls so far on top of any total a restore carried over."""
-        summed = GrokUsage.sum(self.calls)
-        usage = self.terminal or summed
+        """*steps* with the settled tokens and cost: the terminal event's when it has
+        come, else the calls on top of any total a restore carried over."""
+        count, terminal, reported_cost, can_estimate = self.settled
+        summed = GrokUsage.sum(self.calls[:count])
+        usage = terminal or summed
         restored = self.total_usage.get("total_tokens") if self.total_usage else None
         carried = (
             restored
-            if self.terminal is None
+            if terminal is None
             and isinstance(restored, int)
             and not isinstance(restored, bool)
             else None
@@ -180,13 +203,13 @@ class IncrementalGrokBuildProjector:
             total_tokens = (carried or 0) + (
                 usage.prompt_tokens + usage.completion_tokens if usage else 0
             )
-        estimated_cost = self.reported_cost
+        estimated_cost = reported_cost
         if (
             estimated_cost is None
             and usage is not None
             and carried is None
-            and self.can_estimate
-            and (self.terminal is None or summed == self.terminal)
+            and can_estimate
+            and (terminal is None or summed == terminal)
         ):
             estimated_cost = self._estimate(
                 {

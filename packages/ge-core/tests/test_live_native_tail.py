@@ -1468,3 +1468,54 @@ def test_a_resumed_grok_tail_continues_the_published_total(tmp_path: Path) -> No
     )
 
     assert resumed.projection.total_tokens == 14_796 + 21_421
+
+
+def test_a_call_read_while_a_thought_waits_is_counted_once_after_restart(
+    tmp_path: Path,
+) -> None:
+    """A `usage` line past the commit point is left out of the published total, so the
+    restart that replays it counts it once."""
+    trial, transcript = _raw_trial(tmp_path, agent="grok-build")
+    transcript.write_text("\n".join(GROK_STREAM[:36]) + "\n")  # thought 33, usage 35
+    first = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="grok-build")
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor,
+            steps=first.projection.steps,
+            last_step_id=first.projection.steps[-1]["step_id"],
+            total_tokens=first.projection.total_tokens,
+        ),
+    )
+    with transcript.open("a") as stream:
+        stream.write("\n".join(GROK_STREAM[36:41]) + "\n")
+
+    resumed = RawTextNativeTailer().tail(
+        trial,
+        last_step_id=first.projection.steps[-1]["step_id"],
+        agent_name="grok-build",
+    )
+
+    assert resumed.projection.total_tokens == 14_796 + 21_421
+
+
+def test_the_configured_model_prices_a_grok_log_before_it_names_one(
+    tmp_path: Path,
+) -> None:
+    """Grok names no model before `end`, so the configured one is priced instead."""
+    trial, transcript = _raw_trial(tmp_path, agent="grok-build")
+    transcript.write_text("\n".join(GROK_STREAM[:30]) + "\n")
+    models: list[str | None] = []
+
+    def estimate(model: str | None, _usage: dict) -> float:
+        """Record which model was priced."""
+        models.append(model)
+        return 0.1
+
+    result = RawTextNativeTailer(estimate_cost=estimate).tail(
+        trial, last_step_id=0, agent_name="grok-build", model_name="grok-4.7"
+    )
+
+    assert models[-1] == "grok-4.7"
+    assert result.projection.agent["model_name"] == "grok-4.7"

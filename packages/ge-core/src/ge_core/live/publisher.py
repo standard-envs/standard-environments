@@ -226,7 +226,12 @@ class LiveTrialPublisher:
         self._retry_trials.discard(trial)
 
         try:
-            result = self._tail(trial, agent_name=agent_name, last_step_id=last_step_id)
+            result = self._tail(
+                trial,
+                agent_name=agent_name,
+                last_step_id=last_step_id,
+                model_name=safe_configured_model,
+            )
             if not result.source_exhausted:
                 # A record still being read publishes nothing yet; drain keeps polling.
                 self._retry_trials.add(trial)
@@ -362,7 +367,12 @@ class LiveTrialPublisher:
             raise
 
     def _tail(
-        self, trial: Path, *, agent_name: str, last_step_id: int
+        self,
+        trial: Path,
+        *,
+        agent_name: str,
+        last_step_id: int,
+        model_name: str | None = None,
     ) -> NativeTailResult:
         """Pin Codex to its first durable shape, with a raw-text floor."""
         published = read_latest_step_batch(trial)
@@ -378,6 +388,7 @@ class LiveTrialPublisher:
             agent_name=agent_name,
             last_step_id=last_step_id,
             published=published,
+            model_name=model_name,
         )
         if (
             agent_result.projection.steps
@@ -404,7 +415,9 @@ class LiveTrialPublisher:
         agent_name: str,
         last_step_id: int,
         published: LiveStepBatch | None,
+        model_name: str | None = None,
     ) -> NativeTailResult:
+        """Tail the agent's structured source, else its `agent/<name>.txt`."""
         profile = live_profile_for(agent_name)
         if profile is not None and profile.source is LiveSource.SESSIONS_DIR:
             # The rollout tree is the structured source; `agent/<name>.txt` is
@@ -420,14 +433,20 @@ class LiveTrialPublisher:
             ):
                 self._tailer.evict(trial)
                 return self._raw_tailer.tail(
-                    trial, last_step_id=last_step_id, agent_name=agent_name
+                    trial,
+                    last_step_id=last_step_id,
+                    agent_name=agent_name,
+                    model_name=model_name,
                 )
             structured = self._tailer.tail(trial, last_step_id=last_step_id)
             if structured.cursor is not None:
                 self._raw_tailer.evict(trial)
                 return structured
             raw = self._raw_tailer.tail(
-                trial, last_step_id=last_step_id, agent_name=agent_name
+                trial,
+                last_step_id=last_step_id,
+                agent_name=agent_name,
+                model_name=model_name,
             )
             if not raw.projection.steps:
                 return NativeTailResult(
@@ -438,7 +457,10 @@ class LiveTrialPublisher:
             return raw
         self._tailer.evict(trial)
         return self._raw_tailer.tail(
-            trial, last_step_id=last_step_id, agent_name=agent_name
+            trial,
+            last_step_id=last_step_id,
+            agent_name=agent_name,
+            model_name=model_name,
         )
 
     def publish_terminal(

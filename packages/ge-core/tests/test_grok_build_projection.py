@@ -266,3 +266,27 @@ def test_a_partial_reported_cost_is_not_shown() -> None:
         type="end", total_cost_usd=3.0, cost_is_partial=True, usage_is_incomplete=True
     )
     assert projector.feed([end]).estimated_cost_usd is None
+
+
+def test_an_error_after_a_thought_closes_the_turn_with_its_totals() -> None:
+    """An `error` ends the run as `end` does: the thought shows, nothing stays open."""
+    projector = IncrementalGrokBuildProjector(estimate_cost=lambda _m, _u: 0.5)
+    error = _line(
+        type="error",
+        message="Internal error",
+        usage={
+            "input_tokens": 40,
+            "output_tokens": 2,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "reasoning_tokens": 0,
+        },
+        total_cost_usd=0.01,
+    )
+    steps = projector.feed_line(_line(type="thought", data="Checking the diff."))
+    steps += projector.feed_line(error)
+    assert not projector.has_pending
+    assert [s.get("reasoning_content") for s in steps] == ["Checking the diff.", None]
+    assert steps[-1]["message"] == "Error: Internal error"
+    snapshot = projector.feed([])
+    assert (snapshot.total_tokens, snapshot.estimated_cost_usd) == (42, 0.01)
