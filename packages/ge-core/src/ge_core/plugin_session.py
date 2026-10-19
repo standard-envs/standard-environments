@@ -22,6 +22,7 @@ from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.conversation import CONVERSATION_HARNESSES
 from ge_core.conversation_harness import ConversationHarness
 from ge_core.conversation_tools import TOOL_SPEC, TOOLS
+from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
     child_env,
@@ -29,6 +30,7 @@ from ge_core.pinned_clis import (
     plain_file,
     plugin_binary,
 )
+from ge_core.plugin_atif import mask_trajectory
 from ge_core.plugin_exec import (
     SANDBOX,
     SANDBOX_PATH,
@@ -36,11 +38,9 @@ from ge_core.plugin_exec import (
     CredentialKind,
     _clear_cut,
     _converter,
-    _masked,
     credential_command,
     credential_material,
     mask_native,
-    mask_trajectory,
     plugin_home,
     sandboxed,
 )

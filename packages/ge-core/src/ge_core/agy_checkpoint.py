@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sqlite3
 import stat
 import tempfile
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import IO
 
 FORMAT = "agy-sqlite-v1"
+_CHUNK_SIZE = 48 * 1024
+_STRING_SPECIAL = re.compile(r'["\\\x00-\x1f]')
 SCHEMA = {
     "trajectory_meta": ("trajectory_id", "cascade_id", "trajectory_type", "source"),
     "steps": (
@@ -177,7 +180,7 @@ def _link_checked(
 @contextmanager
 def _snapshot(
     source: Path, identity: tuple[int, int] | None, directory: Path | None
-) -> Iterator[sqlite3.Connection]:
+) -> Iterator[tuple[sqlite3.Connection, Path]]:
     """Let SQLite read only checked private aliases of the database and its journals."""
     source = source.absolute()
     with (
@@ -200,17 +203,35 @@ def _snapshot(
                 _link_checked(
                     parent, source.name + suffix, Path(str(linked) + suffix), expected
                 )
+        snapshot_path = Path(temporary) / "masked.db"
         with (
             closing(
                 sqlite3.connect(f"{linked.as_uri()}?mode=ro", uri=True)
             ) as original,
-            closing(sqlite3.connect(":memory:")) as snapshot,
+            closing(sqlite3.connect(snapshot_path)) as snapshot,
         ):
-            original.backup(snapshot)
+            snapshot.execute("PRAGMA temp_store=FILE")
+            original.backup(snapshot, pages=128)
+            snapshot.execute("PRAGMA journal_mode=DELETE")
             for suffix, expected in identities.items():
                 if suffix and _identity_at(parent, source.name + suffix) != expected:
                     raise ValueError("Antigravity checkpoint journal changed")
-            yield snapshot
+            yield snapshot, snapshot_path
+
+
+def _write_envelope(database: Path, target: IO[str]) -> None:
+    """Encode the compacted database with bounded base64 writes and carry bytes."""
+    target.write('{"format": "' + FORMAT + '", "data": "')
+    carry = b""
+    with database.open("rb") as source:
+        while chunk := source.read(_CHUNK_SIZE):
+            data = carry + chunk
+            end = len(data) - len(data) % 3
+            target.write(base64.b64encode(data[:end]).decode("ascii"))
+            carry = data[end:]
+    if carry:
+        target.write(base64.b64encode(carry).decode("ascii"))
+    target.write('"}')
 
 
 def masked_database(
@@ -222,10 +243,10 @@ def masked_database(
     directory: Path | None = None,
 ) -> None:
     """Snapshot checked WAL state in private scratch, then mask logical values."""
-    with _snapshot(source, identity, directory) as snapshot:
+    with _snapshot(source, identity, directory) as (snapshot, snapshot_path):
         _validate(snapshot)
         for table, columns in SCHEMA.items():
-            for row in snapshot.execute(f'SELECT rowid, * FROM "{table}"').fetchall():
+            for row in snapshot.execute(f'SELECT rowid, * FROM "{table}"'):
                 values = [
                     mask_payload(value, mask)
                     if isinstance(value, bytes)
@@ -246,25 +267,130 @@ def masked_database(
                 )
         snapshot.commit()
         snapshot.execute("VACUUM")
-        target.write(
-            json.dumps(
-                {
-                    "format": FORMAT,
-                    "data": base64.b64encode(snapshot.serialize()).decode(),
-                }
-            )
-        )
+        _write_envelope(snapshot_path, target)
+
+
+class _EnvelopeReader:
+    """Read the v1 object's two string fields without materializing its data value."""
+
+    def __init__(self, source: IO[str]) -> None:
+        """Keep a bounded read buffer for JSON punctuation and string chunks."""
+        self.source = source
+        self.buffer = ""
+
+    def peek(self) -> str:
+        """Refill at most one chunk and return the next character or EOF."""
+        if not self.buffer:
+            self.buffer = self.source.read(_CHUNK_SIZE)
+        return self.buffer[:1]
+
+    def take(self, size: int) -> str:
+        """Consume a short token, including escape sequences split across reads."""
+        result = ""
+        while len(result) < size and self.peek():
+            end = min(size - len(result), len(self.buffer))
+            result += self.buffer[:end]
+            self.buffer = self.buffer[end:]
+        if len(result) != size:
+            raise ValueError("Truncated Antigravity checkpoint envelope")
+        return result
+
+    def whitespace(self) -> None:
+        """Skip only the four whitespace characters permitted by JSON."""
+        while (character := self.peek()) and character in " \t\r\n":
+            self.take(1)
+
+    def expect(self, token: str) -> None:
+        """Require one JSON delimiter after optional whitespace."""
+        self.whitespace()
+        if self.take(1) != token:
+            raise ValueError("Invalid Antigravity checkpoint envelope")
+
+    def string(self) -> Iterator[str]:
+        """Yield decoded JSON string pieces, validating escapes with the stdlib."""
+        self.expect('"')
+        while self.peek():
+            match = _STRING_SPECIAL.search(self.buffer)
+            if match is None:
+                chunk, self.buffer = self.buffer, ""
+                yield chunk
+                continue
+            end = match.start()
+            if end:
+                yield self.buffer[:end]
+                self.buffer = self.buffer[end:]
+            character = self.take(1)
+            if character == '"':
+                return
+            if character != "\\":
+                raise ValueError("Invalid Antigravity checkpoint JSON string")
+            escape = character + self.take(1)
+            if escape == "\\u":
+                escape += self.take(4)
+            yield json.loads('"' + escape + '"')
+        raise ValueError("Truncated Antigravity checkpoint JSON string")
+
+    def metadata(self) -> str:
+        """Read a bounded field name or format identifier, never native state."""
+        value = ""
+        for chunk in self.string():
+            value += chunk
+            if len(value) > 64:
+                raise ValueError("Unsupported Antigravity checkpoint envelope field")
+        return value
+
+
+def _decode_data(chunks: Iterator[str], target: IO[bytes]) -> None:
+    """Decode full base64 groups while retaining only a final padded group."""
+    carry = b""
+    for chunk in chunks:
+        try:
+            data = carry + chunk.encode("ascii")
+        except UnicodeEncodeError as error:
+            raise ValueError("Invalid Antigravity checkpoint base64") from error
+        padding = data.find(b"=")
+        end = len(data) // 4 * 4 if padding < 0 else padding // 4 * 4
+        target.write(base64.b64decode(data[:end], validate=True))
+        carry = data[end:]
+        if len(carry) > 4:
+            raise ValueError("Invalid Antigravity checkpoint base64 padding")
+    target.write(base64.b64decode(carry, validate=True))
+
+
+def _read_envelope(source: IO[str], target: IO[bytes]) -> None:
+    """Accept exactly the v1 format/data fields in either order with JSON whitespace."""
+    reader, fields = _EnvelopeReader(source), set()
+    reader.expect("{")
+    while True:
+        key = reader.metadata()
+        if key in fields or key not in {"format", "data"}:
+            raise ValueError("Unsupported Antigravity checkpoint envelope field")
+        fields.add(key)
+        reader.expect(":")
+        if key == "data":
+            _decode_data(reader.string(), target)
+        elif reader.metadata() != FORMAT:
+            raise ValueError("Unsupported Antigravity checkpoint envelope")
+        reader.whitespace()
+        separator = reader.take(1)
+        if separator == "}":
+            break
+        if separator != ",":
+            raise ValueError("Invalid Antigravity checkpoint envelope")
+    reader.whitespace()
+    if fields != {"format", "data"} or reader.peek():
+        raise ValueError("Invalid Antigravity checkpoint envelope")
 
 
 def restore_database(path: Path) -> None:
-    """Decode a retained masked checkpoint after validating its native schema."""
-    envelope = json.loads(path.read_text())
-    if envelope.get("format") != FORMAT:
-        raise ValueError("Unsupported Antigravity checkpoint envelope")
-    data = base64.b64decode(envelope["data"], validate=True)
-    with sqlite3.connect(":memory:") as database:
-        database.deserialize(data)
-        _validate(database)
-        if database.execute("PRAGMA integrity_check").fetchone() != ("ok",):
-            raise ValueError("Invalid Antigravity checkpoint database")
-    path.write_bytes(data)
+    """Stream to private disk state and replace the envelope only after validation."""
+    with tempfile.TemporaryDirectory(prefix="agy-restore-", dir=path.parent) as scratch:
+        decoded = Path(scratch) / "native.db"
+        with path.open(encoding="utf-8") as source, decoded.open("wb") as target:
+            _read_envelope(source, target)
+        with closing(sqlite3.connect(decoded)) as database:
+            _validate(database)
+            if database.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                raise ValueError("Invalid Antigravity checkpoint database")
+        decoded.chmod(stat.S_IMODE(path.stat().st_mode))
+        decoded.replace(path)

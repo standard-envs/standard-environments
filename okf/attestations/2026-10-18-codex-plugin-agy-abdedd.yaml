@@ -47,3 +47,10 @@
   status: pass
   method: "Read the settings registry mapping and native stream lifecycle sections against pinned_clis, AgyConversation and the new focused regressions; unchanged page flows were not rerun."
   details: "Harness aliases derive from existing pinned run metadata without a catalog dependency; ordered off-loop trace appends drain on cancellation; incomplete WAL pair coverage uses a live SQLite writer."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-19T01:10:35Z"
+  kind: reread
+  status: pass
+  method: "Read shared trace/ATIF module boundaries and SQLite encode/restore implementation against the runtime retention sections; inspected subprocess MCP tests and streaming codec regressions. Hosted provider flows were not rerun."
+  details: "Shared readers and masking no longer depend on execution orchestration. SQLite masking uses disk snapshots and row cursors; v1 encoding and validated atomic restoration use bounded chunks, with per-value masking memory retained."

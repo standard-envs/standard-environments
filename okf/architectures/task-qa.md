@@ -43,6 +43,7 @@ covers:
   - "packages/ge-core/src/ge_core/agy_usage.py"
   - "packages/ge-core/tests/test_agy_checkpoint.py"
   - "packages/ge-core/tests/test_agy_checkpoint_security.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_streaming.py"
   - "packages/ge-core/tests/test_agy_checkpoint_freshness.py"
   - "packages/ge-core/tests/test_agy_conversation.py"
   - "packages/ge-core/tests/test_agy_trace_responsiveness.py"
@@ -52,6 +53,10 @@ covers:
   - "packages/ge-core/src/ge_core/pinned_clis.py"
   - "packages/ge-core/src/ge_core/pinned_clis.toml"
   - "packages/ge-core/src/ge_core/plugin_exec.py"
+  - "packages/ge-core/src/ge_core/plugin_atif.py"
+  - "packages/ge-core/src/ge_core/native_trace.py"
+  - "packages/ge-core/tests/test_trace_module_boundaries.py"
+  - "packages/ge-core/tests/test_agy_mcp_bridge.py"
   - "packages/ge-core/src/ge_core/plugin_session.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "packages/plugins/task-qa/README.md"
@@ -395,6 +400,8 @@ conversion failure preserves the native checkpoint and records `atif_status` on
 the native artifact. Generated ATIF is masked again before retention and hashing,
 including text a converter reads from an auxiliary event stream. The chat labels
 failed conversions and exports retain that status.
+Shared native trace readers and masking live below the execution and conversation
+modules; bounded ATIF parsing and masking live in `plugin_atif`.
 Optional ATIF processing bounds each converter input (including auxiliary streams)
 and produced trajectory to 8 MiB before parsing. A pre-parse scan limits nesting
 to 64 and unquoted structural delimiters to 100,000. Verified, bounded descriptor
@@ -408,13 +415,19 @@ already-checked file identity. SQLite opens only the private aliases, and change
 or incomplete journal sets fail before retention. Scratch must share the source
 filesystem and remain outside the child sandbox. The parent checks the measured
 table and column schema, masks protobuf
-text while rebuilding wire lengths, and vacuums obsolete pages. If credential
+text while rebuilding wire lengths, and vacuums obsolete pages. The snapshot stays
+on disk and masking iterates rows; envelope encoding and restore use bounded chunks
+instead of whole-database serialization. Memory still scales with individual values
+being masked and SQLite caches. If credential
 material remains in bytes whose text/message type cannot be established, masking
 refuses the checkpoint before writing its envelope; valid protobuf syntax alone
 does not establish that a blob is a nested message. CAS stores that state
 as an `agy-sqlite-v1` JSON/base64 envelope at the native `.db` path, with explicit
 encoding metadata; this artifact is decoded before native resume and excluded from ATIF
-conversion. Restore validates the envelope before invoking `--conversation`.
+conversion. Restore accepts the two v1 string fields (`format` and `data`) in either
+order with JSON whitespace and escapes; unknown or duplicate fields, invalid base64
+and trailing content are refused. A private decoded file replaces the envelope only
+after schema and integrity checks, before invoking `--conversation`.
 Nullable metadata blobs retain NULL and their stored size. Unknown schemas fail checkpoint publication.
 Native transcript and stream JSONL remain
 separate artifacts; Harbor converts the transcript with its retained usage stream.

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from ge_core import plugin_exec, plugin_session
+from ge_core import plugin_atif, plugin_exec, plugin_session
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.pinned_clis import pinned_cli
 
@@ -32,10 +32,10 @@ def test_masking_rejects_oversized_or_amplifying_json_before_parsing(
     """Reject byte, depth and token excess before JSON allocates its object tree."""
     source = tmp_path / "trajectory.json"
     source.write_text(payload)
-    monkeypatch.setattr(plugin_exec, bound, limit, raising=False)
+    monkeypatch.setattr(plugin_atif, bound, limit, raising=False)
     target = io.StringIO()
     with pytest.raises(ValueError, match="ATIF"):
-        plugin_exec.mask_trajectory(source, target, ())
+        plugin_atif.mask_trajectory(source, target, ())
     assert target.getvalue() == ""
 
 
@@ -47,12 +47,12 @@ def test_masking_accepts_exact_byte_limit_and_ignores_quoted_delimiters(
     source = tmp_path / "trajectory.json"
     source.write_text(json.dumps(value))
     monkeypatch.setattr(
-        plugin_exec, "MAX_ATIF_BYTES", source.stat().st_size, raising=False
+        plugin_atif, "MAX_ATIF_BYTES", source.stat().st_size, raising=False
     )
-    monkeypatch.setattr(plugin_exec, "MAX_ATIF_DEPTH", 1, raising=False)
-    monkeypatch.setattr(plugin_exec, "MAX_ATIF_TOKENS", 10, raising=False)
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_DEPTH", 1, raising=False)
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_TOKENS", 10, raising=False)
     target = io.StringIO()
-    plugin_exec.mask_trajectory(source, target, ())
+    plugin_atif.mask_trajectory(source, target, ())
     assert json.loads(target.getvalue()) == {
         **value,
         "access_token": "[redacted:keyed-secret]",
@@ -65,8 +65,8 @@ def test_masking_bounds_a_source_that_grows_after_descriptor_verification(
     """A descriptor size check cannot allow an uncapped read when its file grows."""
     source = tmp_path / "trajectory.json"
     source.write_text('{"message":"')
-    monkeypatch.setattr(plugin_exec, "MAX_ATIF_BYTES", 64, raising=False)
-    real_stat = plugin_exec.os.fstat
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 64, raising=False)
+    real_stat = plugin_atif.os.fstat
     grown = False
 
     def grow_after_stat(fd: int) -> object:
@@ -79,9 +79,9 @@ def test_masking_bounds_a_source_that_grows_after_descriptor_verification(
                 outgoing.write("x" * 100 + '"}')
         return info
 
-    monkeypatch.setattr(plugin_exec.os, "fstat", grow_after_stat)
+    monkeypatch.setattr(plugin_atif.os, "fstat", grow_after_stat)
     with pytest.raises(ValueError, match="ATIF"):
-        plugin_exec.mask_trajectory(source, io.StringIO(), ())
+        plugin_atif.mask_trajectory(source, io.StringIO(), ())
     assert grown
 
 
@@ -96,7 +96,7 @@ def test_conversion_rejects_large_sources_before_entering_harbor(
     source.write_text("{}\n" if auxiliary else '{"message":"' + "x" * 100 + '"}\n')
     events = tmp_path / "events.jsonl"
     events.write_text('{"message":"' + "x" * 100 + '"}\n')
-    monkeypatch.setattr(plugin_exec, "MAX_ATIF_BYTES", 64, raising=False)
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 64, raising=False)
 
     def forbidden(*args: object, **kwargs: object) -> None:
         """Fail if an unchecked file reaches Harbor's unbounded parser."""
@@ -129,7 +129,7 @@ def test_checkpoint_keeps_native_and_failure_status_for_oversized_atif(
     converted = tmp_path / "harbor-output/trajectory.json"
     converted.parent.mkdir()
     converted.write_text(json.dumps({"steps": [{"message": "x" * 100}]}))
-    monkeypatch.setattr(plugin_exec, "MAX_ATIF_BYTES", 64, raising=False)
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 64, raising=False)
     monkeypatch.setattr(
         plugin_session, "_converter", lambda *args, **kwargs: lambda *args: converted
     )
@@ -156,7 +156,7 @@ async def test_one_shot_keeps_native_and_failure_receipt_for_oversized_atif(
     source.write_text('{"type":"session_meta","payload":{"id":"example"}}\n' * 10)
     converted = tmp_path / "trajectory.json"
     converted.write_text(json.dumps({"steps": [{"message": "x" * 100}]}))
-    monkeypatch.setattr(plugin_exec, "MAX_ATIF_BYTES", 64, raising=False)
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 64, raising=False)
     info = source.stat()
     run_id = uuid4()
     row = pinned_cli("codex")
@@ -187,6 +187,6 @@ def test_malformed_stream_prefix_cannot_hide_later_json_depth(
     """A malformed or banner line cannot hide later JSONL structure from the budget."""
     source = tmp_path / "stream.jsonl"
     source.write_text(prefix + "[" * 5 + "0" + "]" * 5)
-    monkeypatch.setattr(plugin_exec, "MAX_ATIF_DEPTH", 4)
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_DEPTH", 4)
     with pytest.raises(ValueError, match="ATIF"):
-        plugin_exec._atif_bytes(source)
+        plugin_atif.atif_bytes(source)

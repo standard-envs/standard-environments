@@ -18,6 +18,7 @@ from uuid import uuid4
 from ge_core.agy_checkpoint import restore_database
 from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.conversation_harness import ToolHandler
+from ge_core.native_trace import event_lines
 from ge_core.pinned_clis import plain_file
 from ge_core.thread_work import shielded_thread
 
@@ -247,9 +248,7 @@ class AgyConversation:
                 restore_database(path)
         stream = runtime / "stream.jsonl"
         if stream.is_file():
-            from ge_core.plugin_exec import _event_lines
-
-            for line in _event_lines(stream):
+            for line in event_lines(stream):
                 try:
                     event = json.loads(line)
                     if event.get("event") == "result":

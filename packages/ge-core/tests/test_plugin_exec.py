@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_core import native_trace
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
@@ -1163,7 +1164,7 @@ def test_usage_skips_an_event_line_too_long_to_hold(
     the usage after it still counts."""
     from ge_core import plugin_exec
 
-    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 64)
+    monkeypatch.setattr(native_trace, "MAX_EVENT_LINE", 64)
     events = tmp_path / "stdout.jsonl"
     done = {"type": "turn.completed", "usage": {"output_tokens": 7}}
     events.write_text('{"text": "' + "z" * 500 + '"}\n' + json.dumps(done) + "\n")
@@ -1254,13 +1255,11 @@ def test_an_event_exactly_at_the_limit_is_read_at_the_end_of_the_stream(
 ) -> None:
     """Codex (PR 883): a last event exactly `MAX_EVENT_LINE` long with no newline is
     still read, while one longer than the limit is skipped."""
-    from ge_core import plugin_exec
-
-    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 8)
+    monkeypatch.setattr(native_trace, "MAX_EVENT_LINE", 8)
     events = tmp_path / "events.jsonl"
     events.write_text("a\n" + "x" * 20 + "\n" + "12345678")
 
-    assert list(plugin_exec._event_lines(events)) == ["a\n", "12345678"]
+    assert list(native_trace.event_lines(events)) == ["a\n", "12345678"]
 
 
 async def test_an_api_key_is_masked_in_trace_contents_and_names(tmp_path: Path) -> None:

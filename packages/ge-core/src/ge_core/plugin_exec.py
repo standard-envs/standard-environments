@@ -30,6 +30,8 @@ from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.native_trace import event_lines
+from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
     PluginRun,
@@ -39,9 +41,10 @@ from ge_core.pinned_clis import (
     plain_file,
     plugin_binary,
 )
+from ge_core.plugin_atif import atif_bytes
+from ge_core.plugin_atif import mask_trajectory as mask_trajectory
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
-from ge_core.scrubber import scrub, scrub_structure
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
@@ -151,31 +154,12 @@ class TraceStore(Protocol):
 MAX_TOKEN_COUNT = 2**63 - 1
 
 
-#: The longest event line parsed; a longer one (a huge tool output) is skipped unread.
-MAX_EVENT_LINE = 4 * 1024 * 1024
-
-
-def _event_lines(events: Path) -> Iterable[str]:
-    """The lines of a JSONL stream, each read with a bound; one past `MAX_EVENT_LINE` is
-    drained in pieces and skipped, so no line is ever held whole."""
-    with events.open(encoding="utf-8", errors="replace") as handle:
-        while line := handle.readline(MAX_EVENT_LINE):
-            if line.endswith("\n") or len(line) < MAX_EVENT_LINE:
-                yield line
-                continue
-            rest = handle.readline(MAX_EVENT_LINE)
-            if not rest:
-                yield line  # exactly the limit, ending the stream without a newline
-            while rest and not rest.endswith("\n"):
-                rest = handle.readline(MAX_EVENT_LINE)
-
-
 def parse_usage(events: Path) -> dict[str, int] | None:
     """Sum terminal token counts, excluding streamed duplicates and cumulative repeats.
     Return None for absent usage or a total that overflows the column."""
     totals: dict[str, int] = {}
     cumulative: dict[str, int] = {}
-    for line in _event_lines(events):
+    for line in event_lines(events):
         try:
             event = json.loads(line)
         except ValueError:
@@ -209,7 +193,7 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
     """The agent's last message, or the CLI's last error, from a JSONL stream read line
     by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
     said: str | None = None
-    for line in _event_lines(events):
+    for line in event_lines(events):
         try:
             event = json.loads(line)
         except ValueError:
@@ -427,17 +411,6 @@ def _trace_files(
     return files
 
 
-def _masked(text: str, material: Sequence[str]) -> str:
-    """*text* with credential shapes and each of the run's own values masked."""
-    # Review (PR 883), edge case: per line catches an accidental leak (no value holds a
-    # newline). An agent holding the credential can split, reverse or encode it past any
-    # mask, and has egress besides; traces are masked, never refused (principal).
-    text = scrub(text, material)
-    for value in material:
-        text = text.replace(value, "[redacted]")
-    return text
-
-
 def mask_native(
     source: Path,
     target: IO[str],
@@ -469,61 +442,6 @@ TRACE_HOLD = 16 * 1024 * 1024
 _CUTS = ' \t",;'
 #: A key block's first and last markers; the private-key shape needs both in one piece.
 _KEY_BEGIN, _KEY_END = "-----BEGIN", "-----END"
-
-
-#: ATIF is optional: cap its parsing and structural copies, never native retention.
-MAX_ATIF_BYTES = 8 * 1024 * 1024
-MAX_ATIF_DEPTH = 64
-MAX_ATIF_TOKENS = 100_000
-
-
-class AtifLimitExceeded(ValueError):
-    """ATIF processing exceeded its byte, nesting or structural-token budget."""
-
-
-def _atif_bytes(source: Path, identity: tuple[int, int] | None = None) -> bytes:
-    """Bound bytes and JSON complexity from a verified regular descriptor."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(source, flags), "rb") as incoming:
-        info = os.fstat(incoming.fileno())
-        if not stat.S_ISREG(info.st_mode) or (
-            identity is not None and (info.st_dev, info.st_ino) != identity
-        ):
-            raise ValueError("not the file that was checked")
-        if info.st_size > MAX_ATIF_BYTES:
-            raise AtifLimitExceeded("ATIF source exceeds its byte limit")
-        data = incoming.read(MAX_ATIF_BYTES + 1)
-    if len(data) > MAX_ATIF_BYTES:
-        raise AtifLimitExceeded("ATIF source exceeds its byte limit")
-    depth = tokens = 0
-    quoted = escaped = False
-    for char in data:
-        if quoted and char in (10, 13):
-            quoted = escaped = False
-        elif quoted:
-            if escaped:
-                escaped = False
-            elif char == 92:
-                escaped = True
-            elif char == 34:
-                quoted = False
-        elif char == 34:
-            quoted = True
-        elif char in b"{}[],:":
-            tokens += 1
-            if char in b"{[":
-                depth += 1
-            elif char in b"}]":
-                depth = max(0, depth - 1)
-            if depth > MAX_ATIF_DEPTH or tokens > MAX_ATIF_TOKENS:
-                raise AtifLimitExceeded("ATIF source exceeds its structural limit")
-    return data
-
-
-def mask_trajectory(source: Path, target: IO[str], material: Sequence[str]) -> None:
-    """Mask bounded ATIF keys and values while retaining valid JSON structure."""
-    value = json.loads(_atif_bytes(source))
-    json.dump(scrub_structure(value, lambda text: _masked(text, material)), target)
 
 
 def _keep_trajectory(
@@ -645,11 +563,11 @@ def harbor_conversion(
     try:
         linked = logs / place / (filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
-        linked.write_bytes(_atif_bytes(path, identity))
+        linked.write_bytes(atif_bytes(path, identity))
         if events is not None and stream_name and plain_file(events.parent, events):
             stream_info = events.stat()
             usage_source = (stream_info.st_dev, stream_info.st_ino)
-            (logs / stream_name).write_bytes(_atif_bytes(events, usage_source))
+            (logs / stream_name).write_bytes(atif_bytes(events, usage_source))
         made = AgentFactory.get_agent_class(AgentName(agent))(
             logs_dir=logs, model_name=model
         )
