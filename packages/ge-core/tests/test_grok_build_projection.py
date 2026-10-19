@@ -300,3 +300,12 @@ def test_a_plain_line_after_a_thought_leaves_nothing_pending() -> None:
     assert not projector.has_pending
     assert [s.get("reasoning_content") for s in steps] == ["Reading the skill.", None]
     assert steps[-1]["message"] == "Status: WARN session reaped"
+
+
+def test_an_unknown_event_after_a_thought_leaves_nothing_pending() -> None:
+    """Every step that ends a turn closes the pending thought, not only `end`."""
+    projector = IncrementalGrokBuildProjector()
+    steps = projector.feed_line(_line(type="thought", data="Planning the review."))
+    steps += projector.feed_line(_line(type="mystery", payload=1))
+    assert not projector.has_pending
+    assert [s.get("reasoning_content") for s in steps] == ["Planning the review.", None]

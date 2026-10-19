@@ -16,6 +16,7 @@ from ge_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    estimate_cost,
     join_loose_parts,
 )
 
@@ -98,8 +99,7 @@ class IncrementalGrokBuildProjector:
             steps.extend(self.feed_line(line))
         if finalize:
             self._flush_text(steps)
-            self._flush_calls(steps)
-            self._flush_thought(steps)
+            self._close_turn(steps)
             self.settled = self._accounting()
         return self.snapshot(steps)
 
@@ -158,8 +158,7 @@ class IncrementalGrokBuildProjector:
             if usage is not None:
                 self.summed = GrokUsage.sum([u for u in (self.summed, usage) if u])
         elif kind == "end":
-            self._flush_calls(steps)
-            self._flush_thought(steps)
+            self._close_turn(steps)
         elif kind == "tool_call" and isinstance(event.get("toolCallId"), str):
             # A second call may open before the first update; both stay pending.
             self._open_call(event)
@@ -172,13 +171,12 @@ class IncrementalGrokBuildProjector:
                 )
             # An update for a call already flushed is dropped, as the browser did.
         elif kind == "error" and isinstance(event.get("message"), str):
-            self._flush_calls(steps)
-            self._flush_thought(steps)
+            self._close_turn(steps)
             self._emit(steps, source="agent", message=f"Error: {event['message']}")
         elif kind in _BOOKKEEPING:
             pass
         else:
-            self._flush_calls(steps)
+            self._close_turn(steps)
             self._emit(
                 steps,
                 source="agent",
@@ -212,14 +210,16 @@ class IncrementalGrokBuildProjector:
             and can_estimate
             and (terminal is None or summed == terminal)
         ):
-            estimated_cost = self._estimate(
+            estimated_cost = estimate_cost(
+                self._estimate_cost,
+                self.model_name,
                 {
                     "input_tokens": usage.prompt_tokens,
                     "cached_input_tokens": usage.cache_read_input_tokens,
                     "cache_write_input_tokens": usage.cache_creation_input_tokens,
                     "output_tokens": usage.completion_tokens,
                     "total_tokens": usage.prompt_tokens + usage.completion_tokens,
-                }
+                },
             )
         return Projection(
             state=ProjectionState.SUPPORTED,
@@ -234,30 +234,11 @@ class IncrementalGrokBuildProjector:
             estimated_cost_usd=estimated_cost,
         )
 
-    def _estimate(self, usage: dict[str, int]) -> float | None:
-        """The estimator's price for *usage*, or None when it has none or misbehaves."""
-        if self._estimate_cost is None:
-            return None
-        try:
-            candidate = self._estimate_cost(self.model_name, usage)
-        except Exception:
-            logger.debug("unable to estimate live grok-build cost", exc_info=True)
-            return None
-        if (
-            isinstance(candidate, (int, float))
-            and not isinstance(candidate, bool)
-            and candidate >= 0
-            and math.isfinite(candidate)
-        ):
-            return float(candidate)
-        return None
-
     def _consume_plain(self, line: str, steps: list[dict[str, Any]]) -> None:
         """Close the turn and show a plain-text line as a system step (tracing as
         Status)."""
         self._flush_text(steps)
-        self._flush_calls(steps)
-        self._flush_thought(steps)
+        self._close_turn(steps)
         plain = _ANSI.sub("", line)
         captured = _TRACING.match(plain)
         message = f"Status: {captured.group(1)}" if captured else plain
@@ -296,6 +277,12 @@ class IncrementalGrokBuildProjector:
             self._emit(
                 steps, source="agent", message=message, reasoning=self._take_thought()
             )
+
+    def _close_turn(self, steps: list[dict[str, Any]]) -> None:
+        """A status, error or end closes the model turn: open calls and any reasoning
+        not yet tied to a step become steps, so nothing is left pending."""
+        self._flush_calls(steps)
+        self._flush_thought(steps)
 
     def _take_thought(self) -> str | None:
         """The joined pending reasoning, cleared; None when there is none."""
