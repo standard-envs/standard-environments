@@ -650,6 +650,9 @@ launcher passes as `reasoning_effort`. A caller who also holds an OpenRouter key
 grok-build's primary route as OpenRouter (it runs `openrouter/` models too); the xAI
 sign-in is then a credential choice whose `provider` is `xai`, listed in the Credential /
 route dropdown beside the OpenRouter key (fixed 2026-10-19 after the first upload showed
-no xAI entry). Not covered yet: an `XAI_API_KEY` credential
+no xAI entry). On an on-demand task a signed-in run reaches `cli-chat-proxy.grok.com` and
+`auth.x.ai`, and its installer fetches the `grok` binary from `storage.googleapis.com`
+(`REVIEWED_HOSTS`, 2026-10-19). Until then every `xai/` launch on such a task was refused in
+the runner with "Source builds have no host coverage for grok-build". Not covered yet: an `XAI_API_KEY` credential
 kind, a grok judge, a pinned grok release (xAI publishes no release feed), and a
 mid-run refresh hook.

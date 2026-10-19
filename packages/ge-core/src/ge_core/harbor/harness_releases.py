@@ -30,16 +30,6 @@ _SAFE_VERSION = re.compile(r"[A-Za-z0-9._+-]{1,64}")
 _UNSAFE_PROBES = ("1.2.3;id", "$(id)", "1.2.3 && id", "`id`", "1.2.3|sh")
 _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 
-_NODE_SETUP_HOSTS = (
-    "deb.debian.org",
-    "debian.map.fastlydns.net",
-    "security.debian.org",
-    "raw.githubusercontent.com",
-    "github.com",
-    "nodejs.org",
-    "registry.npmjs.org",
-)
-
 
 class ReleaseSource(StrEnum):
     NPM = "npm"
@@ -131,9 +121,6 @@ class HarnessRelease:
     #: that verify a pinned download themselves.
     digests_kwarg: str | None = None
 
-    setup_hosts: tuple[str, ...] = ()
-    inference_hosts: tuple[str, ...] = ()
-
     def __post_init__(self) -> None:
         if not self.version_kwarg:
             raise ValueError(
@@ -213,17 +200,6 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@anthropic-ai/claude-code",
             version_shape=_NPM_STABLE,
             self_reports_version=True,
-            # Harbor uses the native bootstrap on Debian and npm on Alpine.
-            setup_hosts=(
-                *_NODE_SETUP_HOSTS,
-                "downloads.claude.ai",
-            ),
-            inference_hosts=(
-                "api.anthropic.com",
-                "claude.ai",
-                "platform.claude.com",
-                "console.anthropic.com",
-            ),
         ),
         HarnessRelease(
             harness="codex",
@@ -232,8 +208,6 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@openai/codex",
             version_shape=_NPM_STABLE,
             self_reports_version=True,
-            setup_hosts=_NODE_SETUP_HOSTS,
-            inference_hosts=("chatgpt.com", "auth.openai.com", "api.openai.com"),
             # The build `npm install -g @openai/codex@<v>` resolves on linux x64.
             artifact=ReleaseArtifact(
                 member="package/vendor/x86_64-unknown-linux-musl/bin/codex",
@@ -261,20 +235,6 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
                 },
             ),
             digests_kwarg="version_digests",
-            # Its installer reads a manifest from this updater, then the release bucket.
-            setup_hosts=(
-                "antigravity.google",
-                "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
-                "storage.googleapis.com",
-            ),
-            # Sign-in fetches the account picture before any model call.
-            inference_hosts=(
-                "cloudcode-pa.googleapis.com",
-                "daily-cloudcode-pa.googleapis.com",
-                "oauth2.googleapis.com",
-                "accounts.google.com",
-                "lh3.googleusercontent.com",
-            ),
         ),
         HarnessRelease(
             harness="gemini-cli",
@@ -283,13 +243,6 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@google/gemini-cli",
             version_shape=_NPM_STABLE,
             self_reports_version=False,
-            setup_hosts=_NODE_SETUP_HOSTS,
-            inference_hosts=(
-                "cloudcode-pa.googleapis.com",
-                "oauth2.googleapis.com",
-                "accounts.google.com",
-                "generativelanguage.googleapis.com",
-            ),
         ),
     )
 }

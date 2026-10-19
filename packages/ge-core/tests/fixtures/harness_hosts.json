@@ -692,7 +692,10 @@
     ]
   },
   "grok-build": {
-    "inference": [],
+    "inference": [
+      "cli-chat-proxy.grok.com",
+      "auth.x.ai"
+    ],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -711,6 +714,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "storage.googleapis.com",
       "x.ai"
     ]
   },
