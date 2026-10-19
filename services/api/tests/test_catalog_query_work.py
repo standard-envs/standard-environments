@@ -255,6 +255,7 @@ async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
                     domain="finance_accounting",
                     capability="research_information_retrieval",
                 )
+    await session.flush()
     await session.execute(sa.update(CanonicalDatasetTask).values(app_identities=[]))
     await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await session.execute(
