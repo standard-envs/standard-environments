@@ -229,6 +229,9 @@ class SubscriptionRefresh:
     #: Submit refreshes a sign-in expiring this soon, so a run starts with at least
     #: this much token left; a trial never refreshes it itself.
     preflight_lead: timedelta
+    #: The worker sweep's lead for this row when shorter than its own setting; a
+    #: token that lives less than that setting would otherwise be due every pass.
+    sweep_lead: timedelta | None = None
 
 
 #: Each refreshable provider/kind pair; the next one is a row here.
@@ -250,6 +253,7 @@ SUBSCRIPTION_REFRESH: Mapping[
                 refresh=refresh_grok_session,
                 expiry=grok_session_expiry,
                 preflight_lead=timedelta(hours=5),
+                sweep_lead=timedelta(hours=5),
             )
         ),
     }

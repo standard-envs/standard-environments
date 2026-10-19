@@ -482,11 +482,13 @@ class GrokModelsCatalog(_CachedHttpCatalog):
             model = self._model(model_id, str(item.get("name") or model_id))
             if model is None:
                 continue
+            # Each effort is an object (`{"value": "high", "label": ...}`), recorded 2026-10-19.
             listed = item.get("reasoning_efforts")
             efforts = tuple(
-                effort
+                effort["value"]
                 for effort in (listed if isinstance(listed, list) else ())
-                if isinstance(effort, str) and effort in self._provider.effort_values
+                if isinstance(effort, dict)
+                and effort.get("value") in self._provider.effort_values
             )
             default = item.get("reasoning_effort")
             window = item.get("context_window")

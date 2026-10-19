@@ -21,6 +21,7 @@ from ge_core.adapters.provider_http_catalogs import (
     AnthropicModelsCatalog,
     CheaperInferenceModelsCatalog,
     GoogleModelsCatalog,
+    GrokModelsCatalog,
     OpenAICompatibleModelsCatalog,
     OpenAIModelsCatalog,
 )
@@ -1469,3 +1470,50 @@ async def test_a_replaced_secret_misses_the_credentials_cached_catalog() -> None
     assert requests == ["ci-key-old", "ci-key-new"]
     assert [model.provider_model_id for model in listed.models] == ["model-new"]
     assert cached.models == listed.models
+
+
+#: The chat proxy's real `GET /v1/models` body for a Grok subscription, recorded
+#: 2026-10-19 with a `grok login` session; efforts are objects, not strings.
+GROK_MODELS_BODY = (
+    Path(__file__).parent / "fixtures" / "grok-proxy-models-2026-10-19.json"
+).read_bytes()
+
+
+def _grok_session(key: str) -> str:
+    """A `grok login` session file whose access token is `key`."""
+    entry = {
+        "key": key,
+        "refresh_token": "rt",
+        "expires_at": "2026-10-19T19:53:43.827933Z",
+        "oidc_issuer": "https://auth.x.ai",
+        "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    }
+    return json.dumps({"https://auth.x.ai::b1a00492": entry})
+
+
+async def test_grok_catalog_reads_each_model_s_efforts_from_the_recorded_body() -> None:
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(200, content=GROK_MODELS_BODY)
+
+    catalog = GrokModelsCatalog(
+        MODEL_PROVIDERS["grok"],
+        _SecretStore(_grok_session("eyJ.access.sig")),
+        transport=_client(handler),
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.XAI, kind=CredentialKind.OAUTH_SUBSCRIPTION),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert str(seen_requests[0].url) == "https://cli-chat-proxy.grok.com/v1/models"
+    assert seen_requests[0].headers["authorization"] == "Bearer eyJ.access.sig"
+    by_id = {m.provider_model_id: m for m in result.models}
+    assert list(by_id) == ["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"]
+    assert by_id["grok-4.7"].harbor_model_name == "xai/grok-4.7"
+    assert by_id["grok-4.7"].efforts == ("xhigh", "high", "medium", "low")
+    assert by_id["grok-4.5"].efforts == ("high", "medium", "low")
+    assert all(m.default_effort == "high" for m in result.models)
+    assert all(m.context_length == 256_000 for m in result.models)

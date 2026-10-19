@@ -631,3 +631,19 @@ when Harbor already hands that agent an env value or an argument.
 The shared harness selector uses the theme field border and 12px text for native select controls, including harness versions and inline launch options, on both launch forms. Options, registry verdicts and selected target values retain their existing behavior.
 
 Harbor Analyze explicitly opts into retained legacy `sh-...` aliases after readmission, using the same self-hosted transport proof as canonical `self-hosted/...` names. Ordinary self-hosted plan construction still requires a canonical name. Endpoint ownership and frozen-route checks still run before cloning the route on every lane.
+
+## Grok subscription (2026-10-19)
+
+grok-build runs on a Grok subscription through the `grok` provider row (`xai/` model
+prefix, credential provider `xai`, kind `oauth_subscription` only, run surface only).
+The vaulted credential is a `grok login` session file; the trial receives it without
+its refresh token as `GROK_AUTH_JSON_PATH`, and harbor-patches seeds it into
+`$HOME/.grok/auth.json` and removes it after each step (`GROK_AUTH_EARLY_INVALIDATION_SECS=0`).
+The platform refreshes the vault copy ([ADR-0008](../adrs/adr-0008-platform-owned-subscription-refresh.md)),
+and a launch keeps at least five hours of token, the agent-phase ceiling.
+The model list comes from the chat proxy's `GET /v1/models` (`GrokModelsCatalog`,
+listing kind `models_api`, shared with claude-code): grok-4.7, grok-4.7-build-fast,
+grok-4.6 and grok-4.5 on 2026-10-19, each with its own reasoning efforts, which the
+launcher passes as `reasoning_effort`. Not covered yet: an `XAI_API_KEY` credential
+kind, a grok judge, a pinned grok release (xAI publishes no release feed), and a
+mid-run refresh hook.

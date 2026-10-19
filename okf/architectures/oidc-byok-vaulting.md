@@ -105,10 +105,14 @@ path never reads a live secret as absent.
 
 The credential model and channel registry determine supported provider/kind
 combinations and role-specific material. Supported paths include API keys and
-selected subscription bundles such as Codex auth JSON, Claude OAuth tokens, and
-Antigravity auth JSON. Provider support is specific; no universal OAuth path is
-implied. The runner removes conflicting inherited credential variables before
-applying the selected role's material.
+selected subscription bundles such as Codex auth JSON, Claude OAuth tokens,
+Antigravity auth JSON and, since 2026-10-19, an xAI `grok login` session
+(`~/.grok/auth.json`, provider `xai`). Registration refuses a grok session without
+a refresh token; `env_for` hands grok-build a copy with `refresh_token` removed, so
+only the platform rotates it, and the runner writes it as `GROK_AUTH_JSON_PATH`.
+Provider support is specific; no universal OAuth path is implied. The runner
+removes conflicting inherited credential variables before applying the selected
+role's material.
 Model listing is the other reader of subscription material: agy's catalog
 writes the caller's own Antigravity token into a per-call 0700 home under
 `Settings.cli_home_root` and removes it after the call, while codex's list runs
@@ -118,6 +122,9 @@ signed out ([harness matrix](harbor-harness-matrix.md), 2026-09-30). Since
 back to the vault through `publish_rotated_sign_in`, as a new secret version. The listing
 holds that credential's refresh lock across the CLI run, so a replace arriving
 meanwhile waits for it: at most two 30-second runs (`--version`, then the listing).
+Claude and Grok list without a CLI: their `models_api` listing rows call the
+provider's model endpoint with the stored sign-in (Grok: the chat proxy's
+`/v1/models` with the session's access token).
 
 CheaperInference API keys are a control-plane-only exception: the vault accepts
 the key for live validation and LiteLLM route creation, but the credential model
@@ -204,8 +211,9 @@ no on-demand re-check of a stored token.
 ## Refresh and known limits
 
 [ADR-0008](../adrs/adr-0008-platform-owned-subscription-refresh.md) records the
-platform-owned Codex refresh decision, preflight and sweep triggers, and dedicated
-login requirement. Refresh transaction rollback and concurrent secret collection
+platform-owned refresh decision (Codex and, since 2026-10-19, Grok, each a
+`SUBSCRIPTION_REFRESH` row), preflight and sweep triggers, and dedicated login
+requirement. Refresh transaction rollback and concurrent secret collection
 remain explicit follow-up work in private Ticket 174; an accepted ADR does not
 prove those races are resolved.
 

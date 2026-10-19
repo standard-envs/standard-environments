@@ -6483,3 +6483,26 @@ async def test_a_grok_session_without_a_refresh_token_is_refused_at_upload(
         _reject_inadmissible_secret(
             CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION, json.dumps(spent)
         )
+
+
+async def test_the_sweep_leaves_a_grok_session_with_over_five_hours_alone(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A grok token lives six hours, so the worker's six-hour lead would rotate it
+    on every five-minute pass; its row's five-hour lead applies instead."""
+    from ge_api.services.credentials import refresh_expiring_subscription_credentials
+
+    now = datetime.now(UTC)
+    grok = await _grok_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        expires_at=now + timedelta(hours=5, minutes=50),
+    )
+    before = grok.secret_ref
+    async with _grok_token_endpoint() as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http
+        )
+    assert (sweep.considered, sweep.refreshed) == (0, 0)
+    assert grok.secret_ref == before

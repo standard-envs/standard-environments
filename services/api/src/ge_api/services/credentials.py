@@ -691,6 +691,12 @@ def preflight_lead(credential: UserCredential) -> timedelta:
     return SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)].preflight_lead
 
 
+def sweep_lead(credential: UserCredential, within: timedelta) -> timedelta:
+    """The worker sweep's lead for this credential: its row's own lead if shorter."""
+    row = SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)]
+    return within if row.sweep_lead is None else min(within, row.sweep_lead)
+
+
 async def refresh_expiring_subscription_credentials(
     session: AsyncSession,
     store: SecretStore,
@@ -726,16 +732,17 @@ async def refresh_expiring_subscription_credentials(
     staged_refreshes: list[_StagedCredentialRefresh] = []
     expiry_updates: list[tuple[UUID, str, datetime]] = []
     for row in rows:
+        row_within = sweep_lead(row, within)
         if row.expires_at is None:
             # Recorded without an expiry: the stored token's own `exp` decides;
             # an undecodable token stays due so it is rotated, not skipped forever.
             stored_expiry = await _stored_token_expiry(store, row)
-            if stored_expiry is not None and stored_expiry > moment + within:
+            if stored_expiry is not None and stored_expiry > moment + row_within:
                 expiry_updates.append(
                     (row.credential_id, row.secret_ref, stored_expiry)
                 )
                 continue
-        if not refresh_due(row, within=within, now=moment):
+        if not refresh_due(row, within=row_within, now=moment):
             continue
         considered += 1
         try:
@@ -746,7 +753,7 @@ async def refresh_expiring_subscription_credentials(
                 user_id=row.user_id,
                 http=http,
                 now=moment,
-                within=within,
+                within=row_within,
                 skip_locked=True,
             )
             if staged is not None:

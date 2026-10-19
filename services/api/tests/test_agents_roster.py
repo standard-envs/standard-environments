@@ -2236,6 +2236,63 @@ async def test_agy_is_never_offered_under_an_api_key(
     )
 
 
+#: The chat proxy's real model list for a Grok subscription, recorded 2026-10-19.
+_GROK_MODELS_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "packages/ge-core/tests/fixtures/grok-proxy-models-2026-10-19.json"
+)
+
+
+async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """An uploaded `grok login` session satisfies grok-build, offers the models the
+    proxy listed for it under `xai/`, and makes no other harness launchable."""
+    from ge_api.testing import seed_cli_listing
+
+    grok_login = {
+        "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTAwMDAwMDB9.sig",
+        "refresh_token": "rt-" + "x" * 83,
+        "expires_at": "2026-10-19T19:53:43.827933Z",
+        "oidc_issuer": "https://auth.x.ai",
+        "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    }
+    credential_id = await _register(
+        client,
+        users,
+        provider="xai",
+        kind="oauth_subscription",
+        label="grok subscription",
+        secret=json.dumps({"https://auth.x.ai::b1a00492": grok_login}),
+    )
+    listed = json.loads(_GROK_MODELS_FIXTURE.read_text())["data"]
+    await seed_cli_listing(
+        session,
+        credential_id,
+        harness="grok-build",
+        version="*",
+        slugs=[
+            (
+                item["id"],
+                [effort["value"] for effort in item["reasoning_efforts"]],
+                item["reasoning_effort"],
+            )
+            for item in listed
+        ],
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    grok = by_name["grok-build"]
+    assert grok["state"] == "available"
+    assert grok["satisfying_credential_id"] == credential_id
+    assert grok["model_catalog"]["choices"] == [f"xai/{item['id']}" for item in listed]
+    assert by_name["codex"]["state"] == "unavailable"
+    assert by_name["claude-code"]["state"] == "unavailable"
+
+
 def test_grok_build_takes_an_xai_session_only() -> None:
     """grok-build declares no MODEL_CONNECTION; a native xAI slug signs in with a
     `grok login` session, its only vault path for now."""
