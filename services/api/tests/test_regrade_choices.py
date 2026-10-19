@@ -122,7 +122,7 @@ async def test_bundle_errors_keep_the_existing_retry_policy(monkeypatch, failure
 
 
 async def test_cancelling_choices_drains_active_bundle_reads(monkeypatch):
-    """A cancelled request leaves no storage operation running after it returns."""
+    """A cancelled request awaits every eligibility coroutine before returning."""
     session, trial, _ = _choices()
     entered = asyncio.Event()
     active = 0

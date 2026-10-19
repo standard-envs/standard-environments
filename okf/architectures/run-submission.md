@@ -1319,7 +1319,7 @@ same view, and none of them takes a `bundle_root` any more. Regrade eligibility
 (`stored_task_regrade_reasons`, used by `retry_grading_job` and the trial page)
 reads `task.toml` alone. Trial detail materializes every visible task version before
 reading their immutable bundles with at most four reads active; choices and errors
-retain newest-first order, and cancellation drains every active read.
+retain newest-first order, and cancellation awaits all eligibility tasks.
 A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
