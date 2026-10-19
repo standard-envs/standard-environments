@@ -43,6 +43,10 @@ implements:
 supersedes: []
 covers:
   - "services/api/src/ge_api/services/task_tree.py"
+  - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
+  - "web/src/app/(app)/trials/[[]id]/trial-review.tsx"
+  - "web/src/data/trial-stream.ts"
+  - "web/src/data/trial-verifier-query.ts"
   - "services/api/src/ge_api/routers/tasks.py"
   - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.tsx"
   - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.module.css"
@@ -111,6 +115,12 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 
 Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
+The retained verifier uses that same detail in both trial and task inspectors,
+while its rewards and report reads still refresh independently.
+A successful regrade still supplies the original trial's grading; the shared
+original detail selects that regrade, whose retained evidence is read separately.
+When a workbench source job becomes terminal, its existing refresh also invalidates
+that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
 stale so queued-trial polling can observe completion. The cached detail omits the
 Harbor payload; when it contains an embedded trajectory, playback reads the raw

@@ -10,6 +10,7 @@ import {
   credentialFromWire,
   credentialWireSchema,
   requestErrorDetail,
+  type fetchApiTrial,
 } from "@/data/client";
 import { z } from "zod";
 
@@ -1378,10 +1379,11 @@ async function fetchRecordedGrading(trialId: string): Promise<{
 export async function fetchTrialVerifier(
   trialId: string,
   followRegrade = true,
+  detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<VerifierArtifacts | null> {
   const [rewardPayload, detailPayload] = await Promise.all([
     traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
-    traceJson(`/trials/${encodeURIComponent(trialId)}`),
+    detail ?? traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
   const retry = trialExceptionSchema.safeParse(detailPayload).data;
   const regradeTrialId = retry?.grading_retry_trial_id ?? null;

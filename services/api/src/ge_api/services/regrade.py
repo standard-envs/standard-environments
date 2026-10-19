@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -119,25 +120,37 @@ async def regrade_task_choices(
         return []
     # Review (PR 958): no LIMIT or cache. Caps need a measured reason and in-memory
     # caches are not used here; versions are uploaded by hand, a handful per task.
-    versions = await session.scalars(
-        sa.select(Task)
-        .where(Task.org == own.org, Task.name == own.name, visible_to(principal))
-        .order_by(Task.version.desc())
+    versions = list(
+        await session.scalars(
+            sa.select(Task)
+            .where(Task.org == own.org, Task.name == own.name, visible_to(principal))
+            .order_by(Task.version.desc())
+        )
     )
-    choices: list[RegradeTaskChoice] = []
-    for task in versions:
+    slots = asyncio.Semaphore(4)
+
+    async def inspect(task: Task) -> RegradeTaskChoice:
+        """Read immutable bundles concurrently without sharing the request session."""
         try:
-            reasons = await stored_task_regrade_reasons(
-                task, storage=storage, recorded=trial.harbor_payload
-            )
+            async with slots:
+                reasons = await stored_task_regrade_reasons(
+                    task, storage=storage, recorded=trial.harbor_payload
+                )
         except RegradeEligibilityUnavailable:
             # The trial's own version answers as before; an unreadable sibling is
             # listed as such so the others still answer (review, PR regrade).
             if task.task_id == trial.task_id:
                 raise
             reasons = ["eligibility is temporarily unavailable"]
-        choices.append(RegradeTaskChoice(task, task_regrade_refusal_reason(reasons)))
-    return choices
+        return RegradeTaskChoice(task, task_regrade_refusal_reason(reasons))
+
+    tasks = [asyncio.create_task(inspect(task)) for task in versions]
+    try:
+        return await asyncio.gather(*tasks)
+    finally:
+        for pending in tasks:
+            pending.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def default_regrade_choice(

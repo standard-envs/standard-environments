@@ -380,6 +380,7 @@ covers:
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/job_env.py"
   - "services/api/src/ge_api/services/task_runtime.py"
+  - "services/api/src/ge_api/services/regrade.py"
   - "services/api/src/ge_api/services/submission_eligibility.py"
   - "services/api/src/ge_api/services/sandbox*.py"
   - "services/api/src/ge_api/routers/run_groups.py"
@@ -1321,7 +1322,11 @@ a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
 same view, and none of them takes a `bundle_root` any more. Regrade eligibility
 (`stored_task_regrade_reasons`, used by `retry_grading_job` and the trial page)
-reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
+reads `task.toml` alone. Trial detail materializes every visible task version before
+reading their immutable bundles with at most four reads active; choices retain
+newest-first order. Fatal own-version or storage errors cancel and drain the other
+eligibility tasks immediately; request cancellation also awaits those tasks.
+A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
 docker lane already did. When the store cannot be reached as a view opens (the GCS
