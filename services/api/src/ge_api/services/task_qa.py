@@ -652,25 +652,33 @@ async def create_session(
     return row
 
 
-async def submit_message(
-    db: AsyncSession, principal: Principal, row: TaskQaSession, request: QaMessage
-) -> TaskQaTurn:
-    """Queue exactly one turn, preserving the evidence revision the sender saw."""
+async def existing_message(
+    db: AsyncSession, row: TaskQaSession, request: QaMessage
+) -> TaskQaTurn | None:
+    """Return an accepted request only when its original content matches."""
     existing = await db.scalar(
         sa.select(TaskQaTurn).where(
             TaskQaTurn.session_id == row.session_id,
             TaskQaTurn.request_id == request.request_id,
         )
     )
+    if existing is not None and (
+        existing.message != request.message
+        or existing.context_revision != request.context_revision
+        or existing.context.get("intent", "question") != request.intent
+    ):
+        raise HTTPException(
+            409, "This message ID was already used for different content"
+        )
+    return existing
+
+
+async def submit_message(
+    db: AsyncSession, principal: Principal, row: TaskQaSession, request: QaMessage
+) -> TaskQaTurn:
+    """Queue exactly one turn, preserving the evidence revision the sender saw."""
+    existing = await existing_message(db, row, request)
     if existing is not None:
-        if (
-            existing.message != request.message
-            or existing.context_revision != request.context_revision
-            or existing.context.get("intent", "question") != request.intent
-        ):
-            raise HTTPException(
-                409, "This message ID was already used for different content"
-            )
         return existing
     await validate_execution_capacity(db, row.context, principal)
     await runtime_allowed(db, row, principal)

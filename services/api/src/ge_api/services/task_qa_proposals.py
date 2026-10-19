@@ -89,6 +89,14 @@ async def editable_prompts(
     return items
 
 
+def _require_prompt_paths(paths: list[str], eligible: set[str]) -> None:
+    """Reject selected files outside the current executable prompt listing."""
+    if not set(paths).issubset(eligible):
+        raise HTTPException(
+            422, "One or more selected files are not executable prompt text"
+        )
+
+
 async def prompt_context(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -101,12 +109,16 @@ async def prompt_context(
 ) -> dict[str, Any]:
     """Apply shared Prompts choices and reject edits based on an older selection."""
     benchmark_id = await repository_benchmark(db, row)
-    if benchmark_id is None:
+    paths = context.get("editable_paths", [])
+    if benchmark_id is None and (not save or not paths):
         return context
-    if save:
+    if save and benchmark_id is not None:
         await workspace.lock_view(db, principal, benchmark_id)
     available = await editable_prompts(db, storage, principal, github, row, context)
     eligible = {item["path"] for item in available}
+    if benchmark_id is None:
+        _require_prompt_paths(paths, eligible)
+        return context
     view = await workspace.read_view(db, principal, benchmark_id)
     selected = (
         [path for path in view.open_paths if path in eligible]
@@ -120,17 +132,13 @@ async def prompt_context(
             ],
         )
     )
-    paths = context.get("editable_paths", [])
     baseline = context.get("prompt_selection")
     if save and (baseline is None or paths != baseline):
         if baseline is not None and set(baseline) != set(selected):
             raise HTTPException(
                 409, "Prompt selection changed in Prompts; reload before editing"
             )
-        if not set(paths).issubset(eligible):
-            raise HTTPException(
-                422, "One or more selected files are not executable prompt text"
-            )
+        _require_prompt_paths(paths, eligible)
         await workspace.save_view(
             db,
             principal,

@@ -48,6 +48,7 @@ from ge_api.services.task_qa import (
     authorize_context,
     broker_session,
     create_session,
+    existing_message,
     failed_turn_errors,
     owned_session,
     runtime_allowed,
@@ -222,28 +223,6 @@ async def list_sessions(
     }
 
 
-async def _validate_editable_paths(
-    db: DbSession,
-    storage: Storage,
-    principal: Admin,
-    github: OptionalGithub,
-    row: TaskQaSession,
-    context: dict[str, Any],
-) -> None:
-    """Creation and selection updates admit the same executable prompt paths."""
-    from ge_api.services.task_qa_proposals import editable_prompts
-
-    if not context.get("editable_paths"):
-        return
-    available = await editable_prompts(db, storage, principal, github, row, context)
-    if not set(context["editable_paths"]).issubset(
-        {item["path"] for item in available}
-    ):
-        raise HTTPException(
-            422, "One or more selected files are not executable prompt text"
-        )
-
-
 @router.post("/sessions", status_code=201)
 async def start_session(
     body: QaCreate,
@@ -265,7 +244,6 @@ async def start_session(
         row.context,
         save=bool(row.context.get("editable_paths")),
     )
-    await _validate_editable_paths(db, storage, principal, github, row, row.context)
     await db.commit()
     return _session(row)
 
@@ -379,7 +357,6 @@ async def update_context(
     context = await prompt_context(
         db, storage, principal, github, row, context, save=True
     )
-    await _validate_editable_paths(db, storage, principal, github, row, context)
     row.context, row.context_revision = context, row.context_revision + 1
     await append_event(
         db, row, "context", {"revision": row.context_revision, "context": context}
@@ -399,8 +376,30 @@ async def send_message(
     """Queue an idempotent turn for the deployment's durable dispatcher."""
     from ge_api.services.task_qa_proposals import prompt_context
 
-    row = await session_for(db, principal, session_id, lock=True)
-    row.context = await prompt_context(db, storage, principal, github, row, row.context)
+    row = await session_for(db, principal, session_id)
+    existing = await existing_message(db, row, body)
+    if existing is not None:
+        return _turn(existing)
+    projected_revision = row.context_revision
+    projected = await prompt_context(db, storage, principal, github, row, row.context)
+    refreshed = await db.get(
+        TaskQaSession, session_id, with_for_update=True, populate_existing=True
+    )
+    if refreshed is None:
+        raise HTTPException(404, "Task QA conversation not found")
+    row = await session_for(db, principal, session_id)
+    existing = await existing_message(db, row, body)
+    if existing is not None:
+        return _turn(existing)
+    if (
+        projected.get("prompt_selection") is not None
+        and row.context_revision == projected_revision
+    ):
+        row.context = {
+            **row.context,
+            "editable_paths": projected["editable_paths"],
+            "prompt_selection": projected["prompt_selection"],
+        }
     return _turn(await submit_message(db, principal, row, body))
 
 

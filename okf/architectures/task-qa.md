@@ -333,6 +333,12 @@ unchanged prompt scope from checkbox edits: evidence-only Apply retains newer Pr
 choices, while stale prompt edits return 409. Compare and partial save share the
 Prompts transaction lock. Source failures leave history readable with an explicit
 selection error and refuse new messages until current prompt scope is available.
+Accepted message retries return their original turn without rereading prompt sources;
+reusing a request ID with changed content still returns 409. New sends resolve
+prompt sources before locking the session, then refresh ownership, context revision
+and active-turn state before admission. Creation and selection updates validate
+editable paths against that same eligible-file listing once in both repository
+benchmarks and My Tasks; a client-supplied baseline grants no file permissions.
 Each turn keeps its frozen prompt permissions and source bytes; changing Prompts
 affects future turns without changing historical evidence or an active turn.
 

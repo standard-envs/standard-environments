@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-19T23:12:13Z"
+  kind: reread
+  status: pass
+  method: "Read the changed selection and send paragraphs against existing_message, submit_message, send_message and prompt_context, plus the new prompt submission regressions. Other sections were not reread."
+  details: "Accepted retries bypass unavailable prompt sources; fresh sends resolve before a session lock and recheck current state; selection validation reuses one authoritative eligible-file listing without trusting a client baseline."
