@@ -6,13 +6,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services.run_group_lanes import LaneStatus, lane_readiness
+from ge_api.services.sync_reads import signing_key
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -25,6 +27,10 @@ from ge_core.ports.model_gateway import CatalogFreshness
 logger = logging.getLogger(__name__)
 
 State = Literal["on", "off", "off_by_design"]
+
+_API_READINESS: dict[str, Callable[[ApiSettings], object]] = {
+    "GE_API_ZERO_ENABLED": signing_key,
+}
 
 #: The lanes prod's template launches on; any other lane is off by design when hosted.
 PROD_LANES: frozenset[str] = frozenset(
@@ -58,7 +64,14 @@ def switch_capabilities(core: Settings, api: ApiSettings) -> list[Capability]:
         if row.on is None or settings is None:
             continue
         if row.on(row.value(settings)):
-            items.append(Capability(row.env, row.enables, "on"))
+            check = _API_READINESS.get(row.env)
+            try:
+                if check is not None:
+                    check(api)
+            except HTTPException as exc:
+                items.append(Capability(row.env, row.enables, "off", str(exc.detail)))
+            else:
+                items.append(Capability(row.env, row.enables, "on"))
         elif row.expected_on(local=local):
             items.append(Capability(row.env, row.enables, "off", f"{row.env} is off"))
         else:

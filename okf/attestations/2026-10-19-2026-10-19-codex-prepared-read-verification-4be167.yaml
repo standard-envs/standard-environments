@@ -40,3 +40,10 @@
   status: pass
   method: "Read stored_task_display, task_display_document, store_task_display, playback_chunks and projection_response: only task criteria are validated on read; instruction/TOML and trial metadata are returned from stored projections, while preparation bounds and scrubs trial content. Other note sections not reread."
   details: "Corrected whole-document read validation overstatement from Codex review; no runtime validation changes."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/prepared-read-verification"
+  at: "2026-10-19T19:05:27Z"
+  kind: reread
+  status: pass
+  method: "Read switch_capabilities readiness mapping against sync_reads.signing_key and the new omitted-default, explicit-flag, absent-key and short-key tests. Signing gate is reused without changing token or configuration behavior. Other runbook sections not reread."
+  details: "Enabled Zero capability now reports the authoritative signing-key refusal instead of a false-positive on state."
