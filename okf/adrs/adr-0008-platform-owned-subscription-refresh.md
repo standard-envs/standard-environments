@@ -18,7 +18,6 @@ sources:
   - "services/api/src/ge_api/services/credentials.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
   - "services/worker/src/ge_worker/service.py"
-  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"

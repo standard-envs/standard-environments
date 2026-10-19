@@ -19,7 +19,6 @@ sources:
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
-  - resource: ".notes/tickets/functional/173-host-the-control-plane-on-gcp.md"
 covers:
   - "infra/control-plane/**"
   - "services/api/src/ge_api/performance.py"

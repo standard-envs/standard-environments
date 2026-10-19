@@ -12,10 +12,7 @@ tags:
   - proof
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
-sources:
-  - ".notes/acceptance/p1-118-ticket113/README.md"
-  - ".notes/acceptance/p1-118-ticket113/FINDINGS-success.md"
-  - ".notes/acceptance/p1-118-ticket113/FINDINGS-launch.md"
+sources: []
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"
@@ -28,10 +25,7 @@ related:
   - "okf/schemas/ctrf-test-results.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/acceptance/p1-118-ticket113/README.md"
-  - ".notes/acceptance/p1-118-ticket113/FINDINGS-success.md"
-  - ".notes/acceptance/p1-118-ticket113/FINDINGS-launch.md"
+supersedes: []
 ---
 
 # Research: S4 Acceptance Trials and Model-Agent Journey Verification

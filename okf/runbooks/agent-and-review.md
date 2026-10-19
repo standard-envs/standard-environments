@@ -12,7 +12,6 @@ tags:
 status: stable
 sources:
   - resource: ".notes/runbooks/agent-and-review.md"
-  - resource: ".notes/tickets/PROGRESS.md"
   - resource: "CLAUDE.md"
   - resource: "scripts/review_receipt.py"
   - resource: "images/verifier/README.md"

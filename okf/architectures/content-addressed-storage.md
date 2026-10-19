@@ -17,7 +17,6 @@ status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
   - ".notes/planning/gcs.md"
-  - ".notes/tickets/PROGRESS.md"
 verified:
   by: "claude/upload-sessions"
   at: "2026-10-12T09:31:30Z"

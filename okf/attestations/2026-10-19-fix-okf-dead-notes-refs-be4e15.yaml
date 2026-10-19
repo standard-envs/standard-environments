@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/okf-dead-notes-refs"
+  at: "2026-10-19T18:03:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed; that change removes one dead .notes source line from its frontmatter and no body text. Nothing in this note was read."
+  details: "No text change."

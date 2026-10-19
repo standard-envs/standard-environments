@@ -14,9 +14,6 @@ timestamp: "2026-10-07T13:56:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
-  - ".notes/planning/138-agy-oauth-transport.md"
-  - ".notes/tickets/PROGRESS.md"
-  - ".notes/acceptance/p1-118-ticket113/README.md"
   - "web/src/lib/credential-catalog.ts"
 verified:
   by: "claude/hf-compute-credential"
@@ -33,8 +30,7 @@ depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 implements:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
-supersedes:
-  - ".notes/planning/138-agy-oauth-transport.md"
+supersedes: []
 covers:
   - "packages/ge-core/src/ge_core/models/credential.py"
   - "packages/ge-core/src/ge_core/models/compute_providers.py"
