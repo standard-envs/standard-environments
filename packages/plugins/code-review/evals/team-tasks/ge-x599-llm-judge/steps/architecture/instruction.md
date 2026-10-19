@@ -1,6 +1,6 @@
 The skills are installed in: /opt/review-skills
 Use the review-architecture skill. You are the `architecture` reviewer.
-Review the change between git refs e78b939a0daf951ed0eb15d690e94ae6fd6865b3 and a22a8b6ca0cac8960432d27b7c56511f9e0906e2 in the repository in /workspace/repo.
+Review the change between git refs 703916aaf960722c29296651c00c02133dc458d4 and 1839e614326e5c59ba7cf2357487d1f98f4bc159 in the repository in /workspace/repo.
 Write your findings to /workspace/review/findings.architecture.json. Write no other file and do not edit the repository.
 Before anything else, print your skill file on its own, in a command that prints nothing else, and read it to its last line.
 It is long. If the output says it was truncated or stops early, print the missing lines by line range until you have read all of it.

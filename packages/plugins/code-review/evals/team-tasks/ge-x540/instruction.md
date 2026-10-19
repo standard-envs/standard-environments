@@ -2,8 +2,8 @@
 
 This is a multi-step task. Each agent reads only its own step's `instruction.md`.
 
-The git repository at `/workspace/repo` holds the change: `b4eb5d8b1ec67d70363c8e9cf2385bed759be9b1` (base) and
-`399b1c8ea79b5b9d89215ed8fda95e33f358833a` (head). What the change is meant to do:
+The git repository at `/workspace/repo` holds the change: `5f921b08cfdaef2d93b46f86e6c7e13540cc9b64` (base) and
+`034e4f9a7130c4db13cdbfe2faf88dceac5d613d` (head). What the change is meant to do:
 
 Navigate incomplete rounds.
 

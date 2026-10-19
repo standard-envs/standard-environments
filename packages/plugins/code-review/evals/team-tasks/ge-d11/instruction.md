@@ -2,8 +2,8 @@
 
 This is a multi-step task. Each agent reads only its own step's `instruction.md`.
 
-The git repository at `/workspace/repo` holds the change: `a838079fa9305baeb4455b7615a4354b6a6cbad7` (base) and
-`88f8f200a842e19a02436e34764a8e9798f024cf` (head). What the change is meant to do:
+The git repository at `/workspace/repo` holds the change: `b402b544597eccac65a7dae53b2120a3daf31fca` (base) and
+`9156b49d0af255b09390fbe6f9fb3fd1ee87cb6b` (head). What the change is meant to do:
 
 Nightly backups stay local: verified dump on the operator's Mac plus a CAS copy; remove the unused cloud dump path.
 

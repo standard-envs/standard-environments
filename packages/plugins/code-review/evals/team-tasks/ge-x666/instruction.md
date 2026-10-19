@@ -2,8 +2,8 @@
 
 This is a multi-step task. Each agent reads only its own step's `instruction.md`.
 
-The git repository at `/workspace/repo` holds the change: `ef0200d77d2ad6c5406fe676be9f108ae41d7c69` (base) and
-`03eef067559452df5743deb6dfb88e2851208387` (head). What the change is meant to do:
+The git repository at `/workspace/repo` holds the change: `69eecea55051ec7ee735847eabadc77def7ba393` (base) and
+`b797958a7b7c3ecf82c937ec8578b2bd6447a94c` (head). What the change is meant to do:
 
 Local Docker lane pins build contexts and service images to frozen digests.
 

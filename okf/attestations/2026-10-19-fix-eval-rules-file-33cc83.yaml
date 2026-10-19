@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/fix-eval-rules-file"
+  at: "2026-10-19T18:29:02Z"
+  kind: reread
+  status: pass
+  method: "Read the evals section (lines 68-80) against generator/snapshot.py (RULES_NAME, build_case_repo), generator/exclude.txt, generator/generate.py build_repo and the review-compliance SKILL.md rule-file search; did not re-read the CI or team sections."
+  details: "Added the Rules file bullet: cases ship generator/project-rules.md as CODING_STANDARDS.md, and the ten archives were rebuilt from history."

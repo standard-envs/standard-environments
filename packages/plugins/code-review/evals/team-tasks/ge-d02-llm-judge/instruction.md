@@ -2,8 +2,8 @@
 
 This is a multi-step task. Each agent reads only its own step's `instruction.md`.
 
-The git repository at `/workspace/repo` holds the change: `b165d45e088ac6bd4ac9d7bcd763bf1c0b561e0f` (base) and
-`974133a8a44b5068b9d288e08b3eabec1c3a5e25` (head). What the change is meant to do:
+The git repository at `/workspace/repo` holds the change: `6048d4ad611e2ef432b1a3feb7b47eb7bfa05389` (base) and
+`87ff05a77d6034465622845f44f28de43d40ea43` (head). What the change is meant to do:
 
 Nightly backup also mirrors the batch bucket's jobs/ (the run data) and skill2env/.
 

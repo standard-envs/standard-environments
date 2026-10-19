@@ -2,8 +2,8 @@
 
 This is a multi-step task. Each agent reads only its own step's `instruction.md`.
 
-The git repository at `/workspace/repo` holds the change: `2b4763fcc67bbe02529cd0f25be1814554170892` (base) and
-`2904bd44a26c612ed673d8a612bf3dd7ab70d213` (head). What the change is meant to do:
+The git repository at `/workspace/repo` holds the change: `afb20a054076ba43f17e3201235ecf36558d1700` (base) and
+`6572000d669b45ae7e35938026fade0f2641b7b3` (head). What the change is meant to do:
 
 Field help on the Studio load form and the sampling fields.
 

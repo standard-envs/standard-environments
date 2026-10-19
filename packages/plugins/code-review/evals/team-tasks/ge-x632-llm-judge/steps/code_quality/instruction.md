@@ -1,6 +1,6 @@
 The skills are installed in: /opt/review-skills
 Use the review-code-quality skill. You are the `code_quality` reviewer.
-Review the change between git refs 7197e4ad4f2bd36c3bbb8bd716f5a1d68f2ad453 and 1dc38ef2fafd17ed87481192c5cb752eb044a020 in the repository in /workspace/repo.
+Review the change between git refs c38967d1ca7f79591e98f000dc4b0b6e60170d3c and 912bbde3f8eb00711c957e8bcb27e37b71194a35 in the repository in /workspace/repo.
 Write your findings to /workspace/review/findings.code_quality.json. Write no other file and do not edit the repository.
 Before anything else, print your skill file on its own, in a command that prints nothing else, and read it to its last line.
 It is long. If the output says it was truncated or stops early, print the missing lines by line range until you have read all of it.
