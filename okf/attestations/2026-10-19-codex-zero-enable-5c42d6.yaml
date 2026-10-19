@@ -53,3 +53,10 @@
   status: pass
   method: "Read approved development enablement and immutable image in dev.auto.tfvars against the Zero variables and explicit disabled/enabled Terraform test runs; candidate file was removed after promotion. Other note sections were not reread."
   details: "Persist approved pilot configuration before the final saved plan and apply."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T16:03:09Z"
+  kind: reread
+  status: pass
+  method: "Read live Terraform apply output (14 added, one changed, zero destroyed), current development configuration and Cloud SQL describe output against the deployment sequence. This records infrastructure activation only, not publication or browser acceptance."
+  details: "Approved pilot infrastructure applied; runtime activation remains separately verified."
