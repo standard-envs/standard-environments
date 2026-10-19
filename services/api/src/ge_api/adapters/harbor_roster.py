@@ -47,7 +47,6 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
     "claude-code": CredentialProvider.ANTHROPIC,
     "codex": CredentialProvider.OPENAI,
     "antigravity-cli": CredentialProvider.ANTIGRAVITY,
-    "grok-build": CredentialProvider.XAI,
 }
 
 #: Agents whose credential provider cannot be read off `MODEL_CONNECTION`.

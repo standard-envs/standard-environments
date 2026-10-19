@@ -201,11 +201,14 @@ async def refresh_grok_session(
     )
     moment = now or datetime.now(UTC)
     lifetime = body.get("expires_in")
-    expires_at = (
-        moment + timedelta(seconds=lifetime)
-        if isinstance(lifetime, int) and not isinstance(lifetime, bool)
-        else jwt_expiry(body["access_token"])
-    )
+    try:
+        expires_at = (
+            moment + timedelta(seconds=lifetime)
+            if isinstance(lifetime, int) and not isinstance(lifetime, bool)
+            else jwt_expiry(body["access_token"])
+        )
+    except OverflowError:  # a lifetime no clock can hold: the token's own `exp` decides
+        expires_at = jwt_expiry(body["access_token"])
     rotated = body.get("refresh_token")
     if not isinstance(rotated, str) or not rotated:
         # The exchange spent the old single-use token; keeping it only fails later.

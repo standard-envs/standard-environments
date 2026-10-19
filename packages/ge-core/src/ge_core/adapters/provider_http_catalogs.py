@@ -462,6 +462,7 @@ class GrokModelsCatalog(_CachedHttpCatalog):
     async def _fetch(
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
+        """List the session's models from the chat proxy with its access token."""
         del kind  # the row lists a session only, so no API key reaches here
         try:
             bearer = grok_access_token(secret)

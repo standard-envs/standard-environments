@@ -526,6 +526,8 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
             env_for(provider, candidate, "probe-value-never-a-secret")
         except CredentialNotMaterialisable:
             continue
+        except ValueError:
+            pass  # the path exists; it refused the placeholder as material
         usable.add(candidate)
     return frozenset(usable)
 
@@ -548,6 +550,8 @@ def reject_kind_without_a_path(
     """
     try:
         env_for(provider, kind, "probe-value-never-a-secret")
+    except ValueError:
+        return  # the path exists; it refused the placeholder as material
     except CredentialNotMaterialisable as exc:
         if not exc.measured_absent:
             return
@@ -913,14 +917,10 @@ def env_for(
             )
 
         case (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION):
-            # grok-build reads a `grok login` session file (harbor-patches #39);
-            # the trial's copy has no refresh token, so only the platform rotates it.
-            try:
-                trial = grok_trial_session(secret)
-            except GrokSessionInvalid:
-                raise CredentialNotMaterialisable(provider, kind) from None
+            # grok-build reads a `grok login` session file (harbor-patches #39); the
+            # trial's copy has no refresh token, and an unparseable file raises.
             return CredentialMaterial(
-                env={"GROK_AUTH_JSON": trial},
+                env={"GROK_AUTH_JSON": grok_trial_session(secret)},
                 unset=frozenset({"GROK_AUTH_JSON_PATH", "XAI_API_KEY"}),
                 source=source,
             )

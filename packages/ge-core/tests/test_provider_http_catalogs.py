@@ -1492,9 +1492,11 @@ def _grok_session(key: str) -> str:
 
 
 async def test_grok_catalog_reads_each_model_s_efforts_from_the_recorded_body() -> None:
+    """The recorded proxy body lists four models with their efforts."""
     seen_requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer with the recorded proxy body."""
         seen_requests.append(request)
         return httpx.Response(200, content=GROK_MODELS_BODY)
 

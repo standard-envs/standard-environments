@@ -1867,6 +1867,10 @@ async def resolve_for_run(
         material = env_for(credential.provider, credential.kind, secret)
     except CredentialNotMaterialisable as exc:
         raise CredentialUnusable(str(exc)) from exc
+    except ValueError:
+        raise CredentialUnusable(
+            f"credential {credential.label!r} holds unreadable material; re-register it"
+        ) from None
 
     credential.last_used_at = moment
     await session.flush()

@@ -6380,6 +6380,7 @@ def _grok_token_endpoint() -> httpx.AsyncClient:
     """xAI's token endpoint answering a refresh as it did on 2026-10-18."""
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Answer a refresh as xAI did on 2026-10-18."""
         assert str(request.url) == "https://auth.x.ai/oauth2/token"
         return httpx.Response(
             200,
@@ -6451,6 +6452,7 @@ async def test_preflight_keeps_five_hours_of_grok_token_and_one_of_codex(
 async def test_the_sweep_rotates_an_expiring_grok_session(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
+    """The worker sweep rotates a Grok session inside its lead."""
     from ge_api.services.credentials import refresh_expiring_subscription_credentials
 
     now = datetime.now(UTC)
@@ -6472,6 +6474,7 @@ async def test_the_sweep_rotates_an_expiring_grok_session(
 async def test_a_grok_session_without_a_refresh_token_is_refused_at_upload(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
+    """Upload refuses a Grok session without a refresh token."""
     from ge_api.services.credentials import _reject_inadmissible_secret
     from ge_core.models.credential import CredentialShapeRejected
 
