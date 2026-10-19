@@ -70,6 +70,7 @@ it("uses the page's authorized detail for the retained verifier", async () => {
   renderPage(TRIAL);
   await screen.findByRole("button", { name: "GE analyze" });
   await waitFor(() => expect(api.fetchApiTrial).toHaveBeenCalledTimes(1));
+  await screen.findByText("Not graded");
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith(`/trials/${TRIAL}`))).toBe(false);
 });
 
