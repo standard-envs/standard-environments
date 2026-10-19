@@ -19,3 +19,24 @@
   status: pass
   method: "Read the edited paragraphs against harness_hosts.REVIEWED_HOSTS, _offered_harness_hosts and run_hosts, and harness_releases.HarnessRelease (no host fields); test_harness_host_coverage green, including the new CLI-provider test, red for grok before."
   details: "Grok sign-in hosts (2026-10-19): reviewed setup and sign-in hosts move from release rows to REVIEWED_HOSTS, which needs no release feed; grok-build gains cli-chat-proxy.grok.com, auth.x.ai and storage.googleapis.com, so xai/ launches on on-demand tasks are no longer refused."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/fix-grok-signin-hosts"
+  at: "2026-10-19T19:43:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: baked_clis._releases became the shared ge_core.adapters.release_sources.fetch_releases, which dispatches npm and GitHub exactly as before; grok-build is a models_api listing row, not a baked CLI. Searched decision 4 for the release fetch and baked releases; nothing it decides changed. The rest was not re-read."
+  details: "Grok release row (2026-10-19): no text change; the baked-CLI release fetch now goes through the shared source table."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/fix-grok-signin-hosts"
+  at: "2026-10-19T19:43:20Z"
+  kind: reread
+  status: pass
+  method: "Read the rows table, the grok-build paragraph and the withdrawal sentence against harness_releases.HARNESS_RELEASES (grok-build CHANNEL row), ReleaseSource.lists_every_release, adapters/channel_releases.py, adapters/release_sources.py and services/harness_releases._sync_one; read the matrix's grok paragraph against the same row. test_a_grok_release_stays_pickable_after_the_stable_pointer_moves_on red then green; test_channel_releases green; live fetch of x.ai/cli/stable returned 1.0.62."
+  details: "Grok release row (2026-10-19): grok-build gets a release row read from xAI's stable channel pointer; a channel pointer withdraws nothing when it moves on, so the picker grows from 1.0.62; the matrix drops 'no pinned grok release' from its not-covered list."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-grok-signin-hosts"
+  at: "2026-10-19T19:43:20Z"
+  kind: reread
+  status: pass
+  method: "Read the rows table, the grok-build paragraph and the withdrawal sentence against harness_releases.HARNESS_RELEASES (grok-build CHANNEL row), ReleaseSource.lists_every_release, adapters/channel_releases.py, adapters/release_sources.py and services/harness_releases._sync_one; read the matrix's grok paragraph against the same row. test_a_grok_release_stays_pickable_after_the_stable_pointer_moves_on red then green; test_channel_releases green; live fetch of x.ai/cli/stable returned 1.0.62."
+  details: "Grok release row (2026-10-19): grok-build gets a release row read from xAI's stable channel pointer; a channel pointer withdraws nothing when it moves on, so the picker grows from 1.0.62; the matrix drops 'no pinned grok release' from its not-covered list."
