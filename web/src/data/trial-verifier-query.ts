@@ -8,6 +8,7 @@ import { fetchTrialVerifier } from "./trial-stream";
 export function trialVerifierQuery(client: QueryClient, trialId: string, userId?: string) {
   return queryOptions({
     queryKey: ["trial", trialId, "verifier", userId] as const,
+    /** Resolve shared detail before reading fresh rewards and grading evidence. */
     queryFn: async () => {
       const detail = userId && isApiTrialId(trialId)
         ? await client.fetchQuery(trialDetailQuery(trialId, userId))
