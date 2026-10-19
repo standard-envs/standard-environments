@@ -135,7 +135,10 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
         "grok-build": HarnessHosts(
             # x.ai/cli/install.sh downloads the `grok` binary from this bucket.
             setup=("storage.googleapis.com",),
-            # A signed-in run calls the chat proxy; auth.x.ai issued its session.
+            # A signed-in run calls the chat proxy; auth.x.ai issued its session. Like
+            # chatgpt.com for codex and cloudcode-pa for agy, it stays open on a routed
+            # run: run_hosts closes only Harbor's provider endpoints, and a routed run
+            # holds no xAI session for the proxy to serve.
             inference=("cli-chat-proxy.grok.com", "auth.x.ai"),
         ),
     }
