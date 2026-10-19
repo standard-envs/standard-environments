@@ -54,8 +54,14 @@ SHARED_GUARD_INPUTS = {
         "services/api/src/ge_api/*",
         "services/worker/src/ge_worker/*",
     ),
-    "packages/ge-core/tests/test_run_plugins.py": ("packages/plugins/*/plugin.toml",),
-    "packages/ge-core/tests/test_plugin_exec.py": ("packages/plugins/*/plugin.toml",),
+    "packages/ge-core/tests/test_run_plugins.py": (
+        "packages/plugins/run-analysis/plugin.toml",
+        "packages/plugins/run-analysis/src/*",
+    ),
+    "packages/ge-core/tests/test_plugin_exec.py": (
+        "packages/plugins/run-analysis/plugin.toml",
+        "packages/plugins/run-analysis/src/*",
+    ),
 }
 
 

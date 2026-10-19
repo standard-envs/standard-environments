@@ -4,7 +4,6 @@ and the manifests the loader refuses."""
 from __future__ import annotations
 
 import shutil
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -49,10 +48,7 @@ def test_the_shipped_run_analysis_manifest_loads() -> None:
     """The repo's own plugin, read through the loader the launch uses."""
     found = plugin("run-analysis", REPO_PLUGINS)
 
-    manifest = tomllib.loads(
-        (REPO_PLUGINS / "run-analysis" / "plugin.toml").read_text()
-    )
-    assert found.version == manifest["version"]
+    assert found.version == "0.6.0"
     assert found.targets == ("round", "run_group", "jobs", "comparison")
     assert found.skill.name == "analyze-runs"
     assert found.skill_entry.name == "SKILL.md" and found.skill_entry.is_file()

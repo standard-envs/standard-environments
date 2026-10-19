@@ -299,6 +299,10 @@ def test_generic_storage_guard_follows_its_shared_inputs(path: str) -> None:
             "packages/plugins/run-analysis/plugin.toml",
             "packages/ge-core/tests/test_plugin_exec.py",
         ),
+        (
+            "packages/plugins/run-analysis/src/scripts/ra_report.py",
+            "packages/ge-core/tests/test_plugin_exec.py",
+        ),
     ],
 )
 def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
@@ -308,6 +312,13 @@ def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
     that read them."""
     roots, _, _ = gate.touched_surfaces([path])
     assert guard in roots
+
+
+def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
+    """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
+    roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
+    assert "packages/ge-core/tests/test_plugin_exec.py" not in roots
+    assert "packages/ge-core/tests/test_run_plugins.py" not in roots
 
 
 def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
