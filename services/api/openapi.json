@@ -16648,6 +16648,50 @@
             "title": "Model",
             "type": "string"
           },
+          "model_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Key"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -16715,7 +16759,7 @@
       },
       "QaEvidenceFilter": {
         "additionalProperties": false,
-        "description": "Display choices for the frozen execution selection, not live group settings.",
+        "description": "Frozen display choices; absent arrays mean all and empty arrays mean none.",
         "properties": {
           "comparison_id": {
             "title": "Comparison Id",
@@ -16731,10 +16775,39 @@
             "title": "Model",
             "type": "string"
           },
+          "model_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Keys"
+          },
           "run_id": {
             "default": "",
             "title": "Run Id",
             "type": "string"
+          },
+          "task_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Ids"
           },
           "version": {
             "default": "",
