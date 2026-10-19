@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-2026-10-19-dependabot"
+  at: "2026-10-19T14:12:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because web/package.json changed. Searched the note for assistant-ui, lucide, authkit, react-query and highlight; the only hits (lines 160, 824) describe the assistant-ui panel's behaviour, not a version, and 0.15.22 -> 0.15.23 is a patch. The rest of the note was not read."
+  details: "Dependency bumps only (#1065-#1074 combined); no behaviour the note states changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deps-2026-10-19-dependabot"
+  at: "2026-10-19T14:12:40Z"
+  kind: reread
+  status: pass
+  method: "Read the coming-soon Worker paragraph (lines 194-196) against deploy-landing.yml and landing/package.json; it names no wrangler version. wrangler 4.147.0 frozen install and dry-run deploy from landing/ read 6 asset files, 0.34 KiB, no bindings, exited before upload. The rest of the runbook was not re-read."
+  details: "Landing deps: wrangler 4.143.0 -> 4.147.0 in landing/package.json and its lockfile; the merge redeploys ge-coming-soon through deploy-landing.yml. Text unchanged."
