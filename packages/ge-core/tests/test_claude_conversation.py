@@ -165,7 +165,7 @@ async def test_claude_credentials_only_enter_the_child_environment(
 
 def test_only_complete_conversation_adapters_are_offered():
     """Settings advertise installed, traced adapters, rather than every Harbor CLI."""
-    assert conversation_clis() == ("codex", "claude-code")
+    assert conversation_clis() == ("codex", "antigravity-cli", "claude-code")
 
 
 async def test_checkpoint_converts_main_and_subagent_and_resumes_in_new_home(tmp_path):

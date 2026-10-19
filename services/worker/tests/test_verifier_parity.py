@@ -170,7 +170,9 @@ async def test_startup_reports_but_does_not_refuse_a_pre_parity_image(
     with _captured_reports() as reports:
         manifest = await assert_verifier_parity("ge-verifier:0.3.0")
     assert manifest is not None and manifest.labelled is False
-    assert any("no parity labels" in line for line in reports), reports
+    assert ("ERROR", True) in {
+        (level, "no parity labels" in line) for level, line in reports
+    }, reports
 
 
 async def test_startup_reports_but_does_not_refuse_an_unreadable_image(
@@ -187,7 +189,8 @@ async def test_startup_reports_but_does_not_refuse_an_unreadable_image(
     )
     with _captured_reports() as reports:
         assert await assert_verifier_parity(REFERENCE) is None
-    assert any("unchecked" in line for line in reports), reports
+    # The control-plane image has no docker: an ERROR here fired at every start.
+    assert [level for level, line in reports if "unchecked" in line] == ["WARNING"]
 
 
 @contextmanager
@@ -210,17 +213,17 @@ def _captured_reports():
     """
     from ge_worker import verifier_parity
 
-    captured: list[str] = []
+    captured: list[tuple[str, str]] = []
 
     class _Recorder(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            captured.append(record.getMessage())
+            captured.append((record.levelname, record.getMessage()))
 
     logger = verifier_parity.logger
-    handler = _Recorder(level=logging.ERROR)
+    handler = _Recorder(level=logging.WARNING)
     previous = (logger.level, logger.disabled, logging.root.manager.disable)
     logger.addHandler(handler)
-    logger.setLevel(logging.ERROR)
+    logger.setLevel(logging.WARNING)
     logger.disabled = False
     logging.disable(logging.NOTSET)
     try:

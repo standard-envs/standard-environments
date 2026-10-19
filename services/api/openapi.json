@@ -11410,6 +11410,18 @@
             ],
             "title": "Env"
           },
+          "environment": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
           "judge_credential_id": {
             "anyOf": [
               {

@@ -31,3 +31,45 @@ it("fits the header and four rows while retaining later rows for scrolling", () 
   unmount();
   expect(disconnect).toHaveBeenCalledOnce();
 });
+
+/** Wrapped summaries resize the viewport while their expanded details stay below the cap. */
+it("measures selected summaries when list rows include expandable details", () => {
+  const observe = vi.fn();
+  let remeasure: ResizeObserverCallback;
+  let summaryHeights = [30, 40, 50, 60, 70];
+  vi.stubGlobal("ResizeObserver", class {
+    /** Retain the observer callback so the test can simulate responsive wrapping. */
+    constructor(callback: ResizeObserverCallback) { remeasure = callback; }
+    observe = observe;
+    disconnect = vi.fn();
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const index = Number(this.getAttribute("data-summary"));
+    return { height: Number.isNaN(index) ? 0 : summaryHeights[index] } as DOMRect;
+  });
+  /** Include each wrapped summary and the list's one-unit gap in the viewport height. */
+  const rowHeight = (row: HTMLElement, index: number) => {
+    const gap = index > 0 ? Number.parseFloat(getComputedStyle(row.parentElement!).rowGap) || 0 : 0;
+    return row.querySelector<HTMLElement>("[data-summary]")!.getBoundingClientRect().height + gap;
+  };
+  /** Keep a detail block in the first row to ensure it is excluded from measurement. */
+  const rows = () => <ul style={{ rowGap: "4px" }}>{summaryHeights.map((_, index) => (
+    <li data-run-row key={index}>
+      <button data-summary={index}>Run {index + 1}</button>
+      {index === 0 ? <div>Expanded files with a long trace path</div> : null}
+    </li>
+  ))}</ul>;
+  const { rerender } = render(
+    <FourRowScroll label="Recent runs" rowSelector="li[data-run-row]" rowHeight={rowHeight}>{rows()}</FourRowScroll>,
+  );
+  const viewport = screen.getByRole("region", { name: "Recent runs" });
+  expect(viewport).toHaveStyle({ maxHeight: "192px" });
+  expect(observe).toHaveBeenCalledWith(viewport.querySelector("ul"));
+
+  summaryHeights = [30, 80, 50, 60, 70];
+  act(() => remeasure([], {} as ResizeObserver));
+  expect(viewport).toHaveStyle({ maxHeight: "232px" });
+
+  rerender(<FourRowScroll label="Recent runs" rowSelector="li[data-run-row]" rowHeight={rowHeight}>{rows()}</FourRowScroll>);
+  expect(viewport).toHaveStyle({ maxHeight: "232px" });
+});

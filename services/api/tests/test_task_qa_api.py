@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_plugin_runs_api import ADMIN, CODEX_PICK, _credential
+from test_plugin_runs_api import ADMIN, CODEX_PICK, NATIVE_PICKS, _credential
 from test_repo_imports_api import repo as repo  # noqa: F401 -- fixture
 from test_task_tree_api import _published_task
 
@@ -913,21 +913,20 @@ async def test_stop_during_startup_retires_the_runtime_capability(client, sessio
 
 
 @pytest.mark.parametrize("restriction", ["off", "revoked"])
-async def test_claude_session_freezes_settings_and_preserves_existing_codex(
-    client, session, qa, restriction
+@pytest.mark.parametrize("harness,provider,kind,secret,model", NATIVE_PICKS)
+async def test_native_session_freezes_settings_and_preserves_existing_codex(
+    client, session, qa, restriction, harness, provider, kind, secret, model
 ):
     """A new harness pick leaves existing conversation threads unchanged."""
-    from test_plugin_runs_api import ANTHROPIC_KEY
-
     old, context = qa
-    credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
+    credential = await _credential(client, provider=provider, secret=secret, kind=kind)
     saved = await client.put(
         "/settings/plugins/task-qa",
         json={
             "launch": "admins",
-            "agent": "claude-code",
-            "model": "anthropic/claude-sonnet-5-5",
-            "picked_model": "claude-sonnet-5-5",
+            "agent": harness,
+            "model": f"{provider}/{model}",
+            "picked_model": model,
             "credential_id": credential,
             "agent_options": {"reasoning_effort": "high"},
         },
@@ -942,8 +941,8 @@ async def test_claude_session_freezes_settings_and_preserves_existing_codex(
         TaskQaSession, UUID(created.json()["session_id"]), populate_existing=True
     )
     assert (new.agent, new.model, new.effort, str(new.credential_id)) == (
-        "claude-code",
-        "claude-sonnet-5-5",
+        harness,
+        model,
         "high",
         credential,
     )

@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_core import native_trace
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
@@ -1163,7 +1164,7 @@ def test_usage_skips_an_event_line_too_long_to_hold(
     the usage after it still counts."""
     from ge_core import plugin_exec
 
-    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 64)
+    monkeypatch.setattr(native_trace, "MAX_EVENT_LINE", 64)
     events = tmp_path / "stdout.jsonl"
     done = {"type": "turn.completed", "usage": {"output_tokens": 7}}
     events.write_text('{"text": "' + "z" * 500 + '"}\n' + json.dumps(done) + "\n")
@@ -1254,13 +1255,11 @@ def test_an_event_exactly_at_the_limit_is_read_at_the_end_of_the_stream(
 ) -> None:
     """Codex (PR 883): a last event exactly `MAX_EVENT_LINE` long with no newline is
     still read, while one longer than the limit is skipped."""
-    from ge_core import plugin_exec
-
-    monkeypatch.setattr(plugin_exec, "MAX_EVENT_LINE", 8)
+    monkeypatch.setattr(native_trace, "MAX_EVENT_LINE", 8)
     events = tmp_path / "events.jsonl"
     events.write_text("a\n" + "x" * 20 + "\n" + "12345678")
 
-    assert list(plugin_exec._event_lines(events)) == ["a\n", "12345678"]
+    assert list(native_trace.event_lines(events)) == ["a\n", "12345678"]
 
 
 async def test_an_api_key_is_masked_in_trace_contents_and_names(tmp_path: Path) -> None:
@@ -1806,3 +1805,258 @@ async def test_a_run_cancelled_midway_through_conversion_leaves_no_harbor_folder
 
     assert len(calls) == 2
     assert list((tmp_path / "work").glob("harbor-*")) == []
+
+
+@pytest.mark.parametrize("event_source", ["explicit", "home", "absent"])
+def test_conversion_forwards_run_metadata_and_resolves_event_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event_source: str
+) -> None:
+    """Both conversion adapters preserve the row as one configuration and resolve only
+    the per-call event source, with an explicit stream taking precedence over HOME."""
+    from ge_core import plugin_exec
+    from ge_core.pinned_clis import PluginRun, pinned_cli
+
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None
+    run = dataclasses.replace(
+        row.run,
+        harbor_logs="custom/logs",
+        harbor_source="native.jsonl",
+        harbor_filename="renamed.jsonl",
+        event_trace="custom/events.jsonl",
+        harbor_stream="auxiliary.jsonl",
+    )
+    assert run.event_trace is not None
+    home = tmp_path / "home" if event_source != "absent" else None
+    events = tmp_path / "stdout.jsonl" if event_source == "explicit" else None
+    expected_events = events or (home / run.event_trace if home else None)
+    source, identity = tmp_path / "native.jsonl", (1, 2)
+    converted = plugin_exec.Converted(tmp_path / "trajectory.json", 18, 3, 2)
+    calls = []
+
+    def convert(
+        path: Path,
+        found_identity: tuple[int, int],
+        *,
+        run: PluginRun,
+        model: str,
+        scratch: Path,
+        events: Path | None,
+    ) -> plugin_exec.Converted:
+        """Record the metadata and per-call context delivered for conversion."""
+        calls.append((path, found_identity, run, model, scratch, events))
+        return converted
+
+    monkeypatch.setattr(plugin_exec, "harbor_conversion", convert)
+    for factory in (plugin_exec._conversion, plugin_exec._converter):
+        conversion = factory(run, "gemini-4-argon", tmp_path, home=home, events=events)
+        assert conversion is not None
+        result = conversion(source, identity)
+        assert result is (
+            converted if factory is plugin_exec._conversion else converted.trajectory
+        )
+    assert (
+        calls
+        == [(source, identity, run, "gemini-4-argon", tmp_path, expected_events)] * 2
+    )
+    assert all(call[2] is run for call in calls)
+
+
+@pytest.mark.parametrize("home_stream", [False, True])
+@pytest.mark.parametrize("session_count", [1, 2])
+async def test_agy_conversion_selects_transcripts_and_maps_native_usage(
+    tmp_path: Path, home_stream: bool, session_count: int
+) -> None:
+    """AGY's run stream counts once across every exported session; native transcripts
+    and raw stream traces remain retained with each transcript's ATIF."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import (
+        _conversion,
+        convert_traces,
+        session_usage,
+        store_traces,
+    )
+
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None and row.run.event_trace
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    logs.mkdir()
+    transcripts = [
+        home / f".gemini/antigravity-cli/brain/thread-{i}/transcript_full.jsonl"
+        for i in range(session_count)
+    ]
+    for transcript in transcripts:
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(
+            json.dumps(
+                {
+                    "step_index": 0,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "content": "synthetic-private-credential-12345",
+                }
+            )
+            + "\n"
+        )
+    stream = home / row.run.event_trace
+    stream.write_text(
+        json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "usage": {
+                        "input_tokens": 15,
+                        "cache_read_tokens": 3,
+                        "output_tokens": 2,
+                    }
+                },
+            }
+        )
+        + "\n"
+    )
+    events = logs / "stdout.jsonl"
+    events.write_text(stream.read_text())
+    conversion = _conversion(
+        row.run,
+        "gemini-4-argon",
+        tmp_path,
+        **({"home": home} if home_stream else {"events": events}),
+    )
+    assert conversion is not None
+    conversions = convert_traces(home, logs, row.run.traces, conversion)
+    try:
+        assert len(conversions) == session_count
+        assert session_usage(conversions) == {
+            "input_tokens": 18,
+            "cached_input_tokens": 3,
+            "output_tokens": 2,
+        }
+        store = LocalNamedObjectStore(tmp_path / "bucket")
+        await store_traces(
+            uuid4(),
+            home=home,
+            logs=logs,
+            globs=row.run.traces,
+            material=("synthetic-private-credential-12345",),
+            store=store,
+            conversions=conversions,
+        )
+        kept = _kept(tmp_path / "bucket")
+        for transcript in transcripts:
+            name = "home/" + transcript.relative_to(home).as_posix()
+            trajectory = json.loads(kept[name + ".trajectory.json"])
+            assert trajectory["steps"][0]["message"] == "[redacted:credential]"
+            assert trajectory["final_metrics"]["total_prompt_tokens"] == 18
+        assert "home/.gemini/antigravity-cli/stream.jsonl" in kept
+        assert not any(name.endswith(".atif-status.json") for name in kept)
+    finally:
+        for converted in conversions.values():
+            if converted.trajectory is not None:
+                shutil.rmtree(converted.trajectory.parent)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_shared_usage_source_keeps_failed_or_incomplete_sessions_unknown(
+    failed: bool,
+) -> None:
+    """A shared usage source cannot hide another session's missing counts or failure."""
+    from ge_core.plugin_exec import Converted, session_usage
+
+    shared = Converted(None, 18, 3, 2, usage_source=(1, 10))
+    broken = (
+        dataclasses.replace(shared, error="ValueError")
+        if failed
+        else dataclasses.replace(shared, cached=None)
+    )
+    assert session_usage({(1, 1): shared, (1, 2): broken}) is None
+
+
+def test_agy_converter_unwraps_only_selected_native_transcripts(tmp_path: Path) -> None:
+    """Conversation exports skip AGY's stream source without dereferencing a filtered
+    conversion, and provide the home stream to Harbor's renamed transcript."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import _converter
+
+    row = pinned_cli("antigravity-cli")
+    assert row is not None and row.run is not None and row.run.event_trace
+    home = tmp_path / "home"
+    stream = home / row.run.event_trace
+    stream.parent.mkdir(parents=True)
+    stream.write_text("{}\n")
+    conversion = _converter(row.run, "gemini-4-argon", tmp_path, home=home)
+    assert conversion is not None
+    info = stream.stat()
+    assert conversion(stream, (info.st_dev, info.st_ino)) is None
+    assert list(tmp_path.glob("harbor-*")) == []
+
+
+async def test_optional_agy_stream_limit_keeps_run_usage_and_trajectories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capped auxiliary stream preserves valid session ATIFs and known stdout usage
+    in the one-shot result, including when two transcripts share that stream."""
+    from ge_core import plugin_atif, plugin_exec
+    from ge_core.pinned_clis import pinned_cli
+
+    codex, agy = pinned_cli("codex"), pinned_cli("antigravity-cli")
+    assert codex is not None and codex.run is not None
+    assert agy is not None and agy.run is not None
+    adapted = dataclasses.replace(
+        codex,
+        run=dataclasses.replace(
+            codex.run,
+            traces=agy.run.traces,
+            harbor_agent=agy.run.harbor_agent,
+            harbor_logs=agy.run.harbor_logs,
+            harbor_source=agy.run.harbor_source,
+            harbor_filename=agy.run.harbor_filename,
+            harbor_stream=agy.run.harbor_stream,
+        ),
+    )
+    monkeypatch.setattr(
+        plugin_exec,
+        "pinned_cli",
+        lambda name: adapted if name == "codex" else pinned_cli(name),
+    )
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 4096)
+    transcript = (
+        json.dumps({"step_index": 0, "type": "PLANNER_RESPONSE", "content": "Finished"})
+        + "\n"
+    )
+    write_transcripts = (
+        "for index in range(2):\n"
+        "    transcript = (home / '.gemini/antigravity-cli/brain' / "
+        "f'thread-{index}/transcript_full.jsonl')\n"
+        "    transcript.parent.mkdir(parents=True)\n"
+        f"    transcript.write_text({transcript!r})\n"
+    )
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    result, _, _ = await _run(
+        tmp_path,
+        CredentialKind.SIGNIN,
+        then=write_transcripts,
+        events=[
+            {"event": "step_update", "content": "x" * 5000},
+            {
+                "event": "result",
+                "result": {
+                    "usage": {
+                        "input_tokens": 15,
+                        "cache_read_tokens": 3,
+                        "output_tokens": 2,
+                    }
+                },
+            },
+        ],
+        traces=store,
+    )
+    assert result.error is None
+    assert result.report is not None
+    assert result.usage == {
+        "input_tokens": 18,
+        "cached_input_tokens": 3,
+        "output_tokens": 2,
+    }
+    kept = _kept(tmp_path / "bucket")
+    assert sum(name.endswith(".trajectory.json") for name in kept) == 2
+    assert not any(name.endswith(".atif-status.json") for name in kept)

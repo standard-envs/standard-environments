@@ -24,11 +24,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.bundle import skill_reference_parts
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.native_trace import event_lines
+from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
     PluginRun,
@@ -38,9 +41,10 @@ from ge_core.pinned_clis import (
     plain_file,
     plugin_binary,
 )
+from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes
+from ge_core.plugin_atif import mask_trajectory as mask_trajectory
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
-from ge_core.scrubber import scrub
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
@@ -150,35 +154,25 @@ class TraceStore(Protocol):
 MAX_TOKEN_COUNT = 2**63 - 1
 
 
-#: The longest event line parsed; a longer one (a huge tool output) is skipped unread.
-MAX_EVENT_LINE = 4 * 1024 * 1024
-
-
-def _event_lines(events: Path) -> Iterable[str]:
-    """The lines of a JSONL stream, each read with a bound; one past `MAX_EVENT_LINE` is
-    drained in pieces and skipped, so no line is ever held whole."""
-    with events.open(encoding="utf-8", errors="replace") as handle:
-        while line := handle.readline(MAX_EVENT_LINE):
-            if line.endswith("\n") or len(line) < MAX_EVENT_LINE:
-                yield line
-                continue
-            rest = handle.readline(MAX_EVENT_LINE)
-            if not rest:
-                yield line  # exactly the limit, ending the stream without a newline
-            while rest and not rest.endswith("\n"):
-                rest = handle.readline(MAX_EVENT_LINE)
-
-
-def parse_usage(events: Path) -> dict[str, int] | None:
-    """Sum terminal Codex or Claude token counts, excluding streamed duplicates.
+def parse_usage(
+    events: Path, *, identity: tuple[int, int] | None = None
+) -> dict[str, int] | None:
+    """Sum terminal token counts, excluding streamed duplicates and cumulative repeats.
     Return None for absent usage or a total that overflows the column."""
     totals: dict[str, int] = {}
-    for line in _event_lines(events):
+    cumulative: dict[str, int] = {}
+    for line in event_lines(events, identity):
         try:
             event = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue  # banners and warnings are plain text
         if not isinstance(event, dict):
+            continue
+        if event.get("event") == "result":
+            result = event.get("result")
+            native = result.get("usage", {}) if isinstance(result, dict) else {}
+            if isinstance(native, dict):
+                cumulative.update(agy_counters(native))
             continue
         usage = event.get("usage")
         if event.get("type") not in ("turn.completed", "result") or not isinstance(
@@ -190,6 +184,8 @@ def parse_usage(events: Path) -> dict[str, int] | None:
         for key, value in usage.items():
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 totals[key] = totals.get(key, 0) + value
+    for key, value in agy_usage(cumulative).items():
+        totals[key] = totals.get(key, 0) + value
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
     return totals or None
@@ -199,7 +195,7 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
     """The agent's last message, or the CLI's last error, from a JSONL stream read line
     by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
     said: str | None = None
-    for line in _event_lines(events):
+    for line in event_lines(events):
         try:
             event = json.loads(line)
         except ValueError:
@@ -211,6 +207,11 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
             text = item.get("text")
         elif event.get("type") == "result":
             text = claude_result_text(event)
+        elif event.get("event") == "result":
+            result = event.get("result")
+            if not isinstance(result, dict):
+                continue
+            text = result.get("error") or result.get("response")
         elif event.get("type") == "error":
             text = event.get("message")
         elif event.get("type") == "turn.failed":
@@ -412,15 +413,28 @@ def _trace_files(
     return files
 
 
-def _masked(text: str, material: Sequence[str]) -> str:
-    """*text* with credential shapes and each of the run's own values masked."""
-    # Review (PR 883), edge case: per line catches an accidental leak (no value holds a
-    # newline). An agent holding the credential can split, reverse or encode it past any
-    # mask, and has egress besides; traces are masked, never refused (principal).
-    text = scrub(text, material)
-    for value in material:
-        text = text.replace(value, "[redacted]")
-    return text
+def mask_native(
+    source: Path,
+    target: IO[str],
+    material: Sequence[str],
+    *,
+    identity: tuple[int, int] | None = None,
+    directory: Path | None = None,
+) -> None:
+    """Keep text traces masked and encode supported SQLite state without corruption."""
+    if source.suffix == ".db":
+        from ge_core.agy_checkpoint import masked_database
+
+        masked_database(
+            source,
+            target,
+            lambda text: _masked(text, material),
+            identity=identity,
+            directory=directory,
+        )
+    else:
+        with source.open(encoding="utf-8", errors="replace") as stream:
+            _mask_stream(stream, target, material)
 
 
 #: How much of a trace is read at a time, and the longest line masked whole.
@@ -443,13 +457,10 @@ def _keep_trajectory(
     try:
         if converted is None or converted.trajectory is None:
             raise ValueError(converted.error if converted else "not converted")
-        with (
-            converted.trajectory.open(encoding="utf-8", errors="replace") as source,
-            store.open_write(
-                trace_name(analysis_id, f"{name}.trajectory.json")
-            ) as target,
-        ):
-            _mask_stream(source, target, material)
+        with store.open_write(
+            trace_name(analysis_id, f"{name}.trajectory.json")
+        ) as target:
+            mask_trajectory(converted.trajectory, target, material)
         return 1
     except Exception as exc:
         logger.warning("trajectory of %s not kept: %s", name, type(exc).__name__)
@@ -524,32 +535,50 @@ class Converted:
     cached: int | None = None
     output: int | None = None
     error: str | None = None
+    #: A run stream's identity when its counts are shared by multiple session ATIFs.
+    usage_source: tuple[int, int] | None = None
 
 
 def harbor_conversion(
     path: Path,
     identity: tuple[int, int],
     *,
-    agent: str,
-    place: str,
+    run: PluginRun,
     model: str,
     scratch: Path,
-) -> Converted:
-    """What Harbor's own *agent* makes of one trace file linked into a fresh logs folder
-    at *place*. The caller removes a returned trajectory's folder; any other is gone."""
+    events: Path | None = None,
+) -> Converted | None:
+    """What Harbor's agent reads from a selected trace; None when its row selects none.
+    The caller removes a returned trajectory's folder; any other is gone here."""
     from harbor.agents.factory import AgentFactory
     from harbor.models.agent.context import AgentContext
     from harbor.models.agent.name import AgentName
 
+    if run.harbor_agent is None or (
+        run.harbor_source and path.name != run.harbor_source
+    ):
+        return None
     logs = Path(tempfile.mkdtemp(prefix="harbor-", dir=scratch))
+    usage_source = None
+    limited_events = None
     try:
-        linked = logs / place / path.name
+        linked = logs / run.harbor_logs / (run.harbor_filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
-        os.link(path, linked, follow_symlinks=False)
-        info = linked.lstat()
-        if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
-            raise ValueError("not the file that was checked")
-        made = AgentFactory.get_agent_class(AgentName(agent))(
+        linked.write_bytes(atif_bytes(path, identity))
+        if (
+            events is not None
+            and run.harbor_stream
+            and plain_file(events.parent, events)
+        ):
+            stream_info = events.stat()
+            usage_source = (stream_info.st_dev, stream_info.st_ino)
+            try:
+                stream = atif_bytes(events, usage_source)
+            except AtifLimitExceeded:
+                limited_events = events
+            else:
+                (logs / run.harbor_stream).write_bytes(stream)
+        made = AgentFactory.get_agent_class(AgentName(run.harbor_agent))(
             logs_dir=logs, model_name=model
         )
         context = AgentContext()
@@ -561,12 +590,21 @@ def harbor_conversion(
         )
         out = logs / "trajectory.json"
         if out.is_file():
-            return Converted(out, *counts)
+            if limited_events is not None and counts == (None, None, None):
+                # A valid transcript may depend entirely on the omitted run stream;
+                # use its bounded terminal counters without mixing partial counts.
+                usage = parse_usage(limited_events, identity=usage_source) or {}
+                counts = (
+                    usage.get("input_tokens"),
+                    usage.get("cached_input_tokens"),
+                    usage.get("output_tokens"),
+                )
+            return Converted(out, *counts, usage_source=usage_source)
     except BaseException:
         shutil.rmtree(logs, ignore_errors=True)
         raise
     shutil.rmtree(logs, ignore_errors=True)
-    return Converted(None, *counts)
+    return Converted(None, *counts, usage_source=usage_source)
 
 
 def harbor_trajectory(
@@ -580,16 +618,21 @@ def harbor_trajectory(
 ) -> Path | None:
     """The ATIF trajectory `harbor_conversion` makes of one trace file; None when Harbor
     writes none. The caller removes a returned one's folder."""
-    return harbor_conversion(
-        path, identity, agent=agent, place=place, model=model, scratch=scratch
-    ).trajectory
+    converted = harbor_conversion(
+        path,
+        identity,
+        run=PluginRun(skills_dir="", argv=(), harbor_agent=agent, harbor_logs=place),
+        model=model,
+        scratch=scratch,
+    )
+    return converted.trajectory if converted is not None else None
 
 
 def convert_traces(
     home: Path,
     logs: Path,
     globs: Sequence[str],
-    convert: Callable[[Path, tuple[int, int]], Converted],
+    convert: Callable[[Path, tuple[int, int]], Converted | None],
     conversions: dict[tuple[int, int], Converted] | None = None,
 ) -> dict[tuple[int, int], Converted]:
     """Each HOME session file converted once into *conversions* by identity, so a caller
@@ -605,7 +648,9 @@ def convert_traces(
         if not name.startswith("home/") or identity in conversions:
             continue  # the CLI's own output, or a hard link to a converted file
         try:
-            conversions[identity] = convert(path, identity)
+            converted = convert(path, identity)
+            if converted is not None:
+                conversions[identity] = converted
         except Exception as exc:
             logger.warning("session %s not converted: %s", name, type(exc).__name__)
             conversions[identity] = Converted(None, error=type(exc).__name__)
@@ -615,17 +660,25 @@ def convert_traces(
 def session_usage(
     conversions: Mapping[tuple[int, int], Converted],
 ) -> dict[str, int] | None:
-    """The run's usage summed over every session Harbor read; None when there are none,
+    """Sum session usage, counting a shared run stream once; None when there are none,
     one failed or lacks a count, or a total overflows the column."""
     found = list(conversions.values())
     if not found or any(
         c.error is not None or None in (c.input, c.cached, c.output) for c in found
     ):
         return None
+    sources: set[tuple[int, int]] = set()
+    counted = []
+    for converted in found:
+        if converted.usage_source is not None:
+            if converted.usage_source in sources:
+                continue
+            sources.add(converted.usage_source)
+        counted.append(converted)
     totals = {
-        "input_tokens": sum(c.input or 0 for c in found),
-        "cached_input_tokens": sum(c.cached or 0 for c in found),
-        "output_tokens": sum(c.output or 0 for c in found),
+        "input_tokens": sum(c.input or 0 for c in counted),
+        "cached_input_tokens": sum(c.cached or 0 for c in counted),
+        "output_tokens": sum(c.output or 0 for c in counted),
     }
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
@@ -676,12 +729,25 @@ async def store_traces(
                 # object cut short (logged below); the job's account may only create,
                 # by the principal's choice, so it cannot delete it.
                 with store.open_write(trace_name(analysis_id, name)) as target:
-                    _mask_stream(source, target, material)
+                    if path.suffix == ".db":
+                        mask_native(
+                            path,
+                            target,
+                            material,
+                            identity=identity,
+                            directory=logs.parent,
+                        )
+                    else:
+                        _mask_stream(source, target, material)
             kept += 1
         except Exception as exc:
             logger.warning("trace %s not kept: %s", name, type(exc).__name__)
             continue
-        if conversions is not None and name.startswith("home/"):
+        if (
+            conversions is not None
+            and identity in conversions
+            and name.startswith("home/")
+        ):
             kept += _keep_trajectory(
                 analysis_id, name, conversions.get(identity), material, store
             )
@@ -850,27 +916,44 @@ def sandboxed(
 
 
 def _converter(
-    run: PluginRun, model: str, scratch: Path
+    run: PluginRun,
+    model: str,
+    scratch: Path,
+    *,
+    home: Path | None = None,
+    events: Path | None = None,
 ) -> Callable[[Path, tuple[int, int]], Path | None] | None:
     """Harbor's trajectory converter for *run*'s traces; None if its row names none."""
-    conversion = _conversion(run, model, scratch)
+    conversion = _conversion(run, model, scratch, home=home, events=events)
     if conversion is None:
         return None
-    return lambda path, identity: conversion(path, identity).trajectory
+
+    def trajectory(path: Path, identity: tuple[int, int]) -> Path | None:
+        """Unwrap a selected session's trajectory from its usage conversion."""
+        converted = conversion(path, identity)
+        return converted.trajectory if converted is not None else None
+
+    return trajectory
 
 
 def _conversion(
-    run: PluginRun, model: str, scratch: Path
-) -> Callable[[Path, tuple[int, int]], Converted] | None:
+    run: PluginRun,
+    model: str,
+    scratch: Path,
+    *,
+    home: Path | None = None,
+    events: Path | None = None,
+) -> Callable[[Path, tuple[int, int]], Converted | None] | None:
     """Harbor's agent for *run*'s traces, with counts; None when its row names none."""
     if run.harbor_agent is None:
         return None
     return functools.partial(
         harbor_conversion,
-        agent=run.harbor_agent,
-        place=run.harbor_logs,
+        run=run,
         model=model,
         scratch=scratch,
+        events=events
+        or (home / run.event_trace if home is not None and run.event_trace else None),
     )
 
 
@@ -1006,7 +1089,7 @@ async def run_plugin(
                 )
         # Every session is read by Harbor once, before the result: a subagent's spend is
         # only in its own file, and the result is written before any trace is uploaded.
-        conversion = _conversion(row.run, order.model, logs.parent)
+        conversion = _conversion(row.run, order.model, logs.parent, events=stdout_path)
         if conversion is not None:
             convert_traces(home, logs, row.run.traces, conversion, conversions)
         lead = parse_usage(stdout_path)

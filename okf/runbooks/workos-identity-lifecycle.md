@@ -85,7 +85,9 @@ Use a separate reconciliation workload identity. The key stays server-side: the
 reconcile workload and the API's People invitations read `WORKOS_API_KEY`
 (`ApiSettings.workos_api_key`), and no browser request carries it. The main VM runs the
 scheduled reconcile as its `identity-sync` service; People marks it stale after three
-missed intervals, but `infra/` configures no alert on poll failures or lag. Initial backfill
+missed intervals. A failed pass logs `identity sync pass failed` at ERROR and exits 1, which
+the production error alert emails (2026-10-18, `okf/runbooks/main-vm.md` Alerts); lag alone
+has no alert. Initial backfill
 completeness and full WorkOS state-API repair after an event-history gap remain release
 work.
 

@@ -22,6 +22,7 @@ from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.conversation import CONVERSATION_HARNESSES
 from ge_core.conversation_harness import ConversationHarness
 from ge_core.conversation_tools import TOOL_SPEC, TOOLS
+from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
     child_env,
@@ -29,6 +30,7 @@ from ge_core.pinned_clis import (
     plain_file,
     plugin_binary,
 )
+from ge_core.plugin_atif import mask_trajectory
 from ge_core.plugin_exec import (
     SANDBOX,
     SANDBOX_PATH,
@@ -36,10 +38,9 @@ from ge_core.plugin_exec import (
     CredentialKind,
     _clear_cut,
     _converter,
-    _mask_stream,
-    _masked,
     credential_command,
     credential_material,
+    mask_native,
     plugin_home,
     sandboxed,
 )
@@ -138,19 +139,18 @@ def file_digest(path: Path) -> str:
 
 
 def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]:
-    """Fingerprint masked native contents independently of auth, paths and ATIF."""
+    """Fingerprint declared resume state, falling back to native transcript contents."""
     row = pinned_cli(cli)
     assert row is not None and row.run is not None
     digests = set()
-    for pattern in row.run.traces:
+    for pattern in row.run.checkpoint_traces or row.run.traces:
         for source in home.glob(pattern):
             if not plain_file(home, source):
                 continue
-            with (
-                source.open(encoding="utf-8", errors="replace") as stream,
-                tempfile.TemporaryFile(mode="w+", encoding="utf-8", dir=home) as masked,
-            ):
-                _mask_stream(stream, masked, material)
+            with tempfile.TemporaryFile(
+                mode="w+", encoding="utf-8", dir=home
+            ) as masked:
+                mask_native(source, masked, material, directory=home.parent)
                 masked.flush()
                 masked.seek(0)
                 digest = hashlib.sha256()
@@ -194,19 +194,20 @@ def _stage_checkpoint(
     assert row is not None and row.run is not None
     kept.mkdir(mode=0o700)
     artifacts: list[dict[str, Any]] = []
-    convert = _converter(row.run, model, scratch)
-    for pattern in row.run.traces:
+    convert = (
+        _converter(row.run, model, scratch, home=home)
+        if row.run.event_trace
+        else _converter(row.run, model, scratch)
+    )
+    for pattern in (*row.run.traces, *row.run.checkpoint_traces):
         for source in home.glob(pattern):
             if not plain_file(home, source):
                 continue
             relative = source.relative_to(home)
             target = kept / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            with (
-                source.open(encoding="utf-8", errors="replace") as source_file,
-                target.open("w") as target_file,
-            ):
-                _mask_stream(source_file, target_file, material)
+            with target.open("w") as target_file:
+                mask_native(source, target_file, material, directory=scratch)
             artifacts.append(
                 {
                     "path": str(relative),
@@ -217,7 +218,13 @@ def _stage_checkpoint(
                 }
             )
             native = artifacts[-1]
-            if convert:
+            eligible = (
+                row.run.harbor_source is None or source.name == row.run.harbor_source
+            )
+            if pattern in row.run.checkpoint_traces:
+                native["encoding"] = "agy-sqlite-v1"
+                native["atif_status"] = "unavailable"
+            elif convert and eligible:
                 info = target.stat()
                 try:
                     atif = convert(target, (info.st_dev, info.st_ino))
@@ -229,7 +236,8 @@ def _stage_checkpoint(
                 if atif:
                     try:
                         retained_atif = kept / (str(relative) + ".atif.json")
-                        shutil.copyfile(atif, retained_atif)
+                        with retained_atif.open("w") as target_file:
+                            mask_trajectory(atif, target_file, material)
                         native["atif_status"] = "converted"
                         artifacts.append(
                             {
@@ -239,8 +247,15 @@ def _stage_checkpoint(
                                 "size_bytes": retained_atif.stat().st_size,
                             }
                         )
+                    except ValueError:
+                        retained_atif.unlink(missing_ok=True)
+                        logging.getLogger(__name__).warning(
+                            "Invalid ATIF conversion; retaining native checkpoint"
+                        )
                     finally:
                         shutil.rmtree(atif.parent)
+            else:
+                native["atif_status"] = "unavailable"
     return artifacts
 
 
@@ -431,11 +446,22 @@ async def _publish_checkpoint(
     saved, artifacts = await checkpoint(
         storage, home, scratch, order.cli, order.model, material
     )
-    resumable = thread_id and any(item["format"] == "native" for item in artifacts)
-    fresh = any(
-        item["format"] == "native" and item["digest"] not in (previous or set())
+    row = pinned_cli(order.cli)
+    assert row is not None and row.run is not None
+    native = [
+        item
         for item in artifacts
-    )
+        if item["format"] == "native"
+        and (
+            not row.run.checkpoint_traces
+            or any(
+                Path(item["path"]).match(pattern)
+                for pattern in row.run.checkpoint_traces
+            )
+        )
+    ]
+    resumable = thread_id and bool(native)
+    fresh = any(item["digest"] not in (previous or set()) for item in native)
     if required and (not resumable or not fresh):
         raise RuntimeError(
             "Acknowledged turn has no fresh native transcript checkpoint"
@@ -591,7 +617,7 @@ async def run_session(
             },
         )
 
-    harness = CONVERSATION_HARNESSES[order.cli](
+    harness = CONVERSATION_HARNESSES[row.name](
         _session_command(order, credential, row, home, binary, launcher),
         tool,
         cwd=str(home),
@@ -616,7 +642,11 @@ async def run_session(
 
     try:
         await _restore_checkpoint(
-            storage, order.checkpoint_digest, home, scratch, row.run.traces
+            storage,
+            order.checkpoint_digest,
+            home,
+            scratch,
+            (*row.run.traces, *row.run.checkpoint_traces),
         )
         thread = await harness.open(
             thread_id=order.thread_id,

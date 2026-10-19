@@ -35,6 +35,7 @@ sources:
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
   - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
+  - "services/api/src/ge_api/services/run_group_membership.py"
   - "services/api/src/ge_api/services/run_groups.py"
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
@@ -502,8 +503,18 @@ evaluation-config digest and one attempt number; nothing is stored, so it writes
 `eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root
-job, because `run_group_jobs` holds only each task's initial job and an agent retry job
-is not a member. Only the owner's (or an admin's view of the owner's) groups count.
+job, because an agent retry job is not a member. The root is looked up in
+`group_job_membership` (`services/run_group_membership.py`): each task's initial job in
+`run_group_jobs` plus every slot execution in `run_group_attempt_executions`. A slot
+replacement (a group Retry, automatic or by an operator, of a failed attempt) has no
+`retry_of_job_id` and no `run_group_jobs` row, so it counts through its execution row on
+every lane, in the Leaderboard, saved comparison groups, Run scores and Analyze rows
+alike. The retry lineage (`agent_receipts._parent_job`) follows a replacement's
+`predecessor_job_id` where an agent retry follows `retry_of_job_id`. A slot's failed
+attempts are therefore superseded once a later attempt succeeds: they count as attempts
+and retained usage but not as error trials, on private rounds and the public dataset
+leaderboard alike. Completed-round members name a
+replacement's group the same way. Only the owner's (or an admin's view of the owner's) groups count.
 Owner-only groups, trials and marked execution jobs remain visible only to their
 submitter, including for peer admins. The viewer predicate runs before lineage
 selection and round numbering, so scores, totals, pagination and unattributed

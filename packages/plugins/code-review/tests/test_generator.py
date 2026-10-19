@@ -173,8 +173,8 @@ def test_reviewer_steps_check_in_the_agent_container_and_only_the_grader_is_sepa
     assert validator["verifier"]["environment_mode"] == "separate"
 
 
-def test_a_trial_with_container_records_regrades_and_one_without_is_refused(made):
-    """Harbor regrades shared steps from the container state it records before each verifier."""
+def test_a_trial_regrades_with_or_without_container_records(made):
+    """Harbor replays recorded container state, or keeps the steps' recorded verdicts."""
     from ge_core.harbor.regrade_policy import harbor_regrade_refusal
 
     task, _, _ = made
@@ -189,7 +189,7 @@ def test_a_trial_with_container_records_regrades_and_one_without_is_refused(made
              if kept else None} for n in names]}  # fmt: skip
 
     assert harbor_regrade_refusal(text, payload(kept=True)) is None
-    assert harbor_regrade_refusal(text, payload(kept=False)) is not None
+    assert harbor_regrade_refusal(text, payload(kept=False)) is None
 
 
 def test_no_golden_text_reaches_any_agent_step(made):

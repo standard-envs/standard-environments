@@ -1572,6 +1572,7 @@ async def retry_grading_job(
     judge_credential_id: UUID | None = None,
     env: Mapping[str, str] | None = None,
     task_id: UUID | None = None,
+    environment: str | None = None,
     admit_version: AdmitTaskVersion | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
@@ -1583,9 +1584,9 @@ async def retry_grading_job(
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
-    pick another reviewed judge, *task_id* another version of the trial's task."""
-    # Another version is admitted on the source's lane like a fresh run, through
-    # *admit_version* (the route's `resolve_sandbox`); without it, only the own.
+    pick another reviewed judge, *task_id* another version, *environment* a lane."""
+    # Another version or lane is admitted like a fresh run, through *admit_version*
+    # (the route's `resolve_sandbox`); without it, only the own version and lane.
     trial = await session.get(Trial, source_trial_id, populate_existing=True)
     submitted_by = principal.user_id
     if trial is None or trial.submitted_by != submitted_by:
@@ -1662,8 +1663,16 @@ async def retry_grading_job(
     source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
-    if lane := lane_refusal(source.environment):
-        raise JobSubmissionRefused(lane)
+    # The default and the switch test are the regraded trial's own job's lane, which
+    # a cross-lane regrade made differ from the root run's (review).
+    lane = environment or grading.environment
+    switched = lane != grading.environment
+    if refusal := (
+        launch_lane_refusal(environment)
+        or lane_refusal(lane)
+        or regrade_lane_refusal(lane)
+    ):
+        raise JobSubmissionRefused(refusal)
     if choice.refusal is not None:
         raise JobSubmissionRefused(choice.refusal)
     config = strip_lane_reservation(deepcopy(grading.harbor_job_config))
@@ -1676,13 +1685,25 @@ async def retry_grading_job(
         )
         for row in grading.sandbox_images
     ]
-    if task.task_id != trial.task_id:
+    sandbox = {
+        "sandbox_project_id": grading.sandbox_project_id,
+        "sandbox_region": grading.sandbox_region,
+        "sandbox_machine_type": grading.sandbox_machine_type,
+        "sandbox_provisioning_model": grading.sandbox_provisioning_model,
+        "sandbox_disk_gib": grading.sandbox_disk_gib,
+        "sandbox_gpus": JobSandboxGpu.copies(grading.sandbox_gpus),
+    }
+    if task.task_id != trial.task_id or switched:
         if admit_version is None:
             raise JobSubmissionRefused(
-                "a regrade against another task version needs lane admission"
+                "a regrade against another task version or lane needs lane admission"
             )
-        admitted = await admit_version(task, source_lane_selection(source, grading))
-        sandbox_images = sandbox_columns(admitted)["sandbox_images"]
+        selection = {"provider": lane} if switched else source_lane_selection(grading)
+        admitted = await admit_version(task, selection)
+        columns = sandbox_columns(admitted)
+        sandbox_images = columns["sandbox_images"]
+        if switched:
+            sandbox = {key: columns[key] for key in sandbox}
         config.pop("environment", None)
         if (images := admitted.get("source_build_images")) is not None:
             config["environment"] = {
@@ -1690,18 +1711,26 @@ async def retry_grading_job(
                 "kwargs": {"source_build_images": images},
             }
     evidence_digest: str | None
-    if source.environment in WORKER_LOCAL_ENVIRONMENTS:
+    if lane in WORKER_LOCAL_ENVIRONMENTS:
         evidence_digest = await _local_regrade_evidence_digest(source, trial, storage)
         config["n_attempts"] = 1
         config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
     else:
         # Same shape the run-group grader retry builds: no agent, one retained
         # CAS output; the Batch adapter starts the handle in the grader phase.
-        evidence_digest = source.retained_output_ref
+        tree = source_output_tree(source)
+        if tree is None:
+            raise JobSubmissionRefused(GRADING_OUTPUTS_UNAVAILABLE)
+        if source.environment in WORKER_LOCAL_ENVIRONMENTS:
+            # The presence and completeness check a docker target gets (review).
+            await _local_regrade_evidence_digest(source, trial, storage)
+        if not single_slot_config(source.harbor_job_config):
+            raise JobSubmissionRefused(GRADING_REMOTE_MULTI_REFUSAL)
+        evidence_digest = f"cas:{tree[0]}:{tree[1]}"
         config.pop("agents", None)
         config.pop("n_attempts", None)
         config["source_jobs"] = [
-            {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
+            {"action": "regrade", "type": "cas", "path": evidence_digest}
         ]
     env_rows = _regrade_env(grading.env, env)
     judge_selector = next(
@@ -1792,9 +1821,13 @@ async def retry_grading_job(
         # 445: the platform pays this judge per token, as a fresh submit budgets it.
         grading_estimate = max(grading_estimate, judge_trial_usd)
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
-    # Another version's images were admitted and probed just above.
-    if task.task_id == trial.task_id and (
-        reason := await dead_sandbox_image_reason(session, grading, image_liveness)
+    # Another version's or lane's images were admitted and probed just above.
+    if (
+        task.task_id == trial.task_id
+        and not switched
+        and (
+            reason := await dead_sandbox_image_reason(session, grading, image_liveness)
+        )
     ):
         raise JobSubmissionRefused(reason)
     replacement_job_id = uuid4()
@@ -1830,13 +1863,8 @@ async def retry_grading_job(
         source_agent_job_id=grading.source_agent_job_id or source.job_id,
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
-        environment=source.environment,
-        sandbox_project_id=grading.sandbox_project_id,
-        sandbox_region=grading.sandbox_region,
-        sandbox_machine_type=grading.sandbox_machine_type,
-        sandbox_provisioning_model=grading.sandbox_provisioning_model,
-        sandbox_disk_gib=grading.sandbox_disk_gib,
-        sandbox_gpus=JobSandboxGpu.copies(grading.sandbox_gpus),
+        environment=lane,
+        **sandbox,
         harbor_job_config=config,
         retained_output_ref=source.retained_output_ref,
         estimated_usd=grading_estimate,
@@ -1857,12 +1885,10 @@ async def retry_grading_job(
 AdmitTaskVersion = Callable[[Task, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
-def source_lane_selection(
-    source: JobSubmission, grading: JobSubmission
-) -> dict[str, Any]:
-    """The `SandboxSelection` fields of the lane a regrade's source ran on."""
+def source_lane_selection(grading: JobSubmission) -> dict[str, Any]:
+    """The `SandboxSelection` fields of the lane the regraded trial's job ran on."""
     return {
-        "provider": source.environment,
+        "provider": grading.environment,
         "project_id": grading.sandbox_project_id,
         "region": grading.sandbox_region,
         "machine_type": grading.sandbox_machine_type,
@@ -1920,21 +1946,37 @@ def shipped_output_digest(source: JobSubmission) -> str | None:
     )
 
 
+def source_output_tree(source: JobSubmission) -> tuple[str, UUID] | None:
+    """The bucket tree holding a run's trials and the job id its layout is filed
+    under: a local lane's shipped tree (457), else the retained `cas:` output (182)."""
+    if source.environment in WORKER_LOCAL_ENVIRONMENTS:
+        shipped = shipped_output_digest(source)
+        return (shipped, source.job_id) if shipped else None
+    ref = source.retained_output_ref or ""
+    # `cas:<digest>:<job_id>`; the digest itself may carry `sha256:`.
+    digest, _, job_id = ref.removeprefix("cas:").rpartition(":")
+    try:
+        return (digest, UUID(job_id)) if ref.startswith("cas:") and digest else None
+    except ValueError:
+        return None
+
+
 async def _shipped_trial_digest(
     source: JobSubmission, trial: Trial, storage: ObjectStorage
 ) -> str | None:
     """The evidence digest of one trial in its job's shipped tree, read from the
     tree's manifest alone; the worker re-hashes the rebuilt folder before running."""
-    ship_digest = shipped_output_digest(source)
-    if ship_digest is None:
+    source_tree = source_output_tree(source)
+    if source_tree is None:
         return None
+    ship_digest, archived_by = source_tree
     try:
         entries = decode_layer_manifest(await read_layer_manifest(storage, ship_digest))
     except (OSError, ValueError, LayerManifestError) as exc:
         raise JobSubmissionRefused(
             "retained agent outputs are temporarily unavailable"
         ) from exc
-    prefix = f"{LOCAL_JOBS_SUBDIR}/{source.job_id}/{trial.trial_name}/"
+    prefix = f"{LOCAL_JOBS_SUBDIR}/{archived_by}/{trial.trial_name}/"
     subtree = [
         replace(entry, path=entry.path.removeprefix(prefix))
         for entry in entries
@@ -1968,6 +2010,36 @@ async def _local_regrade_evidence_digest(
     raise JobSubmissionRefused(GRADING_OUTPUTS_UNAVAILABLE)
 
 
+def launch_lane_refusal(lane: str | None) -> str | None:
+    """Why a lane a request names is not one a fresh run could launch on; None
+    when the request names none or a registered lane."""
+    from ge_api.services.run_group_lanes import lane_providers  # lanes import jobs
+
+    if lane is None or lane in lane_providers():
+        return None
+    return f"the {lane} lane is not a lane a run can launch on"
+
+
+def regrade_lane_refusal(lane: str) -> str | None:
+    """Why *lane* cannot run a grader-only regrade; None for a worker-local lane
+    or a registered remote one."""
+    if lane in WORKER_LOCAL_ENVIRONMENTS:
+        return None
+    if retired := retired_lane_refusal(lane):
+        return retired
+    from ge_api.services.run_group_lanes import lane_for  # lanes import jobs
+
+    try:
+        registered = lane_for(lane)
+    except KeyError:
+        registered = None
+    return (
+        None
+        if registered is not None
+        else f"the {lane} lane has no grader-only regrade"
+    )
+
+
 def grading_source_refusal(source: JobSubmission | None) -> str | None:
     """Why this source job's retained evidence cannot back a grader-only
     regrade; None when it can. One rule for the trial page and the route."""
@@ -1977,16 +2049,8 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         return GRADING_SOURCE_KIND_REFUSAL
     if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         return None if source.output_dir is not None else GRADING_OUTPUTS_UNAVAILABLE
-    if retired := retired_lane_refusal(source.environment):
-        return retired
-    from ge_api.services.run_group_lanes import lane_for  # lanes import jobs
-
-    try:
-        lane = lane_for(source.environment)
-    except KeyError:
-        lane = None
-    if lane is None:
-        return f"the {source.environment} lane has no grader-only regrade"
+    if refusal := regrade_lane_refusal(source.environment):
+        return refusal
     if source.retained_output_ref is None:
         return GRADING_OUTPUTS_UNAVAILABLE
     if not single_slot_config(source.harbor_job_config):
@@ -2160,22 +2224,23 @@ async def _shipped_trial_dir(
     storage: ObjectStorage | None,
     bundle_root: Path,
 ) -> Path:
-    """Rebuild this one trial from the bucket tree `_ship_local_output` recorded
-    (`LOCAL_SHIP_PHASE`), the only copy a regrade reads (457)."""
+    """Rebuild this one trial from its run's bucket tree (`source_output_tree`): a
+    local run's shipped tree (457) or a remote run's retained `cas:` output."""
     if (bad_path := _trial_name_refusal(trial.trial_name)) is not None:
         raise JobSubmissionRefused(bad_path)
-    ship_digest = shipped_output_digest(source)
-    if storage is None or ship_digest is None:
+    tree = source_output_tree(source)
+    if storage is None or tree is None:
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
+    ship_digest, archived_by = tree
     root = shipped_regrade_root(bundle_root, job.job_id)
-    trial_dir = root / LOCAL_JOBS_SUBDIR / str(source.job_id) / trial.trial_name
+    trial_dir = root / LOCAL_JOBS_SUBDIR / str(archived_by) / trial.trial_name
     # Always rebuilt: a tree left by a claim killed mid-materialise is half built.
     if root.exists():
         await asyncio.to_thread(shutil.rmtree, root)
     root.mkdir(parents=True)
     try:
         await storage.materialise_dir(
-            ship_digest, root, select=trial_subtree(source.job_id, trial.trial_name)
+            ship_digest, root, select=trial_subtree(archived_by, trial.trial_name)
         )
     except (OSError, ValueError, LayerManifestError) as exc:
         raise JobSubmissionRefused(

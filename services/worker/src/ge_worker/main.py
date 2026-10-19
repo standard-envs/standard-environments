@@ -42,6 +42,7 @@ from ge_api.temporal_client import connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
+from ge_core.process_logging import configure_process_logging
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_worker.activities import (
     JOB_ACTIVITY_PREFIX,
@@ -70,6 +71,7 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities
 from ge_worker.verifier_parity import assert_verifier_parity
+from ge_worker.watchdog import LoopWatchdog
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
@@ -82,13 +84,20 @@ logger = logging.getLogger("ge_worker")
 
 
 async def run() -> None:
-    """Start the worker: take the queue locks, check the schema and serve its queues."""
+    """Serve under a stall watchdog: a loop silent past the heartbeat limit exits."""
     settings = get_worker_settings()
-    logging.basicConfig(
-        level=settings.log_level,
-        format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
-    )
+    configure_process_logging(settings.log_level)
+    # Temporal already counts this process's activities lost after the same silence.
+    watchdog = LoopWatchdog(settings.activity_heartbeat_seconds)
+    watchdog.start()
+    try:
+        await serve(settings)
+    finally:
+        watchdog.stop()
 
+
+async def serve(settings: WorkerSettings) -> None:
+    """Start the worker: take the queue locks, check the schema and serve its queues."""
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
     # Job queues, the dispatcher and its sweeps are this deployment's alone.
@@ -389,6 +398,8 @@ async def warm_runner_code(runners: Mapping[str, object]) -> None:
 def main() -> None:
     """Reload after schema or control-lease faults; leave other fatal errors to the
     operator."""
+    # Before settings load, so a crash reading them still logs in the alert format.
+    configure_process_logging()
     try:
         asyncio.run(run())
     except (
@@ -402,6 +413,9 @@ def main() -> None:
     except WorkerFailFast as exc:
         logger.critical("worker refused to poll: %s", exc)
         raise SystemExit(1) from None
+    except Exception as exc:
+        logger.critical("worker crashed: %s", exc, exc_info=True)
+        raise
 
 
 def _restart_after_fault(exc: WorkerFailFast) -> None:

@@ -1097,3 +1097,7 @@ Use the release's worker restart after deploying this code; an old worker proces
 no display consumer. Raw task bundles and run artifacts remain in their original stores.
 
 Focused display-consumer lifecycle tests cover control-only startup, unexpected completion or cancellation, and SIGINT/SIGTERM draining before resource cleanup.
+
+## Stall watchdog (2026-10-18)
+
+`run()` in `ge_worker/main.py` wraps the worker in `ge_worker/watchdog.py`'s `LoopWatchdog`. A loop task stamps the time every tenth of `activity_heartbeat_seconds` (120 s by default), and a daemon thread checks the stamp. When the loop has been silent longer than that, the point at which Temporal already counts this process's activities lost, the thread logs CRITICAL `worker stalled: event loop silent for Ns`, writes every thread's stack to stderr with `faulthandler`, and exits 70. Compose's `restart: unless-stopped` starts a fresh worker, and the CRITICAL line reaches the production alert (`okf/runbooks/main-vm.md`, Alerts). The watchdog watches the event loop only: Temporal's `TMPRL1101` workflow deadlocks run on the workflow thread and arrive as ERROR lines instead. An exception escaping `main()` other than the fail-fast and restart faults is logged at CRITICAL as `worker crashed` before the process exits.

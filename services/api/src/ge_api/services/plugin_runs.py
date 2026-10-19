@@ -67,7 +67,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.models.model_providers import provider_for_harness
-from ge_core.pinned_clis import PINNED_CLIS
+from ge_core.pinned_clis import plugin_harnesses
 from ge_core.plugin_exec import report_file_limit
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
@@ -80,7 +80,7 @@ from ge_core.run_plugins import (
 )
 
 #: The CLIs that can run a plugin: pinned rows that carry run instructions.
-PLUGIN_CLIS = tuple(row.name for row in PINNED_CLIS if row.run is not None)
+PLUGIN_CLIS = plugin_harnesses()
 
 
 def plugin_clis(*, conversational: bool) -> tuple[str, ...]:
@@ -255,6 +255,7 @@ def _check_route(
         credential.kind not in PLUGIN_CREDENTIAL_KINDS
         or provider is None
         or credential.provider != provider.credential_provider
+        or credential.kind not in provider.credential_kinds
     ):
         raise PluginRunRefused(
             f"plugins run {agent} with its own sign-in or API key; "

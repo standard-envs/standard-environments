@@ -345,3 +345,73 @@ run "api_deletes_named_plugin_run_files" {
     error_message = "The API runtime may delete only named plugin-run objects with this custom grant."
   }
 }
+
+run "the_committed_tfvars_name_an_alert_recipient" {
+  command = plan
+
+  assert {
+    condition     = length(google_monitoring_notification_channel.alerts) == 1
+    error_message = "dev.auto.tfvars sets alert_email, so no apply can drop the alert channel."
+  }
+}
+
+run "every_production_alert_reaches_the_operator" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+    alert_email     = "ops@example.com"
+  }
+
+  assert {
+    condition = alltrue([
+      for policy in [
+        google_monitoring_alert_policy.critical_lines["ge-dev-main"],
+        google_monitoring_alert_policy.error_lines["ge-dev-main"],
+        google_monitoring_alert_policy.job_failures["ge-dev-main"],
+        google_monitoring_alert_policy.uptime["site"],
+        google_monitoring_alert_policy.uptime["api"],
+      ] : length(policy.notification_channels) == 1
+    ])
+    error_message = "Every production alert emails the alert channel."
+  }
+
+  assert {
+    condition = alltrue([
+      for reason in ["credential_configuration", "credential_unusable", "owner_inactive", "environment_configuration"] :
+      strcontains(
+        google_monitoring_alert_policy.job_failures["ge-dev-main"].conditions[0].condition_threshold[0].filter,
+        "metric.label.reason != \"${reason}\"",
+      )
+    ])
+    error_message = "User-caused failure reasons do not page the operator."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_uptime_check_config.public["site"].http_check[0].path == "/health"
+      && google_monitoring_uptime_check_config.public["api"].http_check[0].path == "/health/api"
+      && google_monitoring_uptime_check_config.public["api"].monitored_resource[0].labels.host == "dev.general-environments.ai"
+    )
+    error_message = "The uptime checks probe the public site and the API readiness route."
+  }
+}
+
+run "no_production_alerting_without_the_main_vm" {
+  command = plan
+
+  variables {
+    main_vm_enabled = false
+  }
+
+  assert {
+    condition = (
+      length(google_logging_metric.error_lines) == 0
+      && length(google_logging_metric.job_failures) == 0
+      && length(google_monitoring_alert_policy.critical_lines) == 0
+      && length(google_monitoring_uptime_check_config.public) == 0
+      && length(google_monitoring_alert_policy.uptime) == 0
+    )
+    error_message = "Alerting exists only with the main VM."
+  }
+}

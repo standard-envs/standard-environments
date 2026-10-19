@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     CustomBenchmark,
     RunGroup,
-    RunGroupJob,
     RunGroupTask,
     RunGroupTaskRevision,
     Trial,
@@ -34,6 +33,7 @@ from ge_api.services.dataset_leaderboard import (
     round_score_columns,
 )
 from ge_api.services.retained_metrics import retained_metrics_from_row
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import (
     run_group_evidence_allowed,
     trial_evidence_allowed,
@@ -56,9 +56,14 @@ def private_group_scope(
     benchmark_id: UUID, owner_id: str, principal: Principal
 ) -> RoundScope:
     """Authorized run groups of one benchmark: a trial joins by its lineage root job,
-    because retry jobs are not group members; the group id pools its rounds."""
+    which is a launched child or a slot replacement; the group id pools its rounds."""
     group = sa.orm.aliased(RunGroup, name="scored_group")
     member = sa.orm.aliased(RunGroupTask, name="scored_group_task")
+    launched = group_job_membership(
+        group_ids=sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == benchmark_id
+        )
+    )
 
     def ran_in_slot(group_id: Any, slot: Any) -> sa.ColumnElement[bool]:
         """The trial ran the slot's committed version or its group's recorded draft."""
@@ -95,11 +100,11 @@ def private_group_scope(
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
         """Join the group that launched the lineage root and its exact task pin."""
         return (
-            statement.join(RunGroupJob, RunGroupJob.job_id == root_agent_job.job_id)
+            statement.join(launched, launched.c.job_id == root_agent_job.job_id)
             .join(
                 group,
                 sa.and_(
-                    group.group_id == RunGroupJob.group_id,
+                    group.group_id == launched.c.group_id,
                     group.custom_benchmark_id == benchmark_id,
                     benchmark_evaluation_access(principal, group),
                     run_group_evidence_allowed(principal, group),

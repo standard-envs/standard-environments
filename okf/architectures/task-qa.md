@@ -37,14 +37,33 @@ covers:
   - "packages/ge-core/src/ge_core/conversation_harness.py"
   - "packages/ge-core/src/ge_core/claude_conversation.py"
   - "packages/ge-core/src/ge_core/claude_usage.py"
+  - "packages/ge-core/src/ge_core/agy_checkpoint.py"
+  - "packages/ge-core/src/ge_core/agy_conversation.py"
+  - "packages/ge-core/src/ge_core/agy_mcp_bridge.py"
+  - "packages/ge-core/src/ge_core/agy_usage.py"
+  - "packages/ge-core/tests/test_agy_checkpoint.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_security.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_streaming.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_schema.py"
+  - "packages/ge-core/tests/test_agy_checkpoint_freshness.py"
+  - "packages/ge-core/tests/test_agy_conversation.py"
+  - "packages/ge-core/tests/test_agy_trace_responsiveness.py"
+  - "packages/ge-core/tests/test_plugin_atif_limits.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
   - "packages/ge-core/src/ge_core/pinned_clis.toml"
   - "packages/ge-core/src/ge_core/plugin_exec.py"
+  - "packages/ge-core/src/ge_core/plugin_atif.py"
+  - "packages/ge-core/src/ge_core/native_trace.py"
+  - "packages/ge-core/tests/test_trace_module_boundaries.py"
+  - "packages/ge-core/tests/test_agy_mcp_bridge.py"
+  - "packages/ge-core/tests/test_agy_broker_lifecycle.py"
+  - "packages/ge-core/tests/test_agy_event_shapes.py"
   - "packages/ge-core/src/ge_core/plugin_session.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "packages/plugins/task-qa/README.md"
+  - "packages/plugins/task-qa/ACCEPTANCE.md"
   - "packages/plugins/task-qa/plugin.toml"
   - "packages/plugins/task-qa/src/app/instruction.md"
   - "packages/plugins/task-qa/src/config/fetch-rules.toml"
@@ -104,6 +123,8 @@ covers:
   - "services/api/src/ge_api/services/task_qa_choices.py"
   - "web/src/components/task-qa/experiment.tsx"
   - "web/src/components/task-qa/types.ts"
+  - "web/src/components/four-row-scroll.tsx"
+  - "web/src/components/four-row-scroll.test.tsx"
   - "web/src/data/client.ts"
   - "web/src/data/dataset-client.ts"
   - "web/src/data/plugin-settings-client.ts"
@@ -114,12 +135,19 @@ covers:
 Task QA appears in private benchmark pages for admins as a tab after Prompts,
 with the chat inline and retained when switching tabs. My Tasks has no floating
 Task QA entrypoint; conversations begin in the benchmark or eval-set context. Settings →
-Plugins selects Codex or Claude Code, its model, effort and credential; Off disables new turns
+Plugins selects Codex, Claude Code or Antigravity CLI, its model, effort and credential; Off disables new turns
 and stops active runtimes. The settings form normalizes a saved Everyone launch
 value to Admins only for conversational plugins, matching the choice it submits.
 Public entry points and other harnesses are deferred. Settings offer only harnesses
 with an installed conversation adapter, native trace patterns and a Harbor converter.
+The catalog harness `antigravity-cli` resolves to the pinned `agy` binary through
+the registry row's existing Harbor agent identity. Run analysis, Skill refinement
+and Task QA share that mapping without importing the catalog back into the registry.
+Antigravity keeps its own OAuth subscription, live model and effort choices.
 The same capability check rejects unsupported settings and session creation.
+The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
+inside that viewport, which adjusts when summaries wrap. Settings navigation scrolls
+horizontally on narrow screens, and the plugin content stays within its column.
 Changing the harness or credential applies to new conversations; existing sessions
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
@@ -299,13 +327,13 @@ tools are disabled by the pinned session command. Evidence text remains untruste
 model input.
 
 The image installs pinned Codex 0.159.2, its separately checksummed code-mode
-host, and Claude Code 2.1.296 into `/opt/ge/conversation-clis`. One-shot Codex keeps
-its existing runtime; Claude one-shot plugins use the pinned fallback binary.
+host, Claude Code 2.1.296 and Antigravity 1.4.2 into `/opt/ge/conversation-clis`. One-shot Codex keeps
+its existing runtime; Claude and Antigravity one-shot plugins use their pinned fallback binaries.
 `ConversationHarness` defines open/resume, turns, interrupt and close. Codex uses
 App Server; Claude uses its streaming control protocol with an SDK MCP server over
 stdio. Claude disables built-in tools and accepts only the declared GE broker tool.
 Stop cancels pending tool handlers before another turn may use the process.
-Both adapters stay warm for ten idle minutes and checkpoint each turn. A later
+All adapters stay warm for ten idle minutes and checkpoint each turn. A later
 generation resumes the native thread; Claude restores its transcript under the new
 HOME's project path on a worker thread. Cancellation waits for that copy to finish
 before HOME cleanup. Model and effort remain frozen for the session. Empty checkpoints do not publish
@@ -315,15 +343,21 @@ before acknowledgement. Each turn
 fingerprints masked native content after restore/open using temporary files inside
 the owned session HOME; retained digests must include
 new content. Path moves, auth rotation and ATIF changes cannot make stale history
-fresh. Both terminal outcomes allow a bounded two-second grace period for new native
+fresh. For a CLI declaring separate resume-state paths, only those artifacts can
+satisfy freshness and resumability; AGY transcript or stream writes cannot substitute
+for a changed SQLite snapshot. Both terminal outcomes allow a bounded two-second grace period for new native
 content before conversion/upload; unchanged traces then fail the turn. Fingerprint
 workers drain on cancellation before HOME cleanup. Fingerprinting, native resume
-and checkpoint staging share `thread_work.shielded_thread` for this lifecycle. Failed-turn recovery still
+and checkpoint staging share `thread_work.shielded_thread` for this lifecycle.
+AGY appends each native stream event through the same worker helper before publishing it;
+only one append is outstanding, and cancellation drains it before closing the file or HOME. Failed-turn recovery still
 retains partial evidence. An accepted turn stopped before any native write fails
 closed after the grace period; Stop consumed before dispatch remains interrupted
 without a checkpoint because no native turn ran. This gate does not prove every terminal line has flushed
 or establish a stronger native protocol durability guarantee.
-A missing transcript for an established thread still refuses resume. Claude result
+Missing native resume state refuses an established thread. Antigravity requires its
+matching SQLite checkpoint before launch and checks the returned native ID, because
+the CLI otherwise starts a new conversation when the requested state is missing. Claude result
 errors retain their explanation as text through the same result-text projection as
 one-shot plugins, joining native error lists with newlines. Native tool results
 complete activity by their tool-use ID and original name; successive text blocks
@@ -333,6 +367,18 @@ environment through a private credential file. Codex retains its auth.json flow.
 Claude subscription refresh is not implemented because the credential vault stores
 an access token, not a refresh bundle. Workers refresh only provider/kind pairs in
 `credentials.REFRESHABLE`, so raw Claude tokens are launched without a Codex refresh.
+Antigravity 1.4.2 uses native stream input, incremental step text and SIGINT to stop
+a turn. Its custom primary agent has no built-in tools and enables only the GE MCP
+server. A PreToolUse hook denies every other native tool, server or tool name; the
+trusted broker independently checks the declared tool and active turn. Its stdio MCP
+relay exchanges bounded, link-free files through the sandbox's existing HOME mount,
+without exposing the broker capability or opening another network listener. The broker
+keeps at most eight request tasks active and releases path bookkeeping when each
+task finishes, including failures and cancellation. Syntactically valid AGY events
+remain in native traces, but non-object events and malformed step/result payloads
+are skipped while awaiting the next valid event; invalid JSON retains the transport
+disconnection behavior. Control
+messages from the Claude protocol are unsupported and are never sent to Antigravity.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret
 on completion. Lost launch responses recover the saved execution handle. Each turn
@@ -359,7 +405,49 @@ Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layer
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
 copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
 conversion failure preserves the native checkpoint and records `atif_status` on
-the native artifact. The chat labels failed conversions and exports retain that status.
+the native artifact. Generated ATIF is masked again before retention and hashing,
+including text a converter reads from an auxiliary event stream. The chat labels
+failed conversions and exports retain that status.
+Shared native trace readers and masking live below the execution and conversation
+modules; bounded ATIF parsing and masking live in `plugin_atif`.
+Optional ATIF processing bounds each converter input (including auxiliary streams)
+and produced trajectory to 8 MiB before parsing. A pre-parse scan limits nesting
+to 64 and unquoted structural delimiters to 100,000. Verified, bounded descriptor
+reads create converter snapshots, so growth after a size check cannot bypass the
+byte limit. Over-limit ATIF keeps the native trace uncapped and records failure
+through the one-shot receipt or conversation artifact status. An over-limit optional
+auxiliary stream is omitted while the selected session may still convert. If that
+valid trajectory has no Harbor usage counters, bounded parsing of the same verified
+stream supplies terminal counts once per shared stream identity; partial counters
+or a missing/failed trajectory remain unknown. Selected session limits still fail
+conversion.
+Antigravity separately declares SQLite resume-state paths. The trusted parent takes
+a WAL-consistent snapshot through private hardlinks to checked database and journal
+inodes. Directory traversal and file opens refuse symlinks; the uploader passes its
+already-checked file identity. SQLite opens only the private aliases, and changed
+or incomplete journal sets fail before retention. Scratch must share the source
+filesystem and remain outside the child sandbox. The parent checks the measured
+table and column schema, masks protobuf
+text while rebuilding wire lengths, and inserts rows into a fresh database using
+the trusted measured schema. Source defaults, constraints, comments, custom indexes
+and obsolete pages are never copied; original rowids and measured primary indexes
+are preserved. The snapshot stays on disk and masking iterates rows; envelope encoding and restore use bounded chunks
+instead of whole-database serialization. Memory still scales with individual values
+being masked and SQLite caches. If credential
+material remains in bytes whose text/message type cannot be established, masking
+refuses the checkpoint before writing its envelope; valid protobuf syntax alone
+does not establish that a blob is a nested message. CAS stores that state
+as an `agy-sqlite-v1` JSON/base64 envelope at the native `.db` path, with explicit
+encoding metadata; this artifact is decoded before native resume and excluded from ATIF
+conversion. Restore accepts the two v1 string fields (`format` and `data`) in either
+order with JSON whitespace and escapes; unknown or duplicate fields, invalid base64
+and trailing content are refused. A private decoded file replaces the envelope only
+after schema and integrity checks, before invoking `--conversation`.
+Nullable metadata blobs retain NULL and their stored size. Unknown schemas fail checkpoint publication.
+Native transcript and stream JSONL remain
+separate artifacts; Harbor converts the transcript with its retained usage stream.
+Harbor conversion receives the pinned run configuration as one value for agent,
+source filtering, log placement, filename and auxiliary stream mapping.
 Each matching main or subagent trace is converted separately through Harbor;
 GE does not copy Harbor converters or use Harbor to execute chat turns. Checkpoint masking, conversion,
 hashing and cleanup run off the event loop; cancellation drains the staging worker
@@ -368,8 +456,18 @@ evidence, feedback, usage and artifact links; nothing automatically enters train
 Chat token usage is recorded separately from evaluation spend. Claude prompt totals
 include cache reads and writes; both conversation and one-shot modes use shared
 `cached_input_tokens` and `cache_write_input_tokens` fields for those portions.
-One-shot plugin runs (`task-qa`, `trace-to-skill`) record the sum of Harbor's per-session
-counts over every agent session (`plugin_exec.session_usage`); conversation usage is unchanged.
+Antigravity usage results are cumulative across turns and native resume; the adapter
+restores the last stream counters and records only the increase for each new turn.
+Live turns, restored streams and one-shot totals merge valid native counters
+individually; missing or invalid fields preserve the last valid value. Input and
+cache-read counters stay separate until normalization, so partial reports cannot
+reset the baseline or charge prior turns again.
+Its cached input is included in shared input totals and also recorded separately.
+One-shot plugin runs record the sum of Harbor's per-session counts over every
+agent session (`plugin_exec.session_usage`). When several transcripts use the same
+run-wide usage stream, its file identity contributes once; AGY keeps every session's
+ATIF without multiplying its cumulative token totals. Missing counts or a failed
+conversion still leave usage unknown. Conversation usage is unchanged.
 
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries

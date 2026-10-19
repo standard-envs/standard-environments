@@ -1,19 +1,25 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { Credential } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry, Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as pluginsApi from "@/data/plugin-settings-client";
+import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
+import * as identityStore from "@/lib/identity-store";
 
 import { Plugins } from "./plugins";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
 beforeEach(() => void vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]));
 
 const CREDENTIAL_ID = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
+const AGY_SECOND_CREDENTIAL_ID = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 
 /** The shipped run-analysis plugin with nothing saved yet. */
 const UNSET: pluginsApi.PluginSettings = {
@@ -29,6 +35,104 @@ const UNSET: pluginsApi.PluginSettings = {
   pickedModel: null,
   clis: ["codex"],
   updatedAt: null,
+};
+
+const AGY_MODEL: AgentCatalogModel = {
+  providerModelId: "gemini-3.8-flash",
+  harborModelName: "antigravity/gemini-3.8-flash",
+  displayName: "Gemini 3.8 Flash",
+  contextLength: null,
+  inputModalities: ["text"],
+  outputModalities: ["text"],
+  supportedParameters: [],
+  price: null,
+  efforts: ["high", "medium", "low"],
+  isFree: true,
+  available: true,
+};
+
+const AGY_ROSTER: AgentRosterEntry = {
+  name: "antigravity-cli",
+  state: "available",
+  credentialProvider: "antigravity",
+  credentialKinds: ["oauth_subscription"],
+  satisfyingCredentialId: CREDENTIAL_ID,
+  satisfyingCredentialSource: "byo_oauth",
+  credentialChoices: [
+    {
+      credentialId: CREDENTIAL_ID,
+      kind: "oauth_subscription",
+      source: "byo_oauth",
+      label: "AGY sign-in",
+      preferred: true,
+      modelCatalog: {
+        state: "credential_derived",
+        choices: [AGY_MODEL.providerModelId],
+        freshness: "fresh",
+        models: [AGY_MODEL],
+      },
+    },
+    {
+      credentialId: AGY_SECOND_CREDENTIAL_ID,
+      kind: "oauth_subscription",
+      source: "byo_oauth",
+      label: "AGY work sign-in",
+      preferred: false,
+      modelCatalog: {
+        state: "credential_derived",
+        choices: [AGY_MODEL.providerModelId],
+        freshness: "fresh",
+        models: [AGY_MODEL],
+      },
+    },
+  ],
+  launchOptions: [
+    {
+      name: "reasoning_effort",
+      kind: "enum",
+      choices: ["high", "medium", "low"],
+      source: "cli_flag",
+      catalogField: "efforts",
+      required: true,
+    },
+  ],
+  routing: {
+    classification: "subscription-cli",
+    routingMechanism: "external_cli",
+    acceptedProviders: ["antigravity"],
+    modelNameSeparator: "/",
+    credentialChannel: "model_connection",
+    sourceSha256: "agy-fixture",
+    evidenceFreshness: "fresh",
+  },
+  modelCatalog: {
+    state: "credential_derived",
+    choices: [AGY_MODEL.providerModelId],
+    freshness: "fresh",
+    models: [AGY_MODEL],
+  },
+};
+
+const AGY_CREDENTIAL: Credential = {
+  id: CREDENTIAL_ID,
+  provider: "antigravity",
+  kind: "oauth_subscription",
+  label: "AGY sign-in",
+  fingerprint: "agy-fixture-fingerprint",
+  hint: "auth.json",
+  credentialSource: "byo_oauth",
+  health: "valid",
+  usable: true,
+  isDefault: true,
+  createdAt: "2026-10-01T00:00:00Z",
+};
+
+const AGY_SECOND_CREDENTIAL: Credential = {
+  ...AGY_CREDENTIAL,
+  id: AGY_SECOND_CREDENTIAL_ID,
+  label: "AGY work sign-in",
+  fingerprint: "agy-second-fixture-fingerprint",
+  isDefault: false,
 };
 
 it("saves who may launch a plugin, and an unpicked plugin as waiting", async () => {
@@ -117,6 +221,80 @@ it("saves Off even when the saved pick is no longer runnable", async () => {
   expect(save).toHaveBeenCalledWith("run-analysis", expect.objectContaining({ launch: "off" }));
 });
 
+/** AGY's model, credential and required effort persist through every plugin settings page. */
+it.each([
+  { plugin: "run-analysis", title: "Run analysis", conversational: false },
+  { plugin: "trace-to-skill", title: "Trace to Skill", conversational: false },
+  { plugin: "task-qa", title: "Task QA", conversational: true },
+])("offers and restores the AGY pick for $plugin", async ({ plugin, title, conversational }) => {
+  const user = userEvent.setup();
+  let savedSettings: pluginsApi.PluginSettings[] = [
+    {
+      ...UNSET,
+      plugin,
+      title,
+      conversational,
+      version: "0.1.0",
+      description: "Test plugin.",
+      launch: "admins",
+      clis: ["antigravity-cli"],
+      agent: "antigravity-cli",
+      model: AGY_MODEL.harborModelName,
+      credentialId: CREDENTIAL_ID,
+      agentOptions: { reasoning_effort: "medium" },
+      pickedModel: AGY_MODEL.providerModelId,
+    },
+  ];
+  const readSettings = vi.spyOn(pluginsApi, "fetchPluginSettings").mockImplementation(async () => savedSettings);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockImplementation(async (name, write) => {
+    const current = savedSettings.find((setting) => setting.plugin === name)!;
+    const updated = { ...current, ...write };
+    savedSettings = [updated];
+    return updated;
+  });
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const renderPlugins = () => render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+  const first = renderPlugins();
+
+  const harness = await screen.findByRole("combobox", { name: "Harness" });
+  expect(within(harness).getByRole("option", { name: "antigravity-cli" })).toBeInTheDocument();
+  const modelSelect = screen.getByRole("combobox", { name: "antigravity-cli model" });
+  expect(within(modelSelect).getByRole("option", { name: /Gemini 3.8 Flash/ })).toBeInTheDocument();
+  expect(modelSelect).toHaveValue(AGY_MODEL.providerModelId);
+  const route = screen.getByRole("combobox", { name: "antigravity-cli route" });
+  expect(within(route).getByRole("option", { name: /AGY work sign-in/ })).toBeInTheDocument();
+  expect(route).toHaveValue(CREDENTIAL_ID);
+  await user.selectOptions(route, AGY_SECOND_CREDENTIAL_ID);
+  const effort = screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" });
+  expect(effort).toHaveValue("medium");
+  await user.selectOptions(effort, "low");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  const expected = {
+    launch: "admins",
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: AGY_SECOND_CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "low" },
+    pickedModel: AGY_MODEL.providerModelId,
+  };
+  expect(save).toHaveBeenCalledWith(plugin, expected);
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+
+  first.unmount();
+  renderPlugins();
+  expect(await screen.findByRole("combobox", { name: "antigravity-cli model" })).toHaveValue(AGY_MODEL.providerModelId);
+  expect(screen.getByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(AGY_SECOND_CREDENTIAL_ID);
+  expect(screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" })).toHaveValue("low");
+  expect(readSettings).toHaveBeenCalled();
+});
+
 /** An admin opens a run under recent runs and saves one of its kept files. */
 it("lists a plugin's recent runs and downloads a kept trace", async () => {
   const user = userEvent.setup();
@@ -160,4 +338,45 @@ it("lists a plugin's recent runs and downloads a kept trace", async () => {
 
   expect(fetchAll).toHaveBeenCalledWith(analysisId);
   expect(saved).toHaveBeenCalledWith("run.zip", zip);
+});
+
+/** Recent runs keep four wrapped summaries visible and expanded files inside the viewport. */
+it("keeps recent runs in a four-row scroll viewport when a run is expanded", async () => {
+  const user = userEvent.setup();
+  const runIds = Array.from({ length: 6 }, (_, index) => "7718d80d-9351-4edb-b264-0d892d36518" + index);
+  const heights = [30, 48, 36, 62, 44, 56];
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute("data-run-summary")) {
+      const index = runIds.indexOf(this.closest("li")?.getAttribute("data-analysis-id") ?? "");
+      return { height: heights[index] ?? 0 } as DOMRect;
+    }
+    return { height: 0 } as DOMRect;
+  });
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue(runIds.map((analysisId, index) => ({
+    analysisId,
+    targetKind: "run_group",
+    status: "ready",
+    producer: "run-analysis@0.3.0",
+    model: "openai/gpt-6.1-sol",
+    error: null,
+    createdAt: new Date(Date.UTC(2026, 9, 18 - index)).toISOString(),
+  })));
+  vi.spyOn(pluginsApi, "fetchPluginRunFiles").mockResolvedValue(["result.json", "traces/long/session.trajectory.json"]);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const viewport = await screen.findByRole("region", { name: "Recent plugin runs for run-analysis" });
+  expect(viewport).toHaveClass("min-w-0", "overflow-auto");
+  expect(viewport).toHaveStyle({ maxHeight: "176px" });
+  expect([...viewport.querySelectorAll("[data-analysis-id]")].map((row) => row.getAttribute("data-analysis-id"))).toEqual(runIds);
+
+  await user.click(within(viewport).getAllByRole("button")[0]!);
+  expect(await within(viewport).findByRole("button", { name: "result.json" })).toBeInTheDocument();
+  expect(viewport).toHaveStyle({ maxHeight: "176px" });
+  expect(within(viewport).getAllByRole("button", { name: /run group.*gpt-6\.1-sol.*ready/ })).toHaveLength(6);
 });

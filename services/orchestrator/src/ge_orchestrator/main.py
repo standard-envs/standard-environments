@@ -10,6 +10,7 @@ from temporalio.worker import Worker
 
 from ge_api.temporal_client import connect_temporal
 from ge_core.config import get_settings
+from ge_core.process_logging import configure_process_logging
 
 from .dataset_activities import DatasetActivities
 from .dataset_workflow import CatalogSyncWorkflow, DatasetPublishWorkflow
@@ -31,10 +32,7 @@ async def run() -> None:
             "catalog worker must not be configured with a runner signing key"
         )
     settings = configured.temporal
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
-    )
+    configure_process_logging()
     client = await connect_temporal(settings)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

@@ -1,0 +1,64 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new and changed passages against infra/control-plane/dev/alerting.tf, dev.auto.tfvars, variables.tf, tests/main_vm.tftest.hcl (terraform test 19 passed; live plan 10 add, 1 in-place, 0 destroy), services/worker/src/ge_worker/watchdog.py and main.py (test_watchdog.py 4 passed), services/api/src/ge_api/db/session.py (test_job_failure_log.py 5 passed) and services/api/scripts/reconcile_workos_identities.py (test_log_format.py 2 passed). The rest of each body was not re-read."
+  details: "Production alerting (2026-10-18): main-vm.md gains an Alerts section, worker-loop.md a Stall watchdog section, gcp-control-plane.md names alerting.tf and the committed alert_email, workos-identity-lifecycle.md says a failed identity-sync pass now alerts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new and changed passages against infra/control-plane/dev/alerting.tf, dev.auto.tfvars, variables.tf, tests/main_vm.tftest.hcl (terraform test 19 passed; live plan 10 add, 1 in-place, 0 destroy), services/worker/src/ge_worker/watchdog.py and main.py (test_watchdog.py 4 passed), services/api/src/ge_api/db/session.py (test_job_failure_log.py 5 passed) and services/api/scripts/reconcile_workos_identities.py (test_log_format.py 2 passed). The rest of each body was not re-read."
+  details: "Production alerting (2026-10-18): main-vm.md gains an Alerts section, worker-loop.md a Stall watchdog section, gcp-control-plane.md names alerting.tf and the committed alert_email, workos-identity-lifecycle.md says a failed identity-sync pass now alerts."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new and changed passages against infra/control-plane/dev/alerting.tf, dev.auto.tfvars, variables.tf, tests/main_vm.tftest.hcl (terraform test 19 passed; live plan 10 add, 1 in-place, 0 destroy), services/worker/src/ge_worker/watchdog.py and main.py (test_watchdog.py 4 passed), services/api/src/ge_api/db/session.py (test_job_failure_log.py 5 passed) and services/api/scripts/reconcile_workos_identities.py (test_log_format.py 2 passed). The rest of each body was not re-read."
+  details: "Production alerting (2026-10-18): main-vm.md gains an Alerts section, worker-loop.md a Stall watchdog section, gcp-control-plane.md names alerting.tf and the committed alert_email, workos-identity-lifecycle.md says a failed identity-sync pass now alerts."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new and changed passages against infra/control-plane/dev/alerting.tf, dev.auto.tfvars, variables.tf, tests/main_vm.tftest.hcl (terraform test 19 passed; live plan 10 add, 1 in-place, 0 destroy), services/worker/src/ge_worker/watchdog.py and main.py (test_watchdog.py 4 passed), services/api/src/ge_api/db/session.py (test_job_failure_log.py 5 passed) and services/api/scripts/reconcile_workos_identities.py (test_log_format.py 2 passed). The rest of each body was not re-read."
+  details: "Production alerting (2026-10-18): main-vm.md gains an Alerts section, worker-loop.md a Stall watchdog section, gcp-control-plane.md names alerting.tf and the committed alert_email, workos-identity-lifecycle.md says a failed identity-sync pass now alerts."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.tf, variables.tf, ge_api/main.py or the orchestrator entrypoints changed. The change is a log-format helper call and alert-recipient wiring only. Searched each body for basicConfig, log format, logging., alert_email, notification channel and levelname: no matches, so no passage describes the changed lines. Bodies were not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.tf, variables.tf, ge_api/main.py or the orchestrator entrypoints changed. The change is a log-format helper call and alert-recipient wiring only. Searched each body for basicConfig, log format, logging., alert_email, notification channel and levelname: no matches, so no passage describes the changed lines. Bodies were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.tf, variables.tf, ge_api/main.py or the orchestrator entrypoints changed. The change is a log-format helper call and alert-recipient wiring only. Searched each body for basicConfig, log format, logging., alert_email, notification channel and levelname: no matches, so no passage describes the changed lines. Bodies were not otherwise re-read."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.tf, variables.tf, ge_api/main.py or the orchestrator entrypoints changed. The change is a log-format helper call and alert-recipient wiring only. Searched each body for basicConfig, log format, logging., alert_email, notification channel and levelname: no matches, so no passage describes the changed lines. Bodies were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.tf, variables.tf, ge_api/main.py or the orchestrator entrypoints changed. The change is a log-format helper call and alert-recipient wiring only. Searched each body for basicConfig, log format, logging., alert_email, notification channel and levelname: no matches, so no passage describes the changed lines. Bodies were not otherwise re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat-production-alerting"
+  at: "2026-10-18T23:55:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp-control-plane.md changed (one sentence about alerting.tf and alert_email). Searched this body for alert, uptime and monitoring: no matches. Not otherwise re-read."

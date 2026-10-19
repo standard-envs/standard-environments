@@ -543,6 +543,29 @@ def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
     assert rederived["cursor-cli"] != PINNED_HARNESS_PROVIDER_SUPPORT["cursor-cli"]
 
 
+def test_codex_leaves_the_gateway_workflow_if_its_provider_turns_openai(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex review, PR 1063: a pin that names the built-in OpenAI provider again
+    brings back server-side compaction, so codex's gateway route is unproven."""
+    original = provider_support._module_source
+
+    def openai_again(module: str) -> str:
+        """The pinned codex source with its gateway provider renamed to openai."""
+        source = original(module)
+        if module == "harbor.agents.installed.codex":
+            return source.replace(
+                '_GATEWAY_PROVIDER = "harbor_gateway"', '_GATEWAY_PROVIDER = "openai"'
+            )
+        return source
+
+    monkeypatch.setattr(provider_support, "_module_source", openai_again)
+    with local_litellm_model_cost_map():
+        rederived = provider_support.rederive_harness_provider_support()
+
+    assert rederived["codex"].gateway_protocol is GatewayProtocol.UNPROVEN
+
+
 def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
     fresh_registry_time: datetime,
 ) -> None:

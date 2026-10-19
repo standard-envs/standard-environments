@@ -4,6 +4,7 @@ credential it runs with, and a launch queues an analysis for the worker, no job.
 from __future__ import annotations
 
 import io
+import json
 import os
 import zipfile
 from datetime import timedelta
@@ -25,6 +26,28 @@ LAB = "dev-lab"
 OPENAI_KEY = "sk-proj-" + "Lb4Rt8v" * 7
 OPENROUTER_KEY = "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m"
 ANTHROPIC_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3
+AGY_TOKEN = json.dumps(
+    {
+        "token": {
+            "access_token": "fake-plugin-access",
+            "refresh_token": "fake-plugin-refresh",
+            "token_type": "Bearer",
+            "expiry": "2099-01-01T00:00:00Z",
+        },
+        "auth_method": "fake",
+        "id_token": "fake.id.token",
+    }
+)
+NATIVE_PICKS = [
+    ("claude-code", "anthropic", "api_key", ANTHROPIC_KEY, "claude-sonnet-5-5"),
+    (
+        "antigravity-cli",
+        "antigravity",
+        "oauth_subscription",
+        AGY_TOKEN,
+        "gemini-4-argon",
+    ),
+]
 #: The pick the settings page saves for a codex API key: the run form's model name
 #: for the catalog check, and the provider's id the CLI is run with.
 CODEX_PICK = {
@@ -51,13 +74,14 @@ async def _credential(
     user: str = ADMIN,
     provider: str = "openai",
     secret: str = OPENAI_KEY,
+    kind: str = "api_key",
 ) -> str:
-    """An API key *user* saved."""
+    """A native credential *user* saved."""
     response = await client.post(
         "/settings/credentials",
         json={
             "provider": provider,
-            "kind": "api_key",
+            "kind": kind,
             "label": f"{provider} key",
             "secret": secret,
         },
@@ -307,7 +331,7 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
     assert listed.json()[1]["launch"] == "admins"
     assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (
         "everyone",
-        ["codex", "claude-code"],
+        ["codex", "antigravity-cli", "claude-code"],
     )
 
 
@@ -332,7 +356,7 @@ async def test_settings_take_only_a_cli_that_runs_plugins_on_its_own_credential(
 
     assert (unsupported.status_code, unsupported.json()["detail"]) == (
         422,
-        "agy cannot run plugins yet; choose codex, claude-code",
+        "agy cannot run plugins yet; choose codex, antigravity-cli, claude-code",
     )
     for refused in (wrong_provider, routed):
         assert refused.status_code == 422, refused.text
@@ -1392,28 +1416,32 @@ async def test_a_wildcard_plugin_name_lists_no_other_plugins_runs(
     assert (under.status_code, under.json()) == (200, [])
 
 
-@pytest.mark.parametrize("plugin_name", ["run-analysis", "task-qa"])
-async def test_claude_plugin_settings_use_its_own_credential(
-    client, session, users, plugin_name
+@pytest.mark.parametrize("plugin_name", ["run-analysis", "task-qa", "trace-to-skill"])
+@pytest.mark.parametrize("harness,provider,kind,secret,model", NATIVE_PICKS)
+async def test_native_plugin_settings_use_its_own_credential(
+    client, session, users, plugin_name, harness, provider, kind, secret, model
 ):
-    """Both plugin modes expose and retain the Claude Code model and Anthropic key."""
-    credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
+    """Every plugin retains its native harness, model, effort and credential."""
+    credential = await _credential(client, provider=provider, secret=secret, kind=kind)
     saved = await client.put(
         f"/settings/plugins/{plugin_name}",
         json={
             "launch": "admins",
-            "agent": "claude-code",
-            "model": "anthropic/claude-sonnet-5-5",
-            "picked_model": "claude-sonnet-5-5",
+            "agent": harness,
+            "model": f"{provider}/{model}",
+            "picked_model": model,
             "credential_id": credential,
             "agent_options": {"reasoning_effort": "high"},
         },
         headers=as_user(ADMIN),
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["agent"] == "claude-code"
-    assert saved.json()["clis"] == ["codex", "claude-code"]
-    assert saved.json()["picked_model"] == "claude-sonnet-5-5"
+    assert saved.json()["agent"] == harness
+    assert saved.json()["clis"] == ["codex", "antigravity-cli", "claude-code"]
+    assert saved.json()["picked_model"] == model
+
+    assert saved.json()["credential_id"] == credential
+    assert saved.json()["agent_options"] == {"reasoning_effort": "high"}
 
 
 async def test_conversational_settings_refuse_missing_adapter(
@@ -1425,8 +1453,8 @@ async def test_conversational_settings_refuse_missing_adapter(
     monkeypatch.delitem(CONVERSATION_HARNESSES, "claude-code")
     credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
     listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
-    assert listed.json()[0]["clis"] == ["codex", "claude-code"]
-    assert listed.json()[1]["clis"] == ["codex"]
+    assert listed.json()[0]["clis"] == ["codex", "antigravity-cli", "claude-code"]
+    assert listed.json()[1]["clis"] == ["codex", "antigravity-cli"]
     saved = await client.put(
         "/settings/plugins/task-qa",
         json={
@@ -1438,7 +1466,10 @@ async def test_conversational_settings_refuse_missing_adapter(
         headers=as_user(ADMIN),
     )
     assert saved.status_code == 422
-    assert saved.json()["detail"] == "claude-code cannot run plugins yet; choose codex"
+    assert (
+        saved.json()["detail"]
+        == "claude-code cannot run plugins yet; choose codex, antigravity-cli"
+    )
 
 
 async def test_private_override_cannot_use_another_users_sponsored_credential(

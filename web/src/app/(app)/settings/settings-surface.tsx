@@ -66,7 +66,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
   const allowed = sectionVisibleTo(current.audience, capabilities);
 
   return (
-    <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] overflow-hidden">
       <WorkspaceHeader
         sticky={false}
         eyebrow="personal control plane"
@@ -77,7 +77,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
 
       <nav
         aria-label="Settings sections"
-        className="flex gap-1 border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
+        className="flex gap-1 overflow-x-auto border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
       >
         {SETTINGS_SECTIONS.filter((each) =>
           sectionVisibleTo(each.audience, capabilities),

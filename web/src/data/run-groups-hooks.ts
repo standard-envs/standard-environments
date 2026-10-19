@@ -140,11 +140,12 @@ export function useRunGroupRetryState(
 }
 
 /** The server's execution-lane registry with live readiness (one query per user). */
-export function useExecutionLanes(devUserId: string) {
+export function useExecutionLanes(devUserId: string, enabled = true) {
   return useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
     refetchInterval: 5_000,
+    enabled,
   });
 }
 

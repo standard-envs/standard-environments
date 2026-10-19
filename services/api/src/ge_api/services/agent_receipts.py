@@ -4,8 +4,23 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+
+
+def _parent_job(job: Any) -> sa.ColumnElement[Any]:
+    """The job `job` retried: an agent retry's source, else the one slot execution a
+    group replacement superseded (`uq_run_group_attempt_executions_replacement_job`)."""
+    superseded = (
+        sa.select(RunGroupAttemptExecution.predecessor_job_id)
+        .where(
+            RunGroupAttemptExecution.job_id == job.job_id,
+            RunGroupAttemptExecution.attempt_number > 0,
+        )
+        .correlate(job)
+        .scalar_subquery()
+    )
+    return sa.func.coalesce(job.retry_of_job_id, superseded)
 
 
 def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
@@ -15,7 +30,7 @@ def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
         sa.select(
             root_jobs.c.root_trial_id,
             root_job.job_id.label("lineage_job_id"),
-            root_job.retry_of_job_id.label("parent_job_id"),
+            _parent_job(root_job).label("parent_job_id"),
         )
         .select_from(root_jobs)
         .join(root_job, root_job.job_id == root_jobs.c.root_job_id)
@@ -27,7 +42,7 @@ def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
         sa.select(
             agent_lineage.c.root_trial_id,
             parent_job.job_id,
-            parent_job.retry_of_job_id,
+            _parent_job(parent_job),
         ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
     )
     receipt_root = sa.orm.aliased(Trial, name="receipt_root")

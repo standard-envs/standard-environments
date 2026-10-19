@@ -40,6 +40,7 @@ from ge_api.schemas import (
     TrialRewardRead,
 )
 from ge_api.services.jobs import judge_selectors_for_jobs
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
 from ge_api.services.runs import pick_reward, viewer_owns
@@ -101,12 +102,7 @@ async def _run_group_snapshot_sources(
             RunGroupAttemptExecution,
         )
     )
-    job_ids = sa.union(
-        sa.select(RunGroupAttemptExecution.job_id).where(
-            RunGroupAttemptExecution.group_id == target_id
-        ),
-        sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == target_id),
-    )
+    job_ids = sa.select(group_job_membership(group_ids=[target_id]).c.job_id)
     trial_condition = Trial.job_id.in_(job_ids)
     task_ids: sa.CompoundSelect[Any] = sa.union(
         sa.select(RunGroupTask.task_id).where(RunGroupTask.group_id == target_id),

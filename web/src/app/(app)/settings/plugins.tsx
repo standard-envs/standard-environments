@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { useTargetPick } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
@@ -31,6 +32,19 @@ import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
 const PLUGINS_KEY = ["settings", "plugins"] as const;
+
+/** Measure a run's wrapped summary while leaving its expanded files below the cap. */
+function collapsedPluginRunHeight(row: HTMLElement, index: number): number {
+  const summary = row.querySelector<HTMLElement>("[data-run-summary]");
+  if (!summary) return row.getBoundingClientRect().height;
+  const style = getComputedStyle(row);
+  const rowGap = index > 0 && row.parentElement
+    ? Number.parseFloat(getComputedStyle(row.parentElement).rowGap) || 0
+    : 0;
+  const padding = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+  const border = (Number.parseFloat(style.borderTopWidth) || 0) + (Number.parseFloat(style.borderBottomWidth) || 0);
+  return summary.getBoundingClientRect().height + padding + border + rowGap;
+}
 
 /** A save with nothing picked: the plugin waits until an admin picks. */
 const UNSET: PluginPick = {
@@ -190,11 +204,15 @@ function PluginRuns({ plugin }: { plugin: string }) {
       <h3 className="font-mono text-[10.5px] text-faint">recent runs</h3>
       {runs.isError ? <p role="alert" className="text-[12px] text-err">Could not read the runs.</p> : null}
       {runs.data?.length === 0 ? <p className="text-[12px] text-muted">No runs yet.</p> : null}
-      <ul className="space-y-1">
-        {runs.data?.map((run) => (
-          <RunFiles key={run.analysisId} run={run} />
-        ))}
-      </ul>
+      {runs.data?.length ? (
+        <FourRowScroll label={`Recent plugin runs for ${plugin}`} rowSelector="li[data-plugin-run-row]" rowHeight={collapsedPluginRunHeight}>
+          <ul className="min-w-0 flex flex-col gap-1">
+            {runs.data.map((run) => (
+              <RunFiles key={run.analysisId} run={run} />
+            ))}
+          </ul>
+        </FourRowScroll>
+      ) : null}
     </section>
   );
 }
@@ -221,11 +239,11 @@ function RunFiles({ run }: { run: PluginRun }) {
     }
   };
   return (
-    <li className="rounded border border-border px-2 py-1.5 text-[12px]">
-      <button type="button" className="flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <li data-plugin-run-row data-analysis-id={run.analysisId} className="min-w-0 rounded border border-border px-2 py-1.5 text-[12px]">
+      <button type="button" data-run-summary className="min-w-0 flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="font-mono text-[11px] text-faint">{formatViewerDate(run.createdAt)}</span>
         <span>{run.targetKind.replace("_", " ")}</span>
-        <span className="font-mono text-[11px] text-muted">{displayModelName(run.model) ?? run.producer}</span>
+        <span className="min-w-0 break-all font-mono text-[11px] text-muted">{displayModelName(run.model) ?? run.producer}</span>
         <span className="ml-auto font-mono text-[11px]">{run.status}</span>
       </button>
       {open ? (

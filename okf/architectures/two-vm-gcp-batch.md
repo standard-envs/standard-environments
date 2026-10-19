@@ -204,9 +204,9 @@ still graded in place at launch but can be regraded afterwards from its retained
 output, as a grader phase. A shared-mode verifier is replayed there inside the
 task's agent environment, rebuilt from the trial's container state records
 (`run-submission.md`), which the in-place agent phase writes and ships with its
-tree. Harbor judges the whole ordered task, so a trial from before 2026-10-15 regrades
-only when none of its steps grades in shared mode; one shared step needing a missing
-record refuses the trial. The grader-phase evidence check (`batch_evidence._trial_reason`) then
+tree. A trial from before 2026-10-15 has no records: since 2026-10-18 (harbor-patches
+#37) its shared steps keep their recorded verdicts (`carried_verdict`) and only its
+separate steps are regraded, so it is no longer refused. The grader-phase evidence check (`batch_evidence._trial_reason`) then
 requires that the regraded source trial is the agent's own run of the task it
 recorded, and that the grader ran a task version the job's config names (live
 ingest passes `results._configured_task_digests`; a caller without them keeps the

@@ -115,6 +115,46 @@ def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> No
     assert messages == ["worker refused to poll: control lease lost"]
 
 
+def test_entrypoint_logs_an_unexpected_crash_at_critical(monkeypatch, caplog) -> None:
+    """A crash nobody anticipated reaches the production CRITICAL alert, then exits."""
+
+    async def crash() -> None:
+        raise RuntimeError("event loop exploded")
+
+    monkeypatch.setattr(worker_main, "run", crash)
+    monkeypatch.setattr(worker_main.logger, "disabled", False)
+
+    with (
+        caplog.at_level(logging.CRITICAL, logger="ge_worker"),
+        pytest.raises(RuntimeError, match="event loop exploded"),
+    ):
+        worker_main.main()
+
+    [record] = caplog.records
+    assert record.levelno == logging.CRITICAL
+    assert record.getMessage() == "worker crashed: event loop exploded"
+    assert record.exc_info is not None
+
+
+def test_a_settings_crash_reaches_the_alert_format(tmp_path) -> None:
+    """A crash in settings, before run() logs, still carries the CRITICAL token."""
+    env = {**os.environ, "GE_WORKER_POLL_INTERVAL_SECONDS": "-1"}
+    completed = subprocess.run(
+        [sys.executable, "-m", "ge_worker.main"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert completed.returncode == 1
+    assert any(
+        line.split()[2:3] == ["CRITICAL"] and "worker crashed" in line
+        for line in completed.stderr.splitlines()
+    ), completed.stderr[-2000:]
+
+
 @pytest.mark.parametrize(
     "fault",
     [
