@@ -67,6 +67,10 @@ def _snap(
     return healer.Snapshot(tip=tip, paused=paused, runs=runs, jobs=jobs)
 
 
+#: The title this PR's `run-name` gives f4b630708's Deploy (recorded as "Deploy").
+DEPLOYED = {
+    39311005316: {"display_title": f"Deploy Migrate database Build images {HEALTHY}"}
+}
 #: At 16:10 GitHub still showed the Build run open, though both its jobs had ended.
 STUCK_BUILD = {
     BUILD: {
@@ -84,10 +88,10 @@ def _never(since: str, head: str) -> bool:
 
 def test_the_incident_build_github_never_closed_dispatches_migrate() -> None:
     """2026-10-19: Build images for 4d8daa516 finished at 16:05 but read in_progress
-    until 16:27, and Migrate never started; at 16:10 the healer dispatches it."""
-    snap = _snap(INCIDENT, "2026-10-19T16:10:00Z", overrides=STUCK_BUILD)
+    until 16:27, and Migrate never started; past the settle, at 16:12, it is sent."""
+    snap = _snap(INCIDENT, "2026-10-19T16:12:00Z", overrides=STUCK_BUILD)
 
-    decision = healer.chain_decision(snap, _at("2026-10-19T16:10:00Z"))
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:12:00Z"))
 
     assert decision.dispatch == healer.MIGRATE
     assert decision.reason.startswith(f"Migrate never started for {INCIDENT}")
@@ -123,7 +127,7 @@ def test_a_ci_github_has_not_closed_dispatches_nothing() -> None:
 
 def test_a_chain_that_reached_deploy_is_left_alone() -> None:
     """f4b630708's Migrate (titled by commit, not head_sha) was followed by Deploy."""
-    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z")
+    snap = _snap(HEALTHY, "2026-10-19T20:00:00Z", overrides=DEPLOYED)
 
     decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
 
@@ -248,7 +252,7 @@ def test_an_unchanged_landing_dispatches_nothing() -> None:
 def test_a_dispatch_github_has_not_shown_yet_is_not_sent_again() -> None:
     """A dispatched run can appear late in an incident; the healer's own record of
     the dispatch keeps the next tick from sending a second one."""
-    moment = "2026-10-19T16:10:00Z"
+    moment = "2026-10-19T16:12:00Z"
     snap = _snap(INCIDENT, moment, overrides=STUCK_BUILD)
     sent = healer.Snapshot(
         tip=snap.tip,
@@ -268,7 +272,7 @@ def test_a_dispatch_github_has_not_shown_yet_is_not_sent_again() -> None:
 def test_the_chain_is_acted_on_before_landing_is_checked(tmp_path: Path) -> None:
     """A landing check that fails (a git fetch racing a release) never costs the
     tick its Migrate dispatch, and the dispatch is recorded."""
-    moment = "2026-10-19T16:10:00Z"
+    moment = "2026-10-19T16:12:00Z"
     snap = _snap(INCIDENT, moment, overrides=STUCK_BUILD)
     sent: list[str] = []
 
@@ -316,5 +320,89 @@ def test_a_build_that_failed_is_left_for_the_owner() -> None:
 
     assert decision == healer.Decision(
         None,
-        f"Build images run 39310459822 for {HEALTHY} ended failure; left for the owner",
+        f"Build images run 39310459822 for {HEALTHY} did not succeed; "
+        "left for the owner",
     )
+
+
+def test_a_build_inside_the_settle_window_is_still_moving() -> None:
+    """Codex review: a run closes about a second after its last job; at 16:08 the
+    incident's Build had ended under 5 minutes before, so it is not yet stuck."""
+    snap = _snap(INCIDENT, "2026-10-19T16:08:00Z", overrides=STUCK_BUILD)
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:08:00Z"))
+
+    assert decision == healer.Decision(None, f"run {BUILD} is still moving")
+
+
+def test_a_lost_ci_to_build_event_is_left_for_the_owner() -> None:
+    """Codex review P1: with no Build run, Migrate would migrate before any image
+    exists, so a green CI with no Build is reported, never dispatched."""
+    snap = _snap(INCIDENT, "2026-10-19T15:58:00Z")
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T15:58:00Z"))
+
+    assert decision == healer.Decision(
+        None, f"no Build images run for {INCIDENT}; left for the owner"
+    )
+
+
+def test_an_open_build_with_a_failed_job_is_left_for_the_owner() -> None:
+    """A Build still shown open after its build job failed is a failure, not a stall."""
+    snap = _snap(INCIDENT, "2026-10-19T16:12:00Z", overrides=STUCK_BUILD)
+    failed = {**snap.jobs[BUILD][1], "conclusion": "failure"}
+    snap.jobs[BUILD] = [snap.jobs[BUILD][0], failed]
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T16:12:00Z"))
+
+    assert decision == healer.Decision(
+        None,
+        f"Build images run {BUILD} for {INCIDENT} did not succeed; left for the owner",
+    )
+
+
+def test_a_deploy_for_another_commit_does_not_count() -> None:
+    """Review: a later Deploy that followed an older Migrate is not this tip's."""
+    title = "Deploy Migrate database Build images 0a7aacc86"
+    snap = _snap(
+        HEALTHY,
+        "2026-10-19T20:00:00Z",
+        overrides={39311005316: {"display_title": title}},
+    )
+
+    decision = healer.chain_decision(snap, _at("2026-10-19T20:00:00Z"))
+
+    assert decision.dispatch == healer.MIGRATE
+    assert decision.reason.startswith(f"Deploy never started for {HEALTHY}")
+
+
+def _gh_answers(tip: str, paused: str):
+    """A gh stand-in answering main's tip and the pause variable."""
+
+    def gh(path: str) -> dict[str, str]:
+        """The recorded body shape for each path the dispatch re-reads."""
+        if path.endswith("/commits/main"):
+            return {"sha": tip}
+        return {"name": "DEPLOY_PAUSED", "value": paused}
+
+    return gh
+
+
+def test_dispatch_sends_only_while_the_tip_and_pause_still_hold() -> None:
+    """Review: a pause set, or main moved, after the tick read GitHub stops the send;
+    otherwise the owner's gh dispatches the workflow on main."""
+    ran: list[list[str]] = []
+
+    def run(command: list[str], check: bool) -> None:
+        """Record the command instead of running it."""
+        ran.append(command)
+
+    repo, migrate = healer.REPO, healer.MIGRATE
+    paused = healer.dispatch(
+        repo, INCIDENT, migrate, _gh_answers(INCIDENT, "true"), run
+    )
+    moved = healer.dispatch(repo, INCIDENT, migrate, _gh_answers(HEALTHY, "false"), run)
+    sent = healer.dispatch(repo, INCIDENT, migrate, _gh_answers(INCIDENT, "false"), run)
+
+    assert (paused, moved, sent) == (False, False, True)
+    assert ran == [["gh", "workflow", "run", migrate, "--ref", "main", "-R", repo]]

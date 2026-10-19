@@ -10,3 +10,5 @@ WorkingDirectory=%h/ge-release
 # gh is logged in as the owner, the one actor Migrate's trust policy accepts.
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/ge-release/.venv/bin/python scripts/release_healer.py
+# A tick takes about 8 s; a hung gh call must not hold the oneshot past the next tick.
+TimeoutStartSec=4min

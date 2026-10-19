@@ -348,23 +348,27 @@ unless `DEPLOY_PAUSED` is `true`.
 
 When GitHub drops an event, beast's release healer restarts the chain.
 `ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
-`~/ge-release`. After the orchestrator restarts, `infra/beast/release.sh` links both units
-from that worktree and enables the timer, when the released commit has them; a rollback to
-an older commit leaves the installed timer as it was. The healer acts only when `main`'s tip has a green push CI by
-actor `130847618` and no chain run is still moving. If, 20 minutes after that CI started,
-no Migrate run names the tip or no Deploy followed the newest one, it dispatches
+`~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
+the orchestrator restarts, `infra/beast/release.sh` links both units from that worktree and
+enables the timer when the released commit has them. A rollback to an older commit stops
+and unlinks the timer, since that commit has no healer to run.
+
+The healer acts only when `main`'s tip has a green push CI by actor `130847618`, a
+successful Build images run, and no chain run still moving. If, 20 minutes after that CI
+started, no Migrate run names the tip or no Deploy names it, it dispatches
 `migrate-database.yml` as the owner through beast's `gh` login. Healthy chains started
-Migrate within 13.6 minutes across 56 merges. A run counts as moving only while a job is
-unfinished or it waits on approval: on 2026-10-19 a Build run read in progress for 22
-minutes after its jobs ended, and Migrate never started.
+Migrate within 13.6 minutes across 56 merges. A run counts as moving while a job is
+unfinished, it waits on approval, or its last job ended under 5 minutes ago: healthy runs
+closed within 8 seconds of their last job, but on 2026-10-19 a Build run read in progress
+for 22 minutes after its jobs ended, and Migrate never started.
 
 The healer dispatches at most once per commit. It records each dispatch under the
-worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A Build
-images run for the tip that did not succeed, or a Migrate run that failed or was
-cancelled, is left for the owner: a
-failed Build stops Migrate on purpose, and a dispatch would migrate for images that never
-built. Just before dispatching, the healer re-reads `main`'s tip and sends nothing if it
-moved, so the next tick judges the new tip. Nothing runs while
+worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A tip with
+no Build images run, a Build that did not succeed (an open run with a failed job counts),
+or a Migrate that failed or was cancelled is left for the owner: Migrate waits on a
+successful Build on purpose, and without one it would migrate before any image exists.
+Just before dispatching, the healer re-reads `main`'s tip and `DEPLOY_PAUSED` and sends
+nothing if either changed, so the next tick judges again. Nothing runs while
 `DEPLOY_PAUSED` is `true`. A tip with no push CI is only logged, since Migrate's guard
 would refuse it. The landing site gets the same rule: when `landing/` changed since the
 last successful `deploy-landing.yml` run and the tip has no landing run, the healer
@@ -420,8 +424,9 @@ image builds and beast's `uv sync` read them.
 Start from the merge commit (`gh pr view <n> --json mergeCommit,mergedAt`) and list each
 workflow's runs (`gh run list --workflow <file> --limit 20 --json
 databaseId,displayTitle,headSha,status,conclusion,url`). Build images and Migrate database
-name the commit in their run titles; a Deploy run's `headSha` can be a newer `main` tip,
-so read the commit it released from its log (`gh run view <id> --log`, the
+name the commit in their run titles, and a Deploy run's title names the Migrate run it
+followed (or a rollback's release); a Deploy run's `headSha` can be a newer `main` tip, so
+read the commit it released from its log (`gh run view <id> --log`, the
 `"commit":"<sha>"` fields). A badge is not evidence: Migrate is proven by its log's
 repository head and `0 pending` or by its pending job deciding nothing changed, and Deploy
 by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job

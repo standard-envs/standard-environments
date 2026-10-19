@@ -45,4 +45,11 @@ if [[ -f "${healer}.service" && -f "${healer}.timer" ]]; then
   systemctl --user link "${healer}.service" "${healer}.timer"
   systemctl --user daemon-reload
   systemctl --user enable --now ge-release-healer.timer
+elif [[ -L "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/ge-release-healer.timer" ]]; then
+  # A rollback past the healer stops its timer, whose linked files this commit lacks.
+  if systemctl --user is-active --quiet ge-release-healer.timer; then
+    systemctl --user stop ge-release-healer.timer
+  fi
+  systemctl --user disable ge-release-healer.timer ge-release-healer.service
+  systemctl --user daemon-reload
 fi

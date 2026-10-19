@@ -1,4 +1,6 @@
 name: Deploy
+# Names the Migrate run it follows (and so its commit), or the rollback's release.
+run-name: Deploy ${{ github.event.workflow_run.display_title || inputs.release }}
 
 on:
   # Migrate database finished for a merge or a dispatch, whether or not it migrated:

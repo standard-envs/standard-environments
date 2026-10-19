@@ -22,6 +22,11 @@ OWNER_ID = 130847618
 #: Healthy chains started Migrate within 13.6 min of CI starting (56 merges,
 #: 2026-10-17..19); the 2026-10-19 Actions incident held one 52 min.
 STALL = timedelta(minutes=20)
+#: Healthy runs closed within 8 s of their last job (69 runs, 2026-10-19); the
+#: incident's Build stayed open 22 min after its jobs ended.
+SETTLE = timedelta(minutes=5)
+#: Job conclusions that make an open run a failed one.
+FAILED = ("failure", "cancelled", "timed_out")
 CI = "ci.yml"
 BUILD = "build-images.yml"
 MIGRATE = "migrate-database.yml"
@@ -66,13 +71,27 @@ def _active(run: Run, jobs: dict[int, list[Run]], now: datetime) -> bool:
         return True
     listed = jobs.get(int(run["id"]), [])
     if listed:
-        return any(job["status"] != "completed" for job in listed)
+        if any(job["status"] != "completed" for job in listed):
+            return True
+        ended = max(_when(job["completed_at"]) for job in listed)
+        return now - ended < SETTLE
+    # A run GitHub never gave a job: stuck past STALL, the shape of a lost event.
     return now - _when(run["created_at"]) < STALL
 
 
 def _newest(runs: Iterable[Run]) -> Run | None:
     """The most recently created run, if any."""
     return max(runs, key=lambda run: str(run["created_at"]), default=None)
+
+
+def _build_failed(build: Run, jobs: dict[int, list[Run]]) -> bool:
+    """Whether a Build did not succeed: by its conclusion, or by a failed job while
+    GitHub still shows the run open."""
+    if build["status"] == "completed":
+        return bool(build["conclusion"] != "success")
+    return any(
+        job.get("conclusion") in FAILED for job in jobs.get(int(build["id"]), [])
+    )
 
 
 def _owner_ci(snap: Snapshot) -> tuple[Run | None, str]:
@@ -104,19 +123,18 @@ def chain_decision(snap: Snapshot, now: datetime) -> Decision:
     ]
     if moving:
         return Decision(None, f"run {moving[0]['id']} is still moving")
-    # Migrate waits on a successful Build; a failed one is not a lost event.
+    # Migrate waits on a successful Build; a failed or missing one is not a lost event,
+    # and Migrate without one would migrate before any image exists.
     build = _newest(
         run for run in snap.runs[BUILD] if str(run["display_title"]).endswith(snap.tip)
     )
-    if (
-        build is not None
-        and build["status"] == "completed"
-        and build["conclusion"] != "success"
-    ):
+    if build is None:
+        return Decision(None, f"no Build images run for {snap.tip}; left for the owner")
+    if _build_failed(build, snap.jobs):
         return Decision(
             None,
-            f"Build images run {build['id']} for {snap.tip} ended "
-            f"{build['conclusion']}; left for the owner",
+            f"Build images run {build['id']} for {snap.tip} did not succeed; "
+            "left for the owner",
         )
     migrates = [
         run
@@ -127,8 +145,11 @@ def chain_decision(snap: Snapshot, now: datetime) -> Decision:
     since = _when(ci["created_at"])
     if migrate is not None:
         finished = _when(migrate["updated_at"])
+        # Deploy's run name carries its Migrate's, so a Deploy for another commit
+        # that started later is not taken for this one.
         if any(
-            run["event"] == "workflow_run" and _when(run["created_at"]) >= finished
+            run["event"] == "workflow_run"
+            and str(run["display_title"]).endswith(snap.tip)
             for run in snap.runs[DEPLOY]
         ):
             return Decision(None, f"{snap.tip} reached Deploy")
@@ -205,10 +226,36 @@ def _gh(*args: str) -> Any:
     return json.loads(out)
 
 
+def _paused(repo: str, gh: Callable[..., Any] = _gh) -> bool:
+    """Whether DEPLOY_PAUSED is set."""
+    return (
+        str(gh(f"repos/{repo}/actions/variables/DEPLOY_PAUSED")["value"]).lower()
+        == "true"
+    )
+
+
+def dispatch(
+    repo: str,
+    tip: str,
+    workflow: str,
+    gh: Callable[..., Any] = _gh,
+    run: Callable[..., Any] = subprocess.run,
+) -> bool:
+    """Dispatch `workflow` on main as the owner's gh login, unless main moved past the
+    tip the decision checked or a pause was set since; the next tick judges again."""
+    if str(gh(f"repos/{repo}/commits/main")["sha"]) != tip:
+        print(f"release-healer: main moved past {tip}; not dispatched", flush=True)
+        return False
+    if _paused(repo, gh):
+        print("release-healer: DEPLOY_PAUSED was set; not dispatched", flush=True)
+        return False
+    run(["gh", "workflow", "run", workflow, "--ref", "main", "-R", repo], check=True)
+    return True
+
+
 def fetch(repo: str) -> Snapshot:
     """Read the tip, the pause, recent runs and the jobs of every open run."""
     tip = _gh(f"repos/{repo}/commits/main")
-    paused = _gh(f"repos/{repo}/actions/variables/DEPLOY_PAUSED")
     runs: dict[str, list[Run]] = {}
     for workflow in (*CHAIN, LANDING):
         body = _gh(
@@ -223,7 +270,7 @@ def fetch(repo: str) -> Snapshot:
     }
     return Snapshot(
         tip=str(tip["sha"]),
-        paused=str(paused["value"]).lower() == "true",
+        paused=_paused(repo),
         runs=runs,
         jobs=jobs,
     )
@@ -257,14 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     def send(workflow: str) -> bool:
-        """Dispatch `workflow` on main as the owner's gh login, unless main moved past
-        the tip the decision checked; the next tick then judges the new tip."""
-        if str(_gh(f"repos/{args.repo}/commits/main")["sha"]) != snap.tip:
-            print(f"release-healer: main moved past {snap.tip}; not dispatched")
-            return False
-        command = ["gh", "workflow", "run", workflow, "--ref", "main", "-R", args.repo]
-        subprocess.run(command, check=True)
-        return True
+        """Dispatch for this tick's tip."""
+        return dispatch(args.repo, snap.tip, workflow)
 
     for decision in decide(snap, datetime.now(UTC), landing_changed(args.checkout)):
         if args.dry_run:
