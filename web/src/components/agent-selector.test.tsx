@@ -5002,6 +5002,7 @@ describe("AgentSelector with a native choice from another provider (grok-build, 
       createdAt: "2026-10-19T17:00:32Z",
     },
   ];
+  /** The selector holding its own targets, starting on the OpenRouter key. */
   function Stateful({
     onChange,
   }: {
@@ -5027,6 +5028,7 @@ describe("AgentSelector with a native choice from another provider (grok-build, 
       />
     );
   }
+  /** grok-build's Credential / route dropdown. */
   const route = () => screen.getByRole("combobox", { name: "grok-build route" });
 
   it("offers the xAI sign-in beside the OpenRouter key and moves the target onto it", async () => {
