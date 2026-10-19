@@ -1,0 +1,63 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:12Z"
+  kind: reread
+  status: pass
+  method: "Read the OpenRouter launch effort section against direct_openrouter_gateway._catalog_model (default_effort kept when offered) and test_openrouter_keeps_the_advertised_default_effort / ..._drops_a_default_effort_it_cannot_offer. The rest of the note was not re-read."
+  details: "DeepSeek v4.1 flash on OpenRouter (live listing 2026-10-19: default_effort high) showed Reasoning 'Not recorded'. Catalog keeps the default; launches freeze it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:12Z"
+  kind: reread
+  status: pass
+  method: "Read the RunRead model_reasoning paragraph against runs._self_hosted_models_by_job (catalog routes return their frozen reasoning only) and test_a_catalog_route_reports_the_providers_default_effort (red before, green after); the self-hosted test still passes. The rest of the note was not re-read."
+  details: "DeepSeek v4.1 flash on OpenRouter (live listing 2026-10-19: default_effort high) showed Reasoning 'Not recorded'. A catalog route's frozen reasoning is returned."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:13Z"
+  kind: reread
+  status: pass
+  method: "Read the agent reasoning effort section against jobs._with_catalog_reasoning, catalog_reasoning and the own-key and replay intents; test_gateway_catalog_reasoning.py (5 cases). The rest of the note was not re-read."
+  details: "DeepSeek v4.1 flash on OpenRouter (live listing 2026-10-19: default_effort high) showed Reasoning 'Not recorded'. Gateway launches with no effort freeze the catalog's reasoning."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because direct_openrouter_gateway.py or jobs.py changed. Searched the note for default_effort, reasoning effort and model default; it does not describe a catalog's default effort or the route's frozen reasoning. The rest was not read."
+  details: "No text change."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because direct_openrouter_gateway.py or jobs.py changed. Searched the note for default_effort, reasoning effort and model default; its hits (lines 196-197, 218-219, 278-279, 390) cover the gateway effort option's catalog intersection and a CLI listing's efforts/default_effort, neither changed here; nothing describes OpenRouter's default or a route's frozen reasoning. The rest was not read."
+  details: "No text change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because direct_openrouter_gateway.py or jobs.py changed. Searched the note for default_effort, reasoning effort and model default; it does not describe a catalog's default effort or the route's frozen reasoning. The rest was not read."
+  details: "No text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph on a gateway launch freezing the catalog's reasoning). Searched the note for default_effort, default effort, model default, frozen reasoning and model_supports_reasoning: no hits. The rest was not read."
+  details: "No text change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph on a gateway launch freezing the catalog's reasoning). Searched the note for default_effort, default effort, model default, frozen reasoning and model_supports_reasoning: no hits. The rest was not read."
+  details: "No text change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gateway-default-effort"
+  at: "2026-10-19T18:19:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one paragraph on a gateway launch freezing the catalog's reasoning). Searched the note for default_effort, default effort, model default, frozen reasoning and model_supports_reasoning: no hits. The rest was not read."
+  details: "No text change."

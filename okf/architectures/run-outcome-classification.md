@@ -595,7 +595,9 @@ lane.
 `RunRead` also carries `model_quantization`, `model_reasoning` (`supports`,
 `default_effort`) and, since 2026-10-04, `model_sampling` (the set fields only, null
 for the server's default), read from the frozen `job_gateway_routes` row, null for any
-non-self-hosted route. The completed-runs view shows the recorded `model_parameters`
+non-self-hosted route, except that since 2026-10-19 a catalog route returns the
+`model_reasoning` it froze (whether the model takes an effort, and the provider's
+advertised default), so a gateway run with no chosen effort reads `model default: <effort>`. The completed-runs view shows the recorded `model_parameters`
 under the model, or the route's sampling when no configuration is recorded
 (`runSamplingLabel`). Since 2026-10-07 `RunRead` and `JobRead` also carry
 `model_load_settings` and `model_parallel_slots`, what a Studio model's route froze,

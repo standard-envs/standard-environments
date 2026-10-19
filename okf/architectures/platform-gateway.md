@@ -620,7 +620,10 @@ The catalog exposes each model's `reasoning.supported_efforts` only when
 OpenRouter advertises `reasoning_effort`; an absent effort list offers no choices.
 The launch form intersects that list with the harness's declared choices. The
 pinned LiteLLM maps `max` to `xhigh`, so `max` is excluded until it can be transmitted
-unchanged. No explicit effort preserves the harness default. Reselecting a model
+unchanged. No explicit effort preserves the harness default. Since 2026-10-19 the
+catalog also keeps OpenRouter's `reasoning.default_effort` (dropped when it is a tier
+not offered, such as `max`), and a launch freezes it on the job's route, so a run
+with no chosen effort reads `model default: <effort>`. Reselecting a model
 after search keeps its refreshed catalog metadata and clears any effort it no
 longer offers.
 
