@@ -216,15 +216,21 @@ async def load_trial_detail(
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
             detail.grading_retry_job_status = str(retry_job.status)
-            if retry_job.status == RunStatus.SUCCEEDED:
-                detail.grading_retry_trial_id = await session.scalar(
-                    sa.select(Trial.trial_id)
-                    .where(Trial.job_id == retry_job.job_id)
-                    .order_by(Trial.finished_at.desc().nulls_last())
-                    .limit(1)
-                )
             if grading_replacement_is_active(retry_job):
                 detail.grading_retry_reason = GRADING_ACTIVE_REPLACEMENT
+        if root is trial:
+            # Only the original names a regrade, and a later pending or failed one
+            # does not hide the newest that succeeded.
+            detail.grading_retry_trial_id = await session.scalar(
+                sa.select(Trial.trial_id)
+                .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+                .where(
+                    JobSubmission.retry_of_trial_id == trial.trial_id,
+                    JobSubmission.status == RunStatus.SUCCEEDED,
+                )
+                .order_by(Trial.finished_at.desc().nulls_last())
+                .limit(1)
+            )
         if detail.grading_retry_reason is None:
             # Any retained trial is regradable (principal, 2026-09-15); what
             # went wrong last time is on `attempt_failure`, not a gate here.

@@ -393,12 +393,14 @@ Rules that keep it honest:
   replacement trial once a later successful replacement of the same original
   exists, so repeated regrades never double-count one agent attempt in run or
   dataset grade queries.
-- **A regraded trial shows its regrade's grades.** Once the latest replacement of a
-  trial succeeds, `GET /trials/{id}` names its trial in `grading_retry_trial_id`, and
-  the Grades panel on the task workbench and the trial page loads that trial's
-  rewards and criteria with a "regraded" tag (`fetchTrialVerifier`, every lane).
-  The original attempt's own rows are unchanged and stay on its trial; the field is
-  filled only for the trial's submitter, as the other `grading_retry_*` fields are.
+- **A regraded trial shows its regrade's grades.** `GET /trials/{id}` on an original
+  attempt names the trial of its newest succeeded regrade in `grading_retry_trial_id`
+  (a later pending or failed regrade does not hide it), and the Grades panel on the
+  task workbench and the trial page loads that trial's rewards and criteria with a
+  "regraded" tag (`fetchTrialVerifier`, every lane), keeping the original's grading
+  when the regrade cannot be read. A regrade's own page shows itself. The original's
+  rows are unchanged; the field is filled only for the trial's submitter, as the
+  other `grading_retry_*` fields are.
 
 ## Two axes, never summed
 

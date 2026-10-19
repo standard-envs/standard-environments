@@ -1386,7 +1386,8 @@ export async function fetchTrialVerifier(
   const regradeTrialId = retry?.grading_retry_trial_id ?? null;
   // A regrade's own detail names itself, so only another trial is followed, once.
   if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
-    const regraded = await fetchTrialVerifier(regradeTrialId, false);
+    // An unreadable regrade leaves the original's grading in place, not an error.
+    const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
     if (regraded !== null) {
       return { ...regraded, regrade: { jobId: retry?.grading_retry_job_id ?? null } };
     }

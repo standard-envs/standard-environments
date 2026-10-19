@@ -1241,6 +1241,21 @@ describe("trial traces", () => {
     expect(verifier?.regrade).toEqual({ jobId: job });
   });
 
+  it("keeps the original's grading when its regrade cannot be read", async () => {
+    const regrade = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 0.25, status: "scored" }],
+      [`/trials/${TRIAL}`]: { exception_type: null, grading_retry_trial_id: regrade },
+      [`/trials/${regrade}/rewards`]: new Response("boom", { status: 500 }),
+    }));
+
+    const verifier = await fetchTrialVerifier(TRIAL);
+
+    expect(verifier?.trialId).toBe(TRIAL);
+    expect(verifier?.reward).toEqual({ reward: 0.25 });
+    expect(verifier?.regrade).toBeUndefined();
+  });
+
   it("reports a void trial as a null reward with its exception type", async () => {
     vi.stubGlobal(
       "fetch",

@@ -4224,6 +4224,23 @@ async def test_a_succeeded_regrade_names_the_trial_it_graded(
 
     assert detail.json()["grading_retry_job_status"] == "succeeded"
     assert detail.json()["grading_retry_trial_id"] == str(regraded.trial_id)
+    # Only the original attempt names its regrade; a regrade's own page shows itself.
+    own = await client.get(
+        f"/trials/{regraded.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert own.json()["grading_retry_trial_id"] is None
+
+    # A later regrade still running or failed does not hide the succeeded one.
+    newer = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert newer.status_code == 202, newer.text
+    while_newer_runs = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert while_newer_runs.json()["grading_retry_job_id"] == newer.json()["job_id"]
+    assert while_newer_runs.json()["grading_retry_trial_id"] == str(regraded.trial_id)
 
 
 async def test_a_nonretryable_grading_replacement_no_longer_blocks_a_new_regrade(
