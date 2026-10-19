@@ -242,6 +242,33 @@ async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
     assert again.summaries_repaired == 0
 
 
+async def test_limit_caps_repairs_and_pricing_together(session, users) -> None:
+    """`--limit` bounds every trial a run changes: repairs first, then pricing."""
+    trials = []
+    for index, trial_id in enumerate((STALE_ID, PARTIAL_ID)):
+        trial = _trial(trial_id, "gemini-4-argon")
+        trial.cost_usd = 4.4786261
+        trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+        trial.ingested_at = datetime(2026, 10, 17, index, tzinfo=UTC)
+        trials.append(trial)
+    session.add_all([*trials, _trial(ARGON_ID, "gemini-4-argon")])
+    await session.commit()
+
+    first = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP, limit=1
+    )
+    await session.commit()
+    assert (first.summaries_repaired, first.updated) == (1, 0)
+    assert _cost_complete(await session.get(Trial, STALE_ID))
+    assert not _cost_complete(await session.get(Trial, PARTIAL_ID))
+    assert (await session.get(Trial, ARGON_ID)).cost_usd is None
+
+    rest = await backfill_harbor_pricing(
+        session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP, limit=2
+    )
+    assert (rest.summaries_repaired, rest.updated) == (1, 1)
+
+
 async def test_limit_counts_priced_trials_not_unpriceable_ones(session, users) -> None:
     """An older unpriceable trial must not fill `--limit` and hide a priceable one."""
     older = _trial(UNPRICED_ID, "no-such-model-zz9")

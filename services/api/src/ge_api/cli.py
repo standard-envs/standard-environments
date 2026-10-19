@@ -609,7 +609,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Agent whose uncosted trials are priced.",
     )
     pricing_backfill.add_argument(
-        "--limit", type=int, default=None, help="Price at most this many trials."
+        "--limit",
+        type=int,
+        default=None,
+        help="Change at most this many trials: summary repairs first, then pricing.",
     )
     pricing_backfill.add_argument(
         "--dry-run", action="store_true", help="Report without changing rows."

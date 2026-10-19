@@ -67,14 +67,15 @@ def _stamp_summary(trial: Trial) -> None:
 
 
 async def _repair_stale_summaries(
-    session: AsyncSession, agent_name: str, *, dry_run: bool
+    session: AsyncSession, agent_name: str, *, dry_run: bool, limit: int | None
 ) -> int:
     """Stamp costs this backfill wrote before it kept summaries in step; ingestion
     always stamps its own, so only those trials still read as unpriced or partial."""
     summary = Trial.harbor_payload[RETAINED_METRICS_KEY]
     stale = list(
         await session.scalars(
-            sa.select(Trial).where(
+            sa.select(Trial)
+            .where(
                 Trial.agent_name == agent_name,
                 Trial.cost_measurement_source == CostMeasurementSource.HARBOR_CONTEXT,
                 Trial.cost_usd > 0,
@@ -86,6 +87,8 @@ async def _repair_stale_summaries(
                     ),
                 ),
             )
+            .order_by(Trial.ingested_at, Trial.trial_id)
+            .limit(limit)
         )
     )
     if not dry_run:
@@ -102,8 +105,8 @@ async def backfill_harbor_pricing(
     dry_run: bool = False,
     limit: int | None = None,
 ) -> HarborPricingBackfillReport:
-    """Give up to `limit` uncosted trials with tokens their Harbor adapter's cost,
-    labelled `harbor_context`; unpriced models stay empty."""
+    """Repair stale summaries, then give uncosted trials with tokens their Harbor
+    adapter's cost (`harbor_context`), changing at most `limit` trials in all."""
     decorations = AGGREGATE_PRICED_AGENTS[agent_name]
     statement = (
         sa.select(Trial)
@@ -121,7 +124,7 @@ async def backfill_harbor_pricing(
     trials = list(await session.scalars(statement))
     report = HarborPricingBackfillReport(
         summaries_repaired=await _repair_stale_summaries(
-            session, agent_name, dry_run=dry_run
+            session, agent_name, dry_run=dry_run, limit=limit
         )
     )
     published = {**litellm.model_cost, **price_map}
@@ -142,8 +145,10 @@ async def backfill_harbor_pricing(
             litellm.model_cost = bundled
 
     for trial in trials:
-        # The limit counts priced trials, so unpriceable rows never fill the window.
-        if limit is not None and report.would_update + report.updated >= limit:
+        # The limit counts changed trials (repairs first), so unpriceable rows never
+        # fill the window.
+        changed = report.summaries_repaired + report.would_update + report.updated
+        if limit is not None and changed >= limit:
             break
         report.scanned += 1
         cost = price(trial)
