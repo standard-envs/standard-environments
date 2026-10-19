@@ -138,7 +138,10 @@ To change the pin:
    2026-10-18 move to `739a29aa`, harbor-patches#36, patch `prompt-cache-writes` (per-call cache
    writes in step metrics; a Claude RewardKit judge marks its rubric), and the 2026-10-18 move to
    `04f3745a`, harbor-patches#37, patch `shared-step-regrade` (a regrade keeps a shared verifier's
-   recorded verdict when its container was not recorded, instead of refusing the trial).)
+   recorded verdict when its container was not recorded, instead of refusing the trial), and the
+   2026-10-18 move to `870fd1c1`, harbor-patches#38, patch `codex-gateway-provider` (a configured
+   base URL reaches Codex as a named `[model_providers.harbor_gateway]` provider, so Codex compacts
+   locally instead of sending the OpenAI-only compaction item a gateway rejects).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
