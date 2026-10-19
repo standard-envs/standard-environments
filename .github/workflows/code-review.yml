@@ -41,6 +41,9 @@ jobs:
       - uses: ./packages/plugins/code-review
         with:
           auth: ${{ vars.CODE_REVIEW_AUTH || 'subscription' }}
+          # Chosen 2026-10-19 from the code-review benchmark runs on this repository's own PRs; a variable overrides it.
+          model: ${{ vars.CODE_REVIEW_MODEL || 'gpt-6-luna' }}
+          effort: ${{ vars.CODE_REVIEW_EFFORT || 'xhigh' }}
           codex-auth-json-b64: ${{ secrets.CODEX_AUTH_JSON_B64 }}
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           github-token: ${{ github.token }}

@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ci-review-luna-xhigh"
+  at: "2026-10-19T20:07:21Z"
+  kind: reread
+  status: pass
+  method: "Read the new Model and effort bullet against .github/workflows/code-review.yml (the action step's with: block) and packages/plugins/code-review/action.yml (model and effort inputs and defaults); other sections not re-read."
+  details: "CI reviews with gpt-6-luna at xhigh, overridable by CODE_REVIEW_MODEL and CODE_REVIEW_EFFORT."
