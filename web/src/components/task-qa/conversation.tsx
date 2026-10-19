@@ -279,8 +279,8 @@ export function Conversation({
     );
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="max-h-[40%] shrink-0 overflow-y-auto" aria-label="Task QA controls">
+      <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="max-h-[25%] shrink-0 overflow-y-auto" aria-label="Task QA controls">
         {row ? (
           <EvidencePicker
             key={row.context_revision}
@@ -461,24 +461,16 @@ export function Conversation({
           ) : null}
         </ThreadPrimitive.Viewport>
         <footer
-          className="shrink-0 space-y-2 rounded-t-none rounded-b-xl border border-border-soft border-t-0 p-3"
+          className="shrink-0 space-y-1 rounded-t-none rounded-b-xl border border-border-soft border-t-0 p-2"
         >
-          <div aria-live="polite" className="text-xs text-muted">
-            {preparing ? "Preparing refinement…" : sending
-              ? "Sending…"
-              : active
-                ? activity || "Task QA is working…"
-                : connected
-                  ? `${row?.model ?? "Task QA"} · ready`
-                  : "Reconnecting to saved conversation…"}
-          </div>
           {error || row?.error ? (
             <p role="alert" className="text-sm text-err">
               {error ?? row?.error}
             </p>
           ) : null}
           <ComposerPrimitive.Root className="rounded border border-border-soft p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1">
-            <label className="flex items-center gap-2 pb-2 text-xs">
+            <div className="flex items-center gap-2 pb-1">
+            <label className="flex shrink-0 items-center gap-2 text-xs">
               Action
               <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
                 className="min-w-0 rounded border border-border-soft bg-panel px-2 py-1 text-sm"
@@ -487,10 +479,20 @@ export function Conversation({
                 <option value="refine">Refine skills</option>
               </select>
             </label>
+            <div aria-live="polite" className="min-w-0 flex-1 truncate text-right text-xs text-muted">
+              {preparing ? "Preparing refinement…" : sending
+                ? "Sending…"
+                : active
+                  ? activity || "Task QA is working…"
+                  : connected
+                    ? `${row?.model ?? "Task QA"} · ready`
+                    : "Reconnecting to saved conversation…"}
+            </div>
+            </div>
             <ComposerPrimitive.Input
               aria-label="Message Task QA"
               placeholder={mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…"}
-              className={`paper ${styles.chatPaper} min-h-20 w-full resize-none rounded p-2 text-sm caret-accent outline-none placeholder:text-faint`}
+              className={`paper ${styles.chatPaper} min-h-12 max-h-40 w-full resize-none overflow-y-auto rounded p-2 text-sm caret-accent outline-none placeholder:text-faint`}
             />
             <div className="flex justify-end gap-2">
               <ComposerPrimitive.Cancel disabled={sending || preparing} className="button-secondary">
