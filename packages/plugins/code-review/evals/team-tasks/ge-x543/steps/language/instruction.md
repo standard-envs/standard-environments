@@ -1,6 +1,6 @@
 The skills are installed in: /opt/review-skills
 Use the review-language skill. You are the `language` reviewer.
-Review the change between git refs ee540f7550743b5be43544568cf11f47d82c849f and a4f327bc9cd00e40b34a75c524d6ab13b65790d2 in the repository in /workspace/repo.
+Review the change between git refs 262cd0739f3821f08c9d9145943f14511e064363 and dc6ba5c7e1afc851250d5a873f89c14749192b1c in the repository in /workspace/repo.
 Write your findings to /workspace/review/findings.language.json. Write no other file and do not edit the repository.
 Before anything else, print your skill file on its own, in a command that prints nothing else, and read it to its last line.
 It is long. If the output says it was truncated or stops early, print the missing lines by line range until you have read all of it.

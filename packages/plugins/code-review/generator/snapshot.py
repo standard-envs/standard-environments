@@ -19,7 +19,9 @@ from review_core.aggregator.gates import export_commit
 HERE = Path(__file__).resolve().parent
 EXCLUDE = HERE / "exclude.txt"
 RULES = HERE / "project-rules.md"
-RULES_NAME = "PROJECT_RULES.md"
+# The compliance skill's designated criteria file; CLAUDE.md or AGENTS.md would also be auto-loaded
+# by one harness into every reviewer, so harnesses would see different context.
+RULES_NAME = "CODING_STANDARDS.md"
 FIXED_DATE = "2000-01-01T00:00:00+0000"
 COMMIT_ID = re.compile(r"^[0-9a-f]{40}$")
 # Applied to every git command here: no hooks, no helper programs, no line-ending rewriting.

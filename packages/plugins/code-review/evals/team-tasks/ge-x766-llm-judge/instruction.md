@@ -2,8 +2,8 @@
 
 This is a multi-step task. Each agent reads only its own step's `instruction.md`.
 
-The git repository at `/workspace/repo` holds the change: `4cd0e2b20c50ace862ffbdb136a34ea3884b2351` (base) and
-`28b92195fa6bf11d24cbc755095e9b66fbf16f35` (head). What the change is meant to do:
+The git repository at `/workspace/repo` holds the change: `3e8fa9997e8e331d68de0cd5af45b7a031dce552` (base) and
+`3c3b1d4b822e2b063fe3c57e4068cdc1d65e91bf` (head). What the change is meant to do:
 
 Apply and verify saved Studio settings before runs.
 

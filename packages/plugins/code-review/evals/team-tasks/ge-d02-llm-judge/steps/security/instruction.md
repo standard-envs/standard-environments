@@ -1,6 +1,6 @@
 The skills are installed in: /opt/review-skills
 Use the review-security skill. You are the `security` reviewer.
-Review the change between git refs b165d45e088ac6bd4ac9d7bcd763bf1c0b561e0f and 974133a8a44b5068b9d288e08b3eabec1c3a5e25 in the repository in /workspace/repo.
+Review the change between git refs 6048d4ad611e2ef432b1a3feb7b47eb7bfa05389 and 87ff05a77d6034465622845f44f28de43d40ea43 in the repository in /workspace/repo.
 Write your findings to /workspace/review/findings.security.json. Write no other file and do not edit the repository.
 Before anything else, print your skill file on its own, in a command that prints nothing else, and read it to its last line.
 It is long. If the output says it was truncated or stops early, print the missing lines by line range until you have read all of it.

@@ -106,9 +106,19 @@ def test_a_new_case_is_exported_from_history_without_excluded_paths(made):
     """A new case is base then head from history, less exclude.txt, plus the rules file."""
     _, repo, _ = made
     files = _git(repo, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
-    assert "cache.py" in files and "app.py" in files and "PROJECT_RULES.md" in files
+    assert "cache.py" in files and "app.py" in files and "CODING_STANDARDS.md" in files
     assert not any(f.startswith("okf/") for f in files)
     assert _git(repo, "log", "--format=%s").splitlines() == ["head", "base"]
+
+
+def test_the_compliance_reviewer_looks_for_the_rules_file_every_case_ships():
+    """A case's rules file must carry a name the compliance skill searches for, or that
+    reviewer audits against no rules at all."""
+    import snapshot
+
+    skill = (PACKAGE / "src/plugin/skills/review-compliance/SKILL.md").read_text()
+    searched = re.search(r"Find every (.+?) in the repository", skill).group(1)
+    assert f"`{snapshot.RULES_NAME}`" in searched
 
 
 def test_a_new_case_never_carries_this_plugins_answer_keys_or_evals(tmp_path, case_dir):

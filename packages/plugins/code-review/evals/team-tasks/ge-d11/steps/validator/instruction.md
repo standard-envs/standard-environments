@@ -1,2 +1,2 @@
 The skills are installed in: /opt/review-skills
-Use the review-validator skill. The output folder is /workspace/review. The base ref is a838079fa9305baeb4455b7615a4354b6a6cbad7.
+Use the review-validator skill. The output folder is /workspace/review. The base ref is b402b544597eccac65a7dae53b2120a3daf31fca.

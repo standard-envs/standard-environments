@@ -2,8 +2,8 @@
 
 This is a multi-step task. Each agent reads only its own step's `instruction.md`.
 
-The git repository at `/workspace/repo` holds the change: `ee540f7550743b5be43544568cf11f47d82c849f` (base) and
-`a4f327bc9cd00e40b34a75c524d6ab13b65790d2` (head). What the change is meant to do:
+The git repository at `/workspace/repo` holds the change: `262cd0739f3821f08c9d9145943f14511e064363` (base) and
+`dc6ba5c7e1afc851250d5a873f89c14749192b1c` (head). What the change is meant to do:
 
 Stream production logs into logs/prod-*, with a prune.
 

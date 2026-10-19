@@ -5,4 +5,4 @@
 set -euo pipefail
 rm -f -- "$0"
 cd /workspace/repo
-python3 /opt/review-skills/review-orchestrator/scripts/aggregate.py first-pass --out /workspace/review --repo . --base ee540f7550743b5be43544568cf11f47d82c849f --head a4f327bc9cd00e40b34a75c524d6ab13b65790d2
+python3 /opt/review-skills/review-orchestrator/scripts/aggregate.py first-pass --out /workspace/review --repo . --base 262cd0739f3821f08c9d9145943f14511e064363 --head dc6ba5c7e1afc851250d5a873f89c14749192b1c

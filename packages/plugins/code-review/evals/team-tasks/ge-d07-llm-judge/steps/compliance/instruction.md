@@ -1,6 +1,6 @@
 The skills are installed in: /opt/review-skills
 Use the review-compliance skill. You are the `compliance` reviewer.
-Review the change between git refs 2b4763fcc67bbe02529cd0f25be1814554170892 and 2904bd44a26c612ed673d8a612bf3dd7ab70d213 in the repository in /workspace/repo.
+Review the change between git refs afb20a054076ba43f17e3201235ecf36558d1700 and 6572000d669b45ae7e35938026fade0f2641b7b3 in the repository in /workspace/repo.
 Write your findings to /workspace/review/findings.compliance.json. Write no other file and do not edit the repository.
 Before anything else, print your skill file on its own, in a command that prints nothing else, and read it to its last line.
 It is long. If the output says it was truncated or stops early, print the missing lines by line range until you have read all of it.
