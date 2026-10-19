@@ -1464,15 +1464,12 @@ async def read_run_group_cohort(
         sa.select(
             Trial.job_id,
             sa.func.count(Trial.trial_id).label("receipt_count"),
-            # A finished, completely graded trial; the stamp alone no longer
-            # decides, so an errored grade is checked here (Codex PR 1110).
-            sa.func.bool_and(
-                sa.and_(
-                    counted_evidence(Trial),
-                    Trial.finished_at.is_not(None),
-                    complete_grade(),
-                )
-            ).label("receipt_eligible"),
+            sa.func.bool_and(counted_evidence(Trial)).label("receipt_eligible"),
+            # Trials carry no slot, so a job counts its finished, completely graded
+            # trials; a retried slot's superseded trial stays in its source job.
+            sa.func.count(Trial.trial_id)
+            .filter(Trial.finished_at.is_not(None), complete_grade())
+            .label("graded_count"),
         )
         .where(Trial.job_id.is_not(None))
         .group_by(Trial.job_id)
@@ -1508,6 +1505,8 @@ async def read_run_group_cohort(
             sa.func.bool_and(current_jobs.c.terminal),
             sa.func.bool_and(receipts.c.receipt_count == lineage_jobs.c.slot_count),
             sa.func.bool_and(receipts.c.receipt_eligible),
+            # Every slot the job still serves needs a complete grade.
+            sa.func.bool_and(receipts.c.graded_count >= current_jobs.c.slot_count),
         )
         .subquery()
     )

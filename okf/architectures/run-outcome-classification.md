@@ -895,10 +895,12 @@ regrade and, because it replaced the original, the whole run. Analysis projectio
 stay attached to their source trial and are not counted as separate benchmark task
 grades.
 
-A run-group cohort admits a group only when every trial is finished with a
-complete grade (`complete_grade`: a scored primary `reward` and no errored
-dimension), so an incomplete Batch grader keeps its group out now that the stamp
-does not (2026-10-19). A finished group with a failed run is in no cohort, on any lane:
+A run-group cohort admits a group only when each job has a finished, complete
+grade (`complete_grade`: a scored primary `reward` and no errored dimension) for
+every slot it still serves, so an incomplete Batch grader keeps its group out now
+that the stamp does not (2026-10-19). Trials carry no slot, so the check counts a
+job's graded trials against its current slots: a retried slot's superseded trial
+does not bar the group. A finished group with a failed run is in no cohort, on any lane:
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
 finish with a graded result.", and the runs table shows that sentence in
 the cohort box as plain text, not as an error (2026-10-07).

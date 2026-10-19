@@ -856,8 +856,8 @@ async def test_a_group_with_any_attestation_refusal_enters_the_cohort(
 async def test_a_group_whose_grade_did_not_complete_stays_out_of_the_cohort(
     client, session, users
 ) -> None:
-    """Codex PR 1110: with the stamp no longer a gate, an errored grade (a Batch
-    grader that did not finish) must still keep its group out of comparisons."""
+    """With the stamp no longer a gate, an errored grade (a Batch grader that did
+    not finish) must still keep its group out of comparisons."""
     dataset_id, tasks = await _benchmark(session, count=1)
     groups = {}
     for key in ("graded", "ungraded"):
@@ -956,6 +956,96 @@ async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
         slot.slot_id,
         Principal(user_id=USER, role=Role.CONTRIBUTOR),
         idempotency_key="partial-retry-cohort-slot",
+        policy=_retry_policy(1, "5.00"),
+        now=datetime.now(UTC),
+    )
+    replacement = await session.get(JobSubmission, replacement_result.execution.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}))
+    replacement_trial_id = uuid4()
+    session.add(
+        Trial(
+            trial_id=replacement_trial_id,
+            job_id=replacement.job_id,
+            trial_name=f"receipt-{replacement.job_id}-0",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_evidence_authority": "host_attested"},
+            finished_at=datetime.now(UTC),
+        )
+    )
+    # As ingest writes a graded trial: its primary reward, scored.
+    session.add(
+        TrialReward(
+            trial_id=replacement_trial_id,
+            dimension="reward",
+            value=1.0,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{group['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["run_count"] == 1
+
+
+async def test_a_retried_slots_ungraded_predecessor_does_not_bar_the_cohort(
+    client, session, users
+) -> None:
+    """The source job stays current for its other slots, so the replaced slot's
+    errored trial must not keep a fully regraded group out."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="retried-ungraded-cohort",
+            max_retries=1,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group = created.json()
+    await _finish_with_receipt_evidence(session, group, tasks)
+    source = await session.get(JobSubmission, UUID(group["children"][0]["job_id"]))
+    replaced = await session.scalar(
+        sa.select(TrialReward)
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
+        .where(Trial.job_id == UUID(group["children"][0]["job_id"]))
+        .limit(1)
+    )
+    assert replaced is not None
+    replaced.status, replaced.value = RewardStatus.ERRORED, None
+    replaced.error, replaced.kind = "verifier failed", "verifier_error"
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == UUID(group["group_id"]))
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    assert source is not None and slot is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    replacement_result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="retried-ungraded-cohort-slot",
         policy=_retry_policy(1, "5.00"),
         now=datetime.now(UTC),
     )
