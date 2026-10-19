@@ -490,6 +490,7 @@ function RevisionCard({
   const [taskOffset, setTaskOffset] = useState(0);
   const taskPageSize = 100;
   const [busy, setBusy] = useState(false);
+  const [revising, setRevising] = useState(false);
   const [error, setError] = useState("");
   const [sourceId, setSourceId] = useState("");
   const source = useQuery({
@@ -552,12 +553,14 @@ function RevisionCard({
   /** Load revision controls before selecting a parent, with failures beside this action. */
   async function requestRevision() {
     setBusy(true);
+    setRevising(true);
     setError("");
     try {
       await onRevise();
     } catch (cause) {
       setError(String(cause));
     } finally {
+      setRevising(false);
       setBusy(false);
     }
   }
@@ -688,7 +691,7 @@ function RevisionCard({
           renderEvidence={renderEvidence}
         />
       ) : renderEvidence(() => {})}
-      {ready ? <button className="button-secondary" disabled={busy} onClick={() => void requestRevision()}>{busy ? "Loading skills…" : "Revise proposal"}</button> : null}
+      {ready ? <button className="button-secondary" disabled={busy} onClick={() => void requestRevision()}>{revising ? "Loading skills…" : "Revise proposal"}</button> : null}
       {ready && !revision.experiment ? (
         <>
           <label className="block">

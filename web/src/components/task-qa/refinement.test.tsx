@@ -152,9 +152,12 @@ it("blocks activation before evaluation and displays the retained diff", async (
 
 it.each([false, true])("applies reviewed Prompts drafts before evaluation, handling refusal=%s", async (refused) => {
   const user = userEvent.setup();
+  let finish!: () => void;
+  const applying = new Promise<void>((resolve) => { finish = resolve; });
   vi.mocked(qaRequest).mockImplementation(async (path) => {
     if (path.endsWith("refinement-targets")) return [];
     if (path.endsWith("/decision")) {
+      await applying;
       if (refused) throw new Error("Prompts changed; prepare a new refinement");
       return { saved: true };
     }
@@ -181,6 +184,10 @@ it.each([false, true])("applies reviewed Prompts drafts before evaluation, handl
   expect(screen.getByRole("button", { name: "Reject with feedback" })).toBeInTheDocument();
   expect(screen.getByLabelText("Evaluation benchmark")).toBeInTheDocument();
   await user.click(apply);
+  try {
+    expect(screen.queryByRole("button", { name: "Loading skills…" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revise proposal" })).toBeDisabled();
+  } finally { await act(async () => { finish(); }); }
   await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
     "/sessions/session/refinements/candidate/decision", "POST", {
       decision: "apply_draft", reason: "Reviewed evidence and diff",
