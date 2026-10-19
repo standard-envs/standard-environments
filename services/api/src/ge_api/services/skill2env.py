@@ -666,10 +666,10 @@ async def reconcile_generation_credential(
     is unchanged."""
     from ge_api.services.credentials import (
         _reject_inadmissible_secret,
-        _token_expiry,
         lock_credential_admission_scope,
         lock_secret_registry,
     )
+    from ge_core.credentials.oauth_refresh import codex_auth_expiry
 
     if job.kind != GENERATION_KIND or job.harbor_job_config.get("skill2env_revalidate"):
         return False
@@ -723,6 +723,6 @@ async def reconcile_generation_credential(
             "conversion credential rotation changed account identity"
         )
     credential.secret_ref = await secrets.put(rotated)
-    credential.expires_at = _token_expiry(rotated)
+    credential.expires_at = codex_auth_expiry(rotated)
     await session.flush()
     return True

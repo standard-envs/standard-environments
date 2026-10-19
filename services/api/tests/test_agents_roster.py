@@ -2236,6 +2236,18 @@ async def test_agy_is_never_offered_under_an_api_key(
     )
 
 
+def test_grok_build_takes_an_xai_session_only() -> None:
+    """grok-build declares no MODEL_CONNECTION; a native xAI slug signs in with a
+    `grok login` session, its only vault path for now."""
+    from ge_api.adapters.harbor_roster import credential_requirement_for_agent
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    assert credential_requirement_for_agent("grok-build") == (
+        CredentialProvider.XAI,
+        frozenset({CredentialKind.OAUTH_SUBSCRIPTION}),
+    )
+
+
 #: 192: a real recorded `GET /v1/models` response, obtained with the Claude
 #: Code OAuth token -- 11 models; extra fields are ignored by the parser.
 _ANTHROPIC_OAUTH_FIXTURE = (

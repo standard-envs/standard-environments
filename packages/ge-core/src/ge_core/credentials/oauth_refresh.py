@@ -1,24 +1,36 @@
-"""Refresh a Codex `auth.json` against OpenAI's OAuth token endpoint (ticket 166).
+"""Refresh subscription sign-ins against their providers' OAuth token endpoints.
 
-Codex rotates the refresh token on every refresh, so whichever copy refreshes
-last owns the session. The vault copy is refreshed here; the operator's
-laptop CLI must not share the login (ADR-0008)."""
+Codex `auth.json` (ticket 166) and grok `auth.json` both rotate the refresh token on
+every refresh, so whichever copy refreshes last owns the session. The vault copy is
+refreshed here; the operator's laptop CLI must not share the login (ADR-0008)."""
 
 from __future__ import annotations
 
 import base64
 import binascii
 import json
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 
 import httpx
+
+from ge_core.credentials.grok_session import (
+    GROK_ISSUER,
+    GrokSessionInvalid,
+    grok_session_entry,
+    grok_session_expiry,
+)
+from ge_core.models.credential import CredentialKind, CredentialProvider
 
 #: Codex CLI 0.153 constants, read from the installed binary on 2026-09-03.
 CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token"
 CODEX_CLIENT_ID = "app_69a1d78e929881919bba0dbda1f6436d"
 CODEX_SCOPE = "openid profile email"
+#: xAI's OIDC token endpoint, from `https://auth.x.ai/.well-known/openid-configuration`.
+GROK_TOKEN_URL = f"{GROK_ISSUER}/oauth2/token"
 REQUEST_TIMEOUT_SECONDS = 20.0
 
 
@@ -79,20 +91,54 @@ async def refresh_codex_auth_json(
     refresh_token = codex_refresh_token(blob)
     if refresh_token is None:
         raise OAuthRefreshRefused("auth.json carries no refresh token")
-    payload = {
-        "client_id": client_id,
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-        "scope": CODEX_SCOPE,
-    }
+    body = await _exchange(
+        token_url,
+        http=http,
+        json_body={
+            "client_id": client_id,
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "scope": CODEX_SCOPE,
+        },
+    )
+    access = body["access_token"]
+    parsed = json.loads(blob)
+    tokens = dict(parsed.get("tokens") or {})
+    tokens["access_token"] = access
+    for field in ("refresh_token", "id_token"):
+        value = body.get(field)
+        if isinstance(value, str) and value:
+            tokens[field] = value
+    moment = now or datetime.now(UTC)
+    parsed["tokens"] = tokens
+    parsed["last_refresh"] = moment.isoformat().replace("+00:00", "Z")
+    return RefreshedAuth(
+        blob=json.dumps(parsed, indent=2) + "\n",
+        expires_at=jwt_expiry(access),
+        refreshed_at=moment,
+    )
+
+
+async def _exchange(
+    token_url: str,
+    *,
+    http: httpx.AsyncClient | None,
+    json_body: Mapping[str, str] | None = None,
+    form_body: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """POST one refresh grant: a 4xx is a dead sign-in, while an unreachable endpoint,
+    429 or 5xx is retryable; returns a body carrying an access token."""
+    request: dict[str, Any] = (
+        {"json": dict(json_body)} if json_body is not None else {"data": form_body}
+    )
     try:
         if http is not None:
             response = await http.post(
-                token_url, json=payload, timeout=REQUEST_TIMEOUT_SECONDS
+                token_url, timeout=REQUEST_TIMEOUT_SECONDS, **request
             )
         else:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-                response = await client.post(token_url, json=payload)
+                response = await client.post(token_url, **request)
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         # InvalidURL is not an HTTPError; both are unreachable, not a dead token.
         raise OAuthRefreshUnavailable(
@@ -116,18 +162,95 @@ async def refresh_codex_auth_json(
     access = body.get("access_token") if isinstance(body, dict) else None
     if not isinstance(access, str) or not access:
         raise OAuthRefreshUnavailable("token endpoint returned no access token")
-    parsed = json.loads(blob)
-    tokens = dict(parsed.get("tokens") or {})
-    tokens["access_token"] = access
-    for field in ("refresh_token", "id_token"):
-        value = body.get(field)
-        if isinstance(value, str) and value:
-            tokens[field] = value
+    return body
+
+
+def codex_auth_expiry(blob: str) -> datetime | None:
+    """The access token's expiry inside a Codex auth.json, or None."""
+    try:
+        tokens = json.loads(blob).get("tokens")
+    except (ValueError, AttributeError):
+        return None
+    access = tokens.get("access_token") if isinstance(tokens, dict) else None
+    return jwt_expiry(access) if isinstance(access, str) else None
+
+
+async def refresh_grok_session(
+    blob: str,
+    *,
+    http: httpx.AsyncClient | None = None,
+    now: datetime | None = None,
+) -> RefreshedAuth:
+    """A grok session with rotated tokens, written back in the CLI's own shape: the
+    new access token as `key`, the new refresh token, and `expires_at`."""
+    try:
+        parsed, scope, entry = grok_session_entry(blob)
+    except GrokSessionInvalid as exc:
+        raise OAuthRefreshRefused(str(exc)) from None
+    refresh_token = entry.get("refresh_token")
+    if not isinstance(refresh_token, str) or not refresh_token:
+        raise OAuthRefreshRefused("grok session carries no refresh token")
+    body = await _exchange(
+        GROK_TOKEN_URL,
+        http=http,
+        form_body={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": entry["oidc_client_id"],
+        },
+    )
     moment = now or datetime.now(UTC)
-    parsed["tokens"] = tokens
-    parsed["last_refresh"] = moment.isoformat().replace("+00:00", "Z")
+    lifetime = body.get("expires_in")
+    expires_at = (
+        moment + timedelta(seconds=lifetime)
+        if isinstance(lifetime, int) and not isinstance(lifetime, bool)
+        else jwt_expiry(body["access_token"])
+    )
+    entry = dict(entry, key=body["access_token"])
+    if isinstance(body.get("refresh_token"), str) and body["refresh_token"]:
+        entry["refresh_token"] = body["refresh_token"]
+    if expires_at is not None:
+        entry["expires_at"] = expires_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    parsed[scope] = entry
     return RefreshedAuth(
         blob=json.dumps(parsed, indent=2) + "\n",
-        expires_at=jwt_expiry(access),
+        expires_at=expires_at,
         refreshed_at=moment,
     )
+
+
+@dataclass(frozen=True)
+class SubscriptionRefresh:
+    """How the platform refreshes one provider's subscription sign-in (ADR-0008)."""
+
+    refresh: Callable[..., Awaitable[RefreshedAuth]]
+    #: The stored file's access-token expiry, or None when unreadable.
+    expiry: Callable[[str], datetime | None]
+    #: Submit refreshes a sign-in expiring this soon, so a run starts with at least
+    #: this much token left; a trial never refreshes it itself.
+    preflight_lead: timedelta
+
+
+#: Each refreshable provider/kind pair; the next one is a row here.
+SUBSCRIPTION_REFRESH: Mapping[
+    tuple[CredentialProvider, CredentialKind], SubscriptionRefresh
+] = MappingProxyType(
+    {
+        (CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION): (
+            SubscriptionRefresh(
+                refresh=refresh_codex_auth_json,
+                expiry=codex_auth_expiry,
+                preflight_lead=timedelta(hours=1),
+            )
+        ),
+        # Grok's access token lives six hours and its trial copy has no refresh
+        # token, so a launch keeps at least five (the agent-phase ceiling).
+        (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION): (
+            SubscriptionRefresh(
+                refresh=refresh_grok_session,
+                expiry=grok_session_expiry,
+                preflight_lead=timedelta(hours=5),
+            )
+        ),
+    }
+)

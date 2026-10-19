@@ -95,6 +95,19 @@ export const PROVIDER_DESCRIPTORS: Record<
       },
     },
   },
+  xai: {
+    label: "xAI",
+    glyph: "XA",
+    secrets: {
+      // The session `grok login` writes; the platform refreshes it from here on, so
+      // sign the laptop in separately (HOME=<dir> grok login) rather than share it.
+      oauth_subscription: {
+        hint: "Upload ~/.grok/auth.json from a separate grok login",
+        entry: "file",
+        accept: "application/json,.json,*/*",
+      },
+    },
+  },
   google: {
     label: "Google",
     glyph: "GO",

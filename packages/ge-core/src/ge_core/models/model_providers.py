@@ -20,6 +20,7 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
     AGY_EFFORT_SUFFIX_PATTERN,
     AGY_EFFORT_VALUES,
+    GROK_EFFORT_VALUES,
     agy_model_efforts,
     is_agy_model_id,
     is_cheaperinference_judge_route,
@@ -28,6 +29,7 @@ from ge_core.models.model_shapes import (
     is_codex_judge_model,
     is_deepseek_model_id,
     is_google_model_id,
+    is_grok_model_id,
     is_openai_model_id,
     is_openrouter_judge_route,
     is_self_hosted_judge_route,
@@ -431,6 +433,27 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_agent_kwarg="reasoning_effort",
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
                 effort_suffix_pattern=AGY_EFFORT_SUFFIX_PATTERN,
+            ),
+            ModelProvider(
+                id="grok",
+                label="grok — Grok Build CLI",
+                access_mode=AccessMode.SUBSCRIPTION_CLI,
+                credential_provider=CredentialProvider.XAI,
+                #: A `grok login` session only; an xAI API key lists image and video
+                #: models grok-build cannot run, so its catalog waits (2026-10-18).
+                credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
+                catalog_credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
+                catalog_source=CatalogSource.USER_LISTED,
+                #: Run only: no RewardKit judge drives grok yet.
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.CLI_NAME,
+                harbor_model_prefix="xai",
+                harness="grok-build",
+                admits=is_grok_model_id,
+                effort_env="GROK_BUILD_REASONING_EFFORT",
+                effort_values=GROK_EFFORT_VALUES,
+                effort_agent_kwarg="reasoning_effort",
+                catalog_option_bindings=(("reasoning_effort", "efforts"),),
             ),
             ModelProvider(
                 id="self-hosted",

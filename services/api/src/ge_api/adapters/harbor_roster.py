@@ -47,6 +47,7 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
     "claude-code": CredentialProvider.ANTHROPIC,
     "codex": CredentialProvider.OPENAI,
     "antigravity-cli": CredentialProvider.ANTIGRAVITY,
+    "grok-build": CredentialProvider.XAI,
 }
 
 #: Agents whose credential provider cannot be read off `MODEL_CONNECTION`.
@@ -62,6 +63,9 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
 #: CLI has no path for.
 _ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
     "antigravity-cli": CredentialProvider.ANTIGRAVITY,
+    # grok-build declares no MODEL_CONNECTION: a native xAI slug signs in with a
+    # `grok login` session (harbor-patches #39); routed prefixes ride the gateway.
+    "grok-build": CredentialProvider.XAI,
 }
 
 #: Overrides the default `(API_KEY, +OAUTH if listed)` kinds. `agy` has no
@@ -69,6 +73,8 @@ _ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
 #: would put a credential in the picker that `env_for` refuses at launch.
 _ANNOTATED_KINDS: dict[str, tuple[CredentialKind, ...]] = {
     "antigravity-cli": (CredentialKind.OAUTH_SUBSCRIPTION,),
+    # The session is grok-build's only vault path for now (2026-10-18).
+    "grok-build": (CredentialKind.OAUTH_SUBSCRIPTION,),
 }
 
 

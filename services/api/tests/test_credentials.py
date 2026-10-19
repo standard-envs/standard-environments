@@ -6359,3 +6359,127 @@ async def test_a_rotation_from_a_superseded_secret_is_refused(
             source_ref="file:" + "0" * 32,
             blob=_codex_auth_json(exp=now + 86_400, refresh_token="rt-stale"),
         )
+
+
+def _grok_session(*, refresh_token: str = "rt-old") -> str:
+    """A `grok login` session file in grok 1.0.62's shape (probed 2026-10-18)."""
+    entry = {
+        "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTAwMDAwMDB9.sig",
+        "auth_mode": "oidc",
+        "user_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+        "team_id": "dd267197-2536-41a4-8d27-4850fa70c302",
+        "refresh_token": refresh_token,
+        "expires_at": "2026-10-19T05:02:20.040311Z",
+        "oidc_issuer": "https://auth.x.ai",
+        "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    }
+    return json.dumps({"https://auth.x.ai::b1a00492": entry})
+
+
+def _grok_token_endpoint() -> httpx.AsyncClient:
+    """xAI's token endpoint answering a refresh as it did on 2026-10-18."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://auth.x.ai/oauth2/token"
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig",
+                "token_type": "Bearer",
+                "expires_in": 21600,
+                "refresh_token": "rt-new",
+                "scope": "openid offline_access grok-cli:access",
+            },
+        )
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+
+async def _grok_credential(session, store, *, user_id: str, expires_at: datetime):
+    """Register a grok session whose access token expires at `expires_at`."""
+    return await register_credential(
+        session,
+        store,
+        user_id=user_id,
+        provider=CredentialProvider.XAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_grok_session(),
+        salt="grok-refresh-test",
+        label="Grok",
+        expires_at=expires_at,
+    )
+
+
+async def test_preflight_keeps_five_hours_of_grok_token_and_one_of_codex(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A grok trial gets no refresh token, so a launch refreshes a session with
+    under five hours left; Codex keeps its one-hour lead."""
+    from ge_api.services.credentials import preflight_refresh
+
+    now = datetime.now(UTC)
+    grok = await _grok_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        expires_at=now + timedelta(hours=3),
+    )
+    codex = await _codex_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        exp=int((now + timedelta(hours=3)).timestamp()),
+    )
+    async with _grok_token_endpoint() as http:
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[grok.credential_id, codex.credential_id],
+            http=http,
+        )
+    assert refreshed == [grok.credential_id]
+    assert grok.expires_at is not None
+    assert grok.expires_at > now + timedelta(hours=5, minutes=59)
+    rotated = json.loads(await secret_store.get(grok.secret_ref))
+    (entry,) = rotated.values()
+    assert entry["refresh_token"] == "rt-new"
+
+
+async def test_the_sweep_rotates_an_expiring_grok_session(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import refresh_expiring_subscription_credentials
+
+    now = datetime.now(UTC)
+    grok = await _grok_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        expires_at=now + timedelta(minutes=30),
+    )
+    before = grok.secret_ref
+    async with _grok_token_endpoint() as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=1), http=http
+        )
+    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 1, 0)
+    assert grok.secret_ref != before
+
+
+async def test_a_grok_session_without_a_refresh_token_is_refused_at_upload(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import _reject_inadmissible_secret
+    from ge_core.models.credential import CredentialShapeRejected
+
+    _reject_inadmissible_secret(
+        CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION, _grok_session()
+    )
+    spent = json.loads(_grok_session())
+    for entry in spent.values():
+        del entry["refresh_token"]
+    with pytest.raises(CredentialShapeRejected, match="refresh token"):
+        _reject_inadmissible_secret(
+            CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION, json.dumps(spent)
+        )

@@ -56,11 +56,10 @@ from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER, Settings
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
+    SUBSCRIPTION_REFRESH,
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
     RefreshedAuth,
-    jwt_expiry,
-    refresh_codex_auth_json,
 )
 from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.compute_providers import compute_credential_kinds
@@ -77,6 +76,7 @@ from ge_core.models.credential import (
     provider_display_name,
     reject_kind_without_a_path,
     reject_wrong_antigravity_token,
+    reject_wrong_grok_session,
 )
 from ge_core.models.model_providers import (
     gateway_only_credential_providers,
@@ -506,11 +506,11 @@ class RefreshSweep:
 
 
 #: Provider/kind pairs whose stored material the platform can refresh itself.
-REFRESHABLE = frozenset(
-    {(CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION)}
+REFRESHABLE = frozenset(SUBSCRIPTION_REFRESH)
+#: The longest row lead: the preflight query's widest window, narrowed per row.
+_WIDEST_PREFLIGHT_LEAD = max(
+    row.preflight_lead for row in SUBSCRIPTION_REFRESH.values()
 )
-#: Submit refreshes a token expiring this soon instead of launching on it.
-PREFLIGHT_REFRESH_LEAD = timedelta(hours=1)
 #: Due credentials one sweep locks and rotates; the next pass takes the rest.
 SWEEP_BATCH_LIMIT = 25
 
@@ -572,7 +572,8 @@ async def _stage_credential_refresh(
         blob = await store.get(source_ref)
     except SecretNotFound as exc:
         raise CredentialUnusable("credential material is unavailable") from exc
-    refreshed = await refresh_codex_auth_json(blob, http=http, now=now)
+    row = SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)]
+    refreshed = await row.refresh(blob, http=http, now=now)
     return _StagedCredentialRefresh(credential_id, user_id, source_ref, refreshed)
 
 
@@ -594,7 +595,9 @@ async def _publish_credential_refresh(
     if credential is None:
         raise CredentialUnusable("credential changed or was revoked during refresh")
     credential.secret_ref = await store.put(staged.refreshed.blob)
-    credential.expires_at = staged.refreshed.expires_at
+    credential.expires_at = staged.refreshed.expires_at or _row_expiry(
+        credential, staged.refreshed.blob
+    )
     await session.flush()
     return credential
 
@@ -661,9 +664,8 @@ async def publish_rotated_sign_in(
         credential_id,
         user_id,
         source_ref,
-        RefreshedAuth(
-            blob=blob, expires_at=_token_expiry(blob), refreshed_at=datetime.now(UTC)
-        ),
+        # The publish reads the expiry with the credential's own row.
+        RefreshedAuth(blob=blob, expires_at=None, refreshed_at=datetime.now(UTC)),
     )
     return await _publish_credential_refresh(session, store, staged)
 
@@ -675,17 +677,18 @@ async def _stored_token_expiry(
         blob = await store.get(credential.secret_ref)
     except SecretNotFound:
         return None
-    return _token_expiry(blob)
+    return _row_expiry(credential, blob)
 
 
-def _token_expiry(blob: str) -> datetime | None:
-    """The access token's expiry inside a Codex auth.json, or None."""
-    try:
-        tokens = json.loads(blob).get("tokens")
-    except (ValueError, AttributeError):
-        return None
-    access = tokens.get("access_token") if isinstance(tokens, dict) else None
-    return jwt_expiry(access) if isinstance(access, str) else None
+def _row_expiry(credential: UserCredential, blob: str) -> datetime | None:
+    """The access token's expiry read by the credential's refresh row, or None."""
+    row = SUBSCRIPTION_REFRESH.get((credential.provider, credential.kind))
+    return row.expiry(blob) if row is not None else None
+
+
+def preflight_lead(credential: UserCredential) -> timedelta:
+    """How much token a run on this credential must start with."""
+    return SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)].preflight_lead
 
 
 async def refresh_expiring_subscription_credentials(
@@ -705,8 +708,7 @@ async def refresh_expiring_subscription_credentials(
         sa.select(UserCredential)
         .where(
             UserCredential.revoked_at.is_(None),
-            UserCredential.provider == CredentialProvider.OPENAI,
-            UserCredential.kind == CredentialKind.OAUTH_SUBSCRIPTION,
+            sa.tuple_(UserCredential.provider, UserCredential.kind).in_(REFRESHABLE),
             sa.or_(
                 UserCredential.expires_at.is_(None),
                 UserCredential.expires_at <= moment + within,
@@ -821,7 +823,7 @@ async def preflight_refresh(
                     ),
                     sa.or_(
                         UserCredential.expires_at.is_(None),
-                        UserCredential.expires_at <= moment + PREFLIGHT_REFRESH_LEAD,
+                        UserCredential.expires_at <= moment + _WIDEST_PREFLIGHT_LEAD,
                     ),
                 )
             )
@@ -892,7 +894,7 @@ async def _preflight_refresh_batch(
             )
         except Exception:  # noqa: BLE001 -- ownership is the health check's refusal
             continue
-        if not refresh_due(credential, within=PREFLIGHT_REFRESH_LEAD, now=moment):
+        if not refresh_due(credential, within=preflight_lead(credential), now=moment):
             continue
         try:
             staged = await _stage_credential_refresh(
@@ -902,7 +904,7 @@ async def _preflight_refresh_batch(
                 user_id=user_id,
                 http=http,
                 now=moment,
-                within=PREFLIGHT_REFRESH_LEAD,
+                within=preflight_lead(credential),
             )
             if staged is not None:
                 staged_refreshes.append(staged)
@@ -1320,6 +1322,8 @@ def _reject_inadmissible_secret(
 
     if provider is CredentialProvider.ANTIGRAVITY:
         reject_wrong_antigravity_token(secret)
+    if provider is CredentialProvider.XAI:
+        reject_wrong_grok_session(secret)
 
 
 async def register_credential(
@@ -1529,11 +1533,7 @@ async def replace_credential_secret(
     credential.secret_ref = ref
     credential.fingerprint = printed
     credential.hint = hint(secret)
-    credential.expires_at = (
-        _token_expiry(secret)
-        if (credential.provider, credential.kind) in REFRESHABLE
-        else None
-    )
+    credential.expires_at = _row_expiry(credential, secret)
     try:
         await session.flush()
     except BaseException:

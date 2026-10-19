@@ -35,7 +35,7 @@ from ge_core.cli_listing import (
     ListingResult,
     ListingRow,
     baked_binary,
-    list_anthropic_models,
+    list_models_api,
     list_with_cli,
     listing_row,
     model_to_json,
@@ -200,8 +200,8 @@ async def _list(
 ) -> ListingResult:
     """Run `row`'s listing with the sign-in: the baked CLI, or the API."""
     provider = MODEL_PROVIDERS[row.provider_id]
-    if row.kind is ListingKind.ANTHROPIC_MODELS_API:
-        return await list_anthropic_models(
+    if row.kind is ListingKind.MODELS_API:
+        return await list_models_api(
             provider,
             secret=started.secret,
             kind=kind,
