@@ -314,6 +314,24 @@ files with a script. The comparison brief reads `metrics.json` and each source's
 Cause: in 2f4c470b a 152-task group's agent wrote 10 analyses and stopped, and in its second
 execution generated all 152 from one script; b6bd3d52 failed with 9 of 10 tasks valid.
 
+Run-analysis 0.7.0 puts cost, tokens and time into every report level. `ra_report.usage_markdown`
+builds a "Cost, tokens and time" table, one row per target (harness, model, reasoning effort),
+from `ra_metrics.execution`, the reader `metrics.json` uses. Its columns are the `USAGE_COLUMNS`
+registry: agent and wall minutes, input, cached, output and thinking tokens, the cached share,
+and cost per execution and in total. A value no execution recorded reads `unknown`, one only
+some recorded reads `n of m`, and a partly recorded one reads `partial`. `stats_markdown` appends
+the table, so the group briefs, the master brief, `SUMMARY.md` and the one-job summary all copy
+it. The task table adds each execution's agent minutes and cost. Both briefs ask for a `## Cost
+and time` section. `metrics.json` is now written when the briefs are (and again by `finish`). The
+master brief lists every report file it may open: group analyses, task analyses, `metrics.json`,
+`run.json` and `facts/`. Each group brief lists `metrics.json` and its tasks' facts. Counts still
+come only from the tables. A new run suggestion kind, `run_setup` (`ra_common.RUN_SETUP`),
+changes the run's configuration (model, effort, harness, caching). It needs no habits, but its
+`change` must cite a number (`ra_check.check_loop`), and it is published for the whole run with
+no tasks. Cause: the 2026-10-13 Haiku analysis (96892312) held each execution's tokens, cost and
+minutes in `metrics.json`, but no summary-level agent saw them, so neither `SUMMARY.md` nor the
+Argon analysis said anything about cost or speed.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and

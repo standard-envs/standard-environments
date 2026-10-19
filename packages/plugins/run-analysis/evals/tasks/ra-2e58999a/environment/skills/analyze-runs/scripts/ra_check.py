@@ -71,6 +71,9 @@ def check_loop(
             value = suggestion.get(name)
             if not isinstance(value, str) or not value.strip():
                 problems.append(f"suggestion {number}: {name} must be one sentence")
+        change = suggestion.get("change")
+        if suggestion.get("where") == ra_common.RUN_SETUP and isinstance(change, str) and not re.search(r"\d", change):
+            problems.append(f"suggestion {number}: a run_setup change cites the cost, token or time number it rests on")
     verdicts = block.get("verdicts", [])
     if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
         return [*problems, "verdicts must be a list of objects, one per earlier suggestion"]
@@ -122,6 +125,8 @@ def check_run_block(
     need = min(ra_common.RUN_SUGGESTION_TASKS, task_count)
     rows = {ra_common.habit_id(number): row for number, row in enumerate(habits, start=1)}
     for number, suggestion in enumerate(_suggestions(block) or [], start=1):
+        if suggestion.get("where") == ra_common.RUN_SETUP:
+            continue
         cited = suggestion.get("habits")
         if not isinstance(cited, list) or not cited or not _strings(cited):
             problems.append(f"suggestion {number}: habits must list the ids (H1, H2...) of the habits it merges")

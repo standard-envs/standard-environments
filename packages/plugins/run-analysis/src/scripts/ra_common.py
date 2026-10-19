@@ -37,8 +37,10 @@ PREVIOUS_DIR = "previous"
 #: A task analysis suggests changes to its own task. How the agent works is suggested once for
 #: the run by the master summary, from habits several task analyses recorded (2026-10-15).
 TASK_SUGGESTION_WHERE = ("grader", "environment")
-RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt")
-SUGGESTION_WHERE = (*RUN_SUGGESTION_WHERE[1:], *TASK_SUGGESTION_WHERE, RUN_SUGGESTION_WHERE[0])
+#: How the run is configured (model, effort, harness, caching); it rests on the usage table, not on habits.
+RUN_SETUP = "run_setup"
+RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt", RUN_SETUP)
+SUGGESTION_WHERE = ("task_prompt", *TASK_SUGGESTION_WHERE, "agent_setup", RUN_SETUP)
 #: A run suggestion cites this many tasks that recorded its habit, or every task in a smaller run.
 RUN_SUGGESTION_TASKS = 2
 #: The `task` a verdict on an earlier run suggestion is listed under.

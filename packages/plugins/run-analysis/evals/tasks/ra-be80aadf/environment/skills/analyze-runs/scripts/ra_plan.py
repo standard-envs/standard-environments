@@ -30,7 +30,9 @@ SCOPE_ONE_JOB = (
     + ". A `task_prompt` (the instruction the agent reads) or `agent_setup` suggestion is one"
     " imperative line, ready to paste into the instruction it names, that says what to add, remove"
     ' or reword in how the agent works; it never says what the agent should find (see "Keep the'
-    " grader's answers out\")."
+    " grader's answers out\"). A `run_setup` suggestion changes how the run is configured (model,"
+    " reasoning effort, harness, prompt caching) and its `change` cites the cost, token or time number"
+    " from the facts it rests on."
 )
 MAX_JSON_BYTES = 16_000_000
 TAIL_BYTES = 1500
