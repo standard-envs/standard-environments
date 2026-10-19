@@ -999,7 +999,7 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
     )
     assert calls[-1].endswith(
         "<pytest> <-c> <pyproject.toml> <services/api/tests> "
-        "<packages/ge-core/tests/test_models.py> <-q> <-n> <auto> <--dist> <loadfile>"
+        "<packages/ge-core/tests/test_models.py> <-q>"
     )
     assert "services/worker/tests" not in output
 
@@ -1163,7 +1163,7 @@ def test_pre_push_runs_only_the_owning_python_surface(
     assert calls == [
         f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>",
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
-        f"<-c> <pyproject.toml> <{root}> <-q> <-n> <auto> <--dist> <loadfile>",
+        f"<-c> <pyproject.toml> <{root}> <-q>",
     ]
 
 
@@ -1217,8 +1217,7 @@ def test_pre_push_combines_python_roots_and_deduplicates_contained_tests(
     )
     assert len(calls) == 2
     assert calls[-1].endswith(
-        "<pyproject.toml> <services/api/tests> <services/worker/tests> "
-        "<-q> <-n> <auto> <--dist> <loadfile>"
+        "<pyproject.toml> <services/api/tests> <services/worker/tests> <-q>"
     )
 
 
@@ -1242,7 +1241,7 @@ def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
 
 
 @pytest.mark.parametrize("path", ("pyproject.toml", "uv.lock", "conftest.py"))
-def test_pre_push_shared_python_configuration_selects_all_python(
+def test_pre_push_shared_python_configuration_selects_only_readers(
     tmp_path: Path, path: str
 ):
     calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
@@ -1255,10 +1254,8 @@ def test_pre_push_shared_python_configuration_selects_all_python(
         calls[0]
         == f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>"
     )
-    assert calls[-1].endswith(
-        "<pyproject.toml> <packages> <services> <cli> "
-        "<-q> <-n> <auto> <--dist> <loadfile>"
-    )
+    assert len(calls) == 1
+    assert not any("<pytest>" in call for call in calls)
 
 
 @pytest.mark.parametrize(
@@ -1282,9 +1279,7 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     if path.endswith(".py"):
         expected += " <lint-py> <type-py>"
     assert calls[0] == expected
-    assert calls[-1].endswith(
-        "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <loadfile>"
-    )
+    assert calls[-1].endswith("<pyproject.toml> <cli/tests> <-q>")
 
 
 def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
@@ -1393,14 +1388,16 @@ def test_pre_push_uses_the_entire_pr_not_only_the_latest_push(tmp_path: Path):
     "path",
     ("README.md", "services/api/src/ge_api/main.py", "cli/tests/test_changed.py"),
 )
-def test_pre_push_full_gate_is_explicit_and_includes_metadata(
-    tmp_path: Path, path: str
-):
+def test_pre_push_rejects_repository_wide_gate(tmp_path: Path, path: str):
     calls, output = _hook_make_calls_for_change(
-        tmp_path, path, environment={"GE_PRE_PUSH_FULL": "1"}, capture_all=True
+        tmp_path,
+        path,
+        environment={"GE_PRE_PUSH_FULL": "1"},
+        capture_all=True,
+        expect_success=False,
     )
-    assert calls == ["make <contracts> <check>"]
-    assert "optional full gate" in output
+    assert calls == []
+    assert "repository-wide test suites are disabled" in output
 
 
 @pytest.mark.parametrize("value", ("", "true", "yes", "2", "1;touch BAD"))
@@ -1412,10 +1409,10 @@ def test_pre_push_rejects_invalid_full_gate_values(tmp_path: Path, value: str):
         expect_success=False,
     )
     assert calls == []
-    assert "GE_PRE_PUSH_FULL must be 0 or 1" in output
+    assert "repository-wide test suites are disabled" in output
 
 
-def test_pre_push_missing_pr_base_requires_an_explicit_full_gate(tmp_path: Path):
+def test_pre_push_missing_pr_base_requires_fetching_the_base(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(
         tmp_path,
         "cli/tests/test_changed.py",
@@ -1424,7 +1421,7 @@ def test_pre_push_missing_pr_base_requires_an_explicit_full_gate(tmp_path: Path)
     )
     assert calls == []
     assert "cannot establish the PR base" in output
-    assert "GE_PRE_PUSH_FULL=1" in output
+    assert "fetch the remote default branch and retry" in output
 
 
 def test_pre_push_with_no_ref_to_update_passes_without_blaming_the_base(
@@ -1439,14 +1436,15 @@ def test_pre_push_with_no_ref_to_update_passes_without_blaming_the_base(
     assert "cannot establish the PR base" not in output
 
 
-def test_pre_push_explicit_full_gate_handles_missing_base(tmp_path: Path):
+def test_pre_push_missing_base_cannot_enable_repository_wide_gate(tmp_path: Path):
     calls, _output = _hook_make_calls_for_change(
         tmp_path,
         "cli/tests/test_changed.py",
         missing_remote_base=True,
         environment={"GE_PRE_PUSH_FULL": "1"},
+        expect_success=False,
     )
-    assert calls == ["contracts check"]
+    assert calls == []
 
 
 def test_pre_push_static_failure_prevents_behavioral_checks(tmp_path: Path):
@@ -2224,11 +2222,13 @@ def test_review_receipt_refuses_when_the_merge_base_is_unknown(tmp_path: Path) -
     "path",
     ("newsvc/src/app.py", "newsvc/launch.sh", "newsvc/src/handler.js", "newsvc/a.mjs"),
 )
-def test_pre_push_runs_the_full_gate_for_unmapped_code(tmp_path: Path, path: str):
-    """Actions runs no tests, so code outside every surface cannot lean on CI."""
-    calls, output = _hook_make_calls_for_change(tmp_path, path)
+def test_pre_push_refuses_unmapped_code_without_a_repository_wide_fallback(
+    tmp_path: Path, path: str
+):
+    """Unknown code needs an owning surface without triggering every suite."""
+    calls, output = _hook_make_calls_for_change(tmp_path, path, expect_success=False)
 
-    assert calls == ["contracts check"]
+    assert calls == []
     assert "unmapped code" in output
     assert "runs in CI" not in output
 
@@ -2255,6 +2255,19 @@ def test_pre_push_follow_up_pushes_need_no_review_receipt(tmp_path: Path):
     assert "no application test surface" in output
 
 
+def _write_lock_test_classifier(repo: Path) -> None:
+    """Keep lock fixtures on one fake contract without needing a committed tree."""
+    scripts = repo / "scripts"
+    scripts.mkdir()
+    (scripts / "run_touched_tests.py").write_text(
+        "import os, pathlib, sys\n"
+        "if '--collect' in sys.argv:\n"
+        "    pathlib.Path(sys.argv[-1]).write_text('[\"README.md\"]')\n"
+        "elif '--run-gate' in sys.argv:\n"
+        "    os.execvp('make', ['make', 'contracts-temp'])\n"
+    )
+
+
 def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
     """The OS-backed clone lock must not strand future pushes after a crash."""
     source = Path(__file__).parents[2] / ".githooks" / "pre-push"
@@ -2265,6 +2278,7 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
     hook_dir.mkdir()
     hook = hook_dir / "pre-push"
     shutil.copy2(source, hook)
+    _write_lock_test_classifier(repo)
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -2276,7 +2290,7 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
     fake_make.chmod(0o755)
     env = os.environ | {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "GE_PRE_PUSH_FULL": "1",
+        "GE_PRE_PUSH_FULL": "0",
         "GIT_DIR": str(repo / ".git"),
         "GIT_WORK_TREE": str(repo),
     }
@@ -2328,6 +2342,7 @@ def test_pre_push_cleans_first_manifest_when_second_mktemp_fails(tmp_path: Path)
     hook_dir.mkdir()
     hook = hook_dir / "pre-push"
     shutil.copy2(source, hook)
+    _write_lock_test_classifier(repo)
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -2375,6 +2390,7 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
     hook_dir.mkdir()
     hook = hook_dir / "pre-push"
     shutil.copy2(source, hook)
+    _write_lock_test_classifier(repo)
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -2393,7 +2409,7 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
     stop_file = tmp_path / "gate.stop"
     env = os.environ | {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "GE_PRE_PUSH_FULL": "1",
+        "GE_PRE_PUSH_FULL": "0",
         "GE_GATE_PID_FILE": str(pid_file),
         "GE_GATE_STOP_FILE": str(stop_file),
         "GIT_DIR": str(repo / ".git"),
@@ -2439,7 +2455,7 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
             env=os.environ
             | {
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "GE_PRE_PUSH_FULL": "1",
+                "GE_PRE_PUSH_FULL": "0",
             },
             capture_output=True,
             text=True,

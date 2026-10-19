@@ -76,9 +76,13 @@ Check the transcript for the plugin reads before claiming a toolkit review.
 
 The first push runs the hook's changed-surface selector once: owning test suites,
 relevant contract targets and the selected language's static checks.
-This is broader than running only modified test files; language checks can remain
-project-wide, and unmapped code can select the full gate.
-Use `GE_PRE_PUSH_FULL=1 git push` only when a full gate is explicitly requested.
+Changed source selects its owning suites alongside explicit touched tests;
+shared Python runtime inputs select concrete reader and guard tests rather than
+all Python suites. Relevant dependency, lock, schema and static checks remain.
+Selected Python suites run serially. Unmapped source refuses the push with its
+paths so an owning test surface can be added; a missing PR base requires fetching
+it. Repository-wide test runs are disabled, including `GE_PRE_PUSH_FULL=1` and
+missing-classifier fallbacks.
 Review-round fixes keep the focused checks and `--no-verify` exception in CLAUDE.md.
 
 ## Quiet Codex PR watcher

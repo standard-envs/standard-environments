@@ -127,10 +127,68 @@ def test_shared_lint_configuration_does_not_invent_a_plugin_suite() -> None:
     assert gate.touched_surfaces(["packages/plugins/ruff.toml"]) == ([], False, [])
 
 
-def test_interpreter_pin_retains_every_python_suite() -> None:
-    """An interpreter change affects runtime tests across the Python workspace."""
-    assert gate.touched_surfaces([".python-version"]) == (
-        ["packages", "services", "cli"],
+@pytest.mark.parametrize(
+    "path", ["pyproject.toml", "uv.lock", ".python-version", "conftest.py"]
+)
+def test_shared_runtime_input_selects_readers_instead_of_every_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Shared runtime inputs retain concrete readers without expanding the workspace."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "cli/tests/test_runtime_contract.py"
+    reader.parent.mkdir(parents=True)
+    reader.write_text(f'INPUT = "{path}"\n')
+    assert gate.touched_surfaces([path]) == (
+        [str(reader.relative_to(tmp_path))],
+        False,
+        [],
+    )
+
+
+def test_unmapped_source_refuses_without_starting_any_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unknown source needs an explicit owning surface rather than all suites."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    with pytest.raises(ValueError, match="unmapped code"):
+        gate.execute_gate(["newsvc/src/app.py"])
+    assert commands == []
+
+
+def test_selected_python_suites_run_serially(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A selected owner must not expand to one worker per CPU."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.execute([], python_roots=["services/worker/tests"])
+    assert len(commands) == 1
+    assert "-n" not in commands[0]
+    assert commands[0][-3:] == ["pyproject.toml", "services/worker/tests", "-q"]
+
+
+def test_full_cli_option_cannot_select_repository_wide_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The removed command-line option must fail before running verification."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr("sys.argv", ["run_touched_tests.py", "--full", "paths.json"])
+    with pytest.raises(SystemExit) as result:
+        gate.main()
+    assert result.value.code == 2
+    assert commands == []
+
+
+def test_shared_runtime_input_keeps_the_changed_source_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Narrowing resolver inputs retains the suite of source changed beside them."""
+    monkeypatch.chdir(tmp_path)
+    assert gate.touched_surfaces(["uv.lock", "services/api/src/ge_api/main.py"]) == (
+        ["services/api/tests"],
         False,
         [],
     )
