@@ -694,4 +694,4 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 
 Changing the recipient is a one-line edit to `dev.auto.tfvars` and an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.
 
-The `NEXT_PUBLIC_GE_ZERO_URL` repository variable supplies the optional Zero endpoint to automatic web-image builds. Keep it absent until pilot runtime acceptance; changing this compiled value requires a fresh image version. The Zero runbook records activation and rollback.
+The `NEXT_PUBLIC_GE_ZERO_URL` repository variable supplies the optional Zero endpoint to automatic web-image builds and Deploy recovery builds. Keep it absent until pilot runtime acceptance; changing this compiled value requires a fresh image version. The Zero runbook records activation and rollback.

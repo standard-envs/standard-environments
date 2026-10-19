@@ -25,3 +25,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for Zero, replica, logical and WAL; no passage describes the optional display pilot or its capacity alerts. This deployment candidate changes no compute-usage meter. The note body was not reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T15:47:40Z"
+  kind: reread
+  status: pass
+  method: "Read optional URL propagation in both build-images.yml and Deploy recovery-build env, test parameterization and builder forwarding; unchanged runtime and runbook sections were not reverified."
+  details: "Automatic and recovery image builds read the same optional repository endpoint variable."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T15:47:40Z"
+  kind: reread
+  status: pass
+  method: "Read optional URL propagation in both build-images.yml and Deploy recovery-build env, test parameterization and builder forwarding; unchanged runtime and runbook sections were not reverified."
+  details: "Automatic and recovery image builds read the same optional repository endpoint variable."
