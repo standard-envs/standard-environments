@@ -993,3 +993,35 @@ def test_usage_refuses_more_cached_and_written_tokens_than_its_input() -> None:
             n_cache_write_tokens=50,
             n_output_tokens=1,
         )
+
+
+def test_openrouter_keeps_the_advertised_default_effort() -> None:
+    """A run with no chosen effort reasons at OpenRouter's default; the row keeps it."""
+    from ge_core.adapters.direct_openrouter_gateway import _catalog_model
+
+    recorded = json.loads(
+        (
+            Path(__file__).parent / "fixtures" / "openrouter-v1-models-2026-09-30.json"
+        ).read_text()
+    )
+    row = next(
+        m for m in recorded["data"] if m["id"] == "~anthropic/claude-sonnet-latest"
+    )
+    model = _catalog_model(row, datetime.now(UTC))
+    assert model.efforts == ("xhigh", "high", "medium", "low")
+    assert model.default_effort == "high"
+
+
+def test_openrouter_drops_a_default_effort_it_cannot_offer() -> None:
+    """`max` is never offered (LiteLLM maps it to xhigh), so it is no default either."""
+    from ge_core.adapters.direct_openrouter_gateway import _catalog_model
+
+    row = _minimal_row("deepseek/deepseek-v4.1-flash")
+    row["supported_parameters"] = ["reasoning_effort", "reasoning"]
+    row["reasoning"] = {
+        "supported_efforts": ["max", "high", "low"],
+        "default_effort": "max",
+    }
+    model = _catalog_model(row, datetime.now(UTC))
+    assert model.efforts == ("high", "low")
+    assert model.default_effort is None

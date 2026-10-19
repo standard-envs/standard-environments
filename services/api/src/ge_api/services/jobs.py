@@ -462,6 +462,38 @@ def _judge_rides_platform_gateway(selector: str | None) -> ModelProvider | None:
     return None
 
 
+def catalog_reasoning(model: CatalogModel | None) -> tuple[bool | None, str | None]:
+    """Whether a catalog row takes an effort and the provider's default for it;
+    a row that lists no efforts says nothing, so both stay unknown."""
+    if model is None or not model.efforts:
+        return None, None
+    return True, model.default_effort
+
+
+async def _with_catalog_reasoning(
+    intent: PlatformGatewayIntent, catalogs: ModelCatalogService | None
+) -> PlatformGatewayIntent:
+    """Freeze a platform route's catalog reasoning, so a run naming no effort shows the
+    provider's default; a catalog it cannot read freezes nothing and refuses nothing."""
+    if catalogs is None or intent.deployment_alias is not None:
+        return intent
+    model = intent.plan.gateway_model
+    try:
+        catalog = await catalogs.catalog(model.partition("/")[0])
+    except KeyError:
+        return intent
+    supports, default = catalog_reasoning(
+        next((m for m in catalog.models if m.harbor_model_name == model), None)
+    )
+    if supports is None:
+        return intent
+    return replace(
+        intent,
+        model_supports_reasoning=supports,
+        model_default_reasoning_effort=default,
+    )
+
+
 def _platform_gateway_intent(
     lifecycle: GatewayRouteLifecycle | None,
     *,
@@ -772,6 +804,8 @@ async def _litellm_byok_intent(
             ),
             catalog_endpoint=replay_route.catalog_endpoint,
             catalog_observed_at=replay_route.catalog_observed_at,
+            model_supports_reasoning=replay_route.model_supports_reasoning,
+            model_default_reasoning_effort=replay_route.model_default_reasoning_effort,
         )
     admitted_ref = credential.secret_ref
     catalog = await catalogs.catalog(
@@ -837,6 +871,8 @@ async def _litellm_byok_intent(
         ),
         catalog_endpoint=catalog.endpoint,
         catalog_observed_at=match.price.observed_at,
+        model_supports_reasoning=catalog_reasoning(match)[0],
+        model_default_reasoning_effort=catalog_reasoning(match)[1],
     )
 
 
@@ -3229,6 +3265,8 @@ async def submit_task_job(
             judge_credential_id=judge_credential_id,
             compaction=compaction,
         )
+        if gateway_intent is not None:
+            gateway_intent = await _with_catalog_reasoning(gateway_intent, catalogs)
     if (
         not may_spend_platform
         and gateway_intent is not None

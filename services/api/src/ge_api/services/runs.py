@@ -1100,7 +1100,7 @@ type _FrozenModel = tuple[
     str | None,
     SelfHostedReasoningRead,
     SamplingValues | None,
-    LoadSettingValues,
+    LoadSettingValues | None,
     int | None,
 ]
 
@@ -1109,7 +1109,7 @@ async def _self_hosted_models_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> dict[UUID, _FrozenModel]:
     """The quant, reasoning, sampling, load settings and lanes each self-hosted job
-    froze on its route."""
+    froze on its route, and the reasoning a catalog route froze."""
     if not job_ids:
         return {}
     rows = await session.execute(
@@ -1124,17 +1124,21 @@ async def _self_hosted_models_by_job(
             *sampling_columns(JobGatewayRoute, "model_sampling_"),
         ).where(JobGatewayRoute.job_id.in_(job_ids))
     )
-    return {
-        job_id: (
-            quantization,
-            SelfHostedReasoningRead(supports=supports, default_effort=default),
-            sampling_from(frozen[len(LOAD_SETTINGS) :]),
-            load_settings_from(frozen[: len(LOAD_SETTINGS)]),
-            lanes,
-        )
-        for job_id, entry, quantization, supports, default, lanes, *frozen in rows
-        if is_self_hosted_alias(entry)
-    }
+    frozen_models: dict[UUID, _FrozenModel] = {}
+    for job_id, entry, quantization, supports, default, lanes, *frozen in rows:
+        reasoning = SelfHostedReasoningRead(supports=supports, default_effort=default)
+        if is_self_hosted_alias(entry):
+            frozen_models[job_id] = (
+                quantization,
+                reasoning,
+                sampling_from(frozen[len(LOAD_SETTINGS) :]),
+                load_settings_from(frozen[: len(LOAD_SETTINGS)]),
+                lanes,
+            )
+        elif supports is not None:
+            # A catalog route freezes only its reasoning: the provider's default effort.
+            frozen_models[job_id] = (None, reasoning, None, None, None)
+    return frozen_models
 
 
 async def retained_trial_cost_totals(
