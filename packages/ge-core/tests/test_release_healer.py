@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).parent / "fixtures" / "release_healer" / "runs-2026-10-19.json"
 INCIDENT = "4d8daa516b51aadb28c4d3b271ca95b52cd3b0a8"
@@ -67,9 +69,18 @@ def _snap(
     return healer.Snapshot(tip=tip, paused=paused, runs=runs, jobs=jobs)
 
 
-#: The title this PR's `run-name` gives f4b630708's Deploy (recorded as "Deploy").
+#: Deploy's run-name, which names the Migrate run a Deploy followed.
+RUN_NAME = yaml.safe_load((ROOT / ".github" / "workflows" / "deploy.yml").read_text())[
+    "run-name"
+]
+#: The title that run-name gives f4b630708's Deploy (recorded before it as "Deploy").
 DEPLOYED = {
-    39311005316: {"display_title": f"Deploy Migrate database Build images {HEALTHY}"}
+    39311005316: {
+        "display_title": RUN_NAME.replace(
+            "${{ github.event.workflow_run.display_title || inputs.release }}",
+            f"Migrate database Build images {HEALTHY}",
+        )
+    }
 }
 #: At 16:10 GitHub still showed the Build run open, though both its jobs had ended.
 STUCK_BUILD = {
@@ -460,3 +471,23 @@ def test_an_unset_pause_variable_reads_as_unpaused() -> None:
         )
 
     assert healer._paused(healer.REPO, gh) is False
+
+
+def test_deploy_names_the_migrate_run_it_followed() -> None:
+    """Review: the healer matches a Deploy by its title, so the title is pinned to
+    Deploy's run-name, not written by hand in the fixture."""
+    assert DEPLOYED[39311005316]["display_title"].endswith(HEALTHY)
+
+
+def test_what_beast_runs_from_its_release_worktree_is_deployable() -> None:
+    """Codex review P1: Deploy runs release.sh only for a deployable change, so a
+    healer-only fix must count or it never reaches beast."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import deploy_decide
+
+    beast = sorted(
+        str(path.relative_to(ROOT)) for path in (ROOT / "infra" / "beast").iterdir()
+    )
+    runs = ["scripts/release_healer.py", *beast]
+
+    assert deploy_decide.deployable(runs) == runs

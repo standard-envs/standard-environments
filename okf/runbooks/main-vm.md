@@ -419,7 +419,9 @@ When `main` moves mid-chain:
 Deploy reuses the merge's `sha-<commit>` digest when the registry says it exists, builds
 when it answers "not found", and stops on any other registry error rather than overwrite
 the tag. The root `pyproject.toml`, `.python-version` and `.nvmrc` count as deployable, since the
-image builds and beast's `uv sync` read them.
+image builds and beast's `uv sync` read them, and so do `infra/beast/` and
+`scripts/release_healer.py`, which beast runs from its release worktree: a healer-only fix
+reaches beast through Deploy's `release.sh` like any other.
 
 #### Tracing a merge's release
 
