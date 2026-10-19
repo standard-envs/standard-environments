@@ -22,7 +22,7 @@ it("shares an in-flight authorized detail while reading the verifier's current r
   const shared = client.fetchQuery(trialDetailQuery(TRIAL, "owner"));
   const verifier = client.fetchQuery(trialVerifierQuery(client, TRIAL, "owner"));
   resolveDetail(trialDetail(TRIAL, {
-    rewards: [{ dimension: "reward", value: 0.25, status: "scored" }],
+    rewards: [{ dimension: "reward", value: 0.25, status: "scored", error: null }],
   }));
   await shared;
   expect((await verifier)?.reward).toEqual({ reward: 0.75 });
