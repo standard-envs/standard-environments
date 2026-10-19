@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/docs-adr-0008-sweep-scope"
+  at: "2026-10-19T15:36:28Z"
+  kind: reread
+  status: pass
+  method: "Read Decision 2 against services/credentials.py refresh_expiring_subscription_credentials and _due_by_row, which select every SUBSCRIPTION_REFRESH pair; the rest of the note was not re-read."
+  details: "Decision 2's sweep scope named only openai/oauth_subscription; it now names every SUBSCRIPTION_REFRESH pair, Codex and Grok (CodeRabbit on #1080)."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/docs-adr-0008-sweep-scope"
+  at: "2026-10-19T15:43:00Z"
+  kind: reread
+  status: pass
+  method: "Read Decision 2 against refresh_expiring_subscription_credentials (limit=SWEEP_BATCH_LIMIT, exclude) and ge_worker/service.py's sweep call (backoff set plus running native-auth agent credentials)."
+  details: "Decision 2 now states the per-pass batch limit and the backoff and running-job exclusions (CodeRabbit on #1084)."
