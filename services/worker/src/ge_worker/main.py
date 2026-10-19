@@ -25,10 +25,6 @@ from typing import Any
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.worker import Worker
-from temporalio.worker.workflow_sandbox import (
-    SandboxedWorkflowRunner,
-    SandboxRestrictions,
-)
 
 from ge_api.db.session import (
     dispose_engine,
@@ -42,7 +38,7 @@ from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings, get_api_settings
-from ge_api.temporal_client import connect_temporal
+from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
@@ -334,20 +330,6 @@ def split_activities(
         if (activity_name(fn) or "").startswith(JOB_ACTIVITY_PREFIX)
     ]
     return job, [fn for fn in handlers if fn not in job]
-
-
-# Libraries, not workflow code: re-importing them for every new run held the loop past
-# Temporal's 2 s deadlock timer when several runs started together (#1075).
-WORKFLOW_RUNNER = SandboxedWorkflowRunner(
-    restrictions=SandboxRestrictions.default.with_passthrough_modules(
-        "ge_core",
-        "pydantic",
-        "pydantic_core",
-        "annotated_types",
-        "typing_inspection",
-        "typing_extensions",
-    )
-)
 
 
 def _worker(

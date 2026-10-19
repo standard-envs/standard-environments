@@ -424,6 +424,11 @@ Local-lane image staging runs in the worker's launch, and its `LocalImageUnavail
 (including `ImagePlatformUnavailable`) fails the job as `environment_image_unavailable`
 without retry (`ge_worker.service`); no workflow or activity contract changed.
 
+Every Worker, the job worker's and the orchestrator's, runs workflows with `WORKFLOW_RUNNER`
+(`ge_api/temporal_client.py`), which passes `ge_core` and pydantic through the sandbox so a new
+run does not re-import them on the event loop; that re-import caused the `TMPRL1101` deadlocks of
+issue #1075 (`okf/runbooks/worker-loop.md`, Workflow sandbox).
+
 ## Server
 
 Self-hosted open-source Temporal 1.31.2 on the `ge-dev-temporal` VM, with

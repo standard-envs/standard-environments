@@ -8,7 +8,7 @@ import signal
 
 from temporalio.worker import Worker
 
-from ge_api.temporal_client import connect_temporal
+from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.config import get_settings
 from ge_core.process_logging import configure_process_logging
 
@@ -51,6 +51,7 @@ async def run() -> None:
             RunnerPublicationWorkflow,
         ],
         activities=[*activities.all(), *images.all()],
+        workflow_runner=WORKFLOW_RUNNER,
     )
     logger.info(
         "dataset worker starting namespace=%s queue=%s",

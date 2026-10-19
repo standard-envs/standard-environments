@@ -6,6 +6,7 @@ import pytest
 from temporalio import workflow
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
+from ge_api.temporal_client import WORKFLOW_RUNNER
 from ge_core.config import TemporalSettings
 from ge_worker import main as worker_main
 from ge_worker.activities import JobActivities
@@ -29,7 +30,7 @@ def test_every_worker_runs_its_workflows_in_the_shared_sandbox(
 
     worker_main._worker(object(), scope, "q", activities, WorkerSettings())  # type: ignore[arg-type]
 
-    assert built[0]["workflow_runner"] is worker_main.WORKFLOW_RUNNER
+    assert built[0]["workflow_runner"] is WORKFLOW_RUNNER
 
 
 async def test_a_new_run_costs_a_fraction_of_reimporting_its_libraries() -> None:
@@ -46,4 +47,4 @@ async def test_a_new_run_costs_a_fraction_of_reimporting_its_libraries() -> None
             times.append(time.perf_counter() - start)
         return min(times)
 
-    assert cost(worker_main.WORKFLOW_RUNNER) < cost(SandboxedWorkflowRunner()) / 3
+    assert cost(WORKFLOW_RUNNER) < cost(SandboxedWorkflowRunner()) / 3

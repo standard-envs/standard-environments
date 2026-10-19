@@ -35,3 +35,23 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because ge_worker/main.py changed (a workflow_runner argument on its three Worker calls). Searched each note for sandbox, workflow_runner and passthrough: none names the Temporal workflow sandbox. Not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-temporal-sandbox-passthrough"
+  at: "2026-10-19T18:30:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Errors and history section and the new sandbox paragraph against ge_api/temporal_client.py's WORKFLOW_RUNNER and the five Worker calls in ge_worker/main.py, ge_orchestrator/main.py and runner_main.py; re-read worker-loop.md's Workflow sandbox section after moving the runner. Other sections not re-read."
+  details: "WORKFLOW_RUNNER moved to ge_api.temporal_client and is used by the orchestrator's two Workers too."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-temporal-sandbox-passthrough"
+  at: "2026-10-19T18:30:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Errors and history section and the new sandbox paragraph against ge_api/temporal_client.py's WORKFLOW_RUNNER and the five Worker calls in ge_worker/main.py, ge_orchestrator/main.py and runner_main.py; re-read worker-loop.md's Workflow sandbox section after moving the runner. Other sections not re-read."
+  details: "WORKFLOW_RUNNER moved to ge_api.temporal_client and is used by the orchestrator's two Workers too."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/fix-temporal-sandbox-passthrough"
+  at: "2026-10-19T18:30:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the orchestrator entrypoints gained a workflow_runner argument. Searched the ADR for sandbox, passthrough and Worker: it does not describe Worker construction. Not otherwise re-read."

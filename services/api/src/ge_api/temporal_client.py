@@ -12,6 +12,10 @@ from pathlib import Path
 from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, TLSConfig
+from temporalio.worker.workflow_sandbox import (
+    SandboxedWorkflowRunner,
+    SandboxRestrictions,
+)
 
 from ge_core.config import TemporalSettings
 from ge_core.runner_images import (
@@ -23,6 +27,19 @@ from ge_core.runner_publications import (
     public_key,
     publication_authority,
     verify_publication,
+)
+
+# Libraries, not workflow code: re-importing them for every new run held the loop past
+# Temporal's 2 s deadlock timer when several runs started together (#1075).
+WORKFLOW_RUNNER = SandboxedWorkflowRunner(
+    restrictions=SandboxRestrictions.default.with_passthrough_modules(
+        "ge_core",
+        "pydantic",
+        "pydantic_core",
+        "annotated_types",
+        "typing_inspection",
+        "typing_extensions",
+    )
 )
 
 
