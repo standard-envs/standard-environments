@@ -11,7 +11,7 @@ export function queryServerPort(environment: NodeJS.ProcessEnv = process.env): n
   return port;
 }
 
-/** Keep writable operator databases beside the explicitly configured replica, outside /tmp. */
+/** Keep writable operator databases on the explicitly configured replica volume. */
 export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): string {
   if (!environment.ZERO_REPLICA_FILE) throw new Error('ZERO_REPLICA_FILE is required');
   return dirname(environment.ZERO_REPLICA_FILE);
