@@ -265,7 +265,7 @@ def ungraded_agent_timeout(
     # Review: no verifier-emitted 0 is required. The principal's rule is that a
     # timed-out attempt is finished and, with no reward, scores 0, whatever it did
     # (hung, unknown usage); a deliberate timeout earns the lowest grade, so nothing
-    # is gained. NOT SCORED, reward errors and refused evidence still fail it.
+    # is gained. NOT SCORED and reward errors still fail it.
     return not dimensions and not (verifier and verifier.get("rewards"))
 
 

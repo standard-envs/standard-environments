@@ -1458,7 +1458,7 @@ it("removes retry controls after the eligible failed set is exhausted", async ()
 });
 
 it("shows a finished group the cohort does not count as a state, and a failed read as an error", async () => {
-  const reason = "Not comparable: every run must finish with a receipt-attested result.";
+  const reason = "Not comparable: every run must finish with a graded result.";
   const finished = groupWire({
     comparison_fingerprint: {
       version: "ge.comparison-fingerprint/v1",

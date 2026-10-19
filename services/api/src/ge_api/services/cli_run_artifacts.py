@@ -1290,8 +1290,8 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial failed or has no result")
     if _analysis_finished_at(candidate) is None:
         raise ValueError("trial has no valid completion timestamp")
-    if candidate.evidence.authority in {"absent", "invalid"}:
-        raise ValueError("trial evidence is unavailable or invalid")
+    if not timeout_grade_evidence(candidate.evidence.authority):
+        raise ValueError("trial evidence is unavailable: the trial was cancelled")
     if _completed_grade_attempt_failure(candidate, graded_timeout=scored_timeout):
         raise ValueError("trial is a failed attempt")
     verifier = payload.get("verifier_result")

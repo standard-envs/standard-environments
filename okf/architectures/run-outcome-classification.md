@@ -897,7 +897,7 @@ grades.
 
 A finished group with a failed run is in no cohort, on any lane:
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
-finish with a receipt-attested result.", and the runs table shows that sentence in
+finish with a graded result.", and the runs table shows that sentence in
 the cohort box as plain text, not as an error (2026-10-07).
 
 What each lane stamps, and why the rule changed on 2026-10-06. GCP Batch earns

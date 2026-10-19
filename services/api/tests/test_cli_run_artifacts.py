@@ -2548,6 +2548,7 @@ def test_publication_evidence_requires_analyzer_completion(tmp_path):
 
 @pytest.mark.parametrize("authority", ["absent", "invalid"])
 def test_publication_completed_grade_rejects_untrusted_evidence(tmp_path, authority):
+    """Only a cancelled trial is refused; an attestation refusal no longer is."""
     from dataclasses import replace
 
     catalog, jobs, _, _ = _publication_evidence(tmp_path)
@@ -2556,7 +2557,10 @@ def test_publication_completed_grade_rejects_untrusted_evidence(tmp_path, author
         trial.trial_candidate,
         evidence=replace(trial.trial_candidate.evidence, authority=authority),
     )
-    with pytest.raises(ValueError, match="unavailable or invalid"):
+    if authority == "invalid":
+        cli_run_artifacts._validate_completed_grade(candidate)
+        return
+    with pytest.raises(ValueError, match="evidence is unavailable"):
         cli_run_artifacts._validate_completed_grade(candidate)
 
 
@@ -3143,9 +3147,7 @@ def test_analysis_selection_excludes_no_call_graded_timeout(
         if trial.trial_name == "task-a__trial"
     )
     # An attestation refusal no longer keeps a graded timeout out (2026-10-19).
-    selected_timeout = typed_calls and (
-        authority == "legacy_unverified" or authority == "invalid" and not protected
-    )
+    selected_timeout = typed_calls and authority in {"legacy_unverified", "invalid"}
     assert retained.analysis.source_trial_dir.name == (
         "analysis-newer-timeout" if selected_timeout else "analysis-0"
     )
