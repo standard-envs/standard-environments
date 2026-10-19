@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+
+test('first boot installs a retrying service before attempting to retrieve an unpublished secret', () => {
+  const startup = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+  assert.match(startup, /Restart=on-failure/);
+  assert.match(startup, /StartLimitIntervalSec=0/);
+  assert.match(startup, /ExecStartPre=.*mountpoint -q \/var\/lib\/ge-zero/);
+  assert.match(startup, /ExecStart=\/usr\/local\/bin\/ge-zero-start/);
+  assert.match(startup, /systemctl enable --now --no-block ge-zero.service/);
+  assert.ok(!startup.includes('versions/latest:access'), 'secret access belongs in the retrying service');
+});
+
+test('a missing first secret version retries with a fresh token and starts after publication', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ge-zero-start-'));
+  const bin = join(directory, 'bin');
+  const config = join(directory, 'config');
+  mkdirSync(bin);
+  mkdirSync(config);
+  const curl = `#!/usr/bin/env bash
+set -euo pipefail
+for url in "$@"; do :; done
+case "$url" in
+  */project/project-id) echo test-project ;;
+  */default/token)
+    count=0
+    if test -f "$TEST_STATE/tokens"; then count=$(cat "$TEST_STATE/tokens"); fi
+    count=$((count + 1))
+    echo "$count" >"$TEST_STATE/tokens"
+    echo '{"access_token":"fresh-token-'"$count"'"}' ;;
+  */attributes/ge-zero-env-secret) echo env ;;
+  */attributes/ge-zero-registry) echo registry.example.test ;;
+  */versions/latest:access)
+    test -f "$TEST_STATE/published" || exit 22
+    cat "$TEST_STATE/published" ;;
+  *) exit 99 ;;
+esac
+`;
+  const docker = `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
+if test "$1" = login; then cat >"$TEST_STATE/login-token"; fi
+`;
+  writeFileSync(join(bin, 'curl'), curl);
+  writeFileSync(join(bin, 'docker'), docker);
+  chmodSync(join(bin, 'curl'), 0o700);
+  chmodSync(join(bin, 'docker'), 0o700);
+  const options = {encoding: 'utf8' as const, env: {...process.env, PATH: `${bin}:${process.env.PATH}`,
+    GE_ZERO_CONFIG_DIR: config, TEST_STATE: directory}};
+  const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
+  try {
+    const missing = spawnSync('bash', [helper.pathname], options);
+    assert.notEqual(missing.status, 0, missing.stderr);
+    assert.equal(existsSync(join(config, 'zero.env')), false);
+    assert.equal(existsSync(join(config, 'zero.env.new')), false);
+    assert.equal(existsSync(join(directory, 'docker-calls')), false);
+    const environment = 'ZERO_ADMIN_PASSWORD=fixture-only\n';
+    writeFileSync(join(directory, 'published'), JSON.stringify({payload: {data: Buffer.from(environment).toString('base64')}}));
+    const retry = spawnSync('bash', [helper.pathname], options);
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(readFileSync(join(config, 'zero.env'), 'utf8'), environment);
+    assert.equal(statSync(join(config, 'zero.env')).mode & 0o777, 0o600);
+    assert.equal(readFileSync(join(directory, 'tokens'), 'utf8').trim(), '2');
+    assert.equal(readFileSync(join(directory, 'login-token'), 'utf8'), 'fresh-token-2');
+    const calls = readFileSync(join(directory, 'docker-calls'), 'utf8');
+    assert.match(calls, /compose .* pull/);
+    assert.match(calls, /compose .* up --detach --wait/);
+    rmSync(join(directory, 'published'));
+    const unavailable = spawnSync('bash', [helper.pathname], options);
+    assert.notEqual(unavailable.status, 0);
+    assert.equal(readFileSync(join(config, 'zero.env'), 'utf8'), environment);
+    assert.equal(existsSync(join(config, 'zero.env.new')), false);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
+test('Docker trusts only the pinned signing key before adding its package source', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ge-zero-key-'));
+  const bin = join(directory, 'bin');
+  const etc = join(directory, 'etc');
+  mkdirSync(bin);
+  mkdirSync(join(etc, 'apt', 'sources.list.d'), {recursive: true});
+  const fixture = 'reviewed Docker signing key fixture\n';
+  const digest = createHash('sha256').update(fixture).digest('hex');
+  const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+  const install = source.slice(0, source.indexOf('install -d -m 0700 /etc/ge-zero'))
+    .replaceAll('/etc/', `${etc}/`).replaceAll('1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570', digest);
+  const script = join(directory, 'install.sh');
+  writeFileSync(script, `command() { if test "$1" = -v && test "$2" = docker; then return 1; fi; builtin command "$@"; }\n${install}`);
+  writeFileSync(join(bin, 'curl'), '#!/usr/bin/env bash\nset -eu\nwhile test "$1" != -o; do shift; done\nprintf "%s" "$TEST_KEY" >"$2"\n');
+  writeFileSync(join(bin, 'apt-get'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/apt-calls"\n');
+  writeFileSync(join(bin, 'sha256sum'), '#!/usr/bin/env bash\nexec shasum -a 256 "$@"\n');
+  for (const name of ['curl', 'apt-get', 'sha256sum']) chmodSync(join(bin, name), 0o700);
+  const env = {...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_STATE: directory};
+  try {
+    const rejected = spawnSync('bash', [script], {encoding: 'utf8', env: {...env, TEST_KEY: 'replacement key'}});
+    assert.notEqual(rejected.status, 0, 'a substituted key must fail before trusting packages');
+    assert.equal(existsSync(join(etc, 'apt', 'sources.list.d', 'docker.list')), false);
+    assert.equal(existsSync(join(directory, 'apt-calls')), false);
+    const accepted = spawnSync('bash', [script], {encoding: 'utf8', env: {...env, TEST_KEY: fixture}});
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.equal(readFileSync(join(etc, 'apt', 'keyrings', 'docker.asc'), 'utf8'), fixture);
+    assert.match(readFileSync(join(directory, 'apt-calls'), 'utf8'), /install/);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
+test('Docker restoration requires the persistent data mount on every boot', () => {
+  const source = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+  assert.match(source, /\/etc\/fstab/);
+  assert.match(source, /docker\.service\.d\/ge-zero-data\.conf/);
+  assert.match(source, /RequiresMountsFor=\/var\/lib\/ge-zero/);
+  assert.ok(source.indexOf('RequiresMountsFor=/var/lib/ge-zero') < source.indexOf('systemctl enable --now'));
+});

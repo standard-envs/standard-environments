@@ -305,7 +305,7 @@ async def get_current_user(request: Request) -> Principal:
 #: Methods that only read; an account with no name may still view.
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
 #: Lookups sent as POST only to carry an id list; they create nothing. Add new ones.
-_READ_POSTS = frozenset({"/runs/by-tasks", "/custom-benchmarks/match"})
+_READ_POSTS = frozenset({"/runs/by-tasks", "/custom-benchmarks/match", "/sync/token"})
 
 
 def require_complete_profile(request: Request, principal: Principal) -> None:

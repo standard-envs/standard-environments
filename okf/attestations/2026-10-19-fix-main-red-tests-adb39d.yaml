@@ -1,0 +1,7 @@
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-main-red-tests"
+  at: "2026-10-19T14:43:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because test_jobs_api.py changed. Searched the body for DeepSeek, cache_read and price: no match, so the one changed assertion (a DeepSeek route records the row's 0.006/M cache-hit price) touches nothing it states. Not re-read otherwise."
+  details: "test_jobs_api.py asserts DeepSeek's cache-read price from #1052; the note's text is unchanged."

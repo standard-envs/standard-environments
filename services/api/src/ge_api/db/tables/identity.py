@@ -66,6 +66,9 @@ class User(Base):
     )
     #: 461: the user's own cap on one run's gateway spend; NULL is no cap.
     max_spend_per_run_usd: Mapped[float | None] = mapped_column(sa.Float)
+    display_scrub_generation: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, default=0, server_default="0"
+    )
     created_at: Mapped[datetime] = created_at()
 
 

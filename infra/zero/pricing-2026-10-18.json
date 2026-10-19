@@ -1,0 +1,29 @@
+{
+  "source": "Cloud Billing Catalog API v1 services/6F81-5844-456A/skus?currencyCode=USD",
+  "verified_at": "2026-10-18T23:43:08Z",
+  "effective_time": "2026-10-18T07:00:00Z",
+  "region": "us-east1",
+  "currency": "USD",
+  "compute": {
+    "core_sku": "CF4E-A0C7-E3BF",
+    "core_hourly": 0.02181159,
+    "ram_sku": "F449-33EC-A5EF",
+    "ram_gib_hourly": 0.00292353,
+    "vcpus": 2,
+    "ram_gib": 8,
+    "monthly_hours": 730,
+    "monthly_usd": 48.9183366
+  },
+  "disk_and_ip_web_price_usd_monthly": {
+    "ssd_50_gib": 8.5,
+    "balanced_boot_20_gib": 2.0,
+    "ipv4_730_hours": 3.65
+  },
+  "subtotal_usd_monthly": 63.0683366,
+  "exclusions": [
+    "network traffic",
+    "logging",
+    "Cloud SQL WAL/storage growth",
+    "backups"
+  ]
+}

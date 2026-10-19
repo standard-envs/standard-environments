@@ -686,7 +686,7 @@ def test_a_symlinked_step_folder_is_refused_not_followed(tmp_path: Path) -> None
 
 
 class _TaskSession:
-    """The two session reads `read_task_workspace` makes, without a database."""
+    """Workspace source reads and derived writes without a database."""
 
     def __init__(self, task) -> None:
         """A session that returns *task*."""
@@ -701,6 +701,10 @@ class _TaskSession:
         """No row, for any lookup."""
         del model, key
         return None
+
+    async def execute(self, statement):
+        """Accept the derived display upsert while testing storage admission alone."""
+        del statement
 
 
 class _GatedStorage:
@@ -880,7 +884,7 @@ async def test_workspace_distinct_revisions_obey_the_concurrency_bound(
     )
 
 
-async def test_workspace_reads_storage_on_every_request(
+async def test_workspace_reuses_prepared_revision_between_requests(
     api_app,
     client,
     session,
@@ -888,8 +892,7 @@ async def test_workspace_reads_storage_on_every_request(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
-    """No process cache: a second request reads the store again, so every
-    replica answers from the same source (red before SN-U4: it was cached)."""
+    """A second request uses the verified prepared revision without storage I/O."""
     root = write_bundle(tmp_path / "uncached-workspace")
     (root / "instruction.md").write_text(f"Uncached instruction {uuid4()}.\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
@@ -921,7 +924,7 @@ async def test_workspace_reads_storage_on_every_request(
     assert second.status_code == 200, second.text
     assert second.json() == first.json()
     assert after_first > 0
-    assert reads.count(task.archive_digest) == 2 * after_first
+    assert reads.count(task.archive_digest) == after_first
 
 
 async def test_workspace_refuses_excess_criterion_files_before_reading_them(
@@ -1130,3 +1133,37 @@ async def test_layered_workspace_fetches_native_rubric_blobs(
         assert projection["criteria"][0]["statement"] == "States RMS is 1.00"
     else:
         assert projection["rubric_documents"] == [{"path": path, "content": content}]
+
+
+async def test_cold_workspace_source_change_cannot_publish_old_content(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """A source replacement during object reads must never publish its old display."""
+    from ge_api.db.tables import TaskDisplayProjection
+    from ge_api.services.authoring import AuthoringStorageUnavailable
+
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            owner,
+            write_bundle(tmp_path / "cold-source-change"),
+            layered=True,
+        )
+    ).task
+    original = task_workspace_service._produce_projection
+
+    async def changed(storage, archive_digest, expected_digest):
+        """Replace the source after projecting the original immutable bundle."""
+        projection = await original(storage, archive_digest, expected_digest)
+        task.archive_digest = "sha256:" + "f" * 64
+        await session.flush()
+        return projection
+
+    monkeypatch.setattr(task_workspace_service, "_produce_projection", changed)
+    with pytest.raises(AuthoringStorageUnavailable, match="source changed"):
+        await task_workspace_service.read_task_workspace(
+            session, bundle_storage, owner, task.task_id
+        )
+    assert await session.get(TaskDisplayProjection, task.task_id) is None

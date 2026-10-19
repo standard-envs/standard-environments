@@ -23001,6 +23001,47 @@
         "title": "SubmissionTarget",
         "type": "string"
       },
+      "SyncAuthorizationRequest": {
+        "description": "A bounded set; empty requests still revalidate the caller's identity.",
+        "properties": {
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/SyncResource"
+            },
+            "maxItems": 100,
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "title": "SyncAuthorizationRequest",
+        "type": "object"
+      },
+      "SyncResource": {
+        "description": "One opaque resource selected by a visible page or viewport.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "trial",
+              "job",
+              "run_group"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "SyncResource",
+        "type": "object"
+      },
       "SystemErrorKind": {
         "enum": [
           "rate_limit",
@@ -40612,6 +40653,83 @@
         ]
       }
     },
+    "/sync/authorize": {
+      "post": {
+        "description": "Re-resolve current identity and issue revocable grants from existing policies.",
+        "operationId": "authorize",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncAuthorizationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Authorize",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Authorize",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/sync/token": {
+      "post": {
+        "description": "Exchange a signed-in session for a five-minute replica-only token.",
+        "operationId": "token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "title": "Response Token",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Token",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
     "/task-qa/benchmarks/{benchmark_id}/analyze-context": {
       "post": {
         "description": "Preview exact Analyze evidence without changing a chat or running compute.",
@@ -44570,6 +44688,206 @@
           }
         },
         "summary": "One trace, whole and scrubbed, as a file",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/display": {
+      "get": {
+        "description": "Read current authorized metadata without opening retained artifact storage.",
+        "operationId": "getTrialDisplay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "artifact_path",
+            "required": false,
+            "schema": {
+              "default": "agent/trajectory.json",
+              "title": "Artifact Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Gettrialdisplay",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepared completed trajectory metadata",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/display/chunks": {
+      "get": {
+        "description": "Authorize every bounded page and never mix fragments from different revisions.",
+        "operationId": "getTrialDisplayChunks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "artifact_path",
+            "required": false,
+            "schema": {
+              "default": "agent/trajectory.json",
+              "title": "Artifact Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "maximum": 16,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Gettrialdisplaychunks",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page prepared trajectory step fragments",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/display/retry": {
+      "post": {
+        "description": "Restart a bounded preparation attempt only after an explicit viewer request.",
+        "operationId": "retryTrialDisplay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "artifact_path",
+            "required": false,
+            "schema": {
+              "default": "agent/trajectory.json",
+              "title": "Artifact Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Retrytrialdisplay",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry completed trajectory preparation",
         "tags": [
           "trials"
         ]

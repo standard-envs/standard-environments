@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import copy
-import tomllib
 from dataclasses import dataclass
 from threading import Lock
-from typing import Any
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
@@ -34,6 +31,17 @@ from ge_api.services.authoring_criteria import (
 )
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.task_capabilities import read_task_capabilities
+from ge_api.services.task_config import (
+    effective_verifier_modes as effective_verifier_modes,
+)
+from ge_api.services.task_config import (
+    parsed_task_toml as parsed_task_toml,
+)
+from ge_api.services.task_display import (
+    store_task_display,
+    stored_task_display,
+    task_source_revision,
+)
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
     DIGEST_FILES,
@@ -77,38 +85,6 @@ class TaskWorkspace:
     can_edit: bool
     can_save_private: bool = False
     can_run: bool = False
-
-
-def parsed_task_toml(
-    task_toml: str,
-) -> tuple[dict[str, Any] | None, dict[str, object] | None]:
-    """The parsed task.toml and Harbor's verifier modes; each None when a stored file no
-    longer parses or no longer passes the pinned Harbor's validation."""
-    try:
-        config = tomllib.loads(task_toml)
-    except tomllib.TOMLDecodeError:
-        return None, None
-    try:
-        return config, effective_verifier_modes(config)
-    except ValueError:
-        return config, None
-
-
-def effective_verifier_modes(config: dict[str, object]) -> dict[str, object]:
-    """Harbor's verifier mode for the task and for each step, as a run resolves them;
-    a step with no mode of its own inherits the task's."""
-    from harbor.models.task.config import TaskConfig
-    from harbor.models.task.verifier_mode import (
-        resolve_step_verifier_mode,
-        resolve_task_verifier_mode,
-    )
-
-    # Harbor's before-validators rewrite the mapping they get; keep the caller's intact.
-    task = TaskConfig.model_validate(copy.deepcopy(config))
-    return {
-        "task": resolve_task_verifier_mode(task).value,
-        "steps": [resolve_step_verifier_mode(task, s).value for s in task.steps or []],
-    }
 
 
 def _read_text(path: TaskPath, *, label: str) -> str:
@@ -307,9 +283,26 @@ async def read_task_workspace(
     if task.archive_digest is None:
         raise AuthoringValidationError("task bundle is absent from object storage")
     cache_key = (task.task_id, task.archive_digest, task.digest)
-    projection = await await_without_cancelling(
-        _projection_task(storage, task.archive_digest, task.digest, cache_key)
-    )
+    projection = await stored_task_display(session, task)
+    if projection is None:
+        revision = task_source_revision(task)
+        projection = await await_without_cancelling(
+            _projection_task(storage, task.archive_digest, task.digest, cache_key)
+        )
+        current = await session.scalar(
+            sa.select(Task)
+            .where(Task.task_id == task_id, visible_to(principal))
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if current is None:
+            raise AuthoringNotFound(f"no task {task_id}")
+        if task_source_revision(current) != revision:
+            raise AuthoringStorageUnavailable(
+                "task source changed during preparation; retry"
+            )
+        task = current
+        await store_task_display(session, task, projection)
     instruction, task_toml, criteria = projection
     validity_gate = await session.get(ValidityGateResult, task.task_id)
     capabilities = await read_task_capabilities(session, task, principal)

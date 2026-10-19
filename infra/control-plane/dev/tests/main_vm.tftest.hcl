@@ -288,7 +288,7 @@ run "the_connection_alert_reaches_an_operator_when_one_is_named" {
   assert {
     condition = (
       length(google_monitoring_alert_policy.cloud_sql_connections["ge-dev-main"].notification_channels) == 1
-      && google_monitoring_notification_channel.alerts["ops@example.com"].labels.email_address == "ops@example.com"
+      && google_monitoring_notification_channel.alerts["primary"].labels.email_address == "ops@example.com"
     )
     error_message = "With alert_email set, the 300-connection alert emails that address."
   }

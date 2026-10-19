@@ -1,5 +1,8 @@
 "use client";
 
+import { TranscriptReadContext, type TranscriptReadState } from "@/data/prepared-display-hooks";
+import { TranscriptReadStatus } from "@/components/transcript-read-status";
+
 /**
  * The contributor workbench (SPEC §6.4 screen 1).
  *
@@ -183,7 +186,7 @@ export function Workbench({
     }),
     [run.job?.environment, run.job?.lastError],
   );
-  const { resources, actions, isLoading, error } = useWorkspace(
+  const { resources, actions, isLoading, error, transcriptRead } = useWorkspace(
     taskId,
     activeTrial,
     intents,
@@ -527,6 +530,7 @@ export function Workbench({
               error={run.unavailableReason}
             />
           ) : activeTrial && !configuring ? (
+            <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               key={`${run.job?.id}:${runHasError}`}
               initialTabId={runHasError ? "wb-logs" : undefined}
@@ -555,7 +559,7 @@ export function Workbench({
               capabilities={capabilities}
               className="min-h-0 flex-1"
               missingResourceFallback={(missing) => (
-                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} />
+                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} />
               )}
               toolbar={
                 <div className="flex items-center gap-1.5">
@@ -576,6 +580,7 @@ export function Workbench({
                 </div>
               }
             />
+            </TranscriptReadContext.Provider>
           ) : (
             <EmptyRun
               picker={picker}
@@ -760,9 +765,10 @@ function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?:
 }
 
 /** Show an ingestion state or the retained trial's own verifier verdict. */
-export function RunDataPending({ missing, trialId, userId }: {
-  missing: readonly string[]; trialId?: string; userId?: string;
+export function RunDataPending({ missing, trialId, userId, transcriptRead }: {
+  missing: readonly string[]; trialId?: string; userId?: string; transcriptRead?: TranscriptReadState;
 }) {
+  if (missing.includes("transcript") && transcriptRead && (transcriptRead.isPending || transcriptRead.error)) return <TranscriptReadStatus state={transcriptRead} />;
   if (missing.includes("grade") && trialId) {
     return <RetainedHarborVerifier trialId={trialId} userId={userId} />;
   }

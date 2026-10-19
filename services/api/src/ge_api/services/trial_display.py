@@ -1,0 +1,523 @@
+"""Prepared lossless ATIF playback with bounded, independently readable steps."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from functools import partial
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    DisplayProjectionJob,
+    JobSubmission,
+    Trial,
+    TrialDisplayChunk,
+    TrialDisplayProjection,
+)
+from ge_api.services.display_limits import bounded_json_size
+from ge_api.services.display_scrub import DisplayScrubChanged, scrub_generation
+from ge_api.services.job_logs import credential_scrubber
+from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.trace_metrics import (
+    authorized_trial,
+    finished_trial,
+    source_revision,
+)
+from ge_api.services.transcript_projection import run_in_projection_slot
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    locate_trial_artifacts,
+    projection_eligible,
+    read_sealed_trajectory,
+    read_single_step_transcript_source,
+    read_trajectory_metrics_source,
+)
+from ge_core.harbor.task_instruction import is_step_name
+from ge_core.ports.identity import Principal
+from ge_core.ports.secrets import SecretStore
+from ge_core.ports.storage import ObjectStorage
+from ge_core.scrubber import scrub, scrub_structure
+from ge_core.storage_stream import TooLarge
+
+PROJECTOR_VERSION = 1
+SCRUB_VERSION = 1
+CHUNK_BYTES = 128 * 1024
+MAX_METADATA_BYTES = 1024 * 1024
+MAX_PLAYBACK_BYTES = 64 * 1024 * 1024
+MAX_PLAYBACK_CHUNKS = 4096
+MAX_TRIAL_BYTES = 128 * 1024 * 1024
+INSERT_BATCH_CHUNKS = 32
+DEFAULT_ARTIFACT = "agent/trajectory.json"
+
+
+def artifact_step_name(path: str) -> str | None:
+    """Use Harbor's shared path-component contract for per-step artifacts."""
+    segments = path.split("/")
+    return (
+        segments[1]
+        if len(segments) == 4
+        and segments[0] == "steps"
+        and segments[2:] == ["agent", "trajectory.json"]
+        and is_step_name(segments[1])
+        else None
+    )
+
+
+def valid_artifact_path(path: str) -> bool:
+    """Accept the existing combined, explicit root, and per-step playback scopes."""
+    return (
+        path in {DEFAULT_ARTIFACT, "agent/root-trajectory.json"}
+        or artifact_step_name(path) is not None
+    )
+
+
+def display_revision(source: str, path: str, fingerprint: str) -> str:
+    """Identify the source, selected artifact, projector, and exact scrub material."""
+    return hashlib.sha256(
+        json.dumps(
+            [source, path, PROJECTOR_VERSION, SCRUB_VERSION, fingerprint]
+        ).encode()
+    ).hexdigest()
+
+
+def utf8_fragments(text: str) -> list[str]:
+    """Split a JSON step without truncation or invalid Unicode boundaries."""
+    raw = text.encode("utf-8")
+    parts = []
+    offset = 0
+    while offset < len(raw):
+        end = min(offset + CHUNK_BYTES, len(raw))
+        while end < len(raw) and raw[end] & 0xC0 == 0x80:
+            end -= 1
+        parts.append(raw[offset:end].decode("utf-8"))
+        offset = end
+    return parts or [""]
+
+
+def playback_chunks(
+    document: dict[str, Any], scrubber: Callable[[str], str]
+) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """Scrub one bounded complete step at a time, then split without losing content."""
+    bounded_json_size(document, MAX_PLAYBACK_BYTES)
+    if not isinstance(document.get("steps"), list):
+        raise ValueError("invalid_trajectory")
+
+    def mask(value: str) -> str:
+        """Apply owner credentials and the shared scrubber before fragmentation."""
+        return scrub(scrubber(value))
+
+    source_metadata = {key: value for key, value in document.items() if key != "steps"}
+    bounded_json_size(source_metadata, MAX_METADATA_BYTES)
+    metadata = scrub_structure(source_metadata, mask)
+    metadata["step_count"] = len(document["steps"])
+    metadata_bytes = bounded_json_size(metadata, MAX_METADATA_BYTES)
+    chunks: list[dict[str, Any]] = []
+    total = 0
+    for step_index, step in enumerate(document["steps"]):
+        masked = scrub_structure(step, mask)
+        bounded_json_size(masked, MAX_PLAYBACK_BYTES - metadata_bytes - total)
+        text = json.dumps(masked, ensure_ascii=False, separators=(",", ":"))
+        parts = utf8_fragments(text)
+        total += len(text.encode("utf-8"))
+        if len(chunks) + len(parts) > MAX_PLAYBACK_CHUNKS:
+            raise TooLarge("display_limit")
+        for part_index, content in enumerate(parts):
+            chunks.append(
+                dict(
+                    chunk_index=len(chunks),
+                    step_index=step_index,
+                    part_index=part_index,
+                    part_count=len(parts),
+                    content=content,
+                )
+            )
+    return metadata, chunks, total
+
+
+def extract_playback(
+    resolved: ResolvedTrialArtifacts, path: str, scrubber: Callable[[str], str]
+) -> tuple[dict[str, Any], list[dict[str, Any]], int] | None:
+    """Reuse the general artifact reader and its single-step native transcript fold."""
+    step_name = artifact_step_name(path)
+    step_names = [step_name] if step_name else None
+    if path == "agent/root-trajectory.json":
+        from ge_api.services.trial_artifacts import read_root_trajectory_source
+
+        source = read_root_trajectory_source(resolved, max_bytes=MAX_PLAYBACK_BYTES)
+        document = source.document if source is not None else None
+    elif step_names:
+        source = read_trajectory_metrics_source(
+            resolved, step_names=step_names, max_bytes=MAX_PLAYBACK_BYTES
+        )
+        document = source.document if source is not None else None
+    else:
+        document = read_sealed_trajectory(resolved, max_bytes=MAX_PLAYBACK_BYTES)
+    if projection_eligible(resolved.agent_name) and (
+        document is None or len(document.get("steps", [])) == 1
+    ):
+        fold_dir = (
+            resolved.trial_dir / "steps" / step_names[0]
+            if step_names
+            else resolved.trial_dir
+        )
+        projected = read_single_step_transcript_source(
+            fold_dir, resolved.agent_name, resolved.tree, max_bytes=MAX_PLAYBACK_BYTES
+        )
+        if projected is not None:
+            document = {
+                **(document or {}),
+                **{key: value for key, value in projected.items() if value is not None},
+            }
+    return playback_chunks(document, scrubber) if document is not None else None
+
+
+async def enqueue_display(
+    session: AsyncSession,
+    *,
+    trial_id: UUID | None = None,
+    task_id: UUID | None = None,
+    retry_failed: bool = False,
+) -> bool:
+    """Return whether preparation was queued without resetting an active lease."""
+    column = "trial_id" if trial_id is not None else "task_id"
+    statement = insert(DisplayProjectionJob).values(**{column: trial_id or task_id})
+    if retry_failed:
+        statement = statement.on_conflict_do_update(
+            index_elements=[column],
+            index_where=sa.text(f"{column} IS NOT NULL"),
+            set_={
+                "available_at": sa.func.now(),
+                "attempts": 0,
+                "error": None,
+                "generation": DisplayProjectionJob.generation + 1,
+            },
+            where=sa.and_(
+                DisplayProjectionJob.error.is_not(None),
+                DisplayProjectionJob.lease_id.is_(None),
+            ),
+        )
+    else:
+        statement = statement.on_conflict_do_nothing(
+            index_elements=[column], index_where=sa.text(f"{column} IS NOT NULL")
+        )
+    return (
+        await session.scalar(statement.returning(DisplayProjectionJob.job_id))
+    ) is not None
+
+
+def projection_response(
+    row: TrialDisplayProjection | None, *, state: str | None = None
+) -> dict[str, Any]:
+    """Return metadata only; step message bodies are paged separately."""
+    return {
+        "state": state or (row.state if row else "pending"),
+        "revision": row.revision if row else None,
+        "metadata": row.metadata_document
+        if row and (state is None or state == "ready")
+        else None,
+        "chunk_count": row.chunk_count if row else 0,
+        "total_bytes": row.total_bytes if row else 0,
+        "reason": row.reason if row else None,
+    }
+
+
+def current_display(
+    row: TrialDisplayProjection | None,
+    trial: Trial,
+    job: JobSubmission,
+    generation: int,
+) -> bool:
+    """Reject old source identities and old projection or scrubbing rules."""
+    return bool(
+        row
+        and row.source_revision == source_revision(trial, job)
+        and row.projector_version == PROJECTOR_VERSION
+        and row.scrub_version == SCRUB_VERSION
+        and row.scrub_owner_id == job.submitted_by
+        and row.scrub_generation == generation
+    )
+
+
+async def read_display(
+    session: AsyncSession, principal: Principal, trial_id: UUID, path: str
+) -> dict[str, Any] | None:
+    """Authorize against live source rows before reading any prepared content."""
+    loaded = await authorized_trial(session, principal, trial_id)
+    if loaded is None:
+        return None
+    epoch = await scrub_generation(session, loaded[1], lock=True)
+    row = await session.scalar(
+        sa.select(TrialDisplayProjection)
+        .where(
+            TrialDisplayProjection.trial_id == trial_id,
+            TrialDisplayProjection.artifact_path == path,
+        )
+        .with_for_update(read=True)
+    )
+    if not current_display(row, *loaded, epoch):
+        root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
+        if row is None and current_display(root, *loaded, epoch):
+            preparing = await session.scalar(
+                sa.select(DisplayProjectionJob.job_id).where(
+                    DisplayProjectionJob.trial_id == trial_id,
+                )
+            )
+            if preparing is not None and root and root.state != "failed":
+                return projection_response(None)
+            return {
+                **projection_response(None),
+                "state": root.state
+                if root and root.state == "failed"
+                else "unavailable",
+                "reason": root.reason
+                if root and root.state == "failed"
+                else "artifact_absent",
+            }
+        scrub_row = row or root
+        stale_scrub = scrub_row is not None and (
+            scrub_row.scrub_generation != epoch
+            or scrub_row.scrub_owner_id != loaded[1].submitted_by
+        )
+        await enqueue_display(session, trial_id=trial_id, retry_failed=stale_scrub)
+        return projection_response(None)
+    return projection_response(row)
+
+
+async def read_chunks(
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    path: str,
+    revision: str,
+    offset: int,
+    limit: int,
+) -> dict[str, Any] | None:
+    """Authorize each page and read fragments from one consistent revision."""
+    meta = await read_display(session, principal, trial_id, path)
+    if meta is None:
+        return None
+    response: dict[str, Any] = {
+        "state": meta["state"],
+        "revision": meta["revision"],
+        "chunks": [],
+        "next_offset": None,
+    }
+    if meta["state"] != "ready" or meta["revision"] != revision:
+        response["state"] = "pending" if meta["state"] == "ready" else meta["state"]
+        return response
+    rows = list(
+        await session.scalars(
+            sa.select(TrialDisplayChunk)
+            .where(
+                TrialDisplayChunk.trial_id == trial_id,
+                TrialDisplayChunk.artifact_path == path,
+                TrialDisplayChunk.revision == revision,
+                TrialDisplayChunk.chunk_index >= offset,
+            )
+            .order_by(TrialDisplayChunk.chunk_index)
+            .limit(limit)
+        )
+    )
+    response["chunks"] = [
+        {
+            key: getattr(row, key)
+            for key in (
+                "chunk_index",
+                "step_index",
+                "part_index",
+                "part_count",
+                "content",
+            )
+        }
+        for row in rows
+    ]
+    next_offset = offset + len(rows)
+    response["next_offset"] = (
+        next_offset if rows and next_offset < meta["chunk_count"] else None
+    )
+    return response
+
+
+async def save_trial_display(
+    session: AsyncSession,
+    trial_id: UUID,
+    secrets: SecretStore,
+    *,
+    storage: ObjectStorage | None = None,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+) -> None:
+    """Prepare every retained scope and publish each complete revision atomically."""
+    loaded = await finished_trial(session, trial_id)
+    if loaded is None or loaded[0].finished_at is None:
+        return
+    trial, job = loaded
+    source = source_revision(trial, job)
+    scrub_owner = job.submitted_by
+    generation = await session.scalar(
+        sa.select(DisplayProjectionJob.generation).where(
+            DisplayProjectionJob.trial_id == trial_id
+        )
+    )
+    epoch = await scrub_generation(session, job)
+    scrubber, fingerprint = await credential_scrubber(session, secrets, job)
+    if await scrub_generation(session, job) != epoch:
+        raise DisplayScrubChanged("display_scrub_generation_changed")
+    resolved = await locate_trial_artifacts(
+        session,
+        trial,
+        storage=storage,
+        original_storage=original_storage,
+        lane_output_storage=lane_output_storage,
+    )
+    if resolved is None:
+        raise OSError("retained_artifacts_unavailable")
+    try:
+        from ge_api.services.trial_artifacts import list_artifacts
+
+        paths = await run_in_projection_slot(
+            lambda: [
+                item.name
+                for item in list_artifacts(resolved)
+                if item.kind == "agent-trajectory"
+            ]
+        )
+        paths = list(
+            dict.fromkeys([DEFAULT_ARTIFACT, "agent/root-trajectory.json", *paths])
+        )
+        for path in paths:
+            if not valid_artifact_path(path):
+                continue
+            if await scrub_generation(session, job) != epoch:
+                raise DisplayScrubChanged("display_scrub_generation_changed")
+            cached = await session.get(TrialDisplayProjection, (trial_id, path))
+            revision = display_revision(source, path, f"{fingerprint}:{epoch}")
+            if (
+                cached
+                and cached.revision == revision
+                and cached.state == "ready"
+                and current_display(cached, trial, job, epoch)
+            ):
+                continue
+            await session.close()
+            reason = None
+            try:
+                content = await run_in_projection_slot(
+                    partial(extract_playback, resolved, path, scrubber)
+                )
+            except TooLarge:
+                content = None
+                reason = "display_limit"
+            current = await finished_trial(session, trial_id, lock=True)
+            if current is None or source_revision(*current) != source:
+                # Source-field triggers delete all scopes and advance the generation.
+                # The worker retains newer generations; purges remove the request.
+                return
+            current_generation = await session.scalar(
+                sa.select(DisplayProjectionJob.generation)
+                .where(DisplayProjectionJob.trial_id == trial_id)
+                .with_for_update()
+            )
+            if current_generation != generation:
+                return
+            if (
+                current[1].submitted_by != scrub_owner
+                or await scrub_generation(session, current[1], lock=True) != epoch
+            ):
+                raise DisplayScrubChanged("display_scrub_generation_changed")
+            metadata, chunks, total = content if content is not None else (None, [], 0)
+            stored_bytes = await session.scalar(
+                sa.select(
+                    sa.func.coalesce(
+                        sa.func.sum(
+                            TrialDisplayProjection.total_bytes
+                            + sa.func.octet_length(
+                                sa.cast(
+                                    TrialDisplayProjection.metadata_document, sa.Text
+                                )
+                            )
+                        ),
+                        0,
+                    )
+                ).where(
+                    TrialDisplayProjection.trial_id == trial_id,
+                    TrialDisplayProjection.artifact_path != path,
+                )
+            )
+            metadata_bytes = (
+                bounded_json_size(metadata, MAX_METADATA_BYTES) if metadata else 0
+            )
+            if (stored_bytes or 0) + total + metadata_bytes > MAX_TRIAL_BYTES:
+                content, metadata, chunks, total = None, None, [], 0
+                reason = "display_limit"
+            await session.execute(
+                sa.delete(TrialDisplayProjection).where(
+                    TrialDisplayProjection.trial_id == trial_id,
+                    TrialDisplayProjection.artifact_path == path,
+                )
+            )
+            row = TrialDisplayProjection(
+                trial_id=trial_id,
+                artifact_path=path,
+                revision=revision,
+                source_revision=source,
+                projector_version=PROJECTOR_VERSION,
+                scrub_version=SCRUB_VERSION,
+                scrub_fingerprint=fingerprint,
+                scrub_owner_id=scrub_owner,
+                scrub_generation=epoch,
+                state="ready" if content is not None else "unavailable",
+                metadata_document=metadata,
+                chunk_count=len(chunks),
+                total_bytes=total,
+                reason=None
+                if content is not None
+                else reason or "trajectory_absent_or_refused",
+            )
+            session.add(row)
+            await session.flush()
+            for offset in range(0, len(chunks), INSERT_BATCH_CHUNKS):
+                await session.execute(
+                    sa.insert(TrialDisplayChunk),
+                    [
+                        {
+                            "trial_id": trial_id,
+                            "artifact_path": path,
+                            "revision": revision,
+                            **chunk,
+                        }
+                        for chunk in chunks[offset : offset + INSERT_BATCH_CHUNKS]
+                    ],
+                )
+            await session.commit()
+            del content, metadata, chunks
+    finally:
+        await resolved.aclose()
+
+
+async def retry_display(
+    session: AsyncSession, principal: Principal, trial_id: UUID, path: str
+) -> dict[str, Any] | None:
+    """Explicitly restart failed preparation without letting polling reset retries."""
+    loaded = await authorized_trial(session, principal, trial_id, lock=True)
+    if loaded is None:
+        return None
+    epoch = await scrub_generation(session, loaded[1], lock=True)
+    row = await session.get(TrialDisplayProjection, (trial_id, path))
+    current = current_display(row, *loaded, epoch)
+    if current and row and row.state == "ready":
+        return projection_response(row)
+    queued = await enqueue_display(session, trial_id=trial_id, retry_failed=True)
+    if not queued:
+        return projection_response(row) if current else projection_response(None)
+    if row:
+        row.state = "pending"
+        row.reason = None
+        row.metadata_document = None
+    return projection_response(None)

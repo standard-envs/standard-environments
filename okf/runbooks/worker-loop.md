@@ -1082,6 +1082,22 @@ Comparison analyses wait in staging while a source is queued, checking again eve
 
 Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `billing_sync_enabled` is set, the `billing-sync` and `usage-allocate` sweeps run every 6 hours, and `usage-allocate` first closes the open attempts of jobs that finished without the ack. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
 
+## Prepared display queue (2026-10-18)
+
+A worker serving the `control` queue also runs one serial display-preparation consumer.
+It leases `display_projection_jobs` for 300 seconds and stops with the worker. Source
+updates preserve a new queue generation while a lease is active, so the consumer
+cannot acknowledge content it did not prepare. Failures back off and stop after five
+attempts; the display retry endpoint can explicitly re-enqueue a failed projection.
+
+`ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
+page and prints its next cursor; pass that UUID with `--after` for the next page.
+`--drain` prepares queued work serially, and `--dry-run` rolls back the enqueue writes.
+Use the release's worker restart after deploying this code; an old worker process has
+no display consumer. Raw task bundles and run artifacts remain in their original stores.
+
+Focused display-consumer lifecycle tests cover control-only startup, unexpected completion or cancellation, and SIGINT/SIGTERM draining before resource cleanup.
+
 ## Stall watchdog (2026-10-18)
 
 `run()` in `ge_worker/main.py` wraps the worker in `ge_worker/watchdog.py`'s `LoopWatchdog`. A loop task stamps the time every tenth of `activity_heartbeat_seconds` (120 s by default), and a daemon thread checks the stamp. When the loop has been silent longer than that, the point at which Temporal already counts this process's activities lost, the thread logs CRITICAL `worker stalled: event loop silent for Ns`, writes every thread's stack to stderr with `faulthandler`, and exits 70. Compose's `restart: unless-stopped` starts a fresh worker, and the CRITICAL line reaches the production alert (`okf/runbooks/main-vm.md`, Alerts). The watchdog watches the event loop only: Temporal's `TMPRL1101` workflow deadlocks run on the workflow thread and arrive as ERROR lines instead. An exception escaping `main()` other than the fail-fast and restart faults is logged at CRITICAL as `worker crashed` before the process exits.

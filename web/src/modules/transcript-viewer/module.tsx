@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranscriptReadState } from "@/lib/transcript-read";
+import { TranscriptReadStatus } from "@/components/transcript-read-status";
+
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
@@ -204,6 +207,7 @@ function scrollParent(node: HTMLElement | null): HTMLElement | null {
  */
 export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const transcript = data.transcript;
+  const readState = useTranscriptReadState();
   const steps = useMemo(
     () =>
       config.showThinking
@@ -428,7 +432,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           key={segment.id}
           // Each part draws a turn header when the chrome shows.
           rows={segment.lineCount + (outline.multiTurn || running ? segment.parts.length : 0)}
-          eager={index === 0 || index === segments.length - 1}
+          eager={index === 0 || (running && index === segments.length - 1)}
         >
           {segment.parts.map((part) => (
             <Turn
@@ -455,7 +459,9 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         </div>
       ) : null}
 
-      {steps.length === 0 ? (
+      <TranscriptReadStatus state={readState} />
+
+      {steps.length === 0 && !readState?.isPending && !readState?.error ? (
         <p className="px-3 py-6 text-center text-[12.5px] text-faint">
           No steps recorded for this trial.
         </p>
@@ -493,39 +499,30 @@ function noSubscription(): () => void {
   return () => {};
 }
 
-/**
- * A segment of rows that mounts once it nears the screen, then stays mounted so
- * expanded rows keep their state. Every step is loaded; only unseen rows wait.
- */
-function LazySegment({
-  rows,
-  eager,
-  children,
-}: {
-  rows: number;
-  eager: boolean;
-  children: React.ReactNode;
-}) {
-  // Reached only once seen: an eager segment (the first, or the current tail) is
-  // mounted but not reached, so a former tail nobody scrolled to becomes a placeholder.
-  const [reached, setReached] = useState(false);
-  // The server answers "can observe", so its HTML matches the browser's first render.
+/** Mount nearby segments and retain measured space when their rows leave the viewport. */
+function LazySegment({ rows, eager, children }: { rows: number; eager: boolean; children: React.ReactNode }) {
+  const [near, setNear] = useState(false);
+  const [height, setHeight] = useState(rows * ESTIMATED_ROW_PX);
   const canObserve = useSyncExternalStore(noSubscription, hasObserver, () => true);
-  const shown = eager || reached || !canObserve;
+  const shown = eager || near || !canObserve;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (reached || !canObserve || !box.current) return;
+    if (!canObserve || !box.current) return;
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setReached(true);
-      },
+      (entries) => setNear(entries.some((entry) => entry.isIntersecting)),
       { rootMargin: MOUNT_MARGIN },
     );
     observer.observe(box.current);
     return () => observer.disconnect();
-  }, [reached, canObserve, shown]);
-  if (shown) return <div ref={box}>{children}</div>;
-  return <div ref={box} aria-hidden="true" style={{ height: rows * ESTIMATED_ROW_PX }} />;
+  }, [canObserve]);
+  useEffect(() => {
+    if (!shown || !box.current || typeof ResizeObserver === "undefined") return;
+    const node = box.current;
+    const observer = new ResizeObserver(() => setHeight(node.getBoundingClientRect().height));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shown]);
+  return <div ref={box} aria-hidden={shown ? undefined : true} style={shown ? undefined : { height }}>{shown ? children : null}</div>;
 }
 
 /** A turn's part: a sticky header, its prelude, then every row on its own line. */

@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     TrialMetricProjection,
     TrialReward,
 )
+from ge_api.services.display_purge import delete_job_displays
 from ge_api.services.run_outputs import (
     REMOTE_PHASE_LANES,
     LiveRelayStore,
@@ -477,6 +478,7 @@ async def _purge_one_job(
             )
         )
     )
+    await delete_job_displays(session, job_id)
     job.purged_at = datetime.now(UTC)
     await session.flush()
     return PurgeJobOutcome(

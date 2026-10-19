@@ -804,20 +804,13 @@ it.each(["agent-trajectory", "agent-transcript"] as const)(
         { step_id: 2, source: "agent", message: "## Recorded answer" },
       ],
     });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        Response.json({
-          name: row.name,
-          kind: row.kind,
-          media_type: row.mediaType,
-          size_bytes: row.sizeBytes,
-          modified_at: row.modifiedAt,
-          truncated: false,
-          text,
-        }),
-      ),
-    );
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const { steps, ...metadata } = JSON.parse(text);
+      if (url.includes("/display/chunks?")) return Response.json({ state: "ready", revision: "r1", chunks: steps.map((step: unknown, index: number) => ({ chunk_index: index, step_index: index, part_index: 0, part_count: 1, content: JSON.stringify(step) })), next_offset: null });
+      if (url.includes("/display?")) return Response.json({ state: "ready", revision: "r1", metadata: { ...metadata, step_count: steps.length }, chunk_count: steps.length, total_bytes: text.length, reason: null });
+      return Response.json({ name: row.name, kind: row.kind, media_type: row.mediaType, size_bytes: row.sizeBytes, modified_at: row.modifiedAt, truncated: false, text });
+    }));
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });

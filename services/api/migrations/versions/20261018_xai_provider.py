@@ -1,5 +1,5 @@
 """Persist xAI as a credential provider: a `grok login` session file that drives
-grok-build on a Grok subscription. Revision ID: 9e1a2b3c4d5f. Revises: a4c2f90b1d37."""
+grok-build on a Grok subscription. Revision ID: 9e1a2b3c4d5f. Revises: d4e10f962ab7."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "9e1a2b3c4d5f"
-down_revision: str | None = "a4c2f90b1d37"
+down_revision: str | None = "d4e10f962ab7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

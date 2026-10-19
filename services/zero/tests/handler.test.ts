@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {isDeepStrictEqual} from 'node:util';
+import {handleRequest} from '../src/handler.ts';
+
+const taskId = '00000000-0000-4000-8000-000000000001';
+const deniedId = '00000000-0000-4000-8000-000000000002';
+
+/** Build the real Zero 1.9 transform wire request. */
+function request(name: string, args: unknown, token = 'scoped-token'): Request {
+  return new Request('http://localhost/query', {method: 'POST',
+    headers: token ? {Authorization: `Bearer ${token}`} : {},
+    body: JSON.stringify(['transform', [{id: 'q1', name, args: [args]}]])});
+}
+
+/** Return a Python authorization response without accepting client identity. */
+function authorize(allowed: {kind: string; id: string}[] = [{kind: 'task', id: taskId}]): typeof fetch {
+  return async (_input, init) => {
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer scoped-token');
+    return Response.json({user_id: 'verified-account', epoch: 7, allowed});
+  };
+}
+
+type Predicate = {type: string; conditions?: Predicate[]; op?: string;
+  related?: {correlation: {parentField: string[]; childField: string[]}; subquery: QueryAST};
+  left?: {type: string; name: string}; right?: {type: string; value: unknown}};
+type QueryAST = {table: string; where?: Predicate};
+
+/** Keep only effective conjuncts; a predicate hidden under OR cannot satisfy a guard. */
+function conjuncts(condition?: Predicate): Predicate[] {
+  return condition?.type === 'and' ? condition.conditions!.flatMap(conjuncts) : condition ? [condition] : [];
+}
+
+/** Require an exact scalar guard directly in this query's conjunction. */
+function requireScalar(ast: QueryAST, column: string, op: string, value: unknown): void {
+  assert.ok(conjuncts(ast.where).some(condition => isDeepStrictEqual(condition,
+    {type: 'simple', op, left: {type: 'column', name: column}, right: {type: 'literal', value}})),
+  `${ast.table} must constrain ${column} ${op} ${JSON.stringify(value)}`);
+}
+
+/** Require a conjunctive EXISTS joined through the exact resource or epoch key. */
+function requireExists(ast: QueryAST, table: string, parent: string[], child: string[]): QueryAST {
+  const predicate = conjuncts(ast.where).find(condition => condition.type === 'correlatedSubquery'
+    && condition.op === 'EXISTS' && condition.related?.subquery.table === table);
+  assert.ok(predicate?.related, `${ast.table} must require EXISTS ${table}`);
+  assert.deepEqual(predicate.related.correlation, {parentField: parent, childField: child});
+  return predicate.related.subquery;
+}
+
+/** Verify every root's resource subset and current-user live-grant chain together. */
+function requireAuthorization(ast: QueryAST, column: string, kind: string, allowed = [taskId]): void {
+  requireScalar(ast, column, 'IN', allowed);
+  const grant = requireExists(ast, 'sync_read_grants', [column], ['resource_id']);
+  requireScalar(grant, 'user_id', '=', 'verified-account');
+  requireScalar(grant, 'resource_kind', '=', kind);
+  const epoch = requireExists(grant, 'sync_authorization_epoch', ['epoch'], ['version']);
+  requireScalar(epoch, 'id', '=', 1);
+  requireScalar(epoch, 'enabled', '=', true);
+}
+
+for (const [prefix, kind, column, argument, root] of [
+  ['tasks', 'task', 'task_id', 'taskId', 'tasks'],
+  ['trials', 'trial', 'trial_id', 'trialId', 'trials'],
+  ['jobs', 'job', 'job_id', 'jobId', 'job_submissions'],
+  ['runGroups', 'run_group', 'group_id', 'groupId', 'run_groups'],
+]) {
+  for (const mode of ['get', 'viewport']) {
+    test(`${prefix}.${mode} requires the requested IDs and allowed live grant as conjuncts`, async () => {
+      const viewport = mode === 'viewport';
+      const args = viewport ? {[argument + 's']: [taskId, deniedId]} : {[argument]: taskId};
+      const response = await handleRequest(request(`${prefix}.${mode}`, args),
+        'https://api.example.test', authorize([{kind, id: taskId}]));
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(result.userID, 'verified-account');
+      const ast: QueryAST = result.queries[0].ast;
+      assert.equal(ast.table, root);
+      requireScalar(ast, column, viewport ? 'IN' : '=', viewport ? [taskId, deniedId] : taskId);
+      requireAuthorization(ast, column, kind);
+    });
+  }
+}
+
+test('prepared documents conjunctively require authorization and supported versions', async () => {
+  for (const kind of ['task', 'trial']) {
+    const response = await handleRequest(request(`${kind}s.display`, {[kind + 'Id']: taskId}),
+      'https://api.example.test', authorize([{kind, id: taskId}]));
+    const result = await response.json();
+    const ast: QueryAST = result.queries[0].ast;
+    assert.equal(ast.table, `${kind}_display_projections`);
+    requireAuthorization(ast, `${kind}_id`, kind);
+    requireScalar(ast, `${kind}_id`, '=', taskId);
+    requireScalar(ast, 'projector_version', '=', 1);
+    requireScalar(ast, 'state', '=', 'ready');
+    if (kind === 'trial') {
+      requireScalar(ast, 'scrub_version', '=', 1);
+      requireScalar(ast, 'artifact_path', '=', 'agent/trajectory.json');
+      const freshness = conjuncts(ast.where).find(condition => condition.type === 'or');
+      assert.ok(freshness);
+      assert.equal(freshness.conditions?.length, 2);
+      const detached: QueryAST = {table: ast.table, where: {type: 'and', conditions: freshness.conditions}};
+      requireScalar(detached, 'scrub_owner_id', 'IS', null);
+      requireExists(detached, 'users', ['scrub_owner_id', 'scrub_generation'], ['user_id', 'display_scrub_generation']);
+    }
+  }
+});
+
+test('client ASTs and unknown query names cannot reach authorization', async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {calls++; throw new Error('unexpected authorization');};
+  const response = await handleRequest(request('arbitrary.sql', {sql: 'select * from users'}),
+    'https://api.example.test', fetcher);
+  assert.equal(response.status, 400);
+  assert.equal(calls, 0);
+  const anonymous = await handleRequest(request('tasks.get', {taskId}, ''), 'https://api.example.test', fetcher);
+  assert.equal(anonymous.status, 401);
+});
+
+test('expired sessions are rejected instead of returning a previous query', async () => {
+  const fetcher: typeof fetch = async () => new Response(null, {status: 401});
+  const response = await handleRequest(request('tasks.get', {taskId}), 'https://api.example.test', fetcher);
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), {error: 'Unauthorized'});
+});
+
+test('denied resource subsets yield an empty root filter', async () => {
+  const response = await handleRequest(request('tasks.get', {taskId}), 'https://api.example.test', authorize([]));
+  const result = await response.json();
+  requireAuthorization(result.queries[0].ast, 'task_id', 'task', []);
+});
+
+test('empty periodic revalidation still authenticates and returns verified identity', async () => {
+  const input = new Request('http://localhost/query', {method: 'POST',
+    headers: {Authorization: 'Bearer scoped-token'}, body: JSON.stringify(['transform', []])});
+  const response = await handleRequest(input, 'https://api.example.test', authorize([]));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {kind: 'QueryResponse', queries: [], userID: 'verified-account'});
+});
+
+test('malformed resource IDs fail with 400 before authorization', async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {calls++; throw new Error('unexpected authorization');};
+  const response = await handleRequest(request('tasks.get', {taskId: 'invalid-uuid'}), 'https://api.example.test', fetcher);
+  assert.equal(response.status, 400);
+  assert.equal(calls, 0);
+});
+
+test('streaming bodies stop at the byte limit and cancel without authorizing', async () => {
+  let chunks = 0;
+  let cancelled = false;
+  let calls = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunks++;
+      controller.enqueue(new Uint8Array(65536));
+      if (chunks === 20) controller.close();
+    },
+    cancel() {cancelled = true;},
+  }, {highWaterMark: 0});
+  const input = new Request('http://localhost/query', {method: 'POST',
+    headers: {Authorization: 'Bearer unverified-token'}, body, duplex: 'half'} as RequestInit);
+  const response = await handleRequest(input, 'https://api.example.test', async () => {
+    calls++;
+    throw new Error('oversize request must not authorize');
+  });
+  assert.equal(response.status, 413);
+  assert.equal(cancelled, true);
+  assert.ok(chunks <= 5, `read ${chunks} chunks before rejection`);
+  assert.equal(calls, 0);
+});

@@ -2057,6 +2057,14 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Completed trial playback also has a derived Postgres copy: scrubbed ATIF metadata
+and ordered step fragments, each at most 128 KiB, in `trial_display_projections`
+and `trial_display_chunks`. The control worker prepares root and per-step playback
+for retained terminal runs across lanes; source changes enqueue a new revision.
+Purge and owned-run deletion remove the derived rows. Raw evidence remains in its
+existing store, and live playback keeps the existing stream. See
+[prepared display reads](prepared-display-reads.md) for freshness and access rules.
+
 Skill refinement retains complete baseline/candidate overlays and its immutable
 input packet in shared CAS, rooted by `skill_overlays.manifest_digest` and
 `skill_refinements.packet_digest`/`inputs_digest`. Selected analyst native/ATIF
@@ -2877,6 +2885,7 @@ Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
 Runtime schema readiness uses xAI-provider revision head `9e1a2b3c4d5f`, which adds
-`xai` to `credential_provider` for Grok sessions after compute-amount-parts `a4c2f90b1d37`
-(each compute usage amount's part, `compute-usage-metering.md`). Neither changes run
-execution or evidence tables.
+`xai` to `credential_provider` for Grok sessions after display-read `d4e10f962ab7`.
+Revision `a9e6c023d710` adds derived task/trial content and its preparation queue
+following compute-amount-parts head `a4c2f90b1d37`; `d4e10f962ab7` adds revocable
+replica read grants. Retained run evidence stays in its existing storage.

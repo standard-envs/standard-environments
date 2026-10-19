@@ -2,8 +2,8 @@
 set -eu
 
 case "${GE_PRE_PUSH_FULL-0}" in
-  0|1) full_gate=${GE_PRE_PUSH_FULL-0} ;;
-  *) echo "pre-push: GE_PRE_PUSH_FULL must be 0 or 1" >&2; exit 2 ;;
+  0) ;;
+  *) echo "pre-push: repository-wide test suites are disabled; unset GE_PRE_PUSH_FULL" >&2; exit 2 ;;
 esac
 
 repo_root=$(git rev-parse --show-toplevel)
@@ -69,16 +69,16 @@ if python3 "$classifier" \
   scope_known=true
 fi
 rm -f "$updates_file"
-if [ "$scope_known" = false ] && [ "$full_gate" = 0 ] && [ "$has_updates" = false ]; then
+if [ "$scope_known" = false ] && [ "$has_updates" = false ]; then
   # No lines: nothing new to push, or git already rejected the ref (stale lease).
   rm -f "$test_paths_file"
   exit 0
 fi
-if [ "$scope_known" = false ] && [ "$full_gate" = 0 ]; then
-  echo "pre-push: cannot establish the PR base; fetch the remote default branch or use GE_PRE_PUSH_FULL=1 git push" >&2
+if [ "$scope_known" = false ]; then
+  echo "pre-push: cannot establish the PR base; fetch the remote default branch and retry" >&2
   exit 1
 fi
-if [ "$full_gate" = 0 ] && ! python3 "$classifier" --has-paths "$test_paths_file"; then
+if ! python3 "$classifier" --has-paths "$test_paths_file"; then
   echo "pre-push: no application test surface changed; skipping verification gate"
   exit 0
 fi
@@ -106,13 +106,10 @@ else
 fi
 run_gate() {
   if [ -f "$classifier" ]; then
-    if [ "$full_gate" = 1 ]; then
-      exec python3 "$classifier" --run-gate --full "$test_paths_file"
-    fi
     exec python3 "$classifier" --run-gate "$test_paths_file"
   fi
-  # Explicit full mode can still validate an older checkout without the classifier.
-  exec make contracts check
+  echo "pre-push: changed-surface classifier is unavailable; restore it and retry" >&2
+  exit 1
 }
 if [ "$lock_backend" = shlock ]; then
   # One child owns the lock throughout static checks and all selected tests.

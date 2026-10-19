@@ -1855,3 +1855,66 @@ async def _resolve_trial_artifacts_or_raise(
 async def _get_visible_trial(session: DbSession, principal, trial_id: UUID) -> Trial:
     """Fetch a trial this principal may read, or 404."""
     return await visible_trial(session, principal, trial_id)
+
+
+@router.get("/{trial_id}/display", summary="Prepared completed trajectory metadata")
+async def get_trial_display(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    artifact_path: str = "agent/trajectory.json",
+) -> dict[str, Any]:
+    """Read current authorized metadata without opening retained artifact storage."""
+    from ge_api.services.trial_display import read_display, valid_artifact_path
+
+    if not valid_artifact_path(artifact_path):
+        raise HTTPException(status_code=422, detail="invalid trajectory artifact path")
+    result = await read_display(session, principal, trial_id, artifact_path)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"no trial {trial_id}")
+    return result
+
+
+@router.get(
+    "/{trial_id}/display/chunks", summary="Page prepared trajectory step fragments"
+)
+async def get_trial_display_chunks(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    revision: str,
+    artifact_path: str = "agent/trajectory.json",
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=16)] = 8,
+) -> dict[str, Any]:
+    """Authorize every bounded page and never mix fragments from different revisions."""
+    from ge_api.services.trial_display import read_chunks, valid_artifact_path
+
+    if not valid_artifact_path(artifact_path):
+        raise HTTPException(status_code=422, detail="invalid trajectory artifact path")
+    result = await read_chunks(
+        session, principal, trial_id, artifact_path, revision, offset, limit
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"no trial {trial_id}")
+    return result
+
+
+@router.post(
+    "/{trial_id}/display/retry", summary="Retry completed trajectory preparation"
+)
+async def retry_trial_display(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    artifact_path: str = "agent/trajectory.json",
+) -> dict[str, Any]:
+    """Restart a bounded preparation attempt only after an explicit viewer request."""
+    from ge_api.services.trial_display import retry_display, valid_artifact_path
+
+    if not valid_artifact_path(artifact_path):
+        raise HTTPException(status_code=422, detail="invalid trajectory artifact path")
+    result = await retry_display(session, principal, trial_id, artifact_path)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"no trial {trial_id}")
+    return result

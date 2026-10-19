@@ -17,12 +17,13 @@ import argparse
 import asyncio
 import io
 import json
+import os
 import shlex
 import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -179,10 +180,12 @@ def _stage_runner_code(context: Path) -> None:
 
 
 def _stage_web(context: Path) -> None:
-    """The Next app, its shared JSON inputs, and the pinned Node installer."""
+    """The Next app, shared display sources and JSON, and pinned Node installer."""
     _archive(
         context,
         "web",
+        "services/zero/src/schema.ts",
+        "services/zero/src/queries.ts",
         "packages/ge-core/src/ge_core/sensitive-key-policy.json",
         "packages/plugins/run-analysis/tests/fixtures",
         ".nvmrc",
@@ -204,6 +207,7 @@ class HostedImage:
     dockerfile: Path
     stage: Callable[[Path], None]
     base: str | None = None
+    build_args: tuple[str, ...] = ()
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -212,7 +216,12 @@ IMAGES: dict[str, HostedImage] = {
         REPO_ROOT / "images" / "control-plane" / "Dockerfile",
         _stage_control_plane,
     ),
-    "web": HostedImage("web", REPO_ROOT / "images" / "web" / "Dockerfile", _stage_web),
+    "web": HostedImage(
+        "web",
+        REPO_ROOT / "images" / "web" / "Dockerfile",
+        _stage_web,
+        build_args=("NEXT_PUBLIC_GE_ZERO_URL",),
+    ),
     "plugin-run": HostedImage(
         "plugin-run",
         REPO_ROOT / "images" / "plugin-run" / "Dockerfile",
@@ -231,7 +240,13 @@ def base_tag(image: HostedImage, tag: str) -> str | None:
 
 
 def build_command(
-    image: HostedImage, tag: str, source_commit: str, context: Path, *, push: bool
+    image: HostedImage,
+    tag: str,
+    source_commit: str,
+    context: Path,
+    *,
+    push: bool,
+    build_environment: Mapping[str, str] | None = None,
 ) -> list[str]:
     """The buildx command for *image* at *tag*, pushing or loading it."""
     command = [
@@ -250,6 +265,10 @@ def build_command(
     base = base_tag(image, tag)
     if base is not None:
         command += ["--build-arg", f"BASE={base}"]
+    environment = os.environ if build_environment is None else build_environment
+    for name in image.build_args:
+        if value := environment.get(name):
+            command += ["--build-arg", f"{name}={value}"]
     if push:
         command += ["--metadata-file", str(context / "metadata.json"), "--push"]
     else:

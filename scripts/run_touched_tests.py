@@ -386,7 +386,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
                 python_roots.append(python_surface(path) or "cli/tests")
             continue
         if path in {*PYTHON_RUNTIME_INPUTS, "conftest.py"}:
-            python_roots.extend(("packages", "services", "cli"))
+            python_roots.extend(_suites_naming(path))
         elif path.startswith("web/"):
             web = True
             if not path.startswith("web/src/"):
@@ -511,7 +511,6 @@ def execute(
             path != root and Path(path).is_relative_to(root) for root in candidates
         )
     ]
-    parallel = ["-n", "auto", "--dist", "loadfile"] if python_roots else []
     if pytest_targets:
         run(
             [
@@ -527,7 +526,6 @@ def execute(
                 "pyproject.toml",
                 *pytest_targets,
                 "-q",
-                *parallel,
             ]
         )
     if full_web:
@@ -539,22 +537,17 @@ def execute(
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
 
 
-def execute_gate(paths: list[str], *, full: bool = False) -> None:
+def execute_gate(paths: list[str]) -> None:
     """Run affected contracts, language checks and behavioral tests for one tree."""
-    _, _, unknown = touched_surfaces(paths)
+    roots, web, unknown = touched_surfaces(paths)
     unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
-    if unmapped_code and not full:
-        # Actions runs no tests now, so code outside every surface gets the full gate.
-        print(f"pre-push: unmapped code {unmapped_code!r}; running the full gate")
-        full = True
-    if full:
-        print(
-            "pre-push: running the optional full gate (make contracts check)",
-            flush=True,
+    # Scoped-only verification was explicitly requested with the display-read work.
+    # Keep unknown code fail-closed until its owning surface is registered.
+    if unmapped_code:
+        raise ValueError(
+            f"pre-push: unmapped code {unmapped_code!r}; add an owning test surface "
+            "before pushing; repository-wide test suites are disabled"
         )
-        run(["make", "contracts", "check"])
-        _run_shared_contracts()
-        return
     targets, label = production_gate(paths)
     # Local make must succeed before shared contracts supplement it, as on main.
     # This fallback supports older Makefiles, not trees missing their build file;
@@ -585,7 +578,6 @@ def execute_gate(paths: list[str], *, full: bool = False) -> None:
         run(["make", *targets.split()])
         if any(target.startswith("contracts") for target in targets.split()):
             _run_shared_contracts()
-    roots, web, unknown = touched_surfaces(paths)
     if unknown:
         print(f"pre-push: no test surface for {unknown!r}", flush=True)
     if roots or web:
@@ -611,11 +603,10 @@ def execute_groups(
     groups: list[tuple[str, list[str]]],
     *,
     gate: bool = False,
-    full: bool = False,
 ) -> None:
     def execute_current(current: list[str]) -> None:
         if gate:
-            execute_gate(current, full=full)
+            execute_gate(current)
         else:
             execute(current)
 
@@ -623,7 +614,7 @@ def execute_groups(
         execute_current(paths)
         return
     for sha, group_paths in groups:
-        if not group_paths and not full:
+        if not group_paths:
             continue
         with _pushed_tree(sha) as tree, _working_directory(tree):
             execute_current(group_paths)
@@ -639,7 +630,6 @@ def main() -> int:
     parser.add_argument("--label", action="store_true")
     parser.add_argument("--production", action="store_true")
     parser.add_argument("--run-gate", action="store_true")
-    parser.add_argument("--full", action="store_true")
     parser.add_argument("paths_file", type=Path)
     args = parser.parse_args()
     if args.collect:
@@ -663,7 +653,7 @@ def main() -> int:
     if args.run_gate:
         args.paths_file.unlink(missing_ok=True)
         use_gate_temp_dir()
-        execute_groups(paths, groups, gate=True, full=args.full)
+        execute_groups(paths, groups, gate=True)
         return 0
     if not paths or any(test_kind(path) is None for path in paths):
         return 1

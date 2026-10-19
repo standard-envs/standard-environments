@@ -94,6 +94,12 @@ from ge_api.db.tables.diagnostics import (
     HintCurveRun,
     HintCurveSummary,
 )
+from ge_api.db.tables.display_projections import (
+    DisplayProjectionJob,
+    TaskDisplayProjection,
+    TrialDisplayChunk,
+    TrialDisplayProjection,
+)
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.db.tables.gateway_routes import GatewayLoginModel, JobGatewayRoute
 from ge_api.db.tables.grading import (
@@ -180,6 +186,7 @@ from ge_api.db.tables.run_purges import (
     RunPurgePreviewToken,
 )
 from ge_api.db.tables.runner_preparation import RunnerPreparationPolicy
+from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -200,6 +207,12 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "SyncAuthorizationEpoch",
+    "SyncReadGrant",
+    "TaskDisplayProjection",
+    "TrialDisplayProjection",
+    "TrialDisplayChunk",
+    "DisplayProjectionJob",
     "SkillActivation",
     "SkillRefinement",
     "HarnessVersion",
