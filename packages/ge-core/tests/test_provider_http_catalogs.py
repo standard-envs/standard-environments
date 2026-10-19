@@ -1517,3 +1517,19 @@ async def test_grok_catalog_reads_each_model_s_efforts_from_the_recorded_body() 
     assert by_id["grok-4.5"].efforts == ("high", "medium", "low")
     assert all(m.default_effort == "high" for m in result.models)
     assert all(m.context_length == 256_000 for m in result.models)
+
+
+async def test_grok_catalog_skips_an_effort_whose_value_is_not_a_string() -> None:
+    """A malformed effort entry is dropped, never a TypeError that fails the listing."""
+    body = json.loads(GROK_MODELS_BODY)
+    body["data"][0]["reasoning_efforts"].insert(0, {"value": ["high"]})
+    catalog = GrokModelsCatalog(
+        MODEL_PROVIDERS["grok"],
+        _SecretStore(_grok_session("eyJ.access.sig")),
+        transport=_client(lambda request: httpx.Response(200, json=body)),
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.XAI, kind=CredentialKind.OAUTH_SUBSCRIPTION),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+    assert result.models[0].efforts == ("xhigh", "high", "medium", "low")

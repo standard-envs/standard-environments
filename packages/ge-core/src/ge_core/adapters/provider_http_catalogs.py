@@ -488,7 +488,8 @@ class GrokModelsCatalog(_CachedHttpCatalog):
                 effort["value"]
                 for effort in (listed if isinstance(listed, list) else ())
                 if isinstance(effort, dict)
-                and effort.get("value") in self._provider.effort_values
+                and isinstance(effort.get("value"), str)
+                and effort["value"] in self._provider.effort_values
             )
             default = item.get("reasoning_effort")
             window = item.get("context_window")

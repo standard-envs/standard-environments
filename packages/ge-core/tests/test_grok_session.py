@@ -172,3 +172,10 @@ def test_grok_refreshes_through_its_own_row_with_a_five_hour_lead() -> None:
     assert row.refresh is refresh_grok_session
     assert row.preflight_lead.total_seconds() == 5 * 3600
     assert row.expiry(_session()) == grok_session_expiry(_session())
+
+
+def test_a_naive_expiry_reads_as_utc() -> None:
+    """A hand-edited `expires_at` without a zone is grok's UTC, never a naive time the
+    sweep cannot compare with its own clock."""
+    expiry = grok_session_expiry(_session(expires_at="2026-10-19T05:02:20"))
+    assert expiry == datetime(2026, 10, 19, 5, 2, 20, tzinfo=UTC)

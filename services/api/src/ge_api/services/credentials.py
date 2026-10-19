@@ -60,6 +60,7 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
     RefreshedAuth,
+    SubscriptionRefresh,
 )
 from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.compute_providers import compute_credential_kinds
@@ -693,7 +694,13 @@ def preflight_lead(credential: UserCredential) -> timedelta:
 
 def sweep_lead(credential: UserCredential, within: timedelta) -> timedelta:
     """The worker sweep's lead for this credential: its row's own lead if shorter."""
-    row = SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)]
+    return _row_sweep_lead(
+        SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)], within
+    )
+
+
+def _row_sweep_lead(row: SubscriptionRefresh, within: timedelta) -> timedelta:
+    """A refresh row's sweep lead, capped by the worker's own `within`."""
     return within if row.sweep_lead is None else min(within, row.sweep_lead)
 
 
@@ -714,10 +721,20 @@ async def refresh_expiring_subscription_credentials(
         sa.select(UserCredential)
         .where(
             UserCredential.revoked_at.is_(None),
-            sa.tuple_(UserCredential.provider, UserCredential.kind).in_(REFRESHABLE),
+            # Each row's own lead in SQL, so rows not yet due never fill the batch.
             sa.or_(
-                UserCredential.expires_at.is_(None),
-                UserCredential.expires_at <= moment + within,
+                *(
+                    sa.and_(
+                        UserCredential.provider == provider,
+                        UserCredential.kind == kind,
+                        sa.or_(
+                            UserCredential.expires_at.is_(None),
+                            UserCredential.expires_at
+                            <= moment + _row_sweep_lead(row, within),
+                        ),
+                    )
+                    for (provider, kind), row in SUBSCRIPTION_REFRESH.items()
+                )
             ),
         )
         .order_by(UserCredential.credential_id)

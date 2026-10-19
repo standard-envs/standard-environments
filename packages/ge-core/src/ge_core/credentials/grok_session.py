@@ -6,7 +6,7 @@ One entry keyed `<issuer>::<client_id>` holds the access JWT as `key`, a single-
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 __all__ = [
@@ -54,9 +54,11 @@ def grok_session_expiry(blob: str) -> datetime | None:
     """When the access token expires, or None when the file or field is unreadable."""
     try:
         raw = grok_session_entry(blob)[2].get("expires_at")
-        return datetime.fromisoformat(raw) if isinstance(raw, str) else None
+        expiry = datetime.fromisoformat(raw) if isinstance(raw, str) else None
     except ValueError:
         return None
+    # grok writes UTC with a `Z`; a hand-edited value without a zone means the same.
+    return expiry.replace(tzinfo=UTC) if expiry and expiry.tzinfo is None else expiry
 
 
 def grok_trial_session(blob: str) -> str:

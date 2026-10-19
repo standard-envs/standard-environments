@@ -6395,7 +6395,9 @@ def _grok_token_endpoint() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(respond))
 
 
-async def _grok_credential(session, store, *, user_id: str, expires_at: datetime):
+async def _grok_credential(
+    session, store, *, user_id: str, expires_at: datetime, refresh_token: str = "rt-old"
+):
     """Register a grok session whose access token expires at `expires_at`."""
     return await register_credential(
         session,
@@ -6403,7 +6405,7 @@ async def _grok_credential(session, store, *, user_id: str, expires_at: datetime
         user_id=user_id,
         provider=CredentialProvider.XAI,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        secret=_grok_session(),
+        secret=_grok_session(refresh_token=refresh_token),
         salt="grok-refresh-test",
         label="Grok",
         expires_at=expires_at,
@@ -6506,3 +6508,41 @@ async def test_the_sweep_leaves_a_grok_session_with_over_five_hours_alone(
         )
     assert (sweep.considered, sweep.refreshed) == (0, 0)
     assert grok.secret_ref == before
+
+
+async def test_grok_rows_outside_their_lead_never_crowd_a_due_credential_out(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """The batch is filled only with rows due under their own row's lead, so a Grok
+    session with 5.5 hours left cannot take the slot of a Codex token expiring now."""
+    from ge_api.services.credentials import refresh_expiring_subscription_credentials
+
+    now = datetime.now(UTC)
+    codex = await _codex_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        exp=int((now + timedelta(minutes=10)).timestamp()),
+    )
+    # Ordered by id, the batch of one must start with a Grok row for this to bite.
+    for attempt in range(64):
+        grok = await _grok_credential(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            expires_at=now + timedelta(hours=5, minutes=30),
+            refresh_token=f"rt-{attempt}",
+        )
+        if grok.credential_id < codex.credential_id:
+            break
+        grok.revoked_at = now  # out of the sweep and the per-user count
+        await session.flush()
+    else:
+        pytest.fail("no Grok credential ordered before the Codex one")
+    before = codex.secret_ref
+    async with _token_endpoint(exp=int((now + timedelta(days=10)).timestamp())) as http:
+        sweep = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http, limit=1
+        )
+    assert sweep.refreshed == 1
+    assert codex.secret_ref != before
