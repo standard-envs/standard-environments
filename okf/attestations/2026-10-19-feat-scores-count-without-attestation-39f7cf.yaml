@@ -1,0 +1,28 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-scores-count-without-attestation"
+  at: "2026-10-19T19:47:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli_run_artifacts.py, cli_run_import.py, security-threat-model.md and test_run_groups_api.py. Searched each body for counted_evidence, completed_graded_run, timeout_grade_evidence, _ge_evidence, attested and cohort: skill2env-authoring.md and adr-0009 have no body match; dataset-loading-pipeline.md mentions attestation only for typed-call rescue and Batch phase digests in CLI imports, which this change does not touch. Bodies not otherwise re-read."
+  details: "counted_evidence now counts every grade except a cancelled (absent) trial's, and timeout_grade_evidence follows it; the notes that stated the old gate (run-outcome-classification, benchmark-onboarding, security-threat-model) are updated in this PR."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-scores-count-without-attestation"
+  at: "2026-10-19T19:47:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli_run_artifacts.py, cli_run_import.py, security-threat-model.md and test_run_groups_api.py. Searched each body for counted_evidence, completed_graded_run, timeout_grade_evidence, _ge_evidence, attested and cohort: skill2env-authoring.md and adr-0009 have no body match; dataset-loading-pipeline.md mentions attestation only for typed-call rescue and Batch phase digests in CLI imports, which this change does not touch. Bodies not otherwise re-read."
+  details: "counted_evidence now counts every grade except a cancelled (absent) trial's, and timeout_grade_evidence follows it; the notes that stated the old gate (run-outcome-classification, benchmark-onboarding, security-threat-model) are updated in this PR."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat-scores-count-without-attestation"
+  at: "2026-10-19T19:47:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through cli_run_artifacts.py, cli_run_import.py, security-threat-model.md and test_run_groups_api.py. Searched each body for counted_evidence, completed_graded_run, timeout_grade_evidence, _ge_evidence, attested and cohort: skill2env-authoring.md and adr-0009 have no body match; dataset-loading-pipeline.md mentions attestation only for typed-call rescue and Batch phase digests in CLI imports, which this change does not touch. Bodies not otherwise re-read."
+  details: "counted_evidence now counts every grade except a cancelled (absent) trial's, and timeout_grade_evidence follows it; the notes that stated the old gate (run-outcome-classification, benchmark-onboarding, security-threat-model) are updated in this PR."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-scores-count-without-attestation"
+  at: "2026-10-19T20:07:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through web run-groups-table.tsx. Searched the body for receipt-attested, 'Available after', 'Not comparable' and cohort: its cohort passages describe the comparison fingerprint (sampling, routes, overlays), not the eligibility copy this change rewords. Body not otherwise re-read."
+  details: "The runs table's cohort note now reads 'Available after every trial is graded.' and the API's 409 says a run must finish with a graded result; no run-submission behavior changes."

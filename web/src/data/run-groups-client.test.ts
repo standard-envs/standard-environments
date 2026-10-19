@@ -156,7 +156,7 @@ it("reads receipt-eligible pooled cohort membership through the owner boundary",
 });
 
 it("reads a finished group the cohort does not count as a state, and throws on a failure", async () => {
-  const reason = "Not comparable: every run must finish with a receipt-attested result.";
+  const reason = "Not comparable: every run must finish with a graded result.";
   const fetchMock = vi
     .fn()
     .mockResolvedValueOnce(

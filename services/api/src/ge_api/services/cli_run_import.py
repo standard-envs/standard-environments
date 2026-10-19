@@ -390,9 +390,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
             )
         return (
             RunStatus.FAILED
-            if failure
-            or evidence
-            and not timeout_grade_evidence(evidence.authority, evidence.reason)
+            if failure or evidence and not timeout_grade_evidence(evidence.authority)
             else RunStatus.SUCCEEDED
         )
     exception = payload.get("exception_info")

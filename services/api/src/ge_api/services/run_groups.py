@@ -1584,7 +1584,7 @@ async def read_run_group_cohort(
     ) = snapshot_row
     if anchor_eligible is not True:
         raise RunGroupCohortIneligible(
-            "Not comparable: every run must finish with a receipt-attested result."
+            "Not comparable: every run must finish with a graded result."
         )
     members = [
         RunGroupCohortMemberRead(

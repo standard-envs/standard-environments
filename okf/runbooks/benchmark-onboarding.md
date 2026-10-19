@@ -129,9 +129,7 @@ uv run ge-ingest job-submit <task_id> --agent codex \
 
 No CLI command inspects attestation. Ingest records it on the trial as
 `harbor_payload._ge_evidence_authority`, and an attested GCP Batch trial reads
-`batch_attested`. For a newly executed trial, `completed_graded_run` in
-`services/api/src/ge_api/services/trial_policy.py` counts `host_attested` and
-`batch_attested` as complete, and also an `invalid` stamp whose reason says only
-that the host did not prove isolation (what the Docker lane writes); it also accepts
-`legacy_unverified` for a task grade brought in by a `CLI_TASK_RUN` CLI import. A
-Batch refusal such as `batch_output_digest_mismatch` still does not count.
+`batch_attested`. The stamp no longer decides whether a grade counts:
+`completed_graded_run` in `services/api/src/ge_api/services/trial_policy.py`
+counts every complete grade except a cancelled (`absent`) trial's, on every lane
+(2026-10-19).

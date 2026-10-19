@@ -480,7 +480,7 @@ function GroupRow({
                 <span className="section-label">comparable cohort</span>
                 {hasNonterminalChild ? (
                   <p className="mt-1">
-                    Available after complete receipt-attested trials.
+                    Available after every trial is graded.
                   </p>
                 ) : cohort.error ? (
                   <p role="alert" className="mt-1 text-err">
