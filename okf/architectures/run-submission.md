@@ -380,6 +380,7 @@ covers:
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/job_env.py"
   - "services/api/src/ge_api/services/task_runtime.py"
+  - "services/api/src/ge_api/services/regrade.py"
   - "services/api/src/ge_api/services/submission_eligibility.py"
   - "services/api/src/ge_api/services/sandbox*.py"
   - "services/api/src/ge_api/routers/run_groups.py"

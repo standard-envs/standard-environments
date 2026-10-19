@@ -48,6 +48,10 @@ supersedes:
   - ".notes/planning/131-authoring-ui-spec.md"
 covers:
   - "services/api/src/ge_api/services/task_tree.py"
+  - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
+  - "web/src/app/(app)/trials/[[]id]/trial-review.tsx"
+  - "web/src/data/trial-stream.ts"
+  - "web/src/data/trial-verifier-query.ts"
   - "services/api/src/ge_api/routers/tasks.py"
   - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.tsx"
   - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.module.css"
