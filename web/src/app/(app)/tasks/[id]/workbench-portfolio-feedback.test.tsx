@@ -14,6 +14,7 @@ import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
 import * as skillsApi from "@/data/skill2env-client";
 import * as trialStream from "@/data/trial-stream";
+import { trialDetail } from "@/data/trial.test-support";
 import { IdentityProvider } from "@/lib/identity";
 
 import { Workbench } from "./workbench";
@@ -71,6 +72,7 @@ async function renderWorkbench(job: api.PlatformJob = JOB, cachedVerifier?: Veri
   vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
   vi.spyOn(api, "fetchTranscript").mockResolvedValue(TRANSCRIPT);
   vi.spyOn(api, "fetchGrade").mockResolvedValue(null);
+  vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(TRIAL_ID));
   stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
   vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
@@ -100,6 +102,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
   navigation.push.mockReset();
   navigation.replace.mockReset();
+});
+
+it("reuses authorized detail when the task inspector opens retained grades", async () => {
+  const { verifier } = await renderWorkbench();
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "Grades" }));
+  await waitFor(() => expect(verifier).toHaveBeenCalledWith(TRIAL_ID, expect.objectContaining({ trial_id: TRIAL_ID })));
+  expect(api.fetchApiTrial).toHaveBeenCalledTimes(1);
 });
 
 it("refreshes cached partial named rewards when a retained run becomes terminal", async () => {

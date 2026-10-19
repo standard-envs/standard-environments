@@ -44,7 +44,8 @@ import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
-import { fetchTrialTraces, fetchTrialVerifier } from "@/data/trial-stream";
+import { fetchTrialTraces } from "@/data/trial-stream";
+import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
@@ -60,11 +61,6 @@ export function showAuthorRunStatus(
 /** Shared with the terminal-status refetch below: one key, one cache entry. */
 function tracesQueryKey(trialId: string | undefined, devUserId: string) {
   return ["trial", trialId, "traces", devUserId] as const;
-}
-
-/** Shares the retained verifier cache between rendering and terminal refresh. */
-function verifierQueryKey(trialId: string, devUserId?: string) {
-  return ["trial", trialId, "verifier", devUserId] as const;
 }
 
 /** This task's address with *query*, keeping `?toml=1` when the address has it. */
@@ -252,7 +248,7 @@ export function Workbench({
         queryKey: tracesQueryKey(retainedTrial, identity.userId),
       });
       void queryClient.invalidateQueries({
-        queryKey: verifierQueryKey(retainedTrial, identity.userId),
+        queryKey: trialVerifierQuery(queryClient, retainedTrial, identity.userId).queryKey,
       });
     }
   }, [retainedTrial, identity.userId, queryClient, run.job, taskId]);
@@ -747,10 +743,8 @@ export function WorkbenchOutputsTab({
 
 /** Display retained Harbor dimensions when no aggregate grade was reported. */
 function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?: string }) {
-  const verifier = useQuery({
-    queryKey: verifierQueryKey(trialId, userId),
-    queryFn: () => fetchTrialVerifier(trialId),
-  });
+  const queryClient = useQueryClient();
+  const verifier = useQuery(trialVerifierQuery(queryClient, trialId, userId));
   if (verifier.isError) {
     return <p role="alert" className="p-3 text-xs text-err">Unable to load Harbor rewards: {verifier.error.message}</p>;
   }

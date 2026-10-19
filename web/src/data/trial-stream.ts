@@ -10,6 +10,7 @@ import {
   credentialFromWire,
   credentialWireSchema,
   requestErrorDetail,
+  type fetchApiTrial,
 } from "@/data/client";
 import { z } from "zod";
 
@@ -1373,10 +1374,11 @@ async function fetchRecordedGrading(trialId: string): Promise<{
 /** Load recorded grading without hiding scores when an evidence read fails. */
 export async function fetchTrialVerifier(
   trialId: string,
+  detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<VerifierArtifacts | null> {
   const [rewardPayload, detailPayload] = await Promise.all([
     traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
-    traceJson(`/trials/${encodeURIComponent(trialId)}`),
+    detail ?? traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
   if (rewardPayload === null) return null;
   const rows = z.array(rewardRowSchema).parse(rewardPayload);

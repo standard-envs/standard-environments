@@ -15,7 +15,7 @@
  * per-panel: each region says what it does not have and the rest renders.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -44,7 +44,6 @@ import {
   fetchTrialTrace,
   fetchTrialTraceDownload,
   fetchTrialTraces,
-  fetchTrialVerifier,
   parseRecordedTrajectoryText,
   type TrialTrace,
 } from "@/data/trial-stream";
@@ -56,6 +55,7 @@ import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
+import { trialVerifierQuery } from "@/data/trial-verifier-query";
 
 const TRAJECTORY = "agent/trajectory.json";
 
@@ -99,6 +99,7 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
 
 /** Present trial identity, retained evidence and grading without conflating access. */
 export function TrialReview({ trialId }: { trialId: string }) {
+  const queryClient = useQueryClient();
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
   const apiTrial = isApiTrialId(trialId);
@@ -125,8 +126,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   /* The verifier's verdict, for a trial the platform actually ran. Absent for
      preview trials, which have no server row to read. */
   const verifier = useQuery({
-    queryKey: ["trial", trialId, "verifier", identity.userId],
-    queryFn: () => fetchTrialVerifier(trialId),
+    ...trialVerifierQuery(queryClient, trialId, identity.userId),
     enabled: apiTrial,
   });
 

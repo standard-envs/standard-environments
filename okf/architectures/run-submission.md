@@ -1317,7 +1317,10 @@ a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
 same view, and none of them takes a `bundle_root` any more. Regrade eligibility
 (`stored_task_regrade_reasons`, used by `retry_grading_job` and the trial page)
-reads `task.toml` alone. A legacy `put_dir` tarball is refused by name
+reads `task.toml` alone. Trial detail materializes every visible task version before
+reading their immutable bundles with at most four reads active; choices and errors
+retain newest-first order, and cancellation drains every active read.
+A legacy `put_dir` tarball is refused by name
 (`LegacyTarballBundle`, pointing at `ge-ingest restore-layered`): the batch lanes
 read through `sandbox._admission`, which turns it into a "refused at submit", as the
 docker lane already did. When the store cannot be reached as a view opens (the GCS

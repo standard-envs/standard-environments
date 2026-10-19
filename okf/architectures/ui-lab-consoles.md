@@ -116,6 +116,8 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 
 Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
+The retained verifier uses that same detail in both trial and task inspectors,
+while its rewards and report reads still refresh independently.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
 stale so queued-trial polling can observe completion. The cached detail omits the
 Harbor payload; when it contains an embedded trajectory, playback reads the raw

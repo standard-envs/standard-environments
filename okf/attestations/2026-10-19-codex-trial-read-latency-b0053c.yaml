@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/trial-read-latency"
+  at: "2026-10-19T17:32:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed task eligibility and shared trial-detail passages against regrade_task_choices, trialVerifierQuery, fetchTrialVerifier and both inspector call sites; the remaining note bodies were not re-read."
+  details: "Bound task-version bundle eligibility reads to four concurrent operations while retaining ordered outcomes and draining cancellation; share authorized detail with retained verifiers while preserving independent reward and report reads."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/trial-read-latency"
+  at: "2026-10-19T17:32:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed task eligibility and shared trial-detail passages against regrade_task_choices, trialVerifierQuery, fetchTrialVerifier and both inspector call sites; the remaining note bodies were not re-read."
+  details: "Bound task-version bundle eligibility reads to four concurrent operations while retaining ordered outcomes and draining cancellation; share authorized detail with retained verifiers while preserving independent reward and report reads."

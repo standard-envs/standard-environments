@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Transcript } from "@/contracts";
@@ -55,6 +55,13 @@ it("mounts GE analyze on an API trial's page, beside Harbor's controls", async (
   renderPage(TRIAL);
 
   expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+});
+
+it("uses the page's authorized detail for the retained verifier", async () => {
+  renderPage(TRIAL);
+  await screen.findByRole("button", { name: "GE analyze" });
+  await waitFor(() => expect(api.fetchApiTrial).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith(`/trials/${TRIAL}`))).toBe(false);
 });
 
 it("offers no GE analyze on a replay trial, which has no run of its own", async () => {
