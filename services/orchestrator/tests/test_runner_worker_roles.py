@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ge_api.temporal_client import WORKFLOW_RUNNER
 from ge_core.config import (
     RunnerCloudBuildSettings,
     RunnerPublicationSettings,
@@ -56,6 +57,7 @@ async def test_catalog_worker_registers_storage_but_no_signing_activity(monkeypa
     assert RunnerImageWorkflow not in registered["workflows"]
     assert RunnerPublicationWorkflow in registered["workflows"]
     assert registered["activities"] == ["dataset", "catalog"]
+    assert registered["workflow_runner"] is WORKFLOW_RUNNER
 
 
 @pytest.mark.parametrize(
@@ -149,6 +151,7 @@ async def test_runner_worker_registers_only_trusted_build_execution(
     assert registered["task_queue"] == settings.temporal.runner_image_task_queue
     assert registered["workflows"] == [RunnerImageWorkflow]
     assert registered["activities"] == ["runner"]
+    assert registered["workflow_runner"] is WORKFLOW_RUNNER
 
 
 async def test_signer_announces_readiness_after_worker_start(monkeypatch, tmp_path):

@@ -13,8 +13,6 @@ tags:
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - ".notes/tickets/AUDIT-2026-08-29.md"
-  - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/master-plan-2026-08-27.md"
 verified:
   by: "tool:ge-okf-validator"
@@ -26,9 +24,7 @@ related:
   - "okf/architectures/conversion-import-boundary.md"
 depends_on: []
 implements: []
-supersedes:
-  - ".notes/tickets/AUDIT-2026-08-29.md"
-  - ".notes/tickets/PROGRESS.md"
+supersedes: []
 ---
 
 # Research: Milestone Ticket History and Monorepo Roadmap Reconciliation

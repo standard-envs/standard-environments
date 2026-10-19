@@ -2,6 +2,16 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type UIEventHandler } from "react";
 
+/** The gap a row's list puts before it; the first row and table rows have none. */
+export function rowGapBefore(row: HTMLElement, index: number): number {
+  return index > 0 && row.parentElement ? Number.parseFloat(getComputedStyle(row.parentElement).rowGap) || 0 : 0;
+}
+
+/** A row's height plus the gap before it, the default a list's viewport measures. */
+export function listedHeight(row: HTMLElement, index: number): number {
+  return row.getBoundingClientRect().height + rowGapBefore(row, index);
+}
+
 /** Bound a table or list viewport to its header and first four rows, including wrapped content. */
 export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelector, rowHeight }: {
   children: ReactNode;
@@ -26,7 +36,7 @@ export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelec
       if ((!table && !rowSelector) || !rows.length) return;
       const header = table?.tHead?.getBoundingClientRect().height ?? 0;
       const scrollbar = element.offsetHeight - element.clientHeight;
-      setHeight(header + rows.slice(0, 4).reduce((sum, row, index) => sum + (rowHeight?.(row, index) ?? row.getBoundingClientRect().height), 0) + scrollbar);
+      setHeight(header + rows.slice(0, 4).reduce((sum, row, index) => sum + (rowHeight?.(row, index) ?? listedHeight(row, index)), 0) + scrollbar);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;

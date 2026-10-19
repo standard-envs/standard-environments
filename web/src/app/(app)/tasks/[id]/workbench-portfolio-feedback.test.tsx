@@ -107,7 +107,7 @@ afterEach(() => {
 it("reuses authorized detail when the task inspector opens retained grades", async () => {
   const { verifier } = await renderWorkbench();
   await userEvent.setup().click(await screen.findByRole("tab", { name: "Grades" }));
-  await waitFor(() => expect(verifier).toHaveBeenCalledWith(TRIAL_ID, expect.objectContaining({ trial_id: TRIAL_ID })));
+  await waitFor(() => expect(verifier).toHaveBeenCalledWith(TRIAL_ID, true, expect.objectContaining({ trial_id: TRIAL_ID })));
   expect(api.fetchApiTrial).toHaveBeenCalledTimes(1);
 });
 

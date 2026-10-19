@@ -76,16 +76,15 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     steps = {step.get("name", step.get("uses")): step for step in job["steps"]}
     checkout = steps["actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"]
     assert checkout["with"]["ref"] == "${{ env.MIGRATION_SHA }}"
-    setup_gate = steps["Require current main with successful CI before setup"]["run"]
-    assert "git/ref/heads/main" in setup_gate
-    assert "actions/workflows/ci.yml/runs" in setup_gate
-    assert 'test "$conclusion" = success' in setup_gate
-    ci_gate = steps["Require current main with successful CI before authentication"][
-        "run"
-    ]
-    assert "git/ref/heads/main" in ci_gate
-    assert "actions/workflows/ci.yml/runs" in ci_gate
-    assert 'test "$conclusion" = success' in ci_gate
+    # test_migration_head_guard.py runs the guard itself against a fake GitHub.
+    guard = (
+        '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
+    )
+    for name in (
+        "Require main's migrations and successful CI before setup",
+        "Require main's migrations and successful CI before authentication",
+    ):
+        assert steps[name]["run"].strip() == guard
     auth = steps["google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"]
     assert auth["with"] == {
         "workload_identity_provider": "${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}",
@@ -93,16 +92,33 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     }
     assert "GE_MIGRATE_DATABASE_URL" in steps["Build the migrator database URL"]["run"]
     migrate = steps["Upgrade and verify the database"]["run"]
-    assert "git/ref/heads/main" in migrate
+    assert migrate.index(guard) < migrate.index("scripts/migrate.py")
     names = [step.get("name", step.get("uses")) for step in job["steps"]]
     assert names.index(
-        "Require current main with successful CI before setup"
+        "Require main's migrations and successful CI before setup"
     ) < names.index("Authenticate to the private Harbor fork")
     assert names.index(
-        "Require current main with successful CI before authentication"
+        "Require main's migrations and successful CI before authentication"
     ) < names.index(
         "google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"
     )
+
+
+def test_the_guard_runs_from_the_workflows_commit_not_the_one_it_judges() -> None:
+    steps = workflow()["jobs"]["migrate"]["steps"]
+    names = [step.get("name", step.get("uses")) for step in steps]
+    trusted = "Check out the migration guard from the workflow's commit"
+    (step,) = [s for s in steps if s.get("name") == trusted]
+    assert step["with"]["ref"] == "${{ github.workflow_sha }}"
+    assert step["with"]["path"] == ".migration-guard"
+    assert step["with"]["sparse-checkout"] == "infra/main-vm/require-migration-head.sh"
+    assert names.index(trusted) < names.index(
+        "Require main's migrations and successful CI before setup"
+    )
+    for s in steps:
+        assert "$GITHUB_WORKSPACE/infra/main-vm/require-migration-head.sh" not in s.get(
+            "run", ""
+        )
 
 
 def test_migration_pins_proxy_and_verifies_repository_head() -> None:

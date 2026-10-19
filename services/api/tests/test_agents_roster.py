@@ -2289,6 +2289,9 @@ async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models
     assert grok["state"] == "available"
     assert grok["satisfying_credential_id"] == credential_id
     assert grok["model_catalog"]["choices"] == [f"xai/{item['id']}" for item in listed]
+    # Each choice names its provider: the launcher offers it even when the
+    # agent's primary route is another provider's (OpenRouter for grok-build).
+    assert [choice["provider"] for choice in grok["credential_choices"]] == ["xai"]
     assert by_name["codex"]["state"] == "unavailable"
     assert by_name["claude-code"]["state"] == "unavailable"
 

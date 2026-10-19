@@ -303,6 +303,10 @@ def test_generic_storage_guard_follows_its_shared_inputs(path: str) -> None:
             "packages/plugins/run-analysis/src/scripts/ra_report.py",
             "packages/ge-core/tests/test_plugin_exec.py",
         ),
+        (
+            "packages/plugins/trace-to-skill/plugin.toml",
+            "packages/ge-core/tests/test_run_plugins.py",
+        ),
     ],
 )
 def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(

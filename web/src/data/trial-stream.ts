@@ -1189,6 +1189,9 @@ const storedCriteriaSchema = z
 const trialExceptionSchema = z
   .object({
     task_id: z.string().uuid().nullable().optional(),
+    job_id: z.string().uuid().nullable().optional(),
+    grading_retry_job_id: z.string().uuid().nullable().optional(),
+    grading_retry_trial_id: z.string().uuid().nullable().optional(),
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
     attempt_failure: z
@@ -1371,15 +1374,25 @@ async function fetchRecordedGrading(trialId: string): Promise<{
   }
 }
 
-/** Load recorded grading without hiding scores when an evidence read fails. */
+/** Load recorded grading without hiding scores when an evidence read fails; a
+ *  trial whose regrade succeeded shows that regrade's grading, marked as such. */
 export async function fetchTrialVerifier(
   trialId: string,
+  followRegrade = true,
   detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<VerifierArtifacts | null> {
   const [rewardPayload, detailPayload] = await Promise.all([
     traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
     detail ?? traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
+  const retry = trialExceptionSchema.safeParse(detailPayload).data;
+  const regradeTrialId = retry?.grading_retry_trial_id ?? null;
+  // A regrade's own detail names itself, so only another trial is followed, once.
+  if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
+    // An unreadable regrade leaves the original's grading in place, not an error.
+    const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
+    if (regraded !== null) return regraded;
+  }
   if (rewardPayload === null) return null;
   const rows = z.array(rewardRowSchema).parse(rewardPayload);
   const scored = rows.filter(
@@ -1419,6 +1432,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
+    // Named from the regrade trial itself: a later pending regrade is not its job.
+    ...(followRegrade ? {} : { regrade: { jobId: retry?.job_id ?? null } }),
   };
 }
 

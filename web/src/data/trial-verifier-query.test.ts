@@ -46,3 +46,30 @@ it("scopes verifier and detail reads to the current viewer", async () => {
   expect(api.fetchApiTrial).toHaveBeenCalledTimes(2);
   client.clear();
 });
+
+it("follows a successful regrade while sharing the original authorized detail", async () => {
+  const regrade = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
+  const job = "33e5168a-b0a0-4434-a517-d99bc2ebae91";
+  const fetchDetail = vi.spyOn(api, "fetchApiTrial");
+  const wire = api.trialWireSchema.parse(trialDetail(TRIAL));
+  const fetch = vi.fn(async (url: RequestInfo | URL) => {
+    const path = String(url);
+    if (path.endsWith(`/trials/${TRIAL}`)) return Response.json({ ...wire, grading_retry_trial_id: regrade });
+    if (path.endsWith("/rewards")) return Response.json([
+      { dimension: "reward", value: path.includes(regrade) ? 0.9 : 0.25, status: "scored" },
+    ]);
+    if (path.endsWith(`/trials/${regrade}`)) return Response.json({
+      job_id: job, exception_type: null, grading_retry_trial_id: TRIAL,
+    });
+    if (path.endsWith("/grading-details")) return Response.json({ details: null, errors: [], evidence_invalid: false });
+    throw new Error(`Unexpected verifier read: ${path}`);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const result = await client.fetchQuery(trialVerifierQuery(client, TRIAL, "owner"));
+  expect(result).toMatchObject({ trialId: regrade, reward: { reward: 0.9 }, regrade: { jobId: job } });
+  expect(fetchDetail).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((path) => path.endsWith(`/trials/${regrade}`))).toHaveLength(1);
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((path) => path.endsWith(`/trials/${TRIAL}`))).toHaveLength(1);
+  client.clear();
+});

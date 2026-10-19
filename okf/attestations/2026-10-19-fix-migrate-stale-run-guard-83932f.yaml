@@ -1,0 +1,35 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/migrate-stale-run-guard"
+  at: "2026-10-19T16:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read each Migrate-guard passage (main-vm approval bullet; approved-database-migrations gate paragraph; gcp-control-plane migrator sentence; ADR-0011 approval bullet) against migrate-database.yml and infra/main-vm/require-migration-head.sh; test_migration_head_guard.py (14 cases) red on the old inline guard for the delayed-run case, green after. The rest of each note was not re-read."
+  details: "Migrate accepts a commit main has passed when the migrations versions tree and schema revision still match main's; a newer migration still refuses. Text updated in all four."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/migrate-stale-run-guard"
+  at: "2026-10-19T16:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read each Migrate-guard passage (main-vm approval bullet; approved-database-migrations gate paragraph; gcp-control-plane migrator sentence; ADR-0011 approval bullet) against migrate-database.yml and infra/main-vm/require-migration-head.sh; test_migration_head_guard.py (14 cases) red on the old inline guard for the delayed-run case, green after. The rest of each note was not re-read."
+  details: "Migrate accepts a commit main has passed when the migrations versions tree and schema revision still match main's; a newer migration still refuses. Text updated in all four."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/migrate-stale-run-guard"
+  at: "2026-10-19T16:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read each Migrate-guard passage (main-vm approval bullet; approved-database-migrations gate paragraph; gcp-control-plane migrator sentence; ADR-0011 approval bullet) against migrate-database.yml and infra/main-vm/require-migration-head.sh; test_migration_head_guard.py (14 cases) red on the old inline guard for the delayed-run case, green after. The rest of each note was not re-read."
+  details: "Migrate accepts a commit main has passed when the migrations versions tree and schema revision still match main's; a newer migration still refuses. Text updated in all four."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/migrate-stale-run-guard"
+  at: "2026-10-19T16:56:03Z"
+  kind: reread
+  status: pass
+  method: "Read each Migrate-guard passage (main-vm approval bullet; approved-database-migrations gate paragraph; gcp-control-plane migrator sentence; ADR-0011 approval bullet) against migrate-database.yml and infra/main-vm/require-migration-head.sh; test_migration_head_guard.py (14 cases) red on the old inline guard for the delayed-run case, green after. The rest of each note was not re-read."
+  details: "Migrate accepts a commit main has passed when the migrations versions tree and schema revision still match main's; a newer migration still refuses. Text updated in all four."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/migrate-stale-run-guard"
+  at: "2026-10-19T16:56:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched the note for migrate, stale and current main; it does not describe the Migrate workflow's guard. The rest of the note was not read."
+  details: "No text change; the guard sentence lives in gcp-control-plane.md."

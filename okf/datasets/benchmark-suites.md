@@ -14,8 +14,6 @@ status: stable
 sources:
   - "services/api/src/ge_api/services/harbor_dataset_import.py"
   - ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
-  - ".notes/tickets/functional/README.md"
-  - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/dataset_inventory.jsonl"
 verified:
   by: "claude-opus-5-5"

@@ -2627,7 +2627,8 @@ missing-value handling and score semantics.
 ## In-app plugin runs (2026-10-11)
 
 Expanded run-group controls preserve shared report reads while offering a new GE Analyze
-launch only to the group submitter or an authorized operator.
+launch only to the group submitter or an authorized operator. An expanded group's job list and
+its execution lineage each show four rows and scroll the rest (`FourRowScroll`).
 
 Task QA's `trace-to-skill` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation

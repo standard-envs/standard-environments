@@ -112,7 +112,8 @@ nightly window this ADR first set.
   uses its own deployment name or database and the local Temporal dev server.
 - A migration reaches production with its merge and the code that needs it; that
   release waits for the owner to approve the migration environment. A merge that lands
-  while the approval waits makes that run refuse, and the next merge asks again. A rollback reuses an earlier release's recorded digests. Any release is
+  while the approval waits makes that run refuse only when it adds a migration, and the
+  next merge asks again. A rollback reuses an earlier release's recorded digests. Any release is
   refused across a different Alembic head, or while the newest migration run's outcome
   leaves the head unknown.
 - The chain runs only for merges pushed by the owner, since CI's actor carries through

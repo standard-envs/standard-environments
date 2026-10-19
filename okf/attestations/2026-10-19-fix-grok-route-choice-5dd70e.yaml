@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because schemas.py and web/src/data/client.ts changed. Searched each note for credential_choice, AgentCredentialChoice, credentialChoices and agentCredentialOption: no hits. Not re-read in full."
+  details: "schemas.py adds provider to AgentCredentialChoiceRead; client.ts reads it into the choice option. Nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because schemas.py and web/src/data/client.ts changed. Searched each note for credential_choice, AgentCredentialChoice, credentialChoices and agentCredentialOption: no hits. Not re-read in full."
+  details: "schemas.py adds provider to AgentCredentialChoiceRead; client.ts reads it into the choice option. Nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because schemas.py and web/src/data/client.ts changed. Searched each note for credential_choice, AgentCredentialChoice, credentialChoices and agentCredentialOption: no hits. Not re-read in full."
+  details: "schemas.py adds provider to AgentCredentialChoiceRead; client.ts reads it into the choice option. Nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because schemas.py and web/src/data/client.ts changed. Searched each note for credential_choice, AgentCredentialChoice, credentialChoices and agentCredentialOption: no hits. Not re-read in full."
+  details: "schemas.py adds provider to AgentCredentialChoiceRead; client.ts reads it into the choice option. Nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because schemas.py and web/src/data/client.ts changed. Searched each note for credential_choice, AgentCredentialChoice, credentialChoices and agentCredentialOption: no hits. Not re-read in full."
+  details: "schemas.py adds provider to AgentCredentialChoiceRead; client.ts reads it into the choice option. Nothing these notes describe changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because schemas.py and web/src/data/client.ts changed. Searched each note for credential_choice, AgentCredentialChoice, credentialChoices and agentCredentialOption: no hits. Not re-read in full."
+  details: "schemas.py adds provider to AgentCredentialChoiceRead; client.ts reads it into the choice option. Nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because schemas.py and web/src/data/client.ts changed. Searched each note for credential_choice, AgentCredentialChoice, credentialChoices and agentCredentialOption: no hits. Not re-read in full."
+  details: "schemas.py adds provider to AgentCredentialChoiceRead; client.ts reads it into the choice option. Nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the credential_choices passage in agent-roster.md and the Grok subscription section in harbor-harness-matrix.md against agents.py (choice construction), schemas.py, harness-routing.ts agentForCredential and agent-selector.tsx routeCredentials."
+  details: "credential_choices items carry provider; a choice from another provider than the primary route is listed in the Credential / route dropdown and switches the target to it (grok-build xAI sign-in beside an OpenRouter key)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-grok-route-choice"
+  at: "2026-10-19T17:14:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the credential_choices passage in agent-roster.md and the Grok subscription section in harbor-harness-matrix.md against agents.py (choice construction), schemas.py, harness-routing.ts agentForCredential and agent-selector.tsx routeCredentials."
+  details: "credential_choices items carry provider; a choice from another provider than the primary route is listed in the Credential / route dropdown and switches the target to it (grok-build xAI sign-in beside an OpenRouter key)."

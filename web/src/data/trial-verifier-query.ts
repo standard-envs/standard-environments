@@ -12,7 +12,7 @@ export function trialVerifierQuery(client: QueryClient, trialId: string, userId?
       const detail = userId && isApiTrialId(trialId)
         ? await client.fetchQuery(trialDetailQuery(trialId, userId))
         : undefined;
-      return fetchTrialVerifier(trialId, detail);
+      return fetchTrialVerifier(trialId, true, detail);
     },
   });
 }

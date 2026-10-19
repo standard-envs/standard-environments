@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-grades-show-regrade"
+  at: "2026-10-19T17:07:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py, trial_projection.py and test_jobs_api.py. Searched each body for grading_retry, regrade, grades panel, verifier panel and regrade display wording: run-submission.md names prepare_grading_retry, task-page regrade skips and stored_task_regrade_reasons, none about which grades a page shows; the others had no match. Bodies not re-read."
+  details: "Trial detail gains grading_retry_trial_id and the Grades panel shows a succeeded regrade's grades; run-outcome-classification.md states the rule."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-grades-show-regrade"
+  at: "2026-10-19T17:07:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py, trial_projection.py and test_jobs_api.py. Searched each body for grading_retry, regrade, grades panel, verifier panel and regrade display wording: run-submission.md names prepare_grading_retry, task-page regrade skips and stored_task_regrade_reasons, none about which grades a page shows; the others had no match. Bodies not re-read."
+  details: "Trial detail gains grading_retry_trial_id and the Grades panel shows a succeeded regrade's grades; run-outcome-classification.md states the rule."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-grades-show-regrade"
+  at: "2026-10-19T17:07:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py, trial_projection.py and test_jobs_api.py. Searched each body for grading_retry, regrade, grades panel, verifier panel and regrade display wording: run-submission.md names prepare_grading_retry, task-page regrade skips and stored_task_regrade_reasons, none about which grades a page shows; the others had no match. Bodies not re-read."
+  details: "Trial detail gains grading_retry_trial_id and the Grades panel shows a succeeded regrade's grades; run-outcome-classification.md states the rule."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-grades-show-regrade"
+  at: "2026-10-19T17:07:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py, trial_projection.py and test_jobs_api.py. Searched each body for grading_retry, regrade, grades panel, verifier panel and regrade display wording: run-submission.md names prepare_grading_retry, task-page regrade skips and stored_task_regrade_reasons, none about which grades a page shows; the others had no match. Bodies not re-read."
+  details: "Trial detail gains grading_retry_trial_id and the Grades panel shows a succeeded regrade's grades; run-outcome-classification.md states the rule."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-grades-show-regrade"
+  at: "2026-10-19T17:07:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py, trial_projection.py and test_jobs_api.py. Searched each body for grading_retry, regrade, grades panel, verifier panel and regrade display wording: run-submission.md names prepare_grading_retry, task-page regrade skips and stored_task_regrade_reasons, none about which grades a page shows; the others had no match. Bodies not re-read."
+  details: "Trial detail gains grading_retry_trial_id and the Grades panel shows a succeeded regrade's grades; run-outcome-classification.md states the rule."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-grades-show-regrade"
+  at: "2026-10-19T17:07:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py, trial_projection.py and test_jobs_api.py. Searched each body for grading_retry, regrade, grades panel, verifier panel and regrade display wording: run-submission.md names prepare_grading_retry, task-page regrade skips and stored_task_regrade_reasons, none about which grades a page shows; the others had no match. Bodies not re-read."
+  details: "Trial detail gains grading_retry_trial_id and the Grades panel shows a succeeded regrade's grades; run-outcome-classification.md states the rule."

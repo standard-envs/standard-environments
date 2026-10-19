@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/run-group-four-row-scroll"
+  at: "2026-10-19T17:59:47Z"
+  kind: reread
+  status: pass
+  method: "Read the recent-runs viewport sentence against four-row-scroll.tsx (listedHeight adds the parent's row gap when no rowHeight is passed) and four-row-scroll.test.tsx (row-gap case red before, green after). The rest of the note was not re-read."
+  details: "FourRowScroll counts a list's row gap between rows by default; the sentence says so."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/run-group-four-row-scroll"
+  at: "2026-10-19T17:59:47Z"
+  kind: reread
+  status: pass
+  method: "Read the expanded run-group controls paragraph against run-groups-table.tsx (the job list and lineage list wrapped in FourRowScroll) and run-groups-table.test.tsx (regions red before, green after). The rest of the note was not re-read."
+  details: "An expanded group's job list and execution lineage show four rows and scroll the rest."

@@ -17,8 +17,6 @@ timestamp: "2026-10-02T19:36:02Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
-  - ".notes/planning/117-dataset-import-admin-ui-design.md"
-  - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
   by: "codex/optional-runner-build-limits"
   at: "2026-10-04T18:29:12Z"

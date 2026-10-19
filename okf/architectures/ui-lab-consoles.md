@@ -13,10 +13,6 @@ tags:
 timestamp: "2026-10-12T00:13:34.463797+00:00"
 status: stable
 sources:
-  - ".notes/planning/131-authoring-ui-spec.md"
-  - ".notes/planning/117-dataset-import-admin-ui-design.md"
-  - ".notes/tickets/functional/137-streaming-everywhere.md"
-  - ".notes/acceptance/p1-118-ticket113/README.md"
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
   - by: "codex/benchmark-grading-evidence"
@@ -44,8 +40,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/schemas/task-toml.md"
-supersedes:
-  - ".notes/planning/131-authoring-ui-spec.md"
+supersedes: []
 covers:
   - "services/api/src/ge_api/services/task_tree.py"
   - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
@@ -122,6 +117,8 @@ Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
 The retained verifier uses that same detail in both trial and task inspectors,
 while its rewards and report reads still refresh independently.
+A successful regrade still supplies the original trial's grading; the shared
+original detail selects that regrade, whose retained evidence is read separately.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately

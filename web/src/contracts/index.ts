@@ -568,6 +568,9 @@ export interface HarnessRouting {
  *  caller makes, never a guess). */
 export interface AgentCredentialOption {
   readonly credentialId: string;
+  /** The vault row's provider, which may differ from the agent's primary route
+   *  (grok-build: OpenRouter primary, an xAI sign-in as a choice). */
+  readonly provider?: CredentialProvider;
   readonly kind: CredentialKind;
   readonly source: CredentialSource;
   readonly label: string;

@@ -389,6 +389,7 @@ const harnessRoutingWireSchema = z.object({
 });
 const agentCredentialOptionWireSchema = z.object({
   credential_id: z.string().uuid(),
+  provider: credentialProviderWireSchema.optional(),
   kind: credentialKindWireSchema,
   source: credentialSourceWireSchema,
   label: z.string().min(1),
@@ -1161,6 +1162,7 @@ function agentCredentialOptionFromWire(
 ): AgentCredentialOption {
   return {
     credentialId: choice.credential_id,
+    ...(choice.provider ? { provider: choice.provider } : {}),
     kind: choice.kind,
     source: choice.source,
     label: choice.label,

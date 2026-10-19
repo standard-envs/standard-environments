@@ -1210,6 +1210,55 @@ describe("trial traces", () => {
     expect(verifier?.gradingType).toBe(readable ? "hybrid" : null);
   });
 
+  it("shows a succeeded regrade's grading for the trial it regraded", async () => {
+    const regrade = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
+    const job = "33e5168a-b0a0-4434-a517-d99bc2ebae91";
+    // A later regrade still pending is the latest job; the grades are the older one's.
+    const pending = "5d0c1b6e-1f0a-4f55-9f6c-2a7b1d3e9c40";
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [
+        { dimension: "reward", value: null, status: "errored" },
+      ],
+      [`/trials/${TRIAL}`]: {
+        exception_type: null,
+        grading_retry_job_id: pending,
+        grading_retry_trial_id: regrade,
+      },
+      [`/trials/${regrade}/rewards`]: [
+        { dimension: "reward", value: 0, status: "scored" },
+        { dimension: "format", value: 1, status: "scored" },
+      ],
+      // A regrade's own detail names itself; that link is not followed again.
+      [`/trials/${regrade}`]: {
+        job_id: job,
+        exception_type: null,
+        grading_retry_job_id: pending,
+        grading_retry_trial_id: null,
+      },
+    }));
+
+    const verifier = await fetchTrialVerifier(TRIAL);
+
+    expect(verifier?.trialId).toBe(regrade);
+    expect(verifier?.reward).toEqual({ reward: 0, format: 1 });
+    expect(verifier?.regrade).toEqual({ jobId: job });
+  });
+
+  it("keeps the original's grading when its regrade cannot be read", async () => {
+    const regrade = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 0.25, status: "scored" }],
+      [`/trials/${TRIAL}`]: { exception_type: null, grading_retry_trial_id: regrade },
+      [`/trials/${regrade}/rewards`]: new Response("boom", { status: 500 }),
+    }));
+
+    const verifier = await fetchTrialVerifier(TRIAL);
+
+    expect(verifier?.trialId).toBe(TRIAL);
+    expect(verifier?.reward).toEqual({ reward: 0.25 });
+    expect(verifier?.regrade).toBeUndefined();
+  });
+
   it("reports a void trial as a null reward with its exception type", async () => {
     vi.stubGlobal(
       "fetch",
