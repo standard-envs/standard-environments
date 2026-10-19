@@ -14,4 +14,4 @@ github_migration_approver_id = "130847618"
 main_vm_enabled              = true
 alert_email                  = "davidbzyk@gmail.com"
 zero_enabled                 = true
-zero_image                   = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/zero@sha256:fde70d2c7178f17dd6a6285ce8ae9253d2bd0f779965e0bbf5c8bb5fac4895cf"
+zero_image                   = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/zero@sha256:92aea27e06024513d61a7fe1f4fbe84bd640b10b95f03d59b7e807a079b22d2f"
