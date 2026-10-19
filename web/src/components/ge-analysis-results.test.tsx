@@ -126,3 +126,65 @@ it("shows a task report's link to an unretained file as text, not a broken link"
   expect(screen.queryByRole("link", { name: "trajectory" })).toBeNull();
   expect(screen.queryByRole("button", { name: "trajectory" })).toBeNull();
 });
+
+/** Bug (principal, 2026-10-19): each task showed once per execution and the files panel repeated
+ *  the master summary; tasks now show once and the capability group's analysis is in the report. */
+it("lists each task once with its executions and shows the capability group analysis beside the summary", async () => {
+  const user = userEvent.setup();
+  const rows = ["task-b,unclassified,scored,False,0,agent_wrong_output", "task-b,unclassified,scored,True,0.25,", "task-c,unclassified,scored,True,0.7,"];
+  const read = await citingReport({
+    "SUMMARY.md": "# Master", "results.csv": `task_name,capability_label,outcome,passed,reward,error_type,analysis_path\n${rows.map((row) => `${row},sections/unclassified/tasks/${row.split(",")[0]}.md`).join("\n")}\n`,
+    "sections/unclassified/analysis.md": "# Group analysis\nReviews missed the causal mechanism.",
+    "sections/unclassified/tasks/task-b.md": "# Task B report",
+  });
+  const tasks = await screen.findByRole("region", { name: /Task analyses/ });
+  expect(within(tasks).getAllByRole("button")).toHaveLength(2);
+  expect(within(tasks).getByRole("button", { name: /task-b/ })).toHaveTextContent("1 of 2 passed · 0.00 · 0.25");
+  const group = screen.getByRole("region", { name: /Capability group analysis/ });
+  expect(await within(group).findByRole("heading", { name: "Group analysis" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Report files/ }));
+  const panel = screen.getByRole("region", { name: /Report files/ });
+  expect(await within(panel).findByRole("table", { name: "Analysis results" })).toBeInTheDocument();
+  expect(within(panel).queryByRole("heading", { name: "Master" })).toBeNull();
+  expect(read.mock.calls.filter(([, path]) => path === "SUMMARY.md")).toHaveLength(1);
+});
+
+/** PR 1102 review: a report's groups and tasks open fresh when another analysis is picked in place. */
+it("opens a newly picked report's only group even after the previous report's group was collapsed", async () => {
+  const user = userEvent.setup();
+  const files = { "SUMMARY.md": "# Master", "results.csv": CITED_CSV, "sections/unclassified/analysis.md": "# Group analysis" };
+  const { fetchAnalysis } = await import("@/data/analyses-client");
+  vi.mocked(fetchAnalysis).mockResolvedValue({ entryFile: "SUMMARY.md", files: Object.keys(files).map((path) => ({ path })), producer: "run-analysis@0.6.0", createdAt: "2026-10-18T12:00:00Z" } as never);
+  onTestFinished(() => void vi.mocked(fetchAnalysis).mockReset());
+  await citingReport(files);
+  const client = new QueryClient();
+  cleanup();
+  const { rerender } = render(<QueryClientProvider client={client}><GEAnalysisResults analysisId="second-report" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: /Unclassified/ });
+  // Picking back an analysis already read renders it at once, with no loading state between.
+  rerender(<QueryClientProvider client={client}><GEAnalysisResults analysisId="first-report" /></QueryClientProvider>);
+  await screen.findByRole("button", { name: /Unclassified/ });
+  await user.click(await screen.findByRole("button", { name: /Unclassified/ }));
+  expect(screen.getByRole("button", { name: /Unclassified/ })).toHaveAttribute("aria-expanded", "false");
+  rerender(<QueryClientProvider client={client}><GEAnalysisResults analysisId="second-report" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByRole("button", { name: /Unclassified/ })).toHaveAttribute("aria-expanded", "true"));
+});
+
+/** PR 1102 review: two versions of one task keep their own rows and reports. */
+it("keeps two task versions with one name as separate rows", async () => {
+  const csv = "task_id,task_name,passed,reward,analysis_path\nv1,task-b,True,1,sections/unclassified/tasks/task-b.md\nv2,task-b,False,0,sections/unclassified/tasks/task-b-2.md\n";
+  await citingReport({ "SUMMARY.md": "# Master", "results.csv": csv });
+  const tasks = await screen.findByRole("region", { name: /Task analyses/ });
+  expect(within(tasks).getAllByRole("button", { name: /task-b/ })).toHaveLength(2);
+});
+
+/** PR 1102 review: every execution shows its outcome, and an unrecorded one is not counted as a miss. */
+it("labels every execution of a task and leaves unrecorded outcomes out of its pass count", async () => {
+  const user = userEvent.setup();
+  const csv = "task_id,task_name,passed,reward,weaknesses,analysis_path\nt1,task-b,True,1,,sections/unclassified/tasks/task-b.md\nt1,task-b,,,,sections/unclassified/tasks/task-b.md\nt1,task-b,False,0,Missed the race,sections/unclassified/tasks/task-b.md\n";
+  await citingReport({ "SUMMARY.md": "# Master", "results.csv": csv, "sections/unclassified/tasks/task-b.md": "# Task B report" });
+  const row = await screen.findByRole("button", { name: /task-b/ });
+  expect(row).toHaveTextContent("1 of 2 passed · 1 not recorded");
+  await user.click(row);
+  for (const label of ["Execution 1 · passed · 1.00", "Execution 2 · not recorded", "Execution 3 · missed · 0.00"]) expect(screen.getByText(label)).toBeInTheDocument();
+});
