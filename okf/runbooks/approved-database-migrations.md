@@ -54,10 +54,13 @@ dispatch it from `main` to deploy by hand; a dispatch makes the same decision, s
 asks for approval only when a migration is pending. Either way the workflow and GCP
 trust policy bind the run to immutable actor ID `130847618` (for a merge, the actor
 who pushed it) and to the `workflow_dispatch` or `workflow_run` event. The job refuses
-any other actor, ref, or rerun. It rechecks that the commit is still current `main`,
-and requires a successful push-triggered CI run for the exact SHA before loading the
-private dependency credential or installing dependencies, then repeats the gate
-immediately before authenticating to GCP. The protected environment's approval prompt
+any other actor, ref, or rerun. `infra/main-vm/require-migration-head.sh` rechecks that the commit is `main`, or one
+`main` has moved past whose migrations versions tree and schema revision still match
+`main`'s (GitHub queued runs 15-30 minutes on 2026-10-19 while later merges landed), and
+requires a successful push-triggered CI run for the exact SHA, before loading the private
+dependency credential or installing dependencies, again immediately before authenticating
+to GCP, and once more before upgrading. A newer migration on `main` refuses the run and
+is applied by its own commit's run. The protected environment's approval prompt
 therefore appears exactly when a merge carries a migration, and that merge's release
 waits on it.
 

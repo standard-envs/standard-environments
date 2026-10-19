@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Refuse a Migrate run unless $MIGRATION_SHA passed CI on main and holds main's migrations:
+# main itself, or a commit main has moved past with no migration since.
+# Usage: require-migration-head.sh (reads MIGRATION_SHA and GITHUB_REPOSITORY)
+set -euo pipefail
+
+repo="repos/${GITHUB_REPOSITORY:?}"
+sha="${MIGRATION_SHA:?}"
+current_main="$(gh api "${repo}/git/ref/heads/main" --jq .object.sha)"
+
+# What decides the schema at a commit: the versions tree and the head the code expects.
+schema() {
+  local versions revision
+  versions="$(gh api "${repo}/contents/services/api/migrations?ref=$1" \
+    --jq '.[] | select(.name == "versions") | .sha')" || return 1
+  revision="$(gh api "${repo}/contents/services/api/src/ge_api/db?ref=$1" \
+    --jq '.[] | select(.name == "schema_revision.py") | .sha')" || return 1
+  [ -n "$versions" ] && [ -n "$revision" ] || return 1
+  printf '%s %s\n' "$versions" "$revision"
+}
+
+if [ "$sha" != "$current_main" ]; then
+  # GitHub can queue a run while later merges land (2026-10-19); without a newer
+  # migration on main it applies the same head, and a newer one is left to its own run.
+  status="$(gh api "${repo}/compare/${sha}...${current_main}" --jq .status)"
+  if [ "$status" != ahead ]; then
+    echo "${sha} is not behind main (${current_main}): ${status}" >&2
+    exit 1
+  fi
+  ours="$(schema "$sha")"
+  mains="$(schema "$current_main")"
+  if [ "$ours" != "$mains" ]; then
+    echo "main (${current_main}) has migrations ${sha} lacks; its own run applies them" >&2
+    exit 1
+  fi
+  echo "main moved to ${current_main} with no migration since ${sha}; migrating ${sha}"
+fi
+
+conclusion="$(gh api --method GET \
+  "${repo}/actions/workflows/ci.yml/runs" \
+  -f head_sha="$sha" \
+  -f branch=main \
+  -f event=push \
+  -f status=completed \
+  -f per_page=20 \
+  --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
+if [ "$conclusion" != success ]; then
+  echo "CI on ${sha} ended '${conclusion}', not success" >&2
+  exit 1
+fi
