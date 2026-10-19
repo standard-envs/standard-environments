@@ -47,38 +47,76 @@ function ReportSection({ id, title, aside, children }: { id: string; title: Reac
   </section>;
 }
 
-/** One task's own report: loading, unreadable, or its Markdown with citations opened in the report files panel. */
-function TaskReport({ report, path, paths, onOpen }: { report: UseQueryResult<string>; path: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void }) {
+/** One task's or group's own report: loading, unreadable, or its Markdown with citations opened in the report files panel. */
+function TaskReport({ report, path, paths, onOpen, what = "task report" }: { report: UseQueryResult<string>; path: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void; what?: string }) {
   const citations = useCitations(path, paths, onOpen);
-  if (report.isPending) return <p role="status" className="text-faint">Loading the task report…</p>;
-  if (report.error) return <p role="alert" className="text-err">The task report could not be read.</p>;
+  if (report.isPending) return <p role="status" className="text-faint">Loading the {what}…</p>;
+  if (report.error) return <p role="alert" className="text-err">The {what} could not be read.</p>;
   return <div className="max-h-[min(28rem,55vh)] max-w-[75ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false} components={citations}>{withoutComments(report.data)}</Markdown></div>;
 }
 
-/** One task's row: its outcome and cause at a glance, its full task report on demand. */
-function TaskAnalysis({ analysisId, row, reportHref, paths, onOpen }: { analysisId: string; row: Record<string, string>; reportHref: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void }) {
+/** The results rows grouped by task in first-seen order, so each task shows once with all its executions. */
+function byTask(rows: Record<string, string>[]) {
+  const tasks = new Map<string, Record<string, string>[]>();
+  for (const row of rows) tasks.set(row.task_name, [...(tasks.get(row.task_name) ?? []), row]);
+  return [...tasks.values()];
+}
+
+/** An execution's outcome word and reward, as a task row shows it. */
+function outcome(row: Record<string, string>) {
+  const passed = row.passed?.toLowerCase(), reward = Number.parseFloat(row.reward);
+  return { passed, word: passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded", reward: Number.isFinite(reward) ? reward.toFixed(2) : "–" };
+}
+
+/** One task's row: its executions' outcomes and commonest cause at a glance, its task report on demand. */
+function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen }: { analysisId: string; executions: Record<string, string>[]; reportHref: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void }) {
   const { identity } = useIdentity();
   const [open, setOpen] = useState(false);
-  const path = row.analysis_path?.trim();
+  const path = executions.find((row) => row.analysis_path?.trim())?.analysis_path.trim();
   const report = useQuery({
     queryKey: ["ge-analysis-task", identity.userId, analysisId, path],
     queryFn: async ({ signal }) => (await fetchAnalysisFile(analysisId, path!, signal)).content,
     enabled: open && Boolean(path),
   });
-  const passed = row.passed?.toLowerCase();
-  const cause = row.error_type?.trim() || row.failure_mode?.trim();
+  const outcomes = executions.map(outcome);
+  const passes = outcomes.filter((o) => o.passed === "true").length;
+  const recorded = outcomes.filter((o) => o.passed === "true" || o.passed === "false").length;
+  const cause = (findingCounts(executions, "error_type")[0] ?? findingCounts(executions, "failure_mode")[0])?.[0];
+  const dot = !recorded ? "bg-faint" : passes === recorded ? "bg-ok" : passes ? "bg-warn" : "bg-err";
+  const summary = executions.length === 1 ? `${outcomes[0].word}${outcomes[0].reward === "–" ? "" : ` · ${outcomes[0].reward}`}` : `${passes} of ${executions.length} passed · ${outcomes.map((o) => o.reward).join(" · ")}`;
   return <li>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 px-4 py-2.5 text-left text-sm hover:bg-elev2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-      <span className={`inline-block h-2 w-2 rounded-full ${passed === "true" ? "bg-ok" : passed === "false" ? "bg-err" : "bg-faint"}`} aria-hidden />
-      <span className="min-w-0"><span className="font-medium text-text">{row.task_name}</span>{cause ? <span className="ml-2 text-muted">{cause.replaceAll("_", " ")}</span> : null}</span>
-      <span className="tabular-nums text-muted">{passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded"}{Number.isFinite(Number.parseFloat(row.reward)) ? ` · ${Number.parseFloat(row.reward).toFixed(2)}` : ""}</span>
+      <span className={`inline-block h-2 w-2 rounded-full ${dot}`} aria-hidden />
+      <span className="min-w-0"><span className="font-medium text-text">{executions[0].task_name}</span>{cause ? <span className="ml-2 text-muted">{cause.replaceAll("_", " ")}</span> : null}</span>
+      <span className="tabular-nums text-muted">{summary}</span>
     </button>
     {open ? <div className="space-y-3 border-t border-border bg-panel px-4 py-4 text-sm">
-      {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
-      {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
-      {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
+      {executions.map((row, index) => row.weaknesses || row.strengths || row.improvement ? <div key={`${row.trial_id}-${index}`} className="space-y-1.5">
+        {executions.length > 1 ? <p className="text-xs font-semibold text-muted">Execution {index + 1} · {outcomes[index].word} · {outcomes[index].reward}</p> : null}
+        {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
+        {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
+        {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
+      </div> : null)}
       {path ? <TaskReport report={report} path={path} paths={paths} onOpen={onOpen} /> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
     </div> : null}
+  </li>;
+}
+
+/** One capability group's own analysis, read once it is open; a report with one group opens it at once. */
+function GroupAnalysis({ analysisId, path, initiallyOpen, paths, onOpen }: { analysisId: string; path: string; initiallyOpen: boolean; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void }) {
+  const { identity } = useIdentity();
+  const [open, setOpen] = useState(initiallyOpen);
+  const report = useQuery({
+    queryKey: ["ge-analysis-task", identity.userId, analysisId, path],
+    queryFn: async ({ signal }) => (await fetchAnalysisFile(analysisId, path, signal)).content,
+    enabled: open,
+  });
+  const name = path.split("/")[1].replaceAll(/[-_]/g, " ");
+  return <li>
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="w-full px-4 py-2.5 text-left text-sm font-medium text-text hover:bg-elev2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+      {open ? "▾" : "▸"} {name.charAt(0).toUpperCase() + name.slice(1)}
+    </button>
+    {open ? <div className="border-t border-border bg-panel px-4 py-4 text-sm"><TaskReport report={report} path={path} paths={paths} onOpen={onOpen} what="group analysis" /></div> : null}
   </li>;
 }
 
@@ -122,6 +160,10 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const passed = rows.filter((r) => r.passed?.toLowerCase() === "true").length;
   const reportHref = `/benchmarks/analyses/${analysisId}`;
   const prose = summary ? withoutComments(summary) : undefined;
+  const tasks = byTask(rows);
+  // The sheet already shows the master summary, so the files panel opens on the results table.
+  const panelStart = detail.files.some((f) => f.path === "results.csv") ? { path: "results.csv" } : null;
+  const groups = detail.files.map((f) => f.path).filter((path) => /^sections\/[^/]+\/analysis\.md$/.test(path));
   const topCause = findingCounts(rows, "error_type")[0];
   return <div className="space-y-4">
     <header className="sticky top-0 z-10 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-border-soft bg-bg py-3">
@@ -149,8 +191,8 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           </li>)}</ul>
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>
-        <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {rows.length}</span></>}>
-          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{rows.map((row, index) => <TaskAnalysis key={`${row.trial_id}-${index}`} analysisId={analysisId} row={row} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
+        <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {tasks.length} tasks · {rows.length} executions</span></>}>
+          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={executions[0].task_name} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
         </ReportSection>
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
       {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>
@@ -164,13 +206,16 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
         </li>)}</ol>
       </ReportSection> : null}
       {prose ? <ReportSection id={`${uid}-master`} title="Master analysis"><div className="report-prose max-w-[85ch]"><Markdown images={false} components={proseCitations}>{prose}</Markdown></div></ReportSection> : null}
+      {groups.length ? <ReportSection id={`${uid}-groups`} title={<>Capability group analysis{groups.length > 1 ? <span className="font-normal text-muted"> · {groups.length}</span> : null}</>}>
+        <ul className="report-rows overflow-hidden rounded-lg border border-border">{groups.map((path) => <GroupAnalysis key={path} analysisId={analysisId} path={path} initiallyOpen={groups.length === 1} paths={paths} onOpen={open} />)}</ul>
+      </ReportSection> : null}
       <p className="border-t border-border pt-4 text-xs text-muted">Categories are the analyst’s judgment; execution failures and measured usage are in Metrics.</p>
     </article>
     <section ref={panel} aria-labelledby={`${uid}-files`} className="scroll-mt-24 space-y-3">
       <h4 id={`${uid}-files`}><button type="button" aria-expanded={filesShown} onClick={() => setExpanded(filesShown ? null : analysisId)} className="text-base font-semibold text-text hover:text-accent">
         {filesShown ? "▾" : "▸"} Report files <span className="font-normal text-muted">· summary, results table and every section and task report</span>
       </button></h4>
-      {filesShown ? <AnalysisReport analysisId={analysisId} detail={detail} opened={opened?.analysisId === analysisId ? opened : null} onOpen={open} /> : null}
+      {filesShown ? <AnalysisReport analysisId={analysisId} detail={detail} opened={opened?.analysisId === analysisId ? opened : panelStart} onOpen={open} /> : null}
     </section>
   </div>;
 }

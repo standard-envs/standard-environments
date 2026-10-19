@@ -63,6 +63,8 @@ vi.mock("@/data/analyses-client", async (importOriginal) => ({
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  // jsdom has no layout; viewing a GE Analyze report scrolls it into view.
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   localStorage.clear();
   vi.clearAllMocks();
   vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
@@ -750,6 +752,26 @@ it("shows a row's report below the table when its View analysis is clicked", asy
   await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
   expect(await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" })).toBeInTheDocument();
   await waitFor(() => expect(fetchAnalyses).toHaveBeenCalledWith({ kind: "run_group", groupId: xhigh.evidence[0].group_id }, expect.anything()));
+});
+
+/** Bug (principal, 2026-10-19): the report rendered below the fold, so View analysis looked unclickable. */
+it("brings a row's report into view and marks its row on every View analysis click", async () => {
+  const scrolled = vi.fn(function (this: Element) { return this; });
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrolled });
+  onTestFinished(() => void delete (Element.prototype as Partial<Element>).scrollIntoView);
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const index = (await screen.findAllByText("Analyze control")).findIndex((control) => control.getAttribute("data-target")!.includes(xhigh.evidence[0].group_id));
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  const heading = await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" });
+  await waitFor(() => expect(scrolled.mock.contexts.some((el) => (el as Element).contains(heading))).toBe(true));
+  expect(screen.getAllByText("Analyze control")[index].closest("tr")).toHaveAttribute("aria-current", "true");
+  const before = scrolled.mock.calls.length;
+  await user.click(screen.getAllByRole("button", { name: "View analysis" })[index]);
+  await waitFor(() => expect(scrolled.mock.calls.length).toBeGreaterThan(before));
 });
 
 it("lets only a run's submitter launch GE Analyze on a run inside a row", async () => {

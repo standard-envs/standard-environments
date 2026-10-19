@@ -126,3 +126,25 @@ it("shows a task report's link to an unretained file as text, not a broken link"
   expect(screen.queryByRole("link", { name: "trajectory" })).toBeNull();
   expect(screen.queryByRole("button", { name: "trajectory" })).toBeNull();
 });
+
+/** Bug (principal, 2026-10-19): each task showed once per execution and the files panel repeated
+ *  the master summary; tasks now show once and the capability group's analysis is in the report. */
+it("lists each task once with its executions and shows the capability group analysis beside the summary", async () => {
+  const user = userEvent.setup();
+  const rows = ["task-b,unclassified,scored,False,0,agent_wrong_output", "task-b,unclassified,scored,True,0.25,", "task-c,unclassified,scored,True,0.7,"];
+  const read = await citingReport({
+    "SUMMARY.md": "# Master", "results.csv": `task_name,capability_label,outcome,passed,reward,error_type,analysis_path\n${rows.map((row) => `${row},sections/unclassified/tasks/${row.split(",")[0]}.md`).join("\n")}\n`,
+    "sections/unclassified/analysis.md": "# Group analysis\nReviews missed the causal mechanism.",
+    "sections/unclassified/tasks/task-b.md": "# Task B report",
+  });
+  const tasks = await screen.findByRole("region", { name: /Task analyses/ });
+  expect(within(tasks).getAllByRole("button")).toHaveLength(2);
+  expect(within(tasks).getByRole("button", { name: /task-b/ })).toHaveTextContent("1 of 2 passed · 0.00 · 0.25");
+  const group = screen.getByRole("region", { name: /Capability group analysis/ });
+  expect(await within(group).findByRole("heading", { name: "Group analysis" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Report files/ }));
+  const panel = screen.getByRole("region", { name: /Report files/ });
+  expect(await within(panel).findByRole("table", { name: "Analysis results" })).toBeInTheDocument();
+  expect(within(panel).queryByRole("heading", { name: "Master" })).toBeNull();
+  expect(read.mock.calls.filter(([, path]) => path === "SUMMARY.md")).toHaveLength(1);
+});

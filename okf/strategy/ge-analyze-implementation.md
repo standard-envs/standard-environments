@@ -225,13 +225,16 @@ pick. The report itself opens with a sticky header naming its date, plugin versi
 model, and "Viewing analysis N of M" when the run has several; the matching row in the
 list is marked Viewing. The report renders as one white sheet (`.paper.paper-report` in
 `globals.css`): a lead sentence with the pass count and most common error cause, a
-key-figures band, then Patterns, Task analyses (one row per `results.csv` row, opening
-that task's own report from its `analysis_path`), Recommendations and the master
-analysis under ruled headings; its tables have pale-blue header rows and striped rows,
+key-figures band, then Patterns, Task analyses (one row per task, grouping its `results.csv`
+rows: each execution's outcome and reward, the commonest cause, and each execution's
+findings above the task's own report from its `analysis_path`), Recommendations, the master
+analysis and Capability group analysis (each `sections/<group>/analysis.md`, open when the
+report has one group, read only once open) under ruled headings; its tables have pale-blue header rows and striped rows,
 and fenced code keeps the dark editor surface. The full report page uses the same
 sheet. Below the sheet, a collapsed "Report files" panel holds the full report page's own
 file tree and viewer (`AnalysisReport` in `analysis-report.tsx`, shared by both); it reads
-no file until it is expanded, and a link in the master analysis or a task report to a
+no file until it is expanded, then opens on the results table (the sheet already shows the
+master summary; on the full report page the summary is its entry), and a link in the master analysis or a task report to a
 retained report file (`results.csv`, a section or a task) opens that file there instead
 of navigating (`useCitations`, resolved from the citing file's own path). Metrics cards and charts are `.paper` too: white in both themes, inside a mat
 one step lighter than the page. Chart series take the pastel `--chart-1..7` palette
