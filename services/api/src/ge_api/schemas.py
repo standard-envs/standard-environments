@@ -3225,6 +3225,8 @@ class AgentCredentialChoiceRead(BaseModel):
     model catalog that credential path derives (SPEC §8.4a: choice, never a guess)."""
 
     credential_id: UUID
+    #: The row's own provider, which may differ from the agent's primary route.
+    provider: CredentialProvider
     kind: CredentialKind
     source: CredentialSource
     label: str

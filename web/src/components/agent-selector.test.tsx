@@ -14,7 +14,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-import { selectAvailableTargets } from "@/components/run-setup";
+import { runTargetRefusal, selectAvailableTargets } from "@/components/run-setup";
 import type {
   AgentCatalogModel,
   AgentRosterEntry,
@@ -4934,5 +4934,129 @@ describe("stored CLI lists (main VM)", () => {
 
     await act(async () => new Promise((settle) => setTimeout(settle, 20)));
     expect(onTargetsChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("AgentSelector with a native choice from another provider (grok-build, 2026-10-19)", () => {
+  const OPENROUTER_ID = "88888888-8888-4888-8888-888888888888";
+  const XAI_ID = "99999999-9999-4999-8999-999999999999";
+  const grokModel = {
+    ...model("grok-4.7"),
+    harborModelName: "xai/grok-4.7",
+    provider: undefined,
+    price: null,
+    efforts: ["xhigh", "high", "medium", "low"],
+    defaultEffort: "high",
+  };
+  // The roster's primary route is OpenRouter (grok-build runs OpenRouter models
+  // too); the xAI sign-in arrives only as a credential choice, as production serves it.
+  const grok: AgentRosterEntry = {
+    ...openRouterAgent("grok-build", [model("vendor/paid")], OPENROUTER_ID),
+    credentialChoices: [
+      {
+        credentialId: XAI_ID,
+        provider: "xai",
+        kind: "oauth_subscription",
+        source: "byo_oauth",
+        label: "xAI",
+        preferred: true,
+        defaultMaxConcurrency: 2,
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["xai/grok-4.7"],
+          freshness: "fresh",
+          models: [grokModel],
+          observedAt: "2026-10-19T17:02:03Z",
+          providerTotal: 1,
+          truncated: false,
+          userListed: true,
+        },
+      },
+    ],
+  };
+  const vault: Credential[] = [
+    {
+      id: OPENROUTER_ID,
+      provider: "openrouter",
+      kind: "api_key",
+      label: "OpenRouter",
+      fingerprint: "fp-or",
+      hint: "sk-or-…",
+      credentialSource: "byo_api_key",
+      health: "valid",
+      usable: true,
+      isDefault: true,
+      createdAt: "2026-08-26T00:00:00Z",
+    },
+    {
+      id: XAI_ID,
+      provider: "xai",
+      kind: "oauth_subscription",
+      label: "xAI",
+      fingerprint: "fp-xai",
+      hint: "auth.json",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-10-19T17:00:32Z",
+    },
+  ];
+  function Stateful({
+    onChange,
+  }: {
+    onChange: (targets: readonly RunTargetSelection[]) => void;
+  }) {
+    const [targets, setTargets] = useState<readonly RunTargetSelection[]>([
+      {
+        harness: "grok-build",
+        providerModelId: "vendor/paid",
+        credentialId: OPENROUTER_ID,
+        credentialSource: "byo_api_key",
+      },
+    ]);
+    return (
+      <AgentSelector
+        {...selectorRoster([grok])}
+        targets={targets}
+        onTargetsChange={(next) => {
+          onChange(next);
+          setTargets(next);
+        }}
+        credentials={vault}
+      />
+    );
+  }
+  const route = () => screen.getByRole("combobox", { name: "grok-build route" });
+
+  it("offers the xAI sign-in beside the OpenRouter key and moves the target onto it", async () => {
+    const onChange = vi.fn();
+    render(<Stateful onChange={onChange} />);
+    expect(
+      within(route()).getByRole("option", { name: "OpenRouter — OpenRouter API key" }),
+    ).toBeVisible();
+    const xai = within(route()).getByRole("option", { name: /^xAI — xAI/ });
+    expect(xai).toBeEnabled();
+
+    await userEvent.selectOptions(route(), XAI_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        harness: "grok-build",
+        providerModelId: "grok-4.7",
+        credentialId: XAI_ID,
+        credentialSource: "byo_oauth",
+      }),
+    ]);
+    expect(route()).toHaveValue(XAI_ID);
+  });
+
+  it("lets the launch through on the xAI sign-in and its own model", () => {
+    const onXai: RunTargetSelection = {
+      harness: "grok-build",
+      providerModelId: "grok-4.7",
+      credentialId: XAI_ID,
+      credentialSource: "byo_oauth",
+    };
+    expect(runTargetRefusal([grok], [onXai], undefined, vault)).toBeNull();
   });
 });

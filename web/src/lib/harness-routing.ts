@@ -299,8 +299,13 @@ export function agentForCredential(
     ? agent.credentialChoices?.find((c) => c.credentialId === credentialId)
     : undefined;
   if (!choice) return agent;
+  const otherProvider =
+    choice.provider !== undefined && choice.provider !== agent.credentialProvider;
   return {
     ...agent,
+    ...(otherProvider
+      ? { credentialProvider: choice.provider, credentialKinds: [choice.kind] }
+      : {}),
     modelCatalog: choice.modelCatalog,
     satisfyingCredentialId: choice.credentialId,
     satisfyingCredentialSource: choice.source,
