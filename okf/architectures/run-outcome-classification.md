@@ -881,23 +881,20 @@ pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
 
 Eligible grade provenance is one predicate, `counted_evidence` in
-`services/api/src/ge_api/services/trial_policy.py`, plus the CLI import case. A
-trial counts when its stamp is `host_attested` or `batch_attested`, or when it is
-`invalid` with the reason `verifier_isolation_unproven`, the one member of
-`UNPROVEN_EVIDENCE_REASONS` (`packages/ge-core/src/ge_core/harbor/evidence.py`).
-That reason says the host did not prove verifier isolation; it does not say the
-evidence contradicts itself. The other `*_unproven` reasons are not in the set:
-`child_exit_unproven` also covers a failed HMAC, and the session reasons fire on
-a session seen alive. A `legacy_unverified` CLI task-run import counts when its durable
-`CliJobImport` record matches the job, source trial, and canonical task: the
-principal clarified that completed CLI grades belong on benchmarks without
-requiring receipt re-import. Analysis projections stay attached to their source
-trial and are not counted as separate benchmark task grades.
+`services/api/src/ge_api/services/trial_policy.py`. Since 2026-10-19 a trial's
+grade counts whatever its attestation stamp says: `host_attested`,
+`batch_attested`, `legacy_unverified`, `invalid` with any reason, and a trial with
+no stamp all count. Only `absent` (a cancelled trial) is left out. The stamp is
+still recorded at ingest and the Grades panel still marks invalid evidence, but it
+no longer hides a run from the graded-runs table, the task and benchmark run
+counts, the leaderboards or run-group cohorts, on any lane. `timeout_grade_evidence`
+applies the same rule to a graded agent timeout. The principal removed the gate
+after every GCP Batch regrade was stamped `invalid / batch_phase_not_succeeded`
+(its handle carries a stand-in agent record with no Batch state), which hid the
+regrade and, because it replaced the original, the whole run. Analysis projections
+stay attached to their source trial and are not counted as separate benchmark task
+grades.
 
-Still excluded: `invalid` with any other reason (hash, identity, digest and
-receipt refusals, and every `batch_*` refusal), `absent` (a cancelled trial),
-unmatched legacy rows, and rows with no stamp. In a run-group cohort a trial with
-no stamp is skipped, as before, and does not by itself disqualify its group.
 A finished group with a failed run is in no cohort, on any lane:
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
 finish with a receipt-attested result.", and the runs table shows that sentence in
@@ -915,8 +912,7 @@ while the Runs page still listed it. The principal's rule is that a finished,
 graded run counts wherever it ran, so these runs now appear in all of those
 places, including runs ingested before the change (the predicate reads the
 stored stamp at query time). Run-group comparison (`receipt_eligible` in
-`run_groups.py`) uses the same `counted_evidence` predicate, without the CLI
-import case.
+`run_groups.py`) uses the same `counted_evidence` predicate.
 
 Ingest reads a Docker-lane trial's verifier files in two cases (2026-10-06).
 One: the shim's rotation receipt in the run's state folder shows the verifier

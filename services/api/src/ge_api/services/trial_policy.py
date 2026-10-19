@@ -5,8 +5,6 @@ from __future__ import annotations
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
-    CLI_TASK_RUN,
-    CliJobImport,
     Job,
     JobSubmission,
     Trial,
@@ -18,7 +16,6 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
-from ge_core.harbor.evidence import UNPROVEN_EVIDENCE_REASONS
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -74,23 +71,16 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
 
 
 def counted_evidence(trial: type[Trial]) -> sa.ColumnElement[bool]:
-    """Platform evidence that counts: attested, or refused only because the host did
-    not prove isolation. Any other refusal is false; a trial with no stamp is NULL."""
-    authority = trial.harbor_payload["_ge_evidence_authority"].astext
-    reason = sa.func.coalesce(trial.harbor_payload["_ge_evidence_reason"].astext, "")
-    return sa.or_(
-        authority.in_(("host_attested", "batch_attested")),
-        sa.and_(authority == "invalid", reason.in_(sorted(UNPROVEN_EVIDENCE_REASONS))),
+    """Every trial's grade counts except a cancelled ("absent") one; the attestation
+    label is recorded and shown, never a gate (principal, 2026-10-19)."""
+    return trial.harbor_payload["_ge_evidence_authority"].astext.is_distinct_from(
+        "absent"
     )
 
 
-def timeout_grade_evidence(authority: object, reason: object) -> bool:
-    """Keep the counted evidence policy and explicit legacy import compatibility."""
-    return authority in ("host_attested", "batch_attested", "legacy_unverified") or (
-        authority == "invalid"
-        and isinstance(reason, str)
-        and reason in UNPROVEN_EVIDENCE_REASONS
-    )
+def timeout_grade_evidence(authority: object) -> bool:
+    """Whether a graded agent timeout counts: the same rule as `counted_evidence`."""
+    return authority != "absent"
 
 
 def complete_grade() -> sa.ColumnElement[bool]:
@@ -120,27 +110,10 @@ def completed_graded_run(
 ) -> sa.ColumnElement[bool]:
     """Jobs with the selected status whose authoritative trials have complete grades;
     `None` skips the status, for a job still terminalizing (its row not yet final)."""
-    imported_task_grade = (
-        sa.exists()
-        .where(
-            CliJobImport.job_id == Trial.job_id,
-            CliJobImport.source_trial_id == Trial.trial_id,
-            CliJobImport.canonical_task_id == Trial.task_id,
-            CliJobImport.projection_kind == CLI_TASK_RUN,
-        )
-        .correlate(Trial)
-    )
-    authority = Trial.harbor_payload["_ge_evidence_authority"].astext
     complete = sa.and_(
         Trial.finished_at.is_not(None),
         Trial.exception_type.is_(None),
-        sa.func.coalesce(
-            sa.or_(
-                counted_evidence(Trial),
-                sa.and_(authority == "legacy_unverified", imported_task_grade),
-            ),
-            False,
-        ),
+        counted_evidence(Trial),
         Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
         Trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
         complete_grade(),

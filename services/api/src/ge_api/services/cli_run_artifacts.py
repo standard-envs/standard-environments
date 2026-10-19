@@ -877,7 +877,7 @@ def _newest_non_errored_candidate(
             continue
         if scored_timeout:
             if not timeout_grade_evidence(
-                candidate.evidence.authority, candidate.evidence.reason
+                candidate.evidence.authority
             ) or _completed_grade_attempt_failure(candidate, graded_timeout=True):
                 continue
             if existing_publication_evidence:

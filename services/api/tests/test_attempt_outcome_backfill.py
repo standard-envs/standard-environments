@@ -1008,18 +1008,18 @@ async def test_timeout_repairs_stay_within_interleaved_outcome_pages(
         ("batch_attested", None, True),
         ("legacy_unverified", None, True),
         ("invalid", "verifier_isolation_unproven", True),
-        ("invalid", "artifact_hmac_mismatch", False),
-        ("invalid", "typed_model_calls_changed", False),
-        ("invalid", "phase_attestation_missing", False),
+        ("invalid", "artifact_hmac_mismatch", True),
+        ("invalid", "typed_model_calls_changed", True),
+        ("invalid", "phase_attestation_missing", True),
         ("absent", "retained_evidence_missing", False),
-        ("unexpected", None, False),
-        (None, None, False),
+        ("unexpected", None, True),
+        (None, None, True),
     ],
 )
 async def test_timeout_repair_requires_counted_evidence(
     session, users, authority, reason, repairable
 ):
-    """Only counted or explicit legacy evidence may clear a graded timeout error."""
+    """Any evidence but a cancelled trial's may clear a graded timeout error."""
     trial = _trial(
         412,
         payload_extra={

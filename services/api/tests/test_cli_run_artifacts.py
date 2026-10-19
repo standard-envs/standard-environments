@@ -3142,10 +3142,9 @@ def test_analysis_selection_excludes_no_call_graded_timeout(
         for trial in inventory.datasets[0].trials
         if trial.trial_name == "task-a__trial"
     )
+    # An attestation refusal no longer keeps a graded timeout out (2026-10-19).
     selected_timeout = typed_calls and (
-        authority == "legacy_unverified"
-        or reason == "verifier_isolation_unproven"
-        and not protected
+        authority == "legacy_unverified" or authority == "invalid" and not protected
     )
     assert retained.analysis.source_trial_dir.name == (
         "analysis-newer-timeout" if selected_timeout else "analysis-0"

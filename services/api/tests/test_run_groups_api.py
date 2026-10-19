@@ -806,10 +806,10 @@ async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(
     assert pending_anchor.status_code == 409
 
 
-async def test_a_group_whose_isolation_was_only_unproven_enters_the_cohort(
+async def test_a_group_with_any_attestation_refusal_enters_the_cohort(
     client, session, users
 ) -> None:
-    """A Docker-lane group counts in comparisons; one with a hash refusal does not."""
+    """An attestation stamp no longer keeps a finished group out of comparisons."""
     dataset_id, tasks = await _benchmark(session, count=1)
     groups = {}
     for key, owner in (
@@ -847,6 +847,7 @@ async def test_a_group_whose_isolation_was_only_unproven_enters_the_cohort(
     assert {member["group_id"] for member in response.json()["members"]} == {
         groups["attested"]["group_id"],
         groups["unproven"]["group_id"],
+        groups["refused"]["group_id"],
     }
 
 

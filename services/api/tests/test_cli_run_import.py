@@ -1566,9 +1566,9 @@ async def test_replay_preserves_projection_owner_and_analysis_timestamp(
     [
         "no_answer",
         "failed",
-        "invalid",
         "missing",
         "partial",
+        "invalid",
         "no-provenance",
         "wrong-trial",
         "wrong-task",
@@ -1609,8 +1609,14 @@ async def test_cli_grade_admission_preserves_grade_and_provenance_guards(
     rows, total = await list_runs(
         session, ADMIN, dataset_id=dataset_id, graded_only=True, limit=50, offset=0
     )
-    assert total == 2
-    assert trial.job_id not in {row.job.job_id for row in rows}
+    # Attestation and import provenance no longer gate a complete grade
+    # (principal, 2026-10-19); an incomplete grade or failed run still does.
+    if case in {"invalid", "no-provenance", "wrong-trial", "wrong-task"}:
+        assert total == 3
+        assert trial.job_id in {row.job.job_id for row in rows}
+    else:
+        assert total == 2
+        assert trial.job_id not in {row.job.job_id for row in rows}
 
 
 @pytest.mark.parametrize("separate_storage", [False, True])
@@ -2428,7 +2434,8 @@ def test_import_status_does_not_hide_timeout_with_errored_grading():
     ],
 )
 def test_import_status_preserves_incomplete_timeout_evidence(authority, usage, reason):
-    """An unproven or model-free agent timeout remains a failed imported run."""
+    """A cancelled or model-free agent timeout remains a failed imported run; an
+    attestation refusal alone no longer fails it (principal, 2026-10-19)."""
     payload = {
         "finished_at": "2026-10-07T13:00:00Z",
         "exception_info": {"exception_type": "AgentTimeoutError"},
@@ -2440,12 +2447,9 @@ def test_import_status_preserves_incomplete_timeout_evidence(authority, usage, r
         },
         "agent_execution": {"finished_at": "2026-10-07T12:59:59Z"},
     }
-    assert (
-        cli_run_import._status(
-            payload, evidence=_TrialEvidence(authority=authority, reason=reason)
-        )
-        == RunStatus.FAILED
-    )
+    assert cli_run_import._status(
+        payload, evidence=_TrialEvidence(authority=authority, reason=reason)
+    ) == (RunStatus.SUCCEEDED if authority == "invalid" else RunStatus.FAILED)
 
 
 def test_import_status_preserves_incomplete_batch_grader():

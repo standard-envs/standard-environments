@@ -373,10 +373,7 @@ async def _backfill_graded_timeouts(
             if (
                 trial.finished_at is None
                 or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
-                or not timeout_grade_evidence(
-                    payload.get("_ge_evidence_authority"),
-                    payload.get("_ge_evidence_reason"),
-                )
+                or not timeout_grade_evidence(payload.get("_ge_evidence_authority"))
                 or not (zero or graded_agent_timeout(payload))
                 or classify_agent_phase(
                     payload,

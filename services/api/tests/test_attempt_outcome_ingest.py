@@ -1581,9 +1581,6 @@ async def test_graded_timeout_without_model_calls_remains_failed(session, users)
     [
         ("absent", "trial_cancelled"),
         ("invalid", "batch_grader_incomplete"),
-        ("invalid", "artifact_hmac_mismatch"),
-        ("invalid", "result_identity_mismatch"),
-        ("invalid", "batch_phase_not_succeeded"),
     ],
 )
 @pytest.mark.parametrize("rewardless", [False, True])
@@ -1704,12 +1701,15 @@ async def test_timeout_steps_cannot_hide_proven_zero_model_calls(
         ("batch_attested", None),
         ("legacy_unverified", None),
         ("invalid", "verifier_isolation_unproven"),
+        ("invalid", "artifact_hmac_mismatch"),
+        ("invalid", "result_identity_mismatch"),
+        ("invalid", "batch_phase_not_succeeded"),
     ],
 )
 async def test_timeout_grade_retains_existing_counted_evidence_policy(
     session, users, authority, reason
 ):
-    """Counted and legacy-compatible timeout evidence retains its grades."""
+    """A graded timeout keeps its grade whatever its attestation, unless cancelled."""
     from ge_api.services.results import _TrialEvidence
 
     trial_id = uuid4()

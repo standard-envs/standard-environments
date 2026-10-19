@@ -1455,8 +1455,9 @@ async def test_leaderboard_progress_counts_only_eligible_scores_as_round_attempt
         trial.evaluation_config_digest = _digest("sonnet-5-5")
         newer_trials.append(trial)
     invalid_payload = dict(newer_trials[-1].harbor_payload)
-    invalid_payload["_ge_evidence_authority"] = "invalid"
-    invalid_payload["_ge_evidence_reason"] = "batch_phase_not_succeeded"
+    # A cancelled trial is the one stamp that still keeps a score out (2026-10-19).
+    invalid_payload["_ge_evidence_authority"] = "absent"
+    invalid_payload["_ge_evidence_reason"] = "trial_cancelled"
     newer_trials[-1].harbor_payload = invalid_payload
     await session.flush()
 
@@ -3728,6 +3729,19 @@ async def test_dataset_filter_keeps_a_superseded_pinned_version(
     assert str(successor.task_id) in catalog_ids
 
 
+COUNTED_EVIDENCE_CASES = frozenset(
+    {
+        "zero",
+        "positive",
+        "invalid",
+        "unproven",
+        "contradicted",
+        "child_exit",
+        "agent_live",
+        "legacy_unverified",
+        "missing_evidence",
+    }
+)
 _STAMPED_REASON = {
     "unproven": "verifier_isolation_unproven",
     "contradicted": "artifact_hmac_mismatch",
@@ -3835,7 +3849,9 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
                     kind="verifier_error",
                 )
             )
-        if case in {"zero", "positive", "unproven"}:
+        # A complete grade counts whatever its attestation says; only a cancelled
+        # ("absent") trial is left out (principal, 2026-10-19).
+        if case in COUNTED_EVIDENCE_CASES:
             expected.add(str(job.job_id))
     await session.flush()
 
@@ -3845,7 +3861,12 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
         page = await client.get(f"{query}&offset={offset}", headers=as_user(READER))
         assert page.status_code == 200
         pages.append(page.json())
-    assert [page["total"] for page in pages] == [3, 3, 3]
+    counted = len(COUNTED_EVIDENCE_CASES)
+    assert [page["total"] for page in pages] == [counted] * 3
+    pages += [
+        (await client.get(f"{query}&offset={offset}", headers=as_user(READER))).json()
+        for offset in range(3, counted)
+    ]
     assert {page["items"][0]["job_id"] for page in pages} == expected
     assert {page["items"][0]["best_reward"] for page in pages} == {0.0, 1.0}
     all_runs = await client.get(
@@ -3855,9 +3876,9 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
     membership = await client.get(
         f"/datasets/{dataset_id}/tasks", headers=as_user(READER)
     )
-    assert [row["run_count"] for row in membership.json()["items"]] == [3, 0, 0]
+    assert [row["run_count"] for row in membership.json()["items"]] == [counted, 0, 0]
     summary = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
-    assert summary.json()["scored_run_count"] == 3
+    assert summary.json()["scored_run_count"] == counted
 
 
 @pytest.mark.parametrize("reported_trials", [0, 2])

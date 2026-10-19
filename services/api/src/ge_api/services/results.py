@@ -1655,7 +1655,7 @@ async def ingest_trial_result(
     # scoring; its verifier output is recorded, never counted as a score.
     # On a regrade, scrubbed_trial is the grader result, not the source agent
     # execution, so classify_agent_phase reads the agent record when present.
-    timeout_evidence = timeout_grade_evidence(evidence.authority, evidence.reason)
+    timeout_evidence = timeout_grade_evidence(evidence.authority)
     # An agent timeout the verifier left without any reward is a finished 0, graded
     # through the same timeout path; the stored payload keeps Harbor's raw result.
     timeout_zero = timeout_evidence and ungraded_agent_timeout(
