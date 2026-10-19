@@ -16,7 +16,7 @@ import ra_report
 from ra_common import EXIT_OK, cli, emit
 
 #: What a task analysis may suggest. In a run of several tasks, how the agent works is left to
-#: the master summary, which sees which habits recur; one job has no master, so it keeps all four.
+#: the master summary, which sees which habits recur; one job has no master, so it keeps every kind.
 SCOPE_TASK = (
     "`where` is "
     + " or ".join(f"`{kind}`" for kind in ra_common.TASK_SUGGESTION_WHERE)
@@ -30,7 +30,9 @@ SCOPE_ONE_JOB = (
     + ". A `task_prompt` (the instruction the agent reads) or `agent_setup` suggestion is one"
     " imperative line, ready to paste into the instruction it names, that says what to add, remove"
     ' or reword in how the agent works; it never says what the agent should find (see "Keep the'
-    " grader's answers out\")."
+    " grader's answers out\"). A `run_setup` suggestion changes how the run is configured (model,"
+    " reasoning effort, harness, prompt caching) and its `change` cites the cost, token or time number"
+    " from the facts it rests on."
 )
 MAX_JSON_BYTES = 16_000_000
 TAIL_BYTES = 1500

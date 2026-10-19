@@ -1,0 +1,7 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analyze-cost-time"
+  at: "2026-10-19T18:47:32Z"
+  kind: reread
+  status: pass
+  method: "Read the new run-analysis 0.7.0 paragraph against ra_report.py (USAGE_COLUMNS, usage_cell, usage_markdown, stats_markdown, task_table, write_metrics, file_list, both brief writers, run_recommendations), ra_check.check_loop and check_run_block, ra_common.RUN_SETUP, ra_plan.SCOPE_ONE_JOB and both brief templates; other sections not re-read."
+  details: "Run-analysis 0.7.0: per-target cost, tokens and time table in every report level; metrics.json before the briefs; master file list; run_setup suggestions."

@@ -10,7 +10,9 @@ import io
 import json
 import os
 import re
+import statistics
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +51,54 @@ CSV_COLUMNS = (
     "analysis_path",
     "observations",
 )
+#: The usage table: (heading, metric or (part, whole) for a share, how a target's values combine, unit).
+#: A new column is one row here; the values come from ra_metrics, the reader metrics.json uses.
+USAGE_COLUMNS = (
+    ("Agent minutes, median", "agent_execution_seconds", "median", "minutes"),
+    ("Agent minutes, total", "agent_execution_seconds", "sum", "minutes"),
+    ("Wall minutes, median", "wall_seconds", "median", "minutes"),
+    ("Input tokens, mean", "input_tokens", "mean", "tokens"),
+    ("Cached input tokens, mean", "cached_tokens", "mean", "tokens"),
+    ("Cached share of input", ("cached_tokens", "input_tokens"), "share", "share"),
+    ("Output tokens, mean", "output_tokens", "mean", "tokens"),
+    ("Thinking tokens, mean", "reasoning_tokens", "mean", "tokens"),
+    ("Cost per execution, mean", "cost_usd", "mean", "usd"),
+    ("Cost, total", "cost_usd", "sum", "usd"),
+)
+UNKNOWN = "unknown"
+COMBINE: dict[str, Callable[[list[float]], float]] = {"mean": statistics.mean, "median": statistics.median, "sum": sum}
+
+
+def usage_text(value: float, unit: str) -> str:
+    """One usage value as the table prints it."""
+    if unit == "minutes":
+        return f"{value / 60:.1f}"
+    if unit == "usd":
+        return f"${value:.2f}"
+    if unit == "share":
+        return f"{value:.0%}"
+    return f"{value / 1e6:.1f}M" if value >= 1e6 else f"{value / 1e3:.0f}k" if value >= 1e3 else f"{value:.0f}"
+
+
+def usage_cell(measured: list[dict[str, Any]], key: str | tuple[str, str], combine: str, unit: str) -> str:
+    """One target's value for a column: unknown when no execution recorded it, and "n of m" when only
+    some did; a value an execution only partly recorded marks the cell partial."""
+    keys = key if isinstance(key, tuple) else (key,)
+    found = [m for m in measured if all((m.get(k) or {}).get("value") is not None for k in keys)]
+    if not found:
+        return UNKNOWN
+    values = [[m[k]["value"] for k in keys] for m in found]
+    if combine == "share":
+        whole = sum(v[1] for v in values)
+        if not whole:
+            return UNKNOWN
+        value = sum(v[0] for v in values) / whole
+    else:
+        value = COMBINE[combine]([v[0] for v in values])
+    text = usage_text(value, unit)
+    if any((m[k].get("covered") or 0) < (m[k].get("eligible") or 0) for m in found for k in keys):
+        text += " partial"
+    return text if len(found) == len(measured) else f"{text} ({len(found)} of {len(measured)})"
 
 
 class Run:
@@ -61,6 +111,7 @@ class Run:
         self.by_task = ra_common.rounds(self.index)
         self.results = ra_check.check_all(out, self.index)
         self.judged: dict[str, dict[str, Any]] = {}
+        self.measured: dict[str, dict[str, Any]] = {}
         self.blocks: dict[str, dict[str, Any]] = {}
         for task_id, (state, _) in self.results.items():
             if state != "valid":
@@ -123,6 +174,38 @@ class Run:
             "error_types": dict(sorted(errors.items(), key=lambda item: (-item[1], item[0]))),
         }
 
+    def measure(self, execution: dict[str, Any]) -> dict[str, Any]:
+        """One execution's usage measures, read by the extractor that writes metrics.json and only
+        when a table needs them, so a one-group step reads only that group's files."""
+        found = self.measured.get(execution["execution_id"])
+        if found is None:
+            found = self.measured[execution["execution_id"]] = ra_metrics.execution(self.out, execution)["metrics"]
+        return found
+
+    def target(self, execution: dict[str, Any]) -> str:
+        """The harness, model and reasoning effort an execution ran on, as one table cell."""
+        effort = (execution.get("configuration") or {}).get("reasoning_effort")
+        parts = (execution["harness"], execution["model"], *([effort] if effort else []))
+        return ra_common.one_line(" · ".join(str(p) for p in parts)).replace("|", "/")
+
+    def usage_markdown(self, task_ids: list[str]) -> str:
+        """Cost, tokens and time for a set of tasks: one row per target, from the platform's values."""
+        targets: dict[str, list[dict[str, Any]]] = {}
+        for task_id in task_ids:
+            for execution in self.by_task[task_id]:
+                targets.setdefault(self.target(execution), []).append(execution)
+        if not targets:
+            return "(no execution ran)"
+        headings = ["Target", "Executions", "Mean reward", *(c[0] for c in USAGE_COLUMNS)]
+        lines = ["| " + " | ".join(headings) + " |", "|" + "---|" * len(headings)]
+        for name, executions in sorted(targets.items()):
+            rewards = [e["reward"] for e in executions if e["outcome"] == "scored" and e["reward"] is not None]
+            measured = [self.measure(e) for e in executions]
+            cells = [usage_cell(measured, key, combine, unit) for _, key, combine, unit in USAGE_COLUMNS]
+            reward = round(statistics.mean(rewards), 4) if rewards else UNKNOWN
+            lines.append(f"| {name} | {len(executions)} | {reward} | " + " | ".join(cells) + " |")
+        return "\n".join(lines)
+
     def stats_markdown(self, task_ids: list[str]) -> str:
         """The statistics of a set of tasks as markdown tables."""
         s = self.stats(task_ids)
@@ -142,16 +225,21 @@ class Run:
         lines += [f"| {number} | {tally['executions']} | {tally['passed']} |" for number, tally in s["rounds"].items()]
         lines += ["", "| Error type | Executions |", "|---|---|"]
         lines += [f"| {name} | {count} |" for name, count in s["error_types"].items()] or ["| (none) | 0 |"]
+        lines += ["", "Cost, tokens and time:", "", self.usage_markdown(task_ids)]
         return "\n".join(lines)
 
     def task_table(self, task_ids: list[str]) -> str:
         """One line per task: its status and each round's result and error type."""
-        lines = ["| Task | Status | Rounds (reward, error type) | Analysis |", "|---|---|---|---|"]
+        lines = [
+            "| Task | Status | Rounds (reward, error type, agent minutes and cost) | Analysis |",
+            "|---|---|---|---|",
+        ]
         for task_id in sorted(task_ids, key=lambda t: self.index["tasks"][t]["name"]):
             executions = self.by_task[task_id]
             per_round = "; ".join(
                 f"{e['round']}: {e['outcome']} {e['reward']}"
                 + (f" {self.error_type(e)}" if not e["passed"] else " passed")
+                + f" ({self.execution_usage(e)})"
                 for e in executions
             )
             status = ", ".join(dict.fromkeys(e["task_status"] for e in executions)) or "never ran"
@@ -160,6 +248,12 @@ class Run:
             name = ra_common.one_line(self.index["tasks"][task_id]["name"]).replace("|", "/")
             lines.append(f"| {name} | {status} | {per_round or '-'} | {path} |")
         return "\n".join(lines)
+
+    def execution_usage(self, execution: dict[str, Any]) -> str:
+        """One execution's agent minutes and cost, for the task table."""
+        measured = [self.measure(execution)]
+        minutes = usage_cell(measured, "agent_execution_seconds", "sum", "minutes")
+        return f"{minutes} agent min, {usage_cell(measured, 'cost_usd', 'sum', 'usd')}"
 
     def unanalyzed(self) -> str:
         """One line per task that ran without a valid analysis, with its state and the check's
@@ -276,7 +370,8 @@ class Run:
         """The previous analysis's run suggestions, each to be judged once by the master summary."""
         clean = ra_common.one_line
         lines = [
-            f"- `{clean(item['id'])}` ({clean(item.get('where'))}; tasks {clean(', '.join(map(str, item['tasks'])))}): "
+            f"- `{clean(item['id'])}` ({clean(item.get('where'))}; tasks"
+            f" {clean(', '.join(map(str, item['tasks'])) or ra_common.WHOLE_RUN)}): "
             f"{clean(item.get('change', ''))} Expected: {clean(item.get('expect', ''))}"
             for item in ra_common.prior_run_suggestions(self.out)
         ]
@@ -302,13 +397,14 @@ class Run:
         rows = {ra_common.habit_id(number): row for number, row in enumerate(self.habits(), start=1)}
         suggestions = []
         for number, s in enumerate(block.get("suggestions", []), start=1):
-            merged = [rows[habit] for habit in s["habits"]]
+            # A run_setup change rests on the usage table, not on habits, so it names no tasks.
+            merged = [rows[habit] for habit in s.get("habits", [])] if s["where"] != ra_common.RUN_SETUP else []
             tasks = list(dict.fromkeys(name for name, _, _ in merged))
             suggestions.append(
                 {
                     "id": f"run:{number}",
                     **whole,
-                    "task": ", ".join(tasks),
+                    "task": ", ".join(tasks) or ra_common.WHOLE_RUN,
                     "tasks": tasks,
                     "habits": [habit for _, _, habit in merged],
                     **{k: s[k] for k in ("where", "change", "expect")},
@@ -404,8 +500,23 @@ class Run:
         return self.master_current() and not self.run_block_problems()
 
 
+def write_metrics(run: Run, *, only_if_stale: bool = False) -> None:
+    """metrics.json from what is on disk now, so the summary agents can read it; finish rewrites it.
+    A group step skips it while it is newer than run.json, since every group would write the same file."""
+    path = run.out / "metrics.json"
+    if only_if_stale and path.is_file() and path.stat().st_mtime >= (run.out / ra_common.INDEX_NAME).stat().st_mtime:
+        return
+    ra_common.write_json(path, ra_metrics.report(run.out, run.index, run.judged))
+
+
+def file_list(run: Run, paths: list[Path]) -> str:
+    """Report files the agent may open, as bullets, leaving out any not written yet."""
+    return "\n".join(f"- `{path}`" for path in paths if path.exists()) or "- (none yet)"
+
+
 def write_group_briefs(run: Run, only: str | None = None) -> dict[str, Any]:
     """Write a brief for each capability group (or just `only`) whose reports are missing or out of date."""
+    write_metrics(run, only_if_stale=True)
     briefs, reused = [], []
     for capability in run.reported():
         if only is not None and capability != only:
@@ -430,6 +541,11 @@ def write_group_briefs(run: Run, only: str | None = None) -> dict[str, Any]:
                     "task_table": run.task_table(task_ids),
                     "analyses": "\n".join(f"- `{run.out / path}`" for path in run.valid_analyses(task_ids))
                     or "- (none are valid yet)",
+                    "files": file_list(
+                        run,
+                        [run.out / "metrics.json"]
+                        + [run.out / "facts" / f"{run.index['tasks'][t]['slug']}.json" for t in sorted(task_ids)],
+                    ),
                 },
             ),
         )
@@ -441,6 +557,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
     """Write the master brief unless SUMMARY.md is already built from the current inputs."""
     if ra_common.single_task(run.index) or run.master_reusable():
         return {"brief": None}
+    write_metrics(run)
     plan_path = run.out / "briefs" / "plan.json"
     plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else {}
     agents = (
@@ -466,6 +583,12 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "run_prior": run.run_prior(),
                 "unanalyzed": run.unanalyzed(),
                 "summaries": "\n".join(f"- {run.label(c)}: `{run.group_files(c)[1]}`" for c in run.reported()),
+                "files": file_list(
+                    run,
+                    [run.group_files(c)[0] for c in run.reported()]
+                    + [run.out / path for path in run.valid_analyses(list(run.index["tasks"]))]
+                    + [run.out / "metrics.json", run.out / ra_common.INDEX_NAME, run.out / "facts"],
+                ),
             },
         ),
     )
