@@ -12,6 +12,7 @@ from temporalio.worker import Worker
 
 from ge_api.temporal_client import connect_temporal
 from ge_core.config import get_settings
+from ge_core.process_logging import configure_process_logging
 from ge_core.runner_build_admission import admission_public_key
 from ge_core.runner_publications import signing_key
 
@@ -41,10 +42,7 @@ async def run() -> None:
     admission_public_key()
     cloud_build_settings()
     settings = configured.temporal
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
-    )
+    configure_process_logging()
     client = await connect_temporal(settings)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

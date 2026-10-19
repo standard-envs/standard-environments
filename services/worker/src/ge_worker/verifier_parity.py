@@ -184,7 +184,8 @@ async def assert_verifier_parity(reference: str) -> VerifierManifest | None:
     """
     labels, unreadable = await inspect_labels(reference)
     if unreadable is not None:
-        logger.error(
+        # inspect_labels: unreadable is a healthy host's state, not an alerting ERROR.
+        logger.warning(
             "verifier parity unchecked for %s: %s; a judge the platform accepts "
             "may not exist in the image that will grade the run",
             reference,

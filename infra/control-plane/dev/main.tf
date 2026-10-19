@@ -60,7 +60,7 @@ module "ge_database" {
   depends_on = [google_project_service.required]
 }
 
-# Where every alert in this root emails; set at apply time, never written here.
+# Where every alert in this root emails; the address is in dev.auto.tfvars.
 resource "google_monitoring_notification_channel" "alerts" {
   for_each     = var.alert_email != null ? toset([var.alert_email]) : toset([])
   display_name = "GE dev alerts"

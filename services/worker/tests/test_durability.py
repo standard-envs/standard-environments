@@ -1060,6 +1060,9 @@ async def test_defensively_refused_selector_is_failed_without_blocking_queue(
     assert legacy.finished_at is not None
     assert "REWARDKIT_JUDGE" in legacy.last_error
     assert "codex" not in legacy.last_error
+    # The user's own input: classified so the production failed-job alert skips it.
+    assert legacy.failure_reason == "environment_configuration"
+    assert legacy.failure_retryable is False
     assert [spec.job_id for spec in runner.submissions] == [current.job_id]
 
 

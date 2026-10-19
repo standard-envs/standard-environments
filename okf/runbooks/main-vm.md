@@ -22,6 +22,7 @@ sources:
   - resource: "images/control-plane/Dockerfile"
   - resource: "images/web/Dockerfile"
   - resource: "infra/main-vm/compose.yaml"
+  - resource: "infra/control-plane/dev/alerting.tf"
   - resource: "infra/main-vm/env.example"
   - resource: "infra/main-vm/startup.sh"
   - resource: "infra/main-vm/ge-release.sh"
@@ -676,3 +677,15 @@ authorize a needed image build; no VM process receives the publication private k
 ## Compute usage metering (2026-10-18)
 
 The main VM alone sets `GE_WORKER_BILLING_SYNC_ENABLED=true`, so its worker imports the billing export and splits it every 6 hours; `GE_WORKER_BILLING_EXPORT_TABLE` and `GE_API_BILLING_EXPORT_TABLE` name the export table, and the runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`).
+
+## Alerts (2026-10-18)
+
+Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The alerts read the `gcplogs` lines of `api`, `worker` and `identity-sync`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`).
+
+- **GE critical log line**: a CRITICAL line, at most one email per 5 minutes. Expect `worker refused to poll`, `worker crashed` or `worker stalled`. A stall is followed by every thread's stack in the same container's lines; the worker then exits 70 and compose restarts it.
+- **GE error log lines**: ERROR lines in a 5-minute window, one incident per service and logger, closed after 30 quiet minutes. Read the lines with `jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR "` on that service.
+- **GE failed jobs**: `job failed` WARNING lines, which the session hook in `ge_api/db/session.py` writes once per committed failure, one incident per kind and reason. User-caused reasons (credentials, an inactive owner, environment configuration) are left out in `alerting.tf`. Each line carries the job id, lane and retryable flag.
+- **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.general-environments.ai/health` (the web) and `/health/api` (the web asking the API's `/health/ready`), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database or its object storage is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which.
+- **ge-dev-pg connections above 300**: unchanged; it now has a recipient.
+
+Changing the recipient is a one-line edit to `dev.auto.tfvars` and an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.

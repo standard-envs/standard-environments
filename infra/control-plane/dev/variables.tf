@@ -102,12 +102,17 @@ variable "main_vm_scratch_disk_gb" {
   default = 50
 }
 
-# Where the main VM and database dump alerts are emailed; supplied at apply time.
-# No main_vm_alert_email alias (#533 review): it was never set in any tfvars, environment
-# or apply before this rename, so there is no delivery to keep.
+# Where every alert in this root is emailed, set in dev.auto.tfvars: as an apply-time value
+# an apply that left it out deleted the channel, which is how alerts reached nobody.
 variable "alert_email" {
   type    = string
   default = null
+}
+
+# The tunnel's public hostname, which the uptime checks in alerting.tf probe.
+variable "public_web_host" {
+  type    = string
+  default = "dev.general-environments.ai"
 }
 
 variable "github_deploy_environment" {
