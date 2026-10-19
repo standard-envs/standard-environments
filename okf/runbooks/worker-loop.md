@@ -759,8 +759,7 @@ records them as `ge.harbor.commit`, `ge.requirements`, `ge.bootstrap` and
 A checkout worker reads its commit and this contract together once, at startup
 beside `process_wheels` (`warm_runner_code`), and every build request sends that
 pair; a pull while it runs moves neither until restart, so the build's
-verify-contract step never gets one commit with another's toolchain
-(`runner_image_preparation_failed`, exit 42, on jobs cead7f8c and eb7c41d2).
+verify-contract step never gets one commit with another's toolchain.
 Readiness reports a missing or incompatible image as automatically preparable;
 launches wait for the verified publication before consuming capacity, as described
 below. Registry inspection failure does not request a build.
