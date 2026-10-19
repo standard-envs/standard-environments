@@ -1,5 +1,13 @@
 import {dirname} from 'node:path';
 
+/** Configure the private connector socket for the pinned PostgreSQL driver's environment parser. */
+export function cloudSqlEnvironment(socketDirectory: string, user: string, database: string): NodeJS.ProcessEnv {
+  const url = new URL(`postgresql:///${encodeURIComponent(database)}`);
+  url.searchParams.set('sslmode', 'disable');
+  return {ZERO_UPSTREAM_DB: url.href, ZERO_CVR_DB: url.href, ZERO_CHANGE_DB: url.href,
+    PGHOST: socketDirectory, PGPORT: '5432', PGUSER: user, PGUSERNAME: user};
+}
+
 /** Reserve Zero's public/cache and internal change-streamer ports before binding queries. */
 export function queryServerPort(environment: NodeJS.ProcessEnv = process.env): number {
   const port = Number(environment.GE_ZERO_QUERY_PORT ?? 4870);

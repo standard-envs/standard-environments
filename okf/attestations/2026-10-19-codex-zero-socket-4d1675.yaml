@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-socket"
+  at: "2026-10-19T16:09:35Z"
+  kind: reread
+  status: warning
+  method: "Read the note, launcher/config sources and pinned postgres.js/Zero socket factory. Rechecked the connector transport contract; hosted recovery and focused tests remain pending."
+  details: "Use hostless database URIs with PGHOST/PGPORT/PGUSER for the application-owned Cloud SQL socket; driver and Unix transport regressions are prepared but not yet run."
