@@ -448,6 +448,11 @@ creation time and dataset ID descending. Facets reuse the visible membership
 query when both axes have the same effective filters and carry legacy labels
 from that query instead of joining tasks again. Counts and visibility rules are
 unchanged; differently filtered axes retain separate membership queries.
+Each controlled and legacy facet branch deduplicates its benchmark/key/label
+rows before the final distinct-benchmark count. Repeated member tasks therefore
+do not enlarge that final aggregation; controlled assignments still override
+legacy values per axis, and current-publication and visibility filters remain
+inside the shared membership query.
 
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.

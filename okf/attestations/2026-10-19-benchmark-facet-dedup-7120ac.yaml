@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/benchmark-facet-dedup"
+  at: "2026-10-19T17:45:01Z"
+  kind: reread
+  status: pass
+  method: "Read discovery facet contract and changed per-branch DISTINCT against dataset_facets and matching_members. Bounded read-only admin, anonymous and domain-filtered candidate queries preserve exact ordered results; four interleaved admin pairs reduce median query time. Existing legacy, filtering and visibility test scope read; tests remain pending the serial slot. Unchanged note sections were not reverified."
+  details: "Deduplicate benchmark/key/label rows within controlled and legacy facet branches before the final distinct-benchmark count; benchmark cards remain separate."

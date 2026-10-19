@@ -255,9 +255,9 @@ async def dataset_facets(
                 ),
             )
         )
-        facet_rows = sa.union_all(controlled_rows, legacy_rows).subquery(
-            f"{axis.value}_facet_rows"
-        )
+        facet_rows = sa.union_all(
+            controlled_rows.distinct(), legacy_rows.distinct()
+        ).subquery(f"{axis.value}_facet_rows")
         queries.append(
             sa.select(
                 facet_rows.c.axis,
