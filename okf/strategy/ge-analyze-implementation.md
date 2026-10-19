@@ -226,8 +226,9 @@ model, and "Viewing analysis N of M" when the run has several; the matching row 
 list is marked Viewing. The report renders as one white sheet (`.paper.paper-report` in
 `globals.css`): a lead sentence with the pass count and most common error cause, a
 key-figures band, then Patterns, Task analyses (one row per task, grouping its `results.csv`
-rows: each execution's outcome and reward, the commonest cause, and each execution's
-findings above the task's own report from its `analysis_path`), Recommendations, the master
+rows by `task_id`, or `task_name` in older reports: the pass count over recorded outcomes,
+each execution's reward, the commonest cause, and each execution's outcome and findings
+above the task's own report from its `analysis_path`), Recommendations, the master
 analysis and Capability group analysis (each `sections/<group>/analysis.md`, open when the
 report has one group, read only once open) under ruled headings; its tables have pale-blue header rows and striped rows,
 and fenced code keeps the dark editor surface. The full report page uses the same
