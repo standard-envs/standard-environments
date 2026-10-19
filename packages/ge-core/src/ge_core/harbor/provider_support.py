@@ -983,6 +983,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             # locally; the built-in OpenAI one sends a compaction item gateways reject.
             gateway_evidence=(
                 'env["OPENAI_BASE_URL"] = openai_base_url',
+                '_GATEWAY_PROVIDER = "harbor_gateway"',
                 'config["model_provider"] = _GATEWAY_PROVIDER',
                 '"base_url": openai_base_url,',
                 'model = self.model_name.split("/", 1)[-1]',
