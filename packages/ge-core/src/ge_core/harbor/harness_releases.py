@@ -34,6 +34,14 @@ _NPM_STABLE = r"^\d+\.\d+\.\d+$"
 class ReleaseSource(StrEnum):
     NPM = "npm"
     GITHUB = "github"
+    #: A pointer file naming the channel's current release, as `x.ai/cli/stable`.
+    CHANNEL = "channel"
+
+    @property
+    def lists_every_release(self) -> bool:
+        """True when a listing names every live release, so one it drops is withdrawn;
+        a channel pointer names only the newest, and moving on withdraws nothing."""
+        return self is not ReleaseSource.CHANNEL
 
 
 #: Linux platforms a trial container may be, keyed as Harbor's installers select them.
@@ -235,6 +243,16 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
                 },
             ),
             digests_kwarg="version_digests",
+        ),
+        HarnessRelease(
+            harness="grok-build",
+            version_kwarg="version",
+            source=ReleaseSource.CHANNEL,
+            # The installer's own channel pointer; `install.sh -s <v>` installs a pick.
+            package="https://x.ai/cli/stable",
+            version_shape=_NPM_STABLE,
+            # Its trajectory echoes `self.version()`, the request, not the CLI's report.
+            self_reports_version=False,
         ),
         HarnessRelease(
             harness="gemini-cli",

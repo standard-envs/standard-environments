@@ -9,18 +9,9 @@ from typing import Any
 
 import httpx
 
-from ge_core.adapters.github_releases import (
-    fetch_github_releases,
-    stable_github_releases,
-)
-from ge_core.adapters.npm_releases import fetch_npm_packument, stable_npm_releases
+from ge_core.adapters.release_sources import fetch_releases
 from ge_core.cli_listing import LISTING_ROWS, ListingKind
-from ge_core.harbor.harness_releases import (
-    CatalogRelease,
-    HarnessRelease,
-    ReleaseSource,
-    harness_release,
-)
+from ge_core.harbor.harness_releases import CatalogRelease, harness_release
 from ge_core.pinned_clis import pinned_cli
 
 __all__ = ["IMAGE_PLATFORM", "baked_rows", "newest_release", "render_rows"]
@@ -35,17 +26,6 @@ def newest_release(releases: Sequence[CatalogRelease]) -> CatalogRelease | None:
     return max(live, key=lambda release: release.published_at, default=None)
 
 
-async def _releases(
-    row: HarnessRelease, http: httpx.AsyncClient
-) -> list[CatalogRelease]:
-    """`row`'s stable releases as its source lists them."""
-    if row.source is ReleaseSource.NPM:
-        packument = await fetch_npm_packument(row.package, http=http)
-        return stable_npm_releases(packument, row=row)
-    payload = await fetch_github_releases(row.package, http=http)
-    return stable_github_releases(payload, row=row)
-
-
 async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
     """One `pinned_clis` row per CLI listing row, at its newest release; the run fields
     (env, sign-in) come from that CLI's `pinned_clis.toml` row when it has one."""
@@ -54,7 +34,7 @@ async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
         release_row = harness_release(listing.harness)
         if listing.kind is not ListingKind.CLI or release_row is None:
             continue
-        newest = newest_release(await _releases(release_row, http))
+        newest = newest_release(await fetch_releases(release_row, http))
         # Reviewed (L6 #1): fail closed. A fallback would bake a CLI the catalog does
         # not call newest, so a registry outage stops the build loudly instead; a
         # fallback is a structural choice for the principal (ADR-0012 consequences).

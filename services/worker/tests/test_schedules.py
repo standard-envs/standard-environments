@@ -321,6 +321,13 @@ async def test_the_harness_release_sweep_catalogs_the_newest_codex(
     }
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "x.ai":
+            # grok's stable pointer as x.ai returned it on 2026-10-19.
+            return httpx.Response(
+                200,
+                text="1.0.62",
+                headers={"last-modified": "Fri, 16 Oct 2026 19:18:08 GMT"},
+            )
         if request.url.host == "api.github.com":
             # agy's releases as GitHub returned them on 2026-10-01, one page.
             recorded = fixtures.parent / "cli_listing" / "agy-github-releases.json"
@@ -382,6 +389,13 @@ async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
     def respond(request: httpx.Request) -> httpx.Response:
         if str(request.url).endswith("/@openai/codex"):
             return httpx.Response(503)
+        if request.url.host == "x.ai":
+            # grok's stable pointer as x.ai returned it on 2026-10-19.
+            return httpx.Response(
+                200,
+                text="1.0.62",
+                headers={"last-modified": "Fri, 16 Oct 2026 19:18:08 GMT"},
+            )
         if request.url.host == "api.github.com":
             # agy's releases as GitHub returned them on 2026-10-01, one page.
             recorded = fixtures.parent / "cli_listing" / "agy-github-releases.json"

@@ -40,6 +40,9 @@ GEMINI_URL = "https://registry.npmjs.org/@google/gemini-cli"
 AGY_RELEASES = (
     "https://api.github.com/repos/google-antigravity/antigravity-cli/releases"
 )
+GROK_STABLE = "https://x.ai/cli/stable"
+#: `x.ai/cli/stable` on 2026-10-19: the bare version, dated by `Last-Modified`.
+GROK_LAST_MODIFIED = "Fri, 16 Oct 2026 19:18:08 GMT"
 #: The releases body GitHub returned on 2026-10-01 (57 releases, one page).
 AGY_BODY = json.loads(
     (FIXTURES.parent / "cli_listing" / "agy-github-releases.json").read_text()
@@ -68,10 +71,18 @@ def _router(
     gemini: dict | int = 200,
     claude_code: dict | int = 200,
     agy: list | int | None = None,
+    grok: str | int = "1.0.62",
+    grok_modified: str = GROK_LAST_MODIFIED,
 ) -> httpx.MockTransport:
     payloads = {CODEX_URL: codex, GEMINI_URL: gemini, CLAUDE_CODE_URL: claude_code}
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == GROK_STABLE:
+            if isinstance(grok, int):
+                return httpx.Response(grok)
+            return httpx.Response(
+                200, text=grok, headers={"last-modified": grok_modified}
+            )
         if str(request.url.copy_with(query=None)) == AGY_RELEASES:
             # One page holds every release; the adapter stops at a short page.
             first = request.url.params.get("page") == "1"
@@ -112,6 +123,7 @@ async def test_sync_upserts_stable_releases_for_every_harness(isolated_engine):
         "codex": 4,
         "gemini-cli": 1,
         "antigravity-cli": 57,
+        "grok-build": 1,
     }
 
     async with sessions() as session:
@@ -770,3 +782,28 @@ async def test_a_github_sourced_row_syncs_its_releases_and_digests(
     assert newest.source == "github"
     assert set(newest.artifact["platform_digests"]) == {"linux_x64", "linux_x64_musl"}
     assert len(rows) == 57
+
+
+async def test_a_grok_release_stays_pickable_after_the_stable_pointer_moves_on(
+    isolated_engine,
+):
+    """The pointer names only the newest release; moving on withdraws nothing."""
+    sessions = _sessions(isolated_engine)
+    fixtures = {
+        "codex": _codex_payload(),
+        "gemini": _fixture("gemini-cli-packument.json"),
+        "claude_code": _fixture("claude-code-packument.json"),
+    }
+    async with httpx.AsyncClient(transport=_router(**fixtures)) as http:
+        await sync_harness_releases(sessions, http=http)
+    async with httpx.AsyncClient(
+        transport=_router(
+            **fixtures, grok="1.0.63", grok_modified="Mon, 19 Oct 2026 20:00:00 GMT"
+        )
+    ) as http:
+        report = await sync_harness_releases(sessions, http=http)
+
+    assert report.failed == ()
+    async with sessions() as session:
+        live = [row.version for row in await newest_releases(session, "grok-build")]
+    assert live == ["1.0.63", "1.0.62"]
