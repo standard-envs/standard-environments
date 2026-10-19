@@ -89,3 +89,20 @@ it("adds the list's row gap between selected rows by default", () => {
   </ul></FourRowScroll>);
   expect(screen.getByRole("region", { name: "Jobs" })).toHaveStyle({ maxHeight: "178px" });
 });
+
+/** A visible caption scrolls inside the viewport too, so it counts above the header. */
+it("counts a table's caption with its header so the fourth row is not clipped", () => {
+  vi.stubGlobal("ResizeObserver", class {
+    /** Layout never changes in this test. */
+    observe = vi.fn();
+    disconnect = vi.fn();
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { height: { CAPTION: 20, THEAD: 30 }[this.tagName] ?? 60 } as DOMRect;
+  });
+  render(<FourRowScroll label="Grades"><table><caption>Task grades by round</caption>
+    <thead><tr><th>Task</th></tr></thead>
+    <tbody>{Array.from({ length: 6 }, (_, index) => <tr key={index}><td>{index + 1}</td></tr>)}</tbody>
+  </table></FourRowScroll>);
+  expect(screen.getByRole("region", { name: "Grades" })).toHaveStyle({ maxHeight: "290px" });
+});

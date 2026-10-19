@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
@@ -50,6 +50,13 @@ it("shows fractional mean, separate pass@k, settings and contributing evidence",
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
   expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
+});
+
+it("keeps a configuration's task grades in a four-row scroll region", async () => {
+  mount();
+  fireEvent.click(await screen.findByText("Details", { selector: "summary" }));
+  const grades = screen.getByRole("region", { name: `Task grades by round for ${CURRENT.slice(7, 19)}` });
+  expect(within(grades).getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
 });
 
 it("shows unranked coverage and excluded historical runs", async () => {

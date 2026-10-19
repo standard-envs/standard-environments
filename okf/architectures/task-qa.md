@@ -147,7 +147,8 @@ Antigravity keeps its own OAuth subscription, live model and effort choices.
 The same capability check rejects unsupported settings and session creation.
 The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
 inside that viewport, which adjusts when summaries wrap and counts the list's own row gap
-between rows (`FourRowScroll`), so a fourth row is never clipped. Settings navigation scrolls
+between rows (`FourRowScroll`), so a fourth row is never clipped; in a table, a visible caption
+counts with the header (2026-10-19). Settings navigation scrolls
 horizontally on narrow screens, and the plugin content stays within its column.
 Changing the harness or credential applies to new conversations; existing sessions
 keep their frozen credential while it remains healthy and its owner active.
