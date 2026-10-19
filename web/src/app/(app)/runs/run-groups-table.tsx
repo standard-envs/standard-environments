@@ -493,7 +493,7 @@ function GroupRow({
                 ) : (
                   <>
                     <p className="mt-1 text-muted">
-                      {cohort.data.runCount} receipt-eligible runs ·{" "}
+                      {cohort.data.runCount} graded runs ·{" "}
                       {cohort.data.contributorCount} contributors
                     </p>
                     <dl className="mt-2 grid gap-1">

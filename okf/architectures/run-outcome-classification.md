@@ -895,7 +895,13 @@ regrade and, because it replaced the original, the whole run. Analysis projectio
 stay attached to their source trial and are not counted as separate benchmark task
 grades.
 
-A finished group with a failed run is in no cohort, on any lane:
+A run-group cohort admits a group only when each job has a finished, complete
+grade (`complete_grade`: a scored primary `reward` and no errored dimension) for
+every slot it still serves, so an incomplete Batch grader keeps its group out now
+that the stamp does not (2026-10-19). Trials carry no slot, so the check counts a
+job's graded trials against its current slots: a retried slot's superseded trial
+does not bar the group, even when that source job failed. A finished group
+that leaves any current slot without a complete grade is in no cohort, on any lane:
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
 finish with a graded result.", and the runs table shows that sentence in
 the cohort box as plain text, not as an error (2026-10-07).
@@ -912,7 +918,8 @@ while the Runs page still listed it. The principal's rule is that a finished,
 graded run counts wherever it ran, so these runs now appear in all of those
 places, including runs ingested before the change (the predicate reads the
 stored stamp at query time). Run-group comparison (`receipt_eligible` in
-`run_groups.py`) uses the same `counted_evidence` predicate.
+`run_groups.py`) uses `counted_evidence` plus a finished, complete grade per
+trial (2026-10-19, above).
 
 Ingest reads a Docker-lane trial's verifier files in two cases (2026-10-06).
 One: the shim's rotation receipt in the run's state folder shows the verifier
@@ -946,9 +953,9 @@ web tests exercise individual rows, zero grades, links, and paging.
 
 A read-only check of the ticket's Apex Agents task found three historical zero
 scores: one `batch_attested` result with seven criterion grades and two
-`invalid` results carrying `verifier_isolation_unproven`. The attested zero is
-eligible; the invalid results remain available through Runs. Missing authority
-and legacy rows without matching CLI task-run provenance remain excluded.
+`invalid` results carrying `verifier_isolation_unproven`. Since 2026-10-19 all
+three are eligible, as are unstamped and `legacy_unverified` rows; only a
+cancelled (`absent`) trial is left out (`counted_evidence`).
 
 While the benchmark Tasks view is visible, membership grade counts and the open
 graded-results page refresh every 30 seconds, including initially empty results.

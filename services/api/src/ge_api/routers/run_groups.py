@@ -829,7 +829,7 @@ async def get_run_group(
 @router.get(
     "/{group_id}/cohort",
     response_model=RunGroupCohortRead,
-    summary="Read receipt-eligible comparable run-group membership",
+    summary="Read graded comparable run-group membership",
 )
 async def get_run_group_cohort(
     principal: CurrentUser,

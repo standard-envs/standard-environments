@@ -43,6 +43,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     TaskEnvironmentImage,
     Trial,
+    TrialReward,
 )
 from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
@@ -59,6 +60,7 @@ from ge_core.config import Settings
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.market import CredentialSource
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
@@ -851,6 +853,43 @@ async def test_a_group_with_any_attestation_refusal_enters_the_cohort(
     }
 
 
+async def test_a_group_whose_grade_did_not_complete_stays_out_of_the_cohort(
+    client, session, users
+) -> None:
+    """With the stamp no longer a gate, an errored grade (a Batch grader that did
+    not finish) must still keep its group out of comparisons."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    groups = {}
+    for key in ("graded", "ungraded"):
+        created = await client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key=f"grade-{key}"),
+            headers=as_user(USER),
+        )
+        assert created.status_code == 202, created.text
+        groups[key] = created.json()
+    await _finish_with_receipt_evidence(session, groups["graded"], tasks)
+    await _finish_with_receipt_evidence(
+        session,
+        groups["ungraded"],
+        tasks,
+        evidence={
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "batch_grader_incomplete",
+        },
+        reward_status=RewardStatus.ERRORED,
+    )
+
+    response = await client.get(
+        f"/run-groups/{groups['graded']['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert {member["group_id"] for member in response.json()["members"]} == {
+        groups["graded"]["group_id"]
+    }
+
+
 async def test_an_unstamped_job_beside_an_attested_one_keeps_its_group_in_the_cohort(
     client, session, users
 ) -> None:
@@ -884,6 +923,7 @@ async def test_an_unstamped_job_beside_an_attested_one_keeps_its_group_in_the_co
 async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
     client, session, users
 ) -> None:
+    """A failed slot retried to a graded replacement keeps its group in the cohort."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -925,9 +965,10 @@ async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
     replacement.status = RunStatus.SUCCEEDED
     replacement.terminal_status = RunStatus.SUCCEEDED
     session.add(Job(job_id=replacement.job_id, harbor_payload={}))
+    replacement_trial_id = uuid4()
     session.add(
         Trial(
-            trial_id=uuid4(),
+            trial_id=replacement_trial_id,
             job_id=replacement.job_id,
             trial_name=f"receipt-{replacement.job_id}-0",
             task_id=tasks[0].task_id,
@@ -937,6 +978,106 @@ async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
             submitted_by=USER,
             credential_source=CredentialSource.UNKNOWN,
             harbor_payload={"_ge_evidence_authority": "host_attested"},
+            finished_at=datetime.now(UTC),
+        )
+    )
+    # As ingest writes a graded trial: its primary reward, scored.
+    session.add(
+        TrialReward(
+            trial_id=replacement_trial_id,
+            dimension="reward",
+            value=1.0,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{group['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["run_count"] == 1
+
+
+async def test_a_retried_slots_ungraded_predecessor_does_not_bar_the_cohort(
+    client, session, users
+) -> None:
+    """The source job stays current for its other slots, so the replaced slot's
+    errored trial must not keep a fully regraded group out."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="retried-ungraded-cohort",
+            max_retries=1,
+            spend_ceiling="5.00",
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group = created.json()
+    await _finish_with_receipt_evidence(session, group, tasks)
+    source = await session.get(JobSubmission, UUID(group["children"][0]["job_id"]))
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == UUID(group["group_id"]))
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    assert source is not None and slot is not None
+    # The helper names each trial by its sample ordinal: error the replaced slot's.
+    replaced = await session.scalar(
+        sa.select(TrialReward)
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
+        .where(Trial.trial_name == f"receipt-{source.job_id}-{slot.sample_ordinal}")
+    )
+    assert replaced is not None
+    replaced.status, replaced.value = RewardStatus.ERRORED, None
+    replaced.error, replaced.kind = "verifier failed", "verifier_error"
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    replacement_result = await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="retried-ungraded-cohort-slot",
+        policy=_retry_policy(1, "5.00"),
+        now=datetime.now(UTC),
+    )
+    replacement = await session.get(JobSubmission, replacement_result.execution.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.terminal_status = RunStatus.SUCCEEDED
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}))
+    replacement_trial_id = uuid4()
+    session.add(
+        Trial(
+            trial_id=replacement_trial_id,
+            job_id=replacement.job_id,
+            trial_name=f"receipt-{replacement.job_id}-0",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="nop",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_evidence_authority": "host_attested"},
+            finished_at=datetime.now(UTC),
+        )
+    )
+    # As ingest writes a graded trial: its primary reward, scored.
+    session.add(
+        TrialReward(
+            trial_id=replacement_trial_id,
+            dimension="reward",
+            value=1.0,
+            status=RewardStatus.SCORED,
         )
     )
     await session.commit()

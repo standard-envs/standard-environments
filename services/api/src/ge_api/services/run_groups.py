@@ -97,7 +97,7 @@ from ge_api.services.sandbox_stage import (
     run_group_phase_stage,
 )
 from ge_api.services.task_storage import task_storage_reachable
-from ge_api.services.trial_policy import counted_evidence
+from ge_api.services.trial_policy import complete_grade, counted_evidence
 from ge_api.services.visibility import runnable_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
@@ -1410,7 +1410,7 @@ async def read_run_group_cohort(
     limit: int,
     offset: int,
 ) -> RunGroupCohortRead:
-    """Page receipt-eligible comparisons that respect private run ownership."""
+    """Page fully graded comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
     if anchor is None or group_id not in await _evidence_readable_group_ids(
         session, (anchor,), principal
@@ -1465,6 +1465,11 @@ async def read_run_group_cohort(
             Trial.job_id,
             sa.func.count(Trial.trial_id).label("receipt_count"),
             sa.func.bool_and(counted_evidence(Trial)).label("receipt_eligible"),
+            # Trials carry no slot, so a job counts its finished, completely graded
+            # trials; a retried slot's superseded trial stays in its source job.
+            sa.func.count(Trial.trial_id)
+            .filter(Trial.finished_at.is_not(None), complete_grade())
+            .label("graded_count"),
         )
         .where(Trial.job_id.is_not(None))
         .group_by(Trial.job_id)
@@ -1500,6 +1505,8 @@ async def read_run_group_cohort(
             sa.func.bool_and(current_jobs.c.terminal),
             sa.func.bool_and(receipts.c.receipt_count == lineage_jobs.c.slot_count),
             sa.func.bool_and(receipts.c.receipt_eligible),
+            # Every slot the job still serves needs a complete grade.
+            sa.func.bool_and(receipts.c.graded_count >= current_jobs.c.slot_count),
         )
         .subquery()
     )

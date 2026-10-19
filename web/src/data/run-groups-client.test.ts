@@ -104,7 +104,7 @@ it("reads one retained run-group lineage page", async () => {
   expect(page.nextCursor).toBe("lineage-cursor");
 });
 
-it("reads receipt-eligible pooled cohort membership through the owner boundary", async () => {
+it("reads graded pooled cohort membership through the owner boundary", async () => {
   const otherGroupId = "73e9790c-66c5-489b-90de-09fe18ed07fa";
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(

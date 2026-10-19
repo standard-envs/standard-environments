@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-cohort-requires-complete-grade"
+  at: "2026-10-19T20:21:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through routers/run_groups.py (an OpenAPI summary reword), test_run_groups_api.py and run-groups-table.tsx. Searched each body for receipt-eligible, cohort, complete_grade and 'graded runs': adr-0009, skill2env-authoring and task-qa have no cohort-eligibility text; run-submission's 'graded runs' hits describe the completed-runs tables, not run-group cohorts. Bodies not otherwise re-read."
+  details: "Run-group cohorts now require each trial to be finished with a complete grade; the cohort count reads 'graded runs'. run-outcome-classification.md states the rule in this PR."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-cohort-requires-complete-grade"
+  at: "2026-10-19T20:21:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through routers/run_groups.py (an OpenAPI summary reword), test_run_groups_api.py and run-groups-table.tsx. Searched each body for receipt-eligible, cohort, complete_grade and 'graded runs': adr-0009, skill2env-authoring and task-qa have no cohort-eligibility text; run-submission's 'graded runs' hits describe the completed-runs tables, not run-group cohorts. Bodies not otherwise re-read."
+  details: "Run-group cohorts now require each trial to be finished with a complete grade; the cohort count reads 'graded runs'. run-outcome-classification.md states the rule in this PR."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-cohort-requires-complete-grade"
+  at: "2026-10-19T20:21:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through routers/run_groups.py (an OpenAPI summary reword), test_run_groups_api.py and run-groups-table.tsx. Searched each body for receipt-eligible, cohort, complete_grade and 'graded runs': adr-0009, skill2env-authoring and task-qa have no cohort-eligibility text; run-submission's 'graded runs' hits describe the completed-runs tables, not run-group cohorts. Bodies not otherwise re-read."
+  details: "Run-group cohorts now require each trial to be finished with a complete grade; the cohort count reads 'graded runs'. run-outcome-classification.md states the rule in this PR."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-cohort-requires-complete-grade"
+  at: "2026-10-19T20:21:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through routers/run_groups.py (an OpenAPI summary reword), test_run_groups_api.py and run-groups-table.tsx. Searched each body for receipt-eligible, cohort, complete_grade and 'graded runs': adr-0009, skill2env-authoring and task-qa have no cohort-eligibility text; run-submission's 'graded runs' hits describe the completed-runs tables, not run-group cohorts. Bodies not otherwise re-read."
+  details: "Run-group cohorts now require each trial to be finished with a complete grade; the cohort count reads 'graded runs'. run-outcome-classification.md states the rule in this PR."
