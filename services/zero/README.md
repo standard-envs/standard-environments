@@ -2,7 +2,7 @@
 
 Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
 
-The exact `@rocicorp/zero` pin is **1.9.0**, published **2026-08-14T22:14:25.905Z**, resolved on 2026-10-18 from the npm registry. The lockfile was resolved with `npm install --before=2026-10-04T00:00:00Z`; dependencies meet the repository's 14-day cutoff. Use Node 24, which Zero's SQLite addon supports, rather than the workstation's Node 26.
+The exact `@rocicorp/zero` pin is **1.9.0**, published **2026-08-14T22:14:25.905Z**, resolved on 2026-10-18 from the npm registry. The lockfile was resolved with `npm install --before=2026-10-04T00:00:00Z`; dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.8`, [released 2026-03-27](https://github.com/npm/cli/releases/tag/v10.9.8), matching npm in the pinned Linux image's Node 22.23.1 runtime. Use that supported runtime instead of the workstation's Node 26.
 
 ## Identity and authorization
 

@@ -61,3 +61,17 @@
   status: pass
   method: "Read the pilot architecture against query byte readers, Node HTTP ingress, startup and retry helper, Terraform metadata wiring, and focused regressions; no shared infrastructure or VM boot was exercised."
   details: "Bounded both HTTP body entry points at 256 KiB and cancel overlimit producers before authorization. Installed durable secret-retrieval retries with fresh ADC, atomic mode-0600 environment replacement and a mounted-SSD guard. Three regressions failed before; focused11 Node tests, tsc, shell syntax, Terraform validate/fmt and two mock plans pass; late-secret retry is mocked, not a provisioned-VM proof."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-19T00:21:17Z"
+  kind: reread
+  status: pass
+  method: "Read the pilot dependency passage and security threat model supply-chain policy row against the npm manifest, immutable image npm version, exact package-manager regex and policy regressions; other threat-model sections and production releases were not reverified."
+  details: "Pinned npm10.9.8 matching the existing Node22.23.1 Linux image; official npm registry publication2026-03-27 satisfies14days. Extended existing exact-manager policy to npm while retaining pnpm/latest/range checks. New regression failed before;32 policy tests, repository dependency checker, scoped ruff and mypy pass. Offline npm10.9.8 ci dry-run validates unchanged lock; no dependency or image versions changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/zero-pilot"
+  at: "2026-10-19T00:21:17Z"
+  kind: reread
+  status: pass
+  method: "Read the pilot dependency passage and security threat model supply-chain policy row against the npm manifest, immutable image npm version, exact package-manager regex and policy regressions; other threat-model sections and production releases were not reverified."
+  details: "Pinned npm10.9.8 matching the existing Node22.23.1 Linux image; official npm registry publication2026-03-27 satisfies14days. Extended existing exact-manager policy to npm while retaining pnpm/latest/range checks. New regression failed before;32 policy tests, repository dependency checker, scoped ruff and mypy pass. Offline npm10.9.8 ci dry-run validates unchanged lock; no dependency or image versions changed."

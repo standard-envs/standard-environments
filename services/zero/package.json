@@ -2,6 +2,7 @@
   "name": "@ge/zero",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "npm@10.9.8",
   "type": "module",
   "exports": {"./schema": "./src/schema.ts", "./queries": "./src/queries.ts"},
   "scripts": {

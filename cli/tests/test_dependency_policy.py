@@ -71,6 +71,20 @@ def test_package_manager_itself_must_be_exactly_pinned(tmp_path: Path) -> None:
     assert "web/package.json: packageManager is not exactly pinned" in result.stderr
 
 
+def test_npm_package_manager_requires_an_exact_version(tmp_path: Path) -> None:
+    """Standalone npm services follow the same exact-pin rule as pnpm workspaces."""
+    _write_valid_repository(tmp_path)
+    service = tmp_path / "services" / "zero"
+    service.mkdir(parents=True)
+    package = service / "package.json"
+    for version, expected in (("10.9.8", 0), ("latest", 1), ("^10.9.8", 1)):
+        package.write_text('{"packageManager":"npm@' + version + '"}\n')
+        result = _run_policy(tmp_path)
+        assert result.returncode == expected, result.stderr
+        if expected:
+            assert "packageManager is not exactly pinned" in result.stderr
+
+
 def test_python_cooldown_cannot_have_a_broad_bypass(tmp_path: Path) -> None:
     _write_valid_repository(tmp_path)
     project = tmp_path / "pyproject.toml"
