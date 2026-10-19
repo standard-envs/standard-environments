@@ -12,3 +12,10 @@
   status: pass
   method: "Read changed facet aggregation and existing discovery/visibility/legacy contract. Old query fails final-count input budget with80 rows versus4 after fixture flush correction; fixed query and13 existing cases pass14/14 on the dedicated test database. Touched Python Ruff and router mypy pass. Actual API/browser parity and repeated live timing evidence retained separately; unchanged note sections were not reread."
   details: "Focused work-budget regression, legacy/filter/visibility cases and targeted static checks passed; no broad API gate rerun."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/benchmark-facet-dedup"
+  at: "2026-10-19T18:46:31Z"
+  kind: reread
+  status: pass
+  method: "Read and verified the changed discovery passage against facet branch DISTINCT. Focused14 and targeted Ruff/mypy passed; selected OKF validation, impact and freshness,117temp guards, OpenAPI and one-head schema contracts passed once. Owning API suite was not rerun under the explicitly authorized focused first-push exception; other note sections were not reread."
+  details: "Selected contracts passed without introduced OKF freshness issues; scoped push exception is documented separately from test results."
