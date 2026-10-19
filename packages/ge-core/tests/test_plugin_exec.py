@@ -567,6 +567,7 @@ def test_run_analysis_declares_its_own_finish_step_as_its_check() -> None:
         "finish",
         "--out",
         "{out}",
+        "--partial",
     )
 
 
