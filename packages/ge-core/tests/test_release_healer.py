@@ -278,7 +278,25 @@ def test_the_chain_is_acted_on_before_landing_is_checked(tmp_path: Path) -> None
 
     decisions = healer.decide(snap, _at(moment), failing)
     first = next(decisions)
-    healer.act(first, tmp_path, snap.tip, sent.append)
+
+    def send(workflow: str) -> bool:
+        """Record the dispatch and report it sent."""
+        sent.append(workflow)
+        return True
+
+    healer.act(first, tmp_path, snap.tip, send)
 
     assert sent == [healer.MIGRATE]
     assert healer.recorded(tmp_path, snap.tip) == frozenset({healer.MIGRATE})
+
+
+def test_a_dispatch_main_moved_past_is_neither_sent_nor_recorded(
+    tmp_path: Path,
+) -> None:
+    """Security review: the decision checked one tip, so a send that finds
+    main moved sends nothing and records nothing; the next tick judges the new tip."""
+    decision = healer.Decision(healer.MIGRATE, "Migrate never started")
+
+    healer.act(decision, tmp_path, INCIDENT, lambda workflow: False)
+
+    assert healer.recorded(tmp_path, INCIDENT) == frozenset()

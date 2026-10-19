@@ -174,13 +174,12 @@ def recorded(state: Path, tip: str) -> frozenset[str]:
     return frozenset(path.name.split(":", 1)[1] for path in state.glob(f"{tip}:*"))
 
 
-def act(decision: Decision, state: Path, tip: str, send: Callable[[str], None]) -> None:
-    """Log a decision; dispatch it and record the dispatch when it names a workflow."""
+def act(decision: Decision, state: Path, tip: str, send: Callable[[str], bool]) -> None:
+    """Log a decision; dispatch it and record a dispatch that was actually sent."""
     print(f"release-healer: {decision.reason}", flush=True)
-    if decision.dispatch:
+    if decision.dispatch and send(decision.dispatch):
         state.mkdir(parents=True, exist_ok=True)
         (state / f"{tip}:{decision.dispatch}").touch()
-        send(decision.dispatch)
 
 
 def _gh(*args: str) -> Any:
@@ -242,10 +241,15 @@ def main(argv: list[str] | None = None) -> int:
         snap.tip, snap.paused, snap.runs, snap.jobs, recorded(state, snap.tip)
     )
 
-    def send(workflow: str) -> None:
-        """Dispatch `workflow` on main as the owner's gh login."""
+    def send(workflow: str) -> bool:
+        """Dispatch `workflow` on main as the owner's gh login, unless main moved past
+        the tip the decision checked; the next tick then judges the new tip."""
+        if str(_gh(f"repos/{args.repo}/commits/main")["sha"]) != snap.tip:
+            print(f"release-healer: main moved past {snap.tip}; not dispatched")
+            return False
         command = ["gh", "workflow", "run", workflow, "--ref", "main", "-R", args.repo]
         subprocess.run(command, check=True)
+        return True
 
     for decision in decide(snap, datetime.now(UTC), landing_changed(args.checkout)):
         if args.dry_run:
