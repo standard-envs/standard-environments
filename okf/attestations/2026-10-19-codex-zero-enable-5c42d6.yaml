@@ -67,3 +67,10 @@
   status: pass
   method: "Read storageEnvironment and launcher child environment against the read-only Linux bundled-SQLite index-sort probe: legacy configuration fails SQLITE_IOERR_GETTEMPPATH, disk temporary configuration indexes 200000 synthetic rows with integrity ok. Focused five Node tests and service TypeScript pass; final built-helper probe follows the image build."
   details: "Route SQLite spills and child temporary files to the existing protected replica-disk operator directory."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T16:34:22Z"
+  kind: reread
+  status: pass
+  method: "The final Linux image92aea27e imported its actual storageEnvironment helper, indexed 200000 synthetic rows in a network-disabled read-only-root container and returned integrity ok. The metadata-only apply changed one VM image key and no SQL flag; startup cache became healthy with keepalive200 and restart count zero at16:32UTC. Browser acceptance is not covered by this stamp."
+  details: "Verified the built disk-scratch fix and healthy hosted cache startup."
