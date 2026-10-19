@@ -915,7 +915,8 @@ while the Runs page still listed it. The principal's rule is that a finished,
 graded run counts wherever it ran, so these runs now appear in all of those
 places, including runs ingested before the change (the predicate reads the
 stored stamp at query time). Run-group comparison (`receipt_eligible` in
-`run_groups.py`) uses the same `counted_evidence` predicate.
+`run_groups.py`) uses `counted_evidence` plus a finished, complete grade per
+trial (2026-10-19, above).
 
 Ingest reads a Docker-lane trial's verifier files in two cases (2026-10-06).
 One: the shim's rotation receipt in the run's state folder shows the verifier
