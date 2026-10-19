@@ -732,3 +732,17 @@ async def test_grok_lists_over_the_chat_proxy_with_the_session_s_access_token(
     assert result.reason is None
     assert seen[0].headers["authorization"] == "Bearer eyJ.access.sig"
     assert "grok-4.7" in {m.provider_model_id for m in result.models}
+
+
+def test_a_stored_listing_keeps_each_model_s_context_length() -> None:
+    """The Grok proxy reports a context window; storing the list must not drop it."""
+    from ge_core.cli_listing import model_from_json, model_to_json
+    from ge_core.ports.model_gateway import CatalogModel
+
+    model = CatalogModel(
+        provider_model_id="grok-4.7",
+        harbor_model_name="xai/grok-4.7",
+        display_name="Grok 4.7",
+        context_length=256_000,
+    )
+    assert model_from_json(model_to_json(model)).context_length == 256_000

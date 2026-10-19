@@ -508,10 +508,6 @@ class RefreshSweep:
 
 #: Provider/kind pairs whose stored material the platform can refresh itself.
 REFRESHABLE = frozenset(SUBSCRIPTION_REFRESH)
-#: The longest row lead: the preflight query's widest window, narrowed per row.
-_WIDEST_PREFLIGHT_LEAD = max(
-    row.preflight_lead for row in SUBSCRIPTION_REFRESH.values()
-)
 #: Due credentials one sweep locks and rotates; the next pass takes the rest.
 SWEEP_BATCH_LIMIT = 25
 
@@ -704,6 +700,25 @@ def _row_sweep_lead(row: SubscriptionRefresh, within: timedelta) -> timedelta:
     return within if row.sweep_lead is None else min(within, row.sweep_lead)
 
 
+def _due_by_row(
+    moment: datetime, lead: Callable[[SubscriptionRefresh], timedelta]
+) -> sa.ColumnElement[bool]:
+    """Refreshable credentials expiring within their own row's `lead`, or unknown."""
+    return sa.or_(
+        *(
+            sa.and_(
+                UserCredential.provider == provider,
+                UserCredential.kind == kind,
+                sa.or_(
+                    UserCredential.expires_at.is_(None),
+                    UserCredential.expires_at <= moment + lead(row),
+                ),
+            )
+            for (provider, kind), row in SUBSCRIPTION_REFRESH.items()
+        )
+    )
+
+
 async def refresh_expiring_subscription_credentials(
     session: AsyncSession,
     store: SecretStore,
@@ -722,20 +737,7 @@ async def refresh_expiring_subscription_credentials(
         .where(
             UserCredential.revoked_at.is_(None),
             # Each row's own lead in SQL, so rows not yet due never fill the batch.
-            sa.or_(
-                *(
-                    sa.and_(
-                        UserCredential.provider == provider,
-                        UserCredential.kind == kind,
-                        sa.or_(
-                            UserCredential.expires_at.is_(None),
-                            UserCredential.expires_at
-                            <= moment + _row_sweep_lead(row, within),
-                        ),
-                    )
-                    for (provider, kind), row in SUBSCRIPTION_REFRESH.items()
-                )
-            ),
+            _due_by_row(moment, lambda row: _row_sweep_lead(row, within)),
         )
         .order_by(UserCredential.credential_id)
         .limit(limit)
@@ -842,13 +844,8 @@ async def preflight_refresh(
                     UserCredential.credential_id.in_(named_ids),
                     UserCredential.user_id == user_id,
                     UserCredential.revoked_at.is_(None),
-                    sa.tuple_(UserCredential.provider, UserCredential.kind).in_(
-                        REFRESHABLE
-                    ),
-                    sa.or_(
-                        UserCredential.expires_at.is_(None),
-                        UserCredential.expires_at <= moment + _WIDEST_PREFLIGHT_LEAD,
-                    ),
+                    # Each row's own lead, so a token not yet due never takes the slot.
+                    _due_by_row(moment, lambda row: row.preflight_lead),
                 )
             )
         )

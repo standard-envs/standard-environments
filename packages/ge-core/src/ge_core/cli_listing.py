@@ -201,6 +201,7 @@ def model_to_json(model: CatalogModel) -> dict[str, Any]:
         "display_name": model.display_name,
         "efforts": list(model.efforts),
         "default_effort": model.default_effort,
+        "context_length": model.context_length,
     }
 
 
@@ -212,6 +213,7 @@ def model_from_json(stored: Mapping[str, Any]) -> CatalogModel:
         display_name=str(stored["display_name"]),
         efforts=tuple(str(e) for e in stored.get("efforts", ())),
         default_effort=stored.get("default_effort"),
+        context_length=stored.get("context_length"),
     )
 
 

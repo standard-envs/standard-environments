@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     CostAttribution,
@@ -6549,3 +6549,33 @@ async def test_grok_rows_outside_their_lead_never_crowd_a_due_credential_out(
         )
     assert sweep.refreshed == 1
     assert codex.secret_ref != before
+
+
+async def test_preflight_never_takes_the_refresh_slot_for_a_codex_token_not_yet_due(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """Grok's five-hour lead is Grok's: a Codex token with three hours left is not
+    due, so a submit naming it never queues behind another refresh."""
+    from ge_api.services import credentials as service
+
+    now = datetime.now(UTC)
+    codex = await _codex_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        exp=int((now + timedelta(hours=3)).timestamp()),
+    )
+    engine = (
+        session.bind if isinstance(session.bind, AsyncEngine) else session.bind.engine
+    )
+    service._PREFLIGHT_REFRESH_ADMITTED.add(engine)  # another submit is refreshing
+    try:
+        refreshed = await service.preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[codex.credential_id],
+        )
+    finally:
+        service._PREFLIGHT_REFRESH_ADMITTED.discard(engine)
+    assert refreshed == []
