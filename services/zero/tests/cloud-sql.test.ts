@@ -5,8 +5,9 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {LogContext} from '@rocicorp/logger';
 import postgres from 'postgres';
-import {inactivityTimeoutSocket} from '../node_modules/@rocicorp/zero/out/zero-cache/src/types/pg.js';
+import {pgClient} from '../node_modules/@rocicorp/zero/out/zero-cache/src/types/pg.js';
 import {cloudSqlEnvironment} from '../src/config.ts';
 
 test('the pinned driver selects the connector Unix socket for every Zero database', async t => {
@@ -36,7 +37,7 @@ test('the pinned driver selects the connector Unix socket for every Zero databas
 test('the actual Zero socket factory reaches the private connector socket', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ge-zero-socket-'));
   const path = join(directory, '.s.PGSQL.5432');
-  const server = createServer(socket => socket.end());
+  const server = createServer(socket => socket.destroy());
   t.after(async () => {
     server.close();
     await rm(directory, {recursive: true, force: true});
@@ -52,14 +53,13 @@ test('the actual Zero socket factory reaches the private connector socket', asyn
       else process.env[key] = value;
     }
   });
-  const sql = postgres(environment.ZERO_UPSTREAM_DB!);
+  const sql = pgClient(new LogContext('error'), environment.ZERO_UPSTREAM_DB!, 'socket-regression', {max: 1});
   const connected = once(server, 'connection', {signal: AbortSignal.timeout(2000)});
-  const socket = inactivityTimeoutSocket({} as Parameters<typeof inactivityTimeoutSocket>[0], 0)(sql.options);
-  t.after(() => socket.destroy());
+  const closed = assert.rejects(sql`SELECT 1`.execute());
   try {
     await connected;
+    await closed;
   } finally {
-    socket.destroy();
     await sql.end();
   }
 });
