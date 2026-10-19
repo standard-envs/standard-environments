@@ -245,7 +245,8 @@ runs. Model, harness, harness version and individual-run controls narrow that
 selection without editing the leaderboard. The shared comparison predicate applies
 task families, fixed version ranges and allowed harness versions; legacy groups
 retain their task-source and exact-digest rules; an unreadable source disables its group. Completed, failed and cancelled
-executions are selectable, including jobs without indexed trials. Running jobs are
+executions are selectable, including jobs without indexed trials. Changing model or task subsets clears
+harness, harness version and run filters that may no longer apply. Running jobs are
 excluded. Partially indexed failed/cancelled jobs retain configured agents that never
 produced a trial; historical malformed agent entries do not break other choices.
 Agent/model and reasoning projections share the historical agent-entry filter.

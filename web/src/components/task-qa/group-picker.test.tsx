@@ -152,6 +152,53 @@ it("starts with a named group and narrows through model, harness version and one
     JSON.parse(screen.getByTestId("selection").textContent!).trial_ids,
   ).toEqual(["trial-a", "trial-b"]);
 });
+
+/** Changing model or task subsets clears harness choices that may no longer apply. */
+it.each([
+  "All models",
+  "Clear models",
+  "All tasks",
+  "Clear tasks",
+])("clears narrower filters when %s changes its subset", async (action) => {
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  fireEvent.change(screen.getByLabelText("Evidence harness"), { target: { value: "claude-code" } });
+  fireEvent.change(screen.getByLabelText("Evidence harness version"), { target: { value: "2" } });
+
+  fireEvent.click(screen.getByRole("button", { name: action }));
+
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter)
+    .toMatchObject({ harness: "", version: "", run_id: "" });
+});
+
+/** Model and task subset changes clear harness filters from the previous scope. */
+it.each(["model", "task"] as const)("clears narrower filters when the %s checkbox changes its subset", async (subset) => {
+  const otherTask = {
+    ...data.executions[0],
+    run_id: "run-c",
+    job_id: "other-task-job",
+    task_id: "other-task",
+    task_name: "Other task",
+    trial_id: "trial-c",
+    harness: "opencode",
+    version: "3",
+  };
+  inventory = async () => ({
+    ...data,
+    groups: data.groups.map((group) => ({ ...group, choices: [0, 1, 2, 3] })),
+    executions: [...data.executions, otherTask],
+  });
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+
+  fireEvent.change(screen.getByLabelText("Evidence harness"), {
+    target: { value: subset === "model" ? "claude-code" : "codex" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence harness version"), { target: { value: "2" } });
+  fireEvent.click(screen.getByLabelText(subset === "model" ? "Evidence model model-b" : "Review"));
+  expect(JSON.parse(screen.getByTestId("selection").textContent!).evidence_filter)
+    .toMatchObject({ harness: "", version: "", run_id: "" });
+});
 /** Changing scope drops reports instead of carrying them into another comparison. */
 it("keeps empty results empty and removes reports belonging to the previous scope", () => {
   const filter = {

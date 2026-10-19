@@ -29,6 +29,8 @@ import styles from "./conversation.module.css";
 import type { TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 
+type MessageMode = "question" | "refine";
+
 /** Keep server history authoritative while applying ordered stream deltas locally. */
 export function Conversation({
   sessionId,
@@ -68,7 +70,7 @@ export function Conversation({
   const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState<QaTurn | null>(null);
   const [savingContext, setSavingContext] = useState(false);
-  const [mode, setMode] = useState("question");
+  const [mode, setMode] = useState<MessageMode>("question");
   const [canRefine, setCanRefine] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const refinement = useRef<RefinementHandle>(null);
@@ -474,7 +476,11 @@ export function Conversation({
               Action
               <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
                 className="min-w-0 rounded border border-border-soft bg-panel px-2 py-1 text-sm"
-                onChange={(event) => setMode(event.target.value)}>
+                onChange={(event) => {
+                  if (event.target.value === "question" || event.target.value === "refine") {
+                    setMode(event.target.value);
+                  }
+                }}>
                 <option value="question">Ask a question</option>
                 <option value="refine">Refine skills</option>
               </select>

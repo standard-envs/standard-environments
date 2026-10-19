@@ -198,7 +198,12 @@ export function GroupPicker({
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
-    const next = { ...filter, ...patch };
+    const changesSubset = "model" in patch || "model_keys" in patch || "task_ids" in patch;
+    const next = {
+      ...filter,
+      ...patch,
+      ...(changesSubset ? { harness: "", version: "", run_id: "" } : {}),
+    };
     onChange(executionContext(
       draft, filterExecutions(query.data, next), next, query.data.max_selected_runs,
       query.data.max_selected_execution_identities,

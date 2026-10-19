@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-selection-layout"
+  at: "2026-10-19T19:29:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed evidence-selection paragraph against GroupPicker and focused regression cases; the note states that model/task subset changes clear dependent harness, version, and run filters. Unrelated conversation and runtime sections were not revalidated."
+  details: "Document the dependent-filter reset added in the selection UI."
