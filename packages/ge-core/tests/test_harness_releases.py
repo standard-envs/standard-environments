@@ -45,12 +45,13 @@ def _row(**overrides: object) -> HarnessRelease:
     return HarnessRelease(**{**fields, **overrides})  # type: ignore[arg-type]
 
 
-def test_the_rows_are_three_npm_harnesses_and_agy_from_github() -> None:
+def test_the_rows_are_three_npm_harnesses_agy_from_github_and_grok_by_channel() -> None:
     assert set(HARNESS_RELEASES) == {
         "claude-code",
         "codex",
         "gemini-cli",
         "antigravity-cli",
+        "grok-build",
     }
     assert {
         row.harness: (row.source, row.package) for row in HARNESS_RELEASES.values()
@@ -59,6 +60,7 @@ def test_the_rows_are_three_npm_harnesses_and_agy_from_github() -> None:
         "codex": (ReleaseSource.NPM, "@openai/codex"),
         "gemini-cli": (ReleaseSource.NPM, "@google/gemini-cli"),
         "antigravity-cli": (ReleaseSource.GITHUB, "google-antigravity/antigravity-cli"),
+        "grok-build": (ReleaseSource.CHANNEL, "https://x.ai/cli/stable"),
     }
 
 
@@ -86,6 +88,10 @@ def test_each_installer_reads_its_version_kwarg_and_installs_the_package(
         for asset in row.artifact.github_assets.values():
             prefix = asset.split("linux")[0]
             assert prefix in module, asset
+    elif row.source is ReleaseSource.CHANNEL:
+        # The installer comes from the pointer's own directory, so the two agree.
+        module = inspect.getsource(inspect.getmodule(agent))  # type: ignore[arg-type]
+        assert f"{row.package.rsplit('/', 1)[0]}/install.sh" in module
     else:
         assert row.package in install
     if row.digests_kwarg is not None:

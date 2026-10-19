@@ -17,11 +17,12 @@ from ge_core.harbor.harness_hosts import (
     run_hosts,
 )
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.models.model_providers import MODEL_PROVIDERS
 
 #: Gate agents: they install nothing and call no model.
 _GATE_AGENTS = {"nop", "oracle"}
 #: CLIs whose model calls go to a vendor service no row or source names; refused at
-#: launch on on-demand tasks until a release row reviews their hosts.
+#: launch on on-demand tasks until `REVIEWED_HOSTS` gains their row.
 OPAQUE = {
     "acp",
     "cortex-code",
@@ -112,3 +113,16 @@ def test_setup_takes_only_installer_urls_from_source(harness, kept, dropped):
     setup = set(harness_hosts(harness).setup)
     assert kept <= setup
     assert not dropped & setup
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [provider for provider in MODEL_PROVIDERS.values() if provider.harness],
+    ids=lambda provider: provider.id,
+)
+def test_every_cli_provider_reaches_its_model_on_an_on_demand_task(provider):
+    """A subscription CLI's own models run behind an allowlist instead of being refused
+    at launch, as grok-build's `xai/` models were on 2026-10-19."""
+    hosts = run_hosts(provider.harness, provider.harbor_model_name("model"))
+    assert hosts is not None, f"{provider.harness} has no host for its own sign-in"
+    assert hosts.inference

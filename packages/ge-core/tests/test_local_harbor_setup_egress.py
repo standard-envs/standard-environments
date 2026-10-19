@@ -8,14 +8,14 @@ from uuid import uuid4
 import pytest
 
 from ge_core.gcp_batch.egress import sidecar_local_name
-from ge_core.harbor.harness_releases import HARNESS_RELEASES
+from ge_core.harbor.harness_hosts import REVIEWED_HOSTS
 
 
 def test_codex_setup_admits_debian_srv_target_only_during_install():
     """APT's Debian CDN resolver target belongs to setup, outside inference hosts."""
-    release = HARNESS_RELEASES["codex"]
-    assert "debian.map.fastlydns.net" in release.setup_hosts
-    assert "debian.map.fastlydns.net" not in release.inference_hosts
+    reviewed = REVIEWED_HOSTS["codex"]
+    assert "debian.map.fastlydns.net" in reviewed.setup
+    assert "debian.map.fastlydns.net" not in reviewed.inference
 
 
 @pytest.mark.docker
@@ -53,7 +53,7 @@ def test_debian_package_metadata_is_reachable_with_real_setup_allowlist():
             "EGRESS_CONTROL_INITIAL_NETWORK_MODE=allowlist",
             "-e",
             "EGRESS_CONTROL_INITIAL_ALLOWED_HOSTS="
-            + " ".join(HARNESS_RELEASES["codex"].setup_hosts),
+            + " ".join(REVIEWED_HOSTS["codex"].setup),
             image,
             "/opt/egress-sidecar/entrypoint.sh",
         )

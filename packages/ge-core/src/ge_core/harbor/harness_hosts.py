@@ -1,23 +1,24 @@
 """Hosts each offered harness needs when an on-demand task runs behind an allowlist.
 
-Setup is derived (shared installers, hostnames in the pinned source, release rows);
-model calls reach only the run's admitted route plus a release row's sign-in hosts.
+Setup is derived (shared installers, hostnames in the pinned source, reviewed rows);
+model calls reach only the run's admitted route plus a reviewed row's sign-in hosts.
 """
 
 from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
+from types import MappingProxyType
 from urllib.parse import urlparse
-
-from ge_core.harbor.harness_releases import harness_release
 
 __all__ = [
     "INSTALLER_HOSTS",
     "UNRESOLVED_PROVIDERS",
     "HarnessHosts",
+    "REVIEWED_HOSTS",
     "harness_hosts",
     "provider_hosts",
     "run_hosts",
@@ -77,6 +78,72 @@ class HarnessHosts:
 
     setup: tuple[str, ...]
     inference: tuple[str, ...]
+
+
+_NODE_SETUP_HOSTS = (
+    "deb.debian.org",
+    "debian.map.fastlydns.net",
+    "security.debian.org",
+    "raw.githubusercontent.com",
+    "github.com",
+    "nodejs.org",
+    "registry.npmjs.org",
+)
+#: Hosts reviewed for a vendor CLI, release feed or not: setup adds to what its source
+#: names, and inference is its sign-in hosts, opened beside the run's route.
+REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
+    {
+        "claude-code": HarnessHosts(
+            # Harbor uses the native bootstrap on Debian and npm on Alpine.
+            setup=(*_NODE_SETUP_HOSTS, "downloads.claude.ai"),
+            inference=(
+                "api.anthropic.com",
+                "claude.ai",
+                "platform.claude.com",
+                "console.anthropic.com",
+            ),
+        ),
+        "codex": HarnessHosts(
+            setup=_NODE_SETUP_HOSTS,
+            inference=("chatgpt.com", "auth.openai.com", "api.openai.com"),
+        ),
+        "antigravity-cli": HarnessHosts(
+            # Its installer reads a manifest from this updater, then the release bucket.
+            setup=(
+                "antigravity.google",
+                "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+                "storage.googleapis.com",
+            ),
+            # Sign-in fetches the account picture before any model call.
+            inference=(
+                "cloudcode-pa.googleapis.com",
+                "daily-cloudcode-pa.googleapis.com",
+                "oauth2.googleapis.com",
+                "accounts.google.com",
+                "lh3.googleusercontent.com",
+            ),
+        ),
+        "gemini-cli": HarnessHosts(
+            setup=_NODE_SETUP_HOSTS,
+            inference=(
+                "cloudcode-pa.googleapis.com",
+                "oauth2.googleapis.com",
+                "accounts.google.com",
+                "generativelanguage.googleapis.com",
+            ),
+        ),
+        "grok-build": HarnessHosts(
+            # x.ai/cli serves the pinned `grok` binary; install.sh falls back to this
+            # bucket when x.ai is unreachable.
+            setup=("storage.googleapis.com",),
+            # A signed-in run calls the chat proxy; auth.x.ai issued its session. Like
+            # chatgpt.com for codex and cloudcode-pa for agy, it stays open on a routed
+            # run: run_hosts closes only Harbor's provider endpoints, and a routed run
+            # holds no xAI session for the proxy to serve.
+            inference=("cli-chat-proxy.grok.com", "auth.x.ai"),
+        ),
+    }
+)
 
 
 def _source_hosts(source: str) -> list[str]:
@@ -159,11 +226,11 @@ def _offered_harness_hosts(harness: str) -> HarnessHosts:
     binding = custom_agent_binding(harness)
     module = binding.import_path.partition(":")[0] if binding else support.module
     source = _custom_source(module) if binding else _module_source(module)
-    release = harness_release(harness)
-    inference = tuple(dict.fromkeys(release.inference_hosts if release else ()))
+    reviewed = REVIEWED_HOSTS.get(harness)
+    inference = tuple(dict.fromkeys(reviewed.inference if reviewed else ()))
     endpoints = {*provider_hosts(frozenset(PROVIDERS)), *inference}
     named = [host for host in _source_hosts(source) if host not in endpoints]
-    setup = [*INSTALLER_HOSTS, *(release.setup_hosts if release else ()), *named]
+    setup = [*INSTALLER_HOSTS, *(reviewed.setup if reviewed else ()), *named]
     return HarnessHosts(setup=tuple(dict.fromkeys(setup)), inference=inference)
 
 

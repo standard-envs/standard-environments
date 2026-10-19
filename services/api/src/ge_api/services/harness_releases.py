@@ -1,9 +1,9 @@
-"""Sync each harness's stable releases (npm or GitHub) into `harness_releases` and
-read them back for the version picker; nothing here is on the launch path."""
+"""Sync each harness's stable releases (npm, GitHub or a channel pointer) into
+`harness_releases` and read them back for the version picker; not on the launch path."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -15,16 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
-from ge_core.adapters.github_releases import (
-    fetch_github_releases,
-    stable_github_releases,
-)
-from ge_core.adapters.npm_releases import fetch_npm_packument, stable_npm_releases
+from ge_core.adapters.release_sources import fetch_releases
 from ge_core.harbor.harness_releases import (
     HARNESS_RELEASES,
-    CatalogRelease,
     HarnessRelease,
-    ReleaseSource,
     harness_release,
     release_digests_value,
 )
@@ -60,19 +54,6 @@ class HarnessSyncReport:
         return tuple(o.harness for o in self.outcomes if o.error is not None)
 
 
-#: How each release source is fetched and parsed; the next source is a row here.
-_SOURCES: Mapping[
-    ReleaseSource,
-    tuple[
-        Callable[..., Awaitable[object]],
-        Callable[..., list[CatalogRelease]],
-    ],
-] = {
-    ReleaseSource.NPM: (fetch_npm_packument, stable_npm_releases),
-    ReleaseSource.GITHUB: (fetch_github_releases, stable_github_releases),
-}
-
-
 def _digests(artifact: Mapping[str, Any]) -> dict[str, str]:
     """Every digest an artifact records, keyed by what it covers."""
     return {"listing": artifact["digest"], **artifact.get("platform_digests", {})}
@@ -95,11 +76,9 @@ async def _sync_one(
     http: httpx.AsyncClient,
 ) -> HarnessSyncOutcome:
     harness, package, source = row.harness, row.package, row.source.value
-    fetch, parse = _SOURCES[row.source]
     fetched_at = await database_now(session)
     try:
-        payload = await fetch(package, http=http)
-        releases = parse(payload, row=row)
+        releases = await fetch_releases(row, http)
     except (ValueError, httpx.HTTPError) as exc:
         return HarnessSyncOutcome(harness=harness, synced=None, error=str(exc))
     if not releases:
@@ -174,6 +153,8 @@ async def _sync_one(
             },
         )
         await session.execute(stmt)
+    if not row.source.lists_every_release:
+        return HarnessSyncOutcome(harness=harness, synced=len(releases))
     # A release the registry body no longer lists is withdrawn, never deleted;
     # a row already withdrawn keeps its original `withdrawn_at`.
     await session.execute(

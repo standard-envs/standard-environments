@@ -39,11 +39,12 @@ covers:
 
 # Harness Release Catalog
 
-The Codex, Claude Code, Gemini CLI and Antigravity CLI rows also declare setup and
-inference hosts for the source builder. Since 2026-10-08 setup rows add to what
-`harness_hosts` derives, and inference rows are a harness's reviewed sign-in hosts beside
-its run's route; a vendor CLI with neither a row nor an accepted provider is refused. An
-explicitly offline verifier retains its own network policy.
+Release rows carry no hosts (2026-10-19). A vendor CLI's reviewed setup and sign-in hosts
+are a `REVIEWED_HOSTS` row in `harness_hosts.py`, which needs no release feed: Claude Code,
+Codex, Gemini CLI, Antigravity CLI and Grok Build have one. Setup hosts add to what
+`harness_hosts` derives, and inference hosts are opened beside the run's route; a vendor CLI
+with neither a row nor an accepted provider is refused on an on-demand task. An explicitly
+offline verifier retains its own network policy.
 
 A harness CLI's version can be picked only when its pinned Harbor installer reads the requested version. `HARNESS_RELEASES` in `packages/ge-core/src/ge_core/harbor/harness_releases.py` holds one row per such harness: the Harbor kwarg carrying the version, the release source and package, the accepted version shape, whether the trajectory reports the CLI's own version, the release's linux build (`ReleaseArtifact`), and for an installer that verifies its own download, the kwarg carrying the release's digests (`digests_kwarg`).
 
@@ -55,8 +56,9 @@ A harness CLI's version can be picked only when its pinned Harbor installer read
 | `codex` | `@openai/codex` | yes |
 | `gemini-cli` | `@google/gemini-cli` | no: its trajectory echoes `self.version()` |
 | `antigravity-cli` | `google-antigravity/antigravity-cli` (GitHub) | no: its trajectory echoes `self.version()` |
+| `grok-build` | `https://x.ai/cli/stable` (channel pointer) | no: its trajectory echoes `self.version()` |
 
-The `antigravity-cli` row (2026-10-02) needs Harbor `b881e89d` (harbor-patches #17), whose installer takes `version` plus `version_digests`, downloads that GitHub release's `agy_cli_<platform>.tar.gz`, checks it against the digest named for its platform, and runs with `AGY_CLI_DISABLE_AUTO_UPDATE=1`. Releases ship glibc `linux_x64` and `linux_arm64` builds only, so a musl container is refused by name. `aider` and `cursor-cli` have no row because their `install()` never reads the version; a pick would be ignored while the trial still reported it. `test_harness_releases.py` re-derives every row's kwarg, package and self-report flag from the installed Harbor source, so a Harbor bump that changes any of them fails there.
+The `antigravity-cli` row (2026-10-02) needs Harbor `b881e89d` (harbor-patches #17), whose installer takes `version` plus `version_digests`, downloads that GitHub release's `agy_cli_<platform>.tar.gz`, checks it against the digest named for its platform, and runs with `AGY_CLI_DISABLE_AUTO_UPDATE=1`. Releases ship glibc `linux_x64` and `linux_arm64` builds only, so a musl container is refused by name. The `grok-build` row (2026-10-19) reads xAI's channel pointer, a file naming only the current stable release (`ReleaseSource.CHANNEL`, `adapters/channel_releases.py`). The release is dated by the pointer's `Last-Modified`. Harbor's installer runs `install.sh -s <version>`, which downloads that release's binary with no digest check, so a pin is version-only, as for the npm rows. `aider` and `cursor-cli` have no row because their `install()` never reads the version; a pick would be ignored while the trial still reported it. `test_harness_releases.py` re-derives every row's kwarg, package and self-report flag from the installed Harbor source, so a Harbor bump that changes any of them fails there.
 
 ## Admission
 
@@ -64,7 +66,7 @@ Installers splice the version into shell unquoted, so `HarnessRelease.admits()` 
 
 ## The catalog table
 
-`harness_releases` (migration `463a1b2c3d4e`) is keyed by `(harness, version)` and stores `published_at`, `source`, `first_seen_at`, `last_seen_at`, `withdrawn_at` and, since migration `2a7c4e1f9b3d`, `artifact`: the release's linux build as its source lists it (url, digest, archive member, `helpers` when the row names any, and, for GitHub rows, `platform_digests`), or null when it has none. The sync upserts and never deletes. A release that is deprecated in the registry (a non-empty `deprecated` message; npm writes an empty one to undeprecate), or missing from a later registry body, gets `withdrawn_at` set once; a release that becomes live again has it cleared. A row's `helpers` are other members of the same archive the binary needs beside it: codex 0.162 runs its shell tool through `codex-code-mode-host`, so the control-plane image installs that next to `codex` (2026-10-11). Read helpers return the newest live releases, the newest live release, whether a version was ever cataloged (withdrawn or not), and the last successful sync time.
+`harness_releases` (migration `463a1b2c3d4e`) is keyed by `(harness, version)` and stores `published_at`, `source`, `first_seen_at`, `last_seen_at`, `withdrawn_at` and, since migration `2a7c4e1f9b3d`, `artifact`: the release's linux build as its source lists it (url, digest, archive member, `helpers` when the row names any, and, for GitHub rows, `platform_digests`), or null when it has none. The sync upserts and never deletes. A release that is deprecated in the registry (a non-empty `deprecated` message; npm writes an empty one to undeprecate), or missing from a later registry body, gets `withdrawn_at` set once, except on a channel pointer: it names only the newest release, so every release it has named stays live (`ReleaseSource.lists_every_release`, 2026-10-19). Grok's picker therefore grows from 1.0.62, the stable release on the first sync, and earlier releases are not offered; a release that becomes live again has it cleared. A row's `helpers` are other members of the same archive the binary needs beside it: codex 0.162 runs its shell tool through `codex-code-mode-host`, so the control-plane image installs that next to `codex` (2026-10-11). Read helpers return the newest live releases, the newest live release, whether a version was ever cataloged (withdrawn or not), and the last successful sync time.
 
 ## Refreshing it
 
