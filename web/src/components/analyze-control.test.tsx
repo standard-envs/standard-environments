@@ -8,6 +8,7 @@ import * as analysesApi from "@/data/analyses-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { AnalyzeButton, AnalyzeControl } from "./analyze-control";
+import { analysesQuery } from "@/data/analysis-queries";
 
 const GROUP_ID = "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b";
 
@@ -44,8 +45,7 @@ function analysis(overrides: Partial<analysesApi.Analysis> = {}): analysesApi.An
 }
 
 /** Render *ui* in a fresh query client, with the admin's launch switch at *refusal*. */
-function renderWith(ui: ReactNode, refusal: analysesApi.LaunchRefusal | null = null) {
-  const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+function renderWith(ui: ReactNode, refusal: analysesApi.LaunchRefusal | null = null, queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })) {
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "run-analysis",
     version: "0.3.0",
@@ -54,6 +54,28 @@ function renderWith(ui: ReactNode, refusal: analysesApi.LaunchRefusal | null = n
   });
   return render(<QueryClientProvider client={queries}>{ui}</QueryClientProvider>);
 }
+
+/** Shared history avoids duplicate reads while queued polling stops once ready. */
+it("shares history with report loading and keeps queued updates until the report is ready", async () => {
+  vi.useFakeTimers();
+  try {
+    const target = { kind: "run_group", groupId: GROUP_ID } as const;
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const read = vi.spyOn(analysesApi, "fetchAnalyses")
+      .mockResolvedValueOnce([analysis({ status: "queued" })])
+      .mockResolvedValue([analysis({ status: "ready" })]);
+    renderWith(<AnalyzeControl target={target} />, null, queries);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByRole("link", { name: "Analyzing…" })).toBeInTheDocument();
+    await queries.fetchQuery(analysesQuery(identityStore.getSnapshot().userId, target));
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_001); });
+    expect(screen.getByRole("link", { name: "View analysis" })).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
 
 it("launches on one click with the target alone, and shows it running", async () => {
   const user = userEvent.setup();

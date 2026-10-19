@@ -26,7 +26,7 @@ const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
 vi.mock("@/data/run-groups-client", async (importOriginal) => ({
-  hasAnalyzableSlots: (await importOriginal<typeof import("@/data/run-groups-client")>()).hasAnalyzableSlots,
+  ...await importOriginal<typeof import("@/data/run-groups-client")>(),
   fetchRunGroup: vi.fn(async (groupId: string) => ({ groupId, submittedBy: "dev-contributor" })),
   fetchRunGroups: vi.fn(async () => ({ total: 3, items: ([[FIRST, progress(6, 0)], [SECOND, progress(6, 0)], [CANCELLED, progress(0, 6)]] as const).map(([id, counts]) => ({
     groupId: id, submittedBy: "dev-contributor", createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
@@ -45,7 +45,7 @@ vi.mock("@/data/analysis-export", async (importOriginal) => {
 });
 vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
 vi.mock("@/data/analyses-client", async (importOriginal) => ({
-  analyzedTarget: (await importOriginal<typeof import("@/data/analyses-client")>()).analyzedTarget,
+  ...await importOriginal<typeof import("@/data/analyses-client")>(),
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
   // A ready analysis always names its entry file (`AnalysisDetail.entryFile`).
   fetchAnalysis: vi.fn(async () => ({ entryFile: "SUMMARY.md", files: [{ path: "SUMMARY.md" }, { path: "metrics.json" }] })),
@@ -73,12 +73,81 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Mount the real comparison view with isolated query state. */
-function mount(kind: "custom" | "dataset" = "dataset") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
 }
+
+/** Loaded parent submitters authorize model rows without extra ownership reads. */
+it("uses the parent run list for model-row ownership without fetching each full run", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ids = [...new Set([...groupPage.items, ...groupPage.incomplete].flatMap((row) => row.evidence.map((item) => item.group_id)))];
+  client.setQueryData(["run-groups", "dev-contributor", `custom:${FIRST}`, 50, 0], {
+    total: ids.length, items: ids.map((groupId) => ({ groupId, submittedBy: "dev-contributor" })),
+  });
+  const user = userEvent.setup();
+  mount("custom", client);
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+  expect(fetchRunGroups).not.toHaveBeenCalled();
+});
+
+/** Admin launch rights require no per-run ownership fetches. */
+it("allows admins to launch model-row analyses without fetching run ownership", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+});
+
+/** Cached immutable submitters stay reusable beyond live run-detail freshness. */
+it("keeps immutable off-page ownership cached after other run details become stale", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ids = [...new Set([...groupPage.items, ...groupPage.incomplete].flatMap((row) => row.evidence.map((item) => item.group_id)))];
+  for (const groupId of ids) client.setQueryData(["run-group", "dev-contributor", groupId], {
+    groupId, submittedBy: "dev-contributor",
+  }, { updatedAt: Date.now() - 60_000 });
+  const user = userEvent.setup();
+  mount("custom", client);
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+});
+
+/** Foreign submitters stay blocked while only missing owners require a read. */
+it("keeps foreign cached owners blocked and reads only missing owners", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ids = [...new Set([...groupPage.items, ...groupPage.incomplete].flatMap((row) => row.evidence.map((item) => item.group_id)))];
+  const missing = ids[0];
+  client.setQueryData(["run-groups", "dev-contributor", `custom:${FIRST}`, 50, 0], {
+    total: ids.length, items: ids.slice(1).map((groupId) => ({ groupId, submittedBy: "foreign-owner" })),
+  });
+  const user = userEvent.setup();
+  mount("custom", client);
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await waitFor(() => expect(screen.getAllByText("Analyze control").some((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(screen.getAllByText("Analyze control").filter((control) => control.getAttribute("data-launchable") === "true")).toHaveLength(1);
+  expect(fetchRunGroup).toHaveBeenCalledExactlyOnceWith(missing, expect.anything());
+});
+
+/** Report selection and rendered results share one ready detail read. */
+it("reuses a ready report detail between report selection and its rendered results", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
+  await screen.findByRole("link", { name: "Open complete GE Analyze report" });
+  expect(fetchAnalysis).toHaveBeenCalledTimes(1);
+});
 
 /** Public round selection must load its snapshot and render its recorded metrics. */
 it("labels, filters and loads public rounds by their recorded configuration", async () => {

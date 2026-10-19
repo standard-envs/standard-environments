@@ -6,6 +6,10 @@ status: draft
 tags: [observability, evaluation, benchmarks]
 sources:
   - resource: "web/src/components/benchmark-analyze.tsx"
+  - resource: "web/src/components/analyze-control.tsx"
+  - resource: "web/src/components/ge-analysis-results.tsx"
+  - resource: "web/src/app/(app)/benchmarks/analyses/[analysisId]/analysis-view.tsx"
+  - resource: "web/src/data/analysis-queries.ts"
   - resource: "web/src/data/analysis-export.ts"
   - resource: "web/src/data/run-observability.ts"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_metrics.py"
@@ -44,6 +48,15 @@ then show paired task changes. Draft arms use recorded base-task lineage and mar
 changed revisions. These are analysis means, not the leaderboard's selected-attempt
 score. A repository benchmark can carry recommendations into manual prompt editing
 and subsequent analyses through `previous_analysis`.
+
+## Shared analysis reads
+
+Report controls, in-page results and standalone reports share analysis histories
+and details per user and target. Opening a report can reuse history for five seconds
+and detail for thirty seconds; a queued detail stays immediately refreshable.
+Queued histories poll every five seconds and stop when the newest matching analysis
+finishes. Refresh, relaunch and reopening GE Analyze recheck histories before report
+selection. An older ready report remains visible while a newer analysis is queued.
 
 ## Metrics and available evidence
 

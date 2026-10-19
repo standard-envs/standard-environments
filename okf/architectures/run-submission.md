@@ -2622,6 +2622,8 @@ one and three groups stay within the existing nine-query budget. An absent model
 provider adds no metadata key, while a recorded provider remains available for pricing.
 The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
+`runGroupsQuery` shares the existing run-list identity with readers such as Analyze;
+those readers can observe its cached page without adding network reads or polling.
 
 ## In-app plugin runs (2026-10-11)
 
