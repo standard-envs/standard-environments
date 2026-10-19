@@ -18,6 +18,8 @@ __all__ = [
     "CLAUDE_JUDGE_MODEL_PATTERN",
     "CODEX_JUDGE_MODEL_PATTERN",
     "GOOGLE_MODEL_ID_PATTERN",
+    "GROK_EFFORT_VALUES",
+    "GROK_MODEL_ID_PATTERN",
     "CHEAPERINFERENCE_MODEL_ID_PATTERN",
     "CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN",
     "DEEPSEEK_MODEL_ID_PATTERN",
@@ -32,6 +34,7 @@ __all__ = [
     "is_claude_judge_model",
     "is_codex_judge_model",
     "is_google_model_id",
+    "is_grok_model_id",
     "is_cheaperinference_model_id",
     "is_cheaperinference_judge_route",
     "is_deepseek_model_id",
@@ -101,6 +104,13 @@ CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 #: One bounded lowercase slug (460), as DeepSeek's live `/models` lists them.
 DEEPSEEK_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
+#: A grok slug as the chat proxy's `/v1/models` lists them (grok-4.7, 2026-10-18).
+GROK_MODEL_ID_PATTERN = r"^grok-[a-z0-9][a-z0-9.-]{0,60}$"
+#: What grok-build's `--reasoning-effort` accepts (harbor-patches grok_build.py).
+GROK_EFFORT_VALUES = frozenset(
+    {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+)
+
 #: CheaperInference has no litellm-native provider prefix (425, proved live):
 #: the judge route wraps the exact harbor model name in ``openai/``.
 CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN = (
@@ -122,6 +132,7 @@ _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
 _DEEPSEEK_MODEL_ID = re.compile(DEEPSEEK_MODEL_ID_PATTERN)
+_GROK_MODEL_ID = re.compile(GROK_MODEL_ID_PATTERN)
 
 
 def is_agy_model_id(value: str) -> bool:
@@ -218,3 +229,8 @@ def is_cheaperinference_judge_route(value: str) -> bool:
 def is_deepseek_model_id(value: str) -> bool:
     """Admissible model id from DeepSeek's live `/models` catalog (460)."""
     return bool(_DEEPSEEK_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def is_grok_model_id(value: str) -> bool:
+    """Admissible grok model id from the sign-in's live `/v1/models` catalog."""
+    return bool(_GROK_MODEL_ID.fullmatch(value)) and "sk-" not in value

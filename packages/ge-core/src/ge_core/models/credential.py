@@ -48,6 +48,11 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from ge_core.credentials.grok_session import (
+    GrokSessionInvalid,
+    grok_session_entry,
+    grok_trial_session,
+)
 from ge_core.models.market import CredentialSource
 
 __all__ = [
@@ -73,6 +78,7 @@ __all__ = [
     "provider_display_name",
     "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
+    "reject_wrong_grok_session",
     "subscription_max_concurrency_default",
     "usable_kinds_for",
 ]
@@ -103,6 +109,13 @@ AGENT_CREDENTIAL_FILES = (
         filename="agy-auth.json",
         path_env="AGY_AUTH_JSON_PATH",
         superseded_env=("AGY_AUTH_JSON",),
+    ),
+    AgentCredentialFile(
+        harness="grok-build",
+        blob_env="GROK_AUTH_JSON",
+        filename="grok-auth.json",
+        path_env="GROK_AUTH_JSON_PATH",
+        superseded_env=("GROK_AUTH_JSON",),
     ),
 )
 
@@ -142,6 +155,9 @@ class CredentialProvider(StrEnum):
     #: would make an existing credential runnable without anybody re-consenting
     #: to it.
     ANTIGRAVITY = "antigravity"
+    #: xAI's `grok` CLI signed in with `grok login`: a session file that grok-build
+    #: reads from `~/.grok/auth.json`, refreshed by the platform alone (ADR-0008).
+    XAI = "xai"
     #: A user-run model server reached through the gateway (ticket 144). Never a
     #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.
     SELF_HOSTED = "self_hosted"
@@ -169,6 +185,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.CHEAPERINFERENCE: "CheaperInference",
     CredentialProvider.DEEPSEEK: "DeepSeek",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
+    CredentialProvider.XAI: "xAI",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
     CredentialProvider.HUGGINGFACE: "Hugging Face",
 }
@@ -509,6 +526,8 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
             env_for(provider, candidate, "probe-value-never-a-secret")
         except CredentialNotMaterialisable:
             continue
+        except ValueError:
+            pass  # the path exists; it refused the placeholder as material
         usable.add(candidate)
     return frozenset(usable)
 
@@ -531,6 +550,8 @@ def reject_kind_without_a_path(
     """
     try:
         env_for(provider, kind, "probe-value-never-a-secret")
+    except ValueError:
+        return  # the path exists; it refused the placeholder as material
     except CredentialNotMaterialisable as exc:
         if not exc.measured_absent:
             return
@@ -601,6 +622,22 @@ def reject_wrong_antigravity_token(secret: str) -> None:
         "harbor.agents.installed.antigravity_login`) and register the token "
         "file it writes."
     )
+
+
+def reject_wrong_grok_session(secret: str) -> None:
+    """Refuse anything but a `grok login` session the platform can refresh: the vault
+    rotates it every six hours, so a file without a refresh token dies by evening."""
+    try:
+        _, _, entry = grok_session_entry(secret)
+    except GrokSessionInvalid as exc:
+        raise CredentialShapeRejected(
+            f"{exc}: upload the ~/.grok/auth.json that `grok login` writes"
+        ) from None
+    if not isinstance(entry.get("refresh_token"), str) or not entry["refresh_token"]:
+        raise CredentialShapeRejected(
+            "this grok session has no refresh token, so it expires within six hours; "
+            "upload the ~/.grok/auth.json that `grok login` writes"
+        )
 
 
 class CredentialMaterial(BaseModel):
@@ -694,6 +731,10 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "AGY_AUTH_JSON",
         "AGY_AUTH_JSON_PATH",
         "AGY_FORCE_AUTH_JSON",
+        # grok-build's session file: our blob, and Harbor's path it reads first.
+        "GROK_AUTH_JSON",
+        "GROK_AUTH_JSON_PATH",
+        "XAI_API_KEY",
     }
 )
 
@@ -711,6 +752,7 @@ PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
         "AGY_AUTH_JSON",
+        "GROK_AUTH_JSON",
     }
 )
 
@@ -871,6 +913,15 @@ def env_for(
                         "GEMINI_API_KEY",
                     }
                 ),
+                source=source,
+            )
+
+        case (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION):
+            # grok-build reads a `grok login` session file (harbor-patches #39); the
+            # trial's copy has no refresh token, and an unparseable file raises.
+            return CredentialMaterial(
+                env={"GROK_AUTH_JSON": grok_trial_session(secret)},
+                unset=frozenset({"GROK_AUTH_JSON_PATH", "XAI_API_KEY"}),
                 source=source,
             )
 

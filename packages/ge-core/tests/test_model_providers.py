@@ -81,11 +81,14 @@ def test_judge_model_values_are_exactly_the_frozen_rows() -> None:
 
 
 def test_shaped_judges_are_exactly_the_shape_admitted_cli_rows() -> None:
+    """Every shape-admitted CLI row offered as a judge has a `job_env` judge shape;
+    a run-only CLI row (grok) needs none."""
     shaped = {
         provider.id
         for provider in MODEL_PROVIDERS.values()
         if provider.catalog_source is not CatalogSource.FROZEN_PROBED
         and provider.judge_selector is JudgeSelector.CLI_NAME
+        and ModelSurface.JUDGE in provider.surfaces
     }
     assert set(job_env.SHAPED_JUDGE_MODELS) == shaped
 

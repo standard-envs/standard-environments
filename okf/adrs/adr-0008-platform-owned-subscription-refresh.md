@@ -76,11 +76,23 @@ not touch.
    `last_refresh` back into the same `auth.json` shape the verifier and Harbor
    consume. The vault gets a new secret reference; the superseded material is
    deleted; `expires_at` is read from the new access token's `exp`.
+   Since 2026-10-19 each refreshable `(provider, kind)` is a `SubscriptionRefresh`
+   row in `SUBSCRIPTION_REFRESH` (`ge_core/credentials/oauth_refresh.py`): its
+   refresher, its expiry reader, its preflight lead and an optional sweep lead.
+   The second row is xAI: `refresh_grok_session` form-posts the session's
+   single-use refresh token and public `oidc_client_id` to
+   `https://auth.x.ai/oauth2/token` and writes the rotated `key`, `refresh_token`
+   and `expires_at` back into the `grok login` file (shape probed live 2026-10-18,
+   refresh exercised live 2026-10-19).
 2. **Two triggers.** The worker sweeps every non-revoked
    `openai/oauth_subscription` credential once per reconcile pass and rotates
    any whose expiry is within `GE_WORKER_CREDENTIAL_REFRESH_LEAD_SECONDS`
-   (default six hours) or unknown. Submit runs a preflight on the credentials
-   the request names and rotates any expiring within one hour, so a run never
+   (default six hours) or unknown, or within its row's `sweep_lead` when that is
+   shorter: a Grok token lives six hours, so the worker's lead alone would rotate
+   it on every five-minute pass, and its row sets five hours. Submit runs a
+   preflight on the credentials the request names and rotates any expiring within
+   its row's `preflight_lead` (Codex one hour, Grok five, the agent-phase
+   ceiling, since a Grok trial's copy carries no refresh token), so a run never
    launches on a token that dies mid-grade. A refusal from the provider is
    logged as "re-login required" and left to the ordinary health check to
    refuse the run by name; the platform never guesses. Since 2026-10-02 a
@@ -123,8 +135,9 @@ bypass admission, so requests never queue behind refresh while holding pool leas
 - The token endpoint and client id are Codex constants recorded from the
   installed binary; a Codex release that changes them turns every refresh
   into a logged refusal, not a silent expiry.
-- Other subscription providers join by adding a `(provider, kind)` row to
-  `REFRESHABLE` and a refresher; today only Codex is refreshable.
+- Other subscription providers join by adding a `SUBSCRIPTION_REFRESH` row;
+  `REFRESHABLE`, the sweep and the preflight read the rows. Codex and Grok are
+  refreshable today.
 - The sweep is rate-limited by construction: a credential without a recorded
   expiry is read from its stored token first, the worker sweeps once per
   reconcile interval, and a provider refusal silences the sweep for six
@@ -132,7 +145,9 @@ bypass admission, so requests never queue behind refresh while holding pool leas
   two seconds for one revoked credential.
 - A shared login stays fatal: the platform needs its own Codex login
   (`CODEX_HOME=~/.codex-platform codex login`) because the CLI's next refresh
-  revokes whichever refresh token it did not mint.
+  revokes whichever refresh token it did not mint. Grok is the same: sign the
+  vault in with `HOME=~/.cache/grok-vault-login grok login` and upload that
+  `~/.grok/auth.json`; grok deletes its own file when a refresh is refused.
 
 
 ## Diagnostic masking retention (2026-09-11)

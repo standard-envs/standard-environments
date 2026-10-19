@@ -56,6 +56,7 @@ export type KnownCredentialProvider =
   | "google"
   | "openrouter"
   | "antigravity"
+  | "xai"
   | "cheaperinference"
   | "deepseek"
   | "huggingface";
@@ -66,6 +67,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "google",
   "openrouter",
   "antigravity",
+  "xai",
   "cheaperinference",
   "deepseek",
   "huggingface",

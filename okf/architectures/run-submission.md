@@ -2884,7 +2884,8 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses display-read revision head `d4e10f962ab7`.
+Runtime schema readiness uses xAI-provider revision head `9e1a2b3c4d5f`, which adds
+`xai` to `credential_provider` for Grok sessions after display-read `d4e10f962ab7`.
 Revision `a9e6c023d710` adds derived task/trial content and its preparation queue
 following compute-amount-parts head `a4c2f90b1d37`; `d4e10f962ab7` adds revocable
 replica read grants. Retained run evidence stays in its existing storage.

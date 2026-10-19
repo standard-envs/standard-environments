@@ -68,8 +68,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    reader (picker, judges, admission, a laptop in Shared mode) reads these rows.
 2. **Only the main VM lists.** The worker's `cli-model-listing` sweep, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
-   or Anthropic's models API is called for a list. The API builds no catalog source
-   for the three rows, and no laptop or `mise` task installs a vendor CLI.
+   or a provider's models API is called for a list. The API builds no catalog source
+   for the listed rows, and no laptop or `mise` task installs a vendor CLI.
 3. **A reader asks; the sweep answers.** A read with no entry enqueues a request in
    its own transaction and returns `listing`. A read of a good list older than six
    hours (`RELIST_AFTER`) returns it and enqueues a fresh listing too, so a model a
@@ -88,9 +88,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    the next image build (nothing triggers one). The sweep runs that
    CLI and stores the list under the version it reports. A card on a past release
    with no list of its own reads the sign-in's newest list, named by its release;
-   Harbor installs the picked release in the trial container. claude-code lists per
-   sign-in through Anthropic's models API. A version outside the catalog is
-   refused, never listed.
+   Harbor installs the picked release in the trial container. A `models_api` row
+   lists per sign-in through its provider's HTTP catalog instead of a CLI: claude-code
+   through Anthropic's models API and, since 2026-10-19, grok-build through the Grok
+   chat proxy's `/v1/models`. A version outside the catalog is refused, never listed.
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the
    credential's refresh lock (ADR-0008), and a rotated sign-in is written back to

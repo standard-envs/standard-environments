@@ -22,7 +22,7 @@ import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
     _SAFETY_CEILING,
-    AnthropicModelsCatalog,
+    http_catalog_adapter,
 )
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import ModelProvider
@@ -43,7 +43,7 @@ __all__ = [
     "ListingResult",
     "ListingRow",
     "baked_binary",
-    "list_anthropic_models",
+    "list_models_api",
     "list_with_cli",
     "listing_row",
     "model_from_json",
@@ -64,7 +64,8 @@ class ListingKind(StrEnum):
     """Whether a row lists by running its CLI or by asking the provider's API."""
 
     CLI = "cli"
-    ANTHROPIC_MODELS_API = "anthropic_models_api"
+    #: The provider row's own `/models` adapter (`http_catalog_adapter`), signed in.
+    MODELS_API = "models_api"
 
 
 class ListingFormat(StrEnum):
@@ -158,7 +159,13 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
             ListingRow(
                 harness="claude-code",
                 provider_id="claude-code",
-                kind=ListingKind.ANTHROPIC_MODELS_API,
+                kind=ListingKind.MODELS_API,
+                per_version=False,
+            ),
+            ListingRow(
+                harness="grok-build",
+                provider_id="grok",
+                kind=ListingKind.MODELS_API,
                 per_version=False,
             ),
         )
@@ -194,6 +201,7 @@ def model_to_json(model: CatalogModel) -> dict[str, Any]:
         "display_name": model.display_name,
         "efforts": list(model.efforts),
         "default_effort": model.default_effort,
+        "context_length": model.context_length,
     }
 
 
@@ -205,6 +213,7 @@ def model_from_json(stored: Mapping[str, Any]) -> CatalogModel:
         display_name=str(stored["display_name"]),
         efforts=tuple(str(e) for e in stored.get("efforts", ())),
         default_effort=stored.get("default_effort"),
+        context_length=stored.get("context_length"),
     )
 
 
@@ -567,7 +576,7 @@ async def list_with_cli(
         shutil.rmtree(home, ignore_errors=True)
 
 
-async def list_anthropic_models(
+async def list_models_api(
     provider: ModelProvider,
     *,
     secret: str,
@@ -576,10 +585,13 @@ async def list_anthropic_models(
     secret_store: SecretStore,
     http: httpx.AsyncClient,
 ) -> ListingResult:
-    """Claude's list from Anthropic's models API with the sign-in, uncached."""
-    catalog = await AnthropicModelsCatalog(
-        provider, secret_store, transport=http
-    ).list_with_secret(secret, kind, credential_id=credential_id)
+    """The row's list from its provider's models API with the sign-in, uncached."""
+    adapter = http_catalog_adapter(provider)
+    if adapter is None:
+        return ListingResult(reason=CatalogUnavailableReason.LISTING_UNSUPPORTED)
+    catalog = await adapter(provider, secret_store, transport=http).list_with_secret(
+        secret, kind, credential_id=credential_id
+    )
     if not catalog.models and catalog.reason is None:
         # An empty 200 would otherwise overwrite the sign-in's last good list
         return ListingResult(reason=CatalogUnavailableReason.INVALID_RESPONSE)

@@ -141,7 +141,10 @@ To change the pin:
    recorded verdict when its container was not recorded, instead of refusing the trial), and the
    2026-10-18 move to `870fd1c1`, harbor-patches#38, patch `codex-gateway-provider` (a configured
    base URL reaches Codex as a named `[model_providers.harbor_gateway]` provider, so Codex compacts
-   locally instead of sending the OpenAI-only compaction item a gateway rejects).)
+   locally instead of sending the OpenAI-only compaction item a gateway rejects), and the
+   2026-10-19 move to `112aa97d`, harbor-patches#39, patch `grok-session-auth` (grok-build runs on a
+   `grok login` session named by `GROK_AUTH_JSON_PATH`, staged in a fresh root-owned directory and
+   removed after every step).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

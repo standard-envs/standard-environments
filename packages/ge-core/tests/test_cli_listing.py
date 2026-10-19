@@ -16,9 +16,11 @@ from ge_core import cli_listing
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.cli_listing import (
     LISTING_ROWS,
+    ListingKind,
     baked_binary,
-    list_anthropic_models,
+    list_models_api,
     list_with_cli,
+    listing_row,
     model_from_json,
     model_to_json,
     parse_codex_models_json,
@@ -336,7 +338,7 @@ async def test_claude_lists_over_the_models_api_with_the_oauth_headers(
         return httpx.Response(200, content=body)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        result = await list_anthropic_models(
+        result = await list_models_api(
             MODEL_PROVIDERS[CLAUDE.provider_id],
             secret="sk-ant-oat01-test",
             kind=CredentialKind.OAUTH_SUBSCRIPTION,
@@ -357,7 +359,7 @@ async def test_a_rejected_anthropic_token_is_credential_unusable(tmp_path) -> No
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(401))
     ) as http:
-        result = await list_anthropic_models(
+        result = await list_models_api(
             MODEL_PROVIDERS[CLAUDE.provider_id],
             secret="sk-ant-oat01-dead",
             kind=CredentialKind.OAUTH_SUBSCRIPTION,
@@ -530,7 +532,7 @@ async def test_an_empty_anthropic_listing_is_an_invalid_response(tmp_path) -> No
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: empty)
     ) as http:
-        result = await list_anthropic_models(
+        result = await list_models_api(
             MODEL_PROVIDERS[CLAUDE.provider_id],
             secret="sk-ant-oat01-test",
             kind=CredentialKind.OAUTH_SUBSCRIPTION,
@@ -691,3 +693,56 @@ def test_codex_lists_with_the_sign_in_its_pinned_row_states() -> None:
         pinned.signin_file,
         dict(pinned.env),
     )
+
+
+async def test_grok_lists_over_the_chat_proxy_with_the_session_s_access_token(
+    tmp_path,
+) -> None:
+    """A grok session lists through the same models-API row Claude uses."""
+    row = listing_row("grok-build")
+    assert row is not None and row.kind is ListingKind.MODELS_API
+    body = (FIXTURES.parent / "grok-proxy-models-2026-10-19.json").read_bytes()
+    session = json.dumps(
+        {
+            "https://auth.x.ai::b1a00492": {
+                "key": "eyJ.access.sig",
+                "refresh_token": "rt",
+                "oidc_issuer": "https://auth.x.ai",
+                "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+            }
+        }
+    )
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Answer with the recorded proxy body."""
+        seen.append(request)
+        return httpx.Response(200, content=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        result = await list_models_api(
+            MODEL_PROVIDERS[row.provider_id],
+            secret=session,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            credential_id=uuid4(),
+            secret_store=LocalFileSecretStore(tmp_path / "vault"),
+            http=http,
+        )
+
+    assert result.reason is None
+    assert seen[0].headers["authorization"] == "Bearer eyJ.access.sig"
+    assert "grok-4.7" in {m.provider_model_id for m in result.models}
+
+
+def test_a_stored_listing_keeps_each_model_s_context_length() -> None:
+    """The Grok proxy reports a context window; storing the list must not drop it."""
+    from ge_core.cli_listing import model_from_json, model_to_json
+    from ge_core.ports.model_gateway import CatalogModel
+
+    model = CatalogModel(
+        provider_model_id="grok-4.7",
+        harbor_model_name="xai/grok-4.7",
+        display_name="Grok 4.7",
+        context_length=256_000,
+    )
+    assert model_from_json(model_to_json(model)).context_length == 256_000

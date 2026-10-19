@@ -22,6 +22,7 @@ from ge_core.adapters.cheaperinference_catalog import (
     contains_secret,
     normalize_cheaperinference_catalog,
 )
+from ge_core.credentials.grok_session import GrokSessionInvalid, grok_access_token
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -43,6 +44,7 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 __all__ = [
     "AnthropicModelsCatalog",
+    "GrokModelsCatalog",
     "CheaperInferenceModelsCatalog",
     "DEFAULT_REFRESH_SECONDS",
     "GoogleModelsCatalog",
@@ -451,6 +453,58 @@ def openai_shaped_model_ids(document: object) -> list[str]:
     return ids
 
 
+class GrokModelsCatalog(_CachedHttpCatalog):
+    """The chat proxy's `GET /v1/models` with a `grok login` session's access token:
+    the list `grok models` prints, each with its reasoning efforts (2026-10-18)."""
+
+    ENDPOINT = "https://cli-chat-proxy.grok.com/v1/models"
+
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        """List the session's models from the chat proxy with its access token."""
+        del kind  # the row lists a session only, so no API key reaches here
+        try:
+            bearer = grok_access_token(secret)
+        except GrokSessionInvalid:
+            raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from None
+        headers = {"Authorization": f"Bearer {bearer}"}
+        document = _parse_json(await self._get(self.ENDPOINT, headers=headers))
+        data = document.get("data") if isinstance(document, dict) else None
+        if not isinstance(data, list):
+            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        if len(data) > _SAFETY_CEILING:
+            raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+        models: list[CatalogModel] = []
+        for item in data:
+            model_id = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(model_id, str):
+                continue
+            model = self._model(model_id, str(item.get("name") or model_id))
+            if model is None:
+                continue
+            # Each effort is an object (`{"value": "high", ...}`), recorded 2026-10-19.
+            listed = item.get("reasoning_efforts")
+            efforts = tuple(
+                effort["value"]
+                for effort in (listed if isinstance(listed, list) else ())
+                if isinstance(effort, dict)
+                and isinstance(effort.get("value"), str)
+                and effort["value"] in self._provider.effort_values
+            )
+            default = item.get("reasoning_effort")
+            window = item.get("context_window")
+            models.append(
+                replace(
+                    model,
+                    efforts=efforts,
+                    default_effort=default if default in efforts else None,
+                    context_length=window if type(window) is int else None,
+                )
+            )
+        return tuple(models)
+
+
 class OpenAIModelsCatalog(_CachedHttpCatalog):
     """`GET /v1/models` carries no capability field: chat families are admitted by
     prefix, and the non-chat products that share those prefixes by marker."""
@@ -658,6 +712,7 @@ class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
 _OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
     {
         "claude-code": AnthropicModelsCatalog,
+        "grok": GrokModelsCatalog,
         "openai": OpenAIModelsCatalog,
         "google": GoogleModelsCatalog,
         "cheaperinference": CheaperInferenceModelsCatalog,
