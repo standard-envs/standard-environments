@@ -2859,6 +2859,6 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses compute-usage revision head `e689f6cb0dec`, which
-adds the append-only compute usage books (`compute-usage-metering.md`) after
-prompt-cache-markers revision `e3a9c51f7b20`. It changes no run execution or evidence tables.
+Runtime schema readiness uses compute-amount-parts revision head `a4c2f90b1d37`, which
+gives each compute usage amount its part (`compute-usage-metering.md`) after the books
+revision `e689f6cb0dec`. It changes no run execution or evidence tables.

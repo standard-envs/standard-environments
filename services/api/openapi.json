@@ -1261,6 +1261,14 @@
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
           },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          },
           "unpacked_bytes": {
             "anyOf": [
               {
@@ -1507,6 +1515,14 @@
           },
           "target_kind": {
             "$ref": "#/components/schemas/AnalysisTarget"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
           },
           "unpacked_bytes": {
             "anyOf": [
@@ -4778,6 +4794,13 @@
             "title": "Outcome",
             "type": "string"
           },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ComputePartRead"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "payer": {
             "anyOf": [
               {
@@ -4862,7 +4885,8 @@
           "approximations",
           "estimate",
           "billed",
-          "allocated"
+          "allocated",
+          "parts"
         ],
         "title": "ComputeAttemptRead",
         "type": "object"
@@ -4995,6 +5019,14 @@
             "title": "Feature",
             "type": "string"
           },
+          "gpu_allocated_cents": {
+            "title": "Gpu Allocated Cents",
+            "type": "integer"
+          },
+          "gpu_billed_cents": {
+            "title": "Gpu Billed Cents",
+            "type": "integer"
+          },
           "pending_export": {
             "title": "Pending Export",
             "type": "integer"
@@ -5024,6 +5056,8 @@
           "unpriced",
           "pending_export",
           "unmatched",
+          "gpu_billed_cents",
+          "gpu_allocated_cents",
           "feature"
         ],
         "title": "ComputeFeatureRead",
@@ -5425,6 +5459,44 @@
         "title": "ComputeNumberRead",
         "type": "object"
       },
+      "ComputePartRead": {
+        "description": "One part an attempt ran on (`gpu:<model>`, `cpu`, `memory`, `disk`, `other`):\nwhat it billed and was allocated, each null when it has none.",
+        "properties": {
+          "allocated_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated Cents"
+          },
+          "billed_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed Cents"
+          },
+          "part": {
+            "title": "Part",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "billed_cents",
+          "allocated_cents"
+        ],
+        "title": "ComputePartRead",
+        "type": "object"
+      },
       "ComputeTotalsRead": {
         "description": "Summed numbers for a group of attempts, each beside its price at the markup,\nwith how many attempts lack each number.",
         "properties": {
@@ -5477,6 +5549,14 @@
             "title": "Estimate Cents",
             "type": "integer"
           },
+          "gpu_allocated_cents": {
+            "title": "Gpu Allocated Cents",
+            "type": "integer"
+          },
+          "gpu_billed_cents": {
+            "title": "Gpu Billed Cents",
+            "type": "integer"
+          },
           "pending_export": {
             "title": "Pending Export",
             "type": "integer"
@@ -5505,7 +5585,9 @@
           "running",
           "unpriced",
           "pending_export",
-          "unmatched"
+          "unmatched",
+          "gpu_billed_cents",
+          "gpu_allocated_cents"
         ],
         "title": "ComputeTotalsRead",
         "type": "object"
@@ -5562,6 +5644,14 @@
             "title": "Estimate Cents",
             "type": "integer"
           },
+          "gpu_allocated_cents": {
+            "title": "Gpu Allocated Cents",
+            "type": "integer"
+          },
+          "gpu_billed_cents": {
+            "title": "Gpu Billed Cents",
+            "type": "integer"
+          },
           "pending_export": {
             "title": "Pending Export",
             "type": "integer"
@@ -5595,6 +5685,8 @@
           "unpriced",
           "pending_export",
           "unmatched",
+          "gpu_billed_cents",
+          "gpu_allocated_cents",
           "user_id"
         ],
         "title": "ComputeUserMonthRead",
@@ -15091,6 +15183,14 @@
               }
             ],
             "title": "Round Id"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
           }
         },
         "title": "PluginRunLaunch",

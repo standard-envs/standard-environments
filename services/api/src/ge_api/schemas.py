@@ -4206,6 +4206,8 @@ class ComputeTotalsRead(BaseModel):
     unpriced: int
     pending_export: int
     unmatched: int
+    gpu_billed_cents: int
+    gpu_allocated_cents: int
 
 
 class ComputeUserMonthRead(ComputeTotalsRead):
@@ -4245,6 +4247,15 @@ class ComputeGapRead(BaseModel):
     allocated_micros: int | None
 
 
+class ComputePartRead(BaseModel):
+    """One part an attempt ran on (`gpu:<model>`, `cpu`, `memory`, `disk`, `other`):
+    what it billed and was allocated, each null when it has none."""
+
+    part: str
+    billed_cents: int | None
+    allocated_cents: int | None
+
+
 class ComputeAttemptRead(BaseModel):
     """One attempt in the drill-down: its three numbers, outcome and payer rule."""
 
@@ -4266,6 +4277,7 @@ class ComputeAttemptRead(BaseModel):
     estimate: ComputeNumberRead
     billed: ComputeNumberRead
     allocated: ComputeNumberRead
+    parts: list[ComputePartRead]
 
 
 class ComputeAttemptsRead(BaseModel):

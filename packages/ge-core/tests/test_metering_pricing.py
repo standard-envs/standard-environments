@@ -212,3 +212,53 @@ def test_two_prices_learned_for_one_day_resolve_to_the_later() -> None:
     ]
     found = estimate(_batch(boot_disk_gib=None), Decimal(3600), rows, OCT)
     assert found is not None and found.cents == 23  # 4 x 0.04 + 16 x 0.004237
+
+
+def test_each_bill_sku_names_its_part() -> None:
+    """GPU lines name their model, so a GPU charge reads as GPU; the rest are cpu,
+    memory, disk or other, from the same SKU names the estimates price."""
+    from ge_core.metering.pricing import part_of
+
+    assert {
+        sku: part_of(sku)
+        for sku in (
+            "N2 Instance Core running in Americas",
+            "G2 Instance Ram running in Americas",
+            "Spot Preemptible G2 Instance Core running in Americas",
+            "Nvidia L4 GPU running in Americas",
+            "Nvidia L4 GPU attached to Spot Preemptible VMs running in Americas",
+            "Nvidia Tesla A100 80GB GPU running in Americas",
+            "Balanced PD Capacity",
+            "Jobs CPU in us-east1",
+            "Jobs Memory in us-east1",
+            "Network Internet Egress from Americas to Americas",
+        )
+    } == {
+        "N2 Instance Core running in Americas": "cpu",
+        "G2 Instance Ram running in Americas": "memory",
+        "Spot Preemptible G2 Instance Core running in Americas": "cpu",
+        "Nvidia L4 GPU running in Americas": "gpu:Nvidia L4 GPU",
+        "Nvidia L4 GPU attached to Spot Preemptible VMs running in Americas": (
+            "gpu:Nvidia L4 GPU"
+        ),
+        "Nvidia Tesla A100 80GB GPU running in Americas": (
+            "gpu:Nvidia Tesla A100 80GB GPU"
+        ),
+        "Balanced PD Capacity": "disk",
+        "Jobs CPU in us-east1": "cpu",
+        "Jobs Memory in us-east1": "memory",
+        "Network Internet Egress from Americas to Americas": "other",
+    }
+
+
+def test_an_attempt_uses_each_part_it_ran_on() -> None:
+    """Per second: its vCPUs, GiB of RAM, boot disk GiB and GPUs by model."""
+    from ge_core.metering.pricing import part_uses
+
+    shape = _batch(machine_type="g2-standard-4", gpu_type="L4", gpu_count=1)
+    assert part_uses(shape) == {
+        "cpu": Decimal(4),
+        "memory": Decimal(16),
+        "disk": Decimal(50),
+        "gpu:Nvidia L4 GPU": Decimal(1),
+    }

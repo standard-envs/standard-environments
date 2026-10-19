@@ -13,11 +13,13 @@ import {
   formatCents,
   formatMicros,
   type Markup,
+  partLabel,
   PLATFORM_USER,
   STATE_LABELS,
   type UsageMonth,
   type UsageMonthSummary,
   type UsageNumber,
+  type UsagePart,
   type UsageTotals,
 } from "@/data/compute-usage-client";
 import {
@@ -342,6 +344,24 @@ export function NumberCell({ number }: { number: UsageNumber }) {
   );
 }
 
+/** An attempt's billed or allocated cents by part, GPUs first: "GPU · Nvidia L4 $0.60 · CPU $0.30". */
+function PartsLine({ parts, kind }: { parts: readonly UsagePart[]; kind: "billedCents" | "allocatedCents" }) {
+  const shown = parts
+    .filter((part) => part[kind] !== null)
+    .sort((a, b) => Number(b.part.startsWith("gpu:")) - Number(a.part.startsWith("gpu:")));
+  if (!shown.length) return null;
+  return (
+    <div className="whitespace-nowrap text-[10.5px] text-faint">
+      {shown.map((part) => `${partLabel(part.part)} ${formatCents(part[kind] ?? 0)}`).join(" · ")}
+    </div>
+  );
+}
+
+/** A group's GPU dollars under its billed or allocated sum, when it ran any. */
+function GpuLine({ cents }: { cents: number }) {
+  return cents ? <div className="whitespace-nowrap text-[10.5px] text-faint">GPU {formatCents(cents)}</div> : null;
+}
+
 /** How many of a row's attempts are unpriced, running, awaiting the export or unmatched. */
 function Missing({ totals }: { totals: UsageTotals }) {
   const parts = [
@@ -381,6 +401,8 @@ function TotalsCells({ totals }: { totals: UsageTotals }) {
       {KINDS.map((kind) => (
         <td key={kind} className="px-3 py-2 text-right">
           <NumberCell number={totals[kind]} />
+          {kind === "billed" ? <GpuLine cents={totals.gpuBilledCents} /> : null}
+          {kind === "allocated" ? <GpuLine cents={totals.gpuAllocatedCents} /> : null}
         </td>
       ))}
     </>
@@ -627,6 +649,7 @@ function Attempts({ month, userId }: { month: string; userId: string }) {
               {KINDS.map((kind) => (
                 <td key={kind} className="px-3 py-2 text-right">
                   <NumberCell number={attempt[kind]} />
+                  {kind !== "estimate" ? <PartsLine parts={attempt.parts} kind={`${kind}Cents`} /> : null}
                 </td>
               ))}
             </tr>

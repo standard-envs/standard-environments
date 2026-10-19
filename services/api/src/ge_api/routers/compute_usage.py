@@ -22,6 +22,7 @@ from ge_api.schemas import (
     ComputeMonthsRead,
     ComputeMonthSummaryRead,
     ComputeNumberRead,
+    ComputePartRead,
     ComputeTotalsRead,
     ComputeUserMonthRead,
 )
@@ -106,6 +107,8 @@ def _totals(totals: Totals, markup: Markup | None) -> ComputeTotalsRead:
         unpriced=totals.unpriced,
         pending_export=totals.pending_export,
         unmatched=totals.unmatched,
+        gpu_billed_cents=totals.gpu_billed_cents,
+        gpu_allocated_cents=totals.gpu_allocated_cents,
     )
 
 
@@ -310,6 +313,12 @@ def _attempt(view: AttemptView, markup: Markup | None) -> ComputeAttemptRead:
         estimate=_number(view.estimate, markup),
         billed=_number(view.billed, markup),
         allocated=_number(view.allocated, markup),
+        parts=[
+            ComputePartRead(
+                part=part, billed_cents=cents.billed, allocated_cents=cents.allocated
+            )
+            for part, cents in sorted(view.parts.items())
+        ],
     )
 
 
