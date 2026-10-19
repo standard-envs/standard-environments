@@ -47,7 +47,7 @@ harbor_logs = "sessions/run"
 
 [[cli]]
 name = "agy"
-version = "1.2.14"
+version = "1.4.2"
 # The CLI replaces its own binary in the background unless told not to.
 env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
 # Where agy reads its sign-in under HOME; the caller's vault token lands here per call.
@@ -56,9 +56,24 @@ signin_file = ".gemini/antigravity-cli/antigravity-oauth-token"
 signin_refusal = "Please sign in"
 
 [cli.artifacts.linux-x86_64]
-url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.2.14-4571742832820224/linux-x64/cli_linux_x64.tar.gz"
-digest = "sha512:fd771dfc74ddd07b61c8b0a6fd7a238f53a3a098a51052583a01d97ab84ee60db741ce5f041e87a9da3c1a9aabe95b053113374437df1e231773552781edaf09"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.4.2/agy_cli_linux_x64.tar.gz"
+digest = "sha256:6395837ac0e193dd3fe50f1228e1c4aea345ca99636d54404ab7e74397d4091c"
 member = "antigravity"
+
+# Native stream input and the empty custom-agent tool list were probed on 1.4.2.
+[cli.run]
+skills_dir = ".gemini/antigravity-cli/skills"
+argv = ["--output-format", "stream-json", "--dangerously-skip-permissions", "--model", "{model}", "{effort_args}", "--print", "{prompt}"]
+effort = ["--effort", "{effort}"]
+traces = [".gemini/antigravity-cli/brain/**/transcript_full.jsonl", ".gemini/antigravity-cli/stream.jsonl"]
+checkpoint_traces = [".gemini/antigravity-cli/conversations/*.db"]
+harbor_agent = "antigravity-cli"
+harbor_logs = ""
+harbor_source = "transcript_full.jsonl"
+harbor_filename = "antigravity-cli.trajectory.jsonl"
+event_trace = ".gemini/antigravity-cli/stream.jsonl"
+harbor_stream = "antigravity-stream.jsonl"
+session_argv = ["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]
 
 [[cli]]
 name = "claude-code"

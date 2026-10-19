@@ -1,5 +1,47 @@
 # Task QA acceptance
 
+## Local Antigravity record, 2026-10-18
+
+AGY 1.4.2 with `gemini-4-argon`, low effort, ran in a private HOME using a private
+copy of the existing local subscription credential. Shared plugin settings and
+production rows were unchanged.
+
+Native conversation `3c969a85-f184-46b3-b6a4-37b51a29a971` called the declared GE
+MCP tool, retained its synthetic evidence marker over repeated turns, then recovered
+the same marker and native ID after checkpoint restoration into another HOME.
+The trusted broker held the capability; the native process received only the stdio
+relay. The restricted custom agent refused explicit file, command and web requests.
+A native SIGINT probe returned an interrupted result while keeping its process alive.
+Deterministic adapter tests also cover pending-tool cancellation, stale turn epochs,
+malformed guard inputs, repeated turns, disconnects and resumed usage.
+The native CLI silently starts a new thread for a missing `--conversation` ID;
+the adapter rejects missing SQLite state and any changed native ID before a turn.
+
+The final native checkpoint retained the transcript, usage stream, a 2,612-byte
+Harbor ATIF and the encoded SQLite state. Input usage was 5,900 then 3,100 tokens;
+the resumed turn recorded 3,346 new tokens. The restored cumulative counters were
+not charged again. SQLite tests use the measured native DDL and verify WAL snapshots,
+nested protobuf masking, obsolete-secret removal, unknown-schema refusal and integrity.
+
+A Skill refinement execution used the shipped Trace-to-Skill manifest and checker,
+generated `SUMMARY.md` and `candidate.json`, and retained report manifest
+`sha256:fc80e6b6c60fafcd063f5d9d1b4d70816f3848d8000c6fb4f60b8fb34aba43b7`.
+Independent candidate validation bound its changed file and cited source to the frozen
+synthetic packet. Native traces and Harbor ATIF were retained with the report.
+
+Run analysis used the shipped comparison manifest, preparation and final checker on
+two synthetic reports. It retained `SUMMARY.md`, `results.csv`, `ledger.tsv`,
+`run.json`, `recommendations.json` and `metrics.json` in report manifest
+`sha256:7240f42408e7bf8a45e6e64d45f854e4da12e60dabc9f91d7adfde0b4e630ec5`.
+The exact matched task moved from 0 to 1, and the retained metrics reported one
+improvement with mean paired delta 1. Native traces and Harbor ATIF were retained.
+
+These model calls exercised local subprocesses and a local launcher that forwarded
+the runtime's HOME and environment. They do not establish Cloud Run sandbox behavior,
+hosted networking, deployment or browser-to-provider acceptance. Local scripts and
+outputs are under `~/.cache/ge-plugin-agy-probe/`; credentials are excluded from this
+repository and from the retained acceptance outputs.
+
 ## Hosted live record, 2026-10-15
 
 Session `febbc6cd-af61-4cb0-987b-e7df6b367289` completed open chat without

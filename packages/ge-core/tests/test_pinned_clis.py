@@ -6,9 +6,12 @@ import hashlib
 import io
 import os
 import stat
+import subprocess
+import sys
 import tarfile
 import time
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -438,8 +441,63 @@ def test_only_rows_with_run_instructions_run_plugins() -> None:
     """Only shipped adapters with run instructions may run a plugin."""
     assert [row.name for row in PINNED_CLIS if row.run is not None] == [
         "codex",
+        "agy",
         "claude-code",
     ]
+
+
+@pytest.mark.parametrize("listing_first", [False, True])
+def test_pinned_aliases_resolve_in_either_import_order(listing_first: bool) -> None:
+    """Harness aliases and unknown names resolve without importing model listing."""
+    probe = """
+import sys
+if sys.argv[1] == "True":
+    import ge_core.cli_listing
+from ge_core.pinned_clis import pinned_cli, plugin_harnesses
+for command, harness in (
+    ("codex", "codex"),
+    ("agy", "antigravity-cli"),
+    ("claude-code", "claude-code"),
+):
+    assert pinned_cli(harness) is pinned_cli(command)
+    assert pinned_cli(harness).name == command
+assert pinned_cli("unknown-cli") is None
+assert plugin_harnesses() == ("codex", "antigravity-cli", "claude-code")
+if sys.argv[1] == "False":
+    assert "ge_core.cli_listing" not in sys.modules
+from ge_core.cli_listing import LISTING_ROWS
+for harness, listing in LISTING_ROWS.items():
+    pinned = pinned_cli(harness)
+    assert pinned is pinned_cli(listing.provider_id)
+    assert pinned.name == (listing.name or listing.provider_id)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", probe, str(listing_first)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_plugin_aliases_follow_the_pinned_run_registry(monkeypatch) -> None:
+    """A new run's Harbor harness resolves without adding a listing row."""
+    template = pinned_clis.pinned_cli("codex")
+    assert template is not None and template.run is not None
+    added = replace(
+        template,
+        name="new-command",
+        run=replace(template.run, harbor_agent="new-harness"),
+    )
+    native_only = replace(added, name="native-command", run=None)
+    monkeypatch.setattr(pinned_clis, "PINNED_CLIS", (added, native_only))
+
+    assert pinned_clis.pinned_cli("new-command") is added
+    assert pinned_clis.pinned_cli("new-harness") is added
+    assert pinned_clis.pinned_cli("native-command") is native_only
+    assert pinned_clis.pinned_cli("unknown-cli") is None
+    assert pinned_clis.plugin_harnesses() == ("new-harness",)
 
 
 @pytest.mark.parametrize(
