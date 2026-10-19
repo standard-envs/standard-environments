@@ -347,7 +347,7 @@ export function Conversation({
               <p className="text-xs text-muted">
                 {row ? `${count(row.context.group_ids.length + row.context.job_ids.length, "run")} · ${count(row.context.task_ids.length, "task")} · ${count(row.context.analysis_ids.length, "report")}` : "Loading saved selection…"}
                 {row?.context.trial_ids != null ? ` · ${count(row.context.trial_ids.length, "attempt")}` : ""}
-                {row?.context.analyze_snapshot ? ` · ${row.context.analyze_snapshot.rows.length} model rows` : row?.context.evidence_filter?.model_keys ? ` · ${row.context.evidence_filter.model_keys.length} model rows` : ""}
+                {row?.context.analyze_snapshot ? ` · ${count(row.context.analyze_snapshot.rows.length, "model row")}` : row?.context.evidence_filter?.model_keys ? ` · ${count(row.context.evidence_filter.model_keys.length, "model row")}` : ""}
               </p>
               <p className="text-xs text-muted">Saved sources for future messages · {row?.context.editable_paths.length ?? 0} files allow prompt proposals</p>
             </div>

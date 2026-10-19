@@ -116,6 +116,45 @@ it("hides selectors without changing evidence or losing draft choices", async ()
   await waitFor(() => expect(within(summary).getByText("0 runs · 2 tasks · 0 reports")).toBeInTheDocument());
 });
 
+/** Format singular and plural model counts from either saved evidence source. */
+it.each([
+  { source: "Analyze snapshot", count: 1 },
+  { source: "Analyze snapshot", count: 2 },
+  { source: "saved model keys", count: 1 },
+  { source: "saved model keys", count: 2 },
+])("formats $count selected model rows from $source", async ({ source, count }) => {
+  const rows = Array.from({ length: count }, (_, index) => ({
+    id: `row-${index}`,
+    configuration: {
+      model_name: "gpt-6-luna",
+      model_provider: "openai",
+      reasoning_effort: null,
+      harness: "codex",
+      harness_version: "1",
+    },
+    run_ids: [],
+    trial_ids: [],
+  }));
+  row.context = source === "Analyze snapshot"
+    ? { ...context, analyze_snapshot: { group_name: "Group", rows } }
+    : {
+        ...context,
+        evidence_filter: {
+          comparison_id: "comparison",
+          model: "gpt-6-luna",
+          harness: "codex",
+          version: "1",
+          run_id: "run",
+          model_keys: rows.map(({ id }) => id),
+        },
+      };
+
+  mount();
+  await screen.findByText("Tasks (1 selected)");
+  const summary = await screen.findByRole("region", { name: "Attached evidence" });
+  expect(within(summary).getByText(`0 runs · 1 task · 0 reports · ${count} model row${count === 1 ? "" : "s"}`)).toBeInTheDocument();
+});
+
 /** Panel width collapses selection independently of the viewport or composer state. */
 it("collapses narrow selectors and keeps the composer available after reopening them", async () => {
   observeLayoutWidth();
