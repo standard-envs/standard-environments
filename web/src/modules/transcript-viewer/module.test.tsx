@@ -936,7 +936,7 @@ describe("long messages", () => {
     expect([...slices].filter((s) => s.classList.contains("border-b"))).toHaveLength(1);
   });
 
-  it("server-renders the same first and last segments the browser starts with", () => {
+  it("server-renders only the first viewport of a completed transcript", () => {
     const rows = Array.from({ length: 3_000 }, (_, i) =>
       step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
     );
@@ -949,7 +949,7 @@ describe("long messages", () => {
         capabilities={CAPS}
       />,
     );
-    expect(html.match(/aria-expanded/g)).toHaveLength(400);
+    expect(html.match(/aria-expanded/g)).toHaveLength(200);
   });
 
   it("mounts only the rows near the screen, and the rest as they come into view", () => {
@@ -980,9 +980,9 @@ describe("long messages", () => {
         step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
       );
       renderViewer(transcriptWith(rows));
-      // The first and last segments mount at once; the 13 between wait as spacers.
-      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(400);
-      expect(screen.getByRole("button", { name: /\/2999/ })).toBeInTheDocument();
+      // Completed transcripts start at the first segment; later evidence waits for viewport intent.
+      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(200);
+      expect(screen.queryByRole("button", { name: /\/2999/ })).toBeNull();
       expect(screen.queryByRole("button", { name: /read\/1500ok/ })).toBeNull();
       // Mounted segments are observed too; fire the one watching a placeholder.
       const near = observers.find((o) => o.targets.some((t) => t.getAttribute("aria-hidden") === "true"))!;
@@ -992,7 +992,9 @@ describe("long messages", () => {
           near as unknown as IntersectionObserver,
         );
       });
-      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(600);
+      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(400);
+      act(() => near.callback([{ isIntersecting: false, target: near.targets[0]! } as IntersectionObserverEntry], near as unknown as IntersectionObserver));
+      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(200);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1040,10 +1042,10 @@ describe("long messages", () => {
         Array.from({ length: n }, (_, i) =>
           step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
         );
-      const view = renderViewer(transcriptWith(rows(600)));
+      const view = renderViewer(transcriptWith(rows(600), { status: "running" }));
       expect(screen.getByRole("button", { name: /read\/500ok/ })).toBeInTheDocument();
       view.rerender(
-        <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: transcriptWith(rows(1_000)) }} actions={{}} capabilities={CAPS} />,
+        <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: transcriptWith(rows(1_000), { status: "running" }) }} actions={{}} capabilities={CAPS} />,
       );
       // Rows 400-599 were the tail; now a middle segment nobody scrolled to.
       expect(screen.queryByRole("button", { name: /read\/500ok/ })).toBeNull();

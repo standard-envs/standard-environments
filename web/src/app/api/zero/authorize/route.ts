@@ -1,0 +1,48 @@
+import { z } from "zod";
+import { authConfiguration } from "@/lib/auth-config";
+
+export const dynamic = "force-dynamic";
+const MAX_BODY_BYTES = 256 * 1024;
+const requestSchema = z.object({ resources: z.array(z.object({ kind: z.enum(["task", "trial", "job", "run_group"]), id: z.uuid() })).max(100) }).strict();
+const NO_STORE = { "Cache-Control": "no-store" };
+
+/** Forward only the dedicated sync token and bounded resource IDs to Python's authoritative verifier. */
+export async function POST(request: Request): Promise<Response> {
+  const authorization = request.headers.get("authorization");
+  if (!authorization || authorization.length > 8192 || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization)) {
+    return Response.json({ detail: "Sync token required" }, { status: 401, headers: NO_STORE });
+  }
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return Response.json({ detail: "Request too large" }, { status: 413, headers: NO_STORE });
+  const reader = request.body?.getReader();
+  if (!reader) return Response.json({ detail: "Invalid request" }, { status: 400, headers: NO_STORE });
+  const parts: Uint8Array[] = [];
+  let bytes = 0;
+  let validated = false;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > MAX_BODY_BYTES) {
+        await reader.cancel();
+        return Response.json({ detail: "Request too large" }, { status: 413, headers: NO_STORE });
+      }
+      parts.push(part.value);
+    }
+    const body = new Uint8Array(bytes);
+    let offset = 0;
+    for (const part of parts) { body.set(part, offset); offset += part.byteLength; }
+    const parsed = requestSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)));
+    if (!parsed.success) return Response.json({ detail: "Invalid resources" }, { status: 400, headers: NO_STORE });
+    validated = true;
+    const response = await fetch(`${authConfiguration().upstream}/sync/authorize`, {
+      method: "POST", headers: { Authorization: authorization, "Content-Type": "application/json" },
+      body: JSON.stringify(parsed.data), cache: "no-store", signal: AbortSignal.timeout(10_000), redirect: "error",
+    });
+    return new Response(response.body, { status: response.status, headers: { ...NO_STORE, "Content-Type": "application/json" } });
+  } catch {
+    return Response.json({ detail: validated ? "Authorization unavailable" : "Invalid request" }, { status: validated ? 503 : 400, headers: NO_STORE });
+  } finally {
+    reader.releaseLock();
+  }
+}

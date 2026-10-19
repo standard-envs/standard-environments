@@ -1673,6 +1673,16 @@ function taskSummaryPage(offset: number, title: string): Page<TaskSummary> {
 }
 
 describe("useWorkspace with a trial", () => {
+  it("renders the task while a transcript read is still pending", async () => {
+    vi.spyOn(api, "fetchTranscript").mockReturnValue(new Promise(() => {}));
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, fixtures.TRIAL_ID, intents), { wrapper: Wrapper });
+    await waitFor(() => expect(mounted.result.current.resources.task).toBeDefined());
+    expect(mounted.result.current.isLoading).toBe(false);
+    expect(mounted.result.current.transcriptRead?.isPending).toBe(true);
+    expect(mounted.result.current.error).toBeNull();
+  });
+
   it("fills every resource in the envelope", async () => {
     const { Wrapper } = wrapper();
     const { result } = renderHook(
@@ -1792,7 +1802,7 @@ describe("useWorkspace with a trial that has no grade or transcript", () => {
     await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
     expect(mounted.result.current.error).toBeNull();
     expect(mounted.result.current.resources.grade).toBeUndefined();
-    expect(mounted.result.current.resources.transcript?.status).toBe("error");
+    await waitFor(() => expect(mounted.result.current.resources.transcript?.status).toBe("error"));
   });
 
   it("settles for a trial that never started and has no transcript", async () => {
@@ -1856,7 +1866,7 @@ describe("useWorkspace grade and queued polling", () => {
     );
 
     await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
-    expect(mounted.result.current.resources.transcript?.status).toBe("error");
+    await waitFor(() => expect(mounted.result.current.resources.transcript?.status).toBe("error"));
     expect(mounted.result.current.resources.grade).toBeUndefined();
   });
 
@@ -2041,6 +2051,7 @@ describe("useWorkspace with a live trial", () => {
 
   /** Provide recorded metadata once a stream names its ingested trial. */
   beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
     vi.spyOn(api, "fetchApiTrial").mockImplementation(
       /** Return the detail for the id authorized by the query. */
       async (id) => trialDetail(id),
@@ -2139,6 +2150,7 @@ describe("useWorkspace with a live trial", () => {
 
   it("keeps the recorded version check when terminal ATIF replaces the transcript (Codex, PR 492)", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { finished_at: null }));
     vi.spyOn(api, "fetchTranscript").mockResolvedValue({
       ...fixtures.transcript,
       trialId,
@@ -2180,7 +2192,7 @@ describe("useWorkspace with a live trial", () => {
     );
   });
 
-  it("drops a closed trial's whole transcript from the cache once nothing shows it", async () => {
+  it("retains compact trial metadata and discards a closed legacy fallback body", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
     vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, steps: [] });
     vi.spyOn(streamApi, "streamTrial").mockImplementation(() => new Promise(() => {}));
@@ -2196,7 +2208,8 @@ describe("useWorkspace with a live trial", () => {
 
     mounted.unmount();
 
-    await waitFor(() => expect(client.getQueryCache().find({ queryKey: key })).toBeUndefined());
+    await waitFor(() => expect(client.getQueryCache().find({ queryKey: [...key, "fallback"], exact: true })).toBeUndefined());
+    expect(client.getQueryData<{ steps: unknown[] }>(key)?.steps).toEqual([]);
   });
 
   it("passes the query's cancel signal to the recorded-trajectory read", async () => {
@@ -2263,6 +2276,7 @@ describe("useWorkspace with a live trial", () => {
 
   it("keeps an unpinned trial's recorded version when terminal ATIF replaces the transcript (CodeRabbit, PR 499)", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { finished_at: null }));
     vi.spyOn(api, "fetchTranscript").mockResolvedValue({
       ...fixtures.transcript,
       trialId,
@@ -4623,19 +4637,23 @@ it.each([
   ["complete", "complete"],
   ["running", "running"],
 ] as const)(
-  "shows a recorded %s trial as %s while its stream replays",
+  "shows a recorded %s trial as %s and streams only unfinished evidence",
   /** The status the merged transcript carries mid-replay for one recorded status. */
   async (recorded, shown) => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
-    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId));
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { finished_at: recorded === "running" ? null : "2026-08-27T10:01:00Z" }));
     vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, status: recorded });
     replayingStream(trialId);
     const { Wrapper } = wrapper();
     const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
 
-    await waitFor(() => expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain("replayed"));
+    if (recorded === "running") await waitFor(() => expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain("replayed"));
+    else await waitFor(() => expect(api.fetchTranscript).toHaveBeenCalled());
     await waitFor(() => expect(mounted.result.current.resources.transcript?.status).toBe(shown));
-    if (shown !== "running") expect(mounted.result.current.resources.transcript?.phase ?? null).toBeNull();
+    if (shown !== "running") {
+      expect(mounted.result.current.resources.transcript?.phase ?? null).toBeNull();
+      expect(streamApi.streamTrial).not.toHaveBeenCalled();
+    }
   },
 );
 
@@ -4647,8 +4665,8 @@ it("shows a finished trial's recorded cost, not the replay's estimate", async ()
   const { Wrapper } = wrapper();
   const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
 
-  await waitFor(() => expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain("replayed"));
   await waitFor(() => expect(mounted.result.current.resources.transcript?.costUsd).toBe(0.15));
+  expect(streamApi.streamTrial).not.toHaveBeenCalled();
 });
 
 it("summarizes a huge argument without splitting the whole value into lines", () => {

@@ -48,7 +48,7 @@ As the repository scales to support dozens of benchmark suites and thousands of 
 We mandate **SHA-256 Content-Addressed Storage (CAS)** for all task bundles, file layers, manifests, and retained trial evidence:
 
 1. **Cryptographic Content Addressing**: Every file, directory bundle, and manifest is addressed exclusively by its SHA-256 hex digest (`sha256:<64_hex_chars>`).
-2. **Postgres Relational Separation**: PostgreSQL stores content digests only. Storing mutable cloud paths (`gs://bucket/...`), raw file payloads, or signed temporary URLs in relational columns is strictly forbidden.
+2. **Postgres Relational Separation**: Retained bundles and raw evidence remain in object storage. PostgreSQL stores their digests and derived indexes; the versioned display projections described below are a narrow exception for UI reads. Signed temporary URLs are not persisted.
 3. **Storage Tier Hierarchy**:
    - Git repository: Source code and reviewable adapter definitions.
    - GCS / Local CAS: Raw immutable blobs, layer tarballs, and trial evidence.
@@ -70,3 +70,18 @@ We mandate **SHA-256 Content-Addressed Storage (CAS)** for all task bundles, fil
 ## Implementation status — 2026-09-05
 
 The SHA-256 authority decision remains historical. The current GCS adapter uses `sha256/aa/bb/<digest>` keys; see the corrected [storage architecture](../architectures/content-addressed-storage.md). The broad guarantees in this ADR are design requirements, not a fresh runtime attestation. Full adapter verification remains in the [triage](../research/okf-freshness-triage.md).
+
+## Derived display content — 2026-10-18
+
+Task workspaces may retain verified instruction, task configuration and criteria in
+`task_display_projections`. Completed trial playback may retain scrubbed ATIF metadata
+and ordered step fragments in `trial_display_projections` and `trial_display_chunks`.
+These are replaceable read models, keyed by retained source revision and projector
+version; trajectory rows also bind to the scrub policy and retained scrub material.
+Each fragment is at most 128 KiB. Source changes invalidate the derived rows in the
+same transaction, and purging a run removes its derived playback content.
+
+Raw bundles, native transcripts and trajectory files remain in their existing stores.
+Neither PostgreSQL nor the optional Zero replica becomes the evidence authority.
+The durable preparation queue and explicit backfill can rebuild the derived rows.
+See [prepared display reads](../architectures/prepared-display-reads.md).

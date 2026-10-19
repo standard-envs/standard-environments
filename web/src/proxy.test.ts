@@ -68,6 +68,11 @@ describe("proxy matcher", () => {
     expect(url.startsWith("/api/ge/") && isUploadRoute(url.slice("/api/ge/".length).split("/"))).toBe(!matched);
   });
 
+  it.each([["/api/zero/authorize", false], ["/api/zero/authorize/more", true], ["/api/zero/token", true], ["/api/ge/sync/token", true]] as const)("exempts only the scoped server authorization bridge: %s", async (url, matched) => {
+    const { config } = await import("./proxy");
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
+  });
+
   it.each(["/favicon.ico", "/icon", "/opengraph-image"])("skips the public brand image a signed-out crawler fetches: %s", async (url) => {
     const { config } = await import("./proxy");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);

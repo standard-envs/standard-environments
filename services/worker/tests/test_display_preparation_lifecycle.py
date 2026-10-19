@@ -1,0 +1,243 @@
+"""The control worker owns and supervises display preparation until shutdown."""
+
+import asyncio
+import signal
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from ge_core.config import TemporalSettings
+from ge_worker import main
+from ge_worker.schema_gate import WorkerFailFast
+from ge_worker.settings import WorkerSettings
+
+
+@pytest.fixture
+async def lifecycle(monkeypatch, tmp_path):
+    """Keep the real worker lifecycle and replace its external startup services."""
+    events = []
+    signals = {}
+    settings = WorkerSettings(_env_file=None, serves=["control"])
+    core = SimpleNamespace(
+        runner_work_dir=tmp_path,
+        job_temporal=TemporalSettings().for_deployment("test"),
+        deployment="test",
+    )
+    api = SimpleNamespace(required_database_url=lambda: "unused")
+    services = SimpleNamespace(
+        runners={},
+        storage=object(),
+        secrets=object(),
+        settings=SimpleNamespace(
+            identity=SimpleNamespace(api_key_prefix="test"), deployment="test"
+        ),
+    )
+    service = SimpleNamespace(
+        publish_runner_policy=AsyncMock(),
+        close=AsyncMock(side_effect=lambda: events.append("service closed")),
+        _lane_output_storage=object(),
+    )
+    lease = SimpleNamespace(
+        release=AsyncMock(side_effect=lambda: events.append("lease released"))
+    )
+    api.cloud_sql_instance = None
+    api.cloud_sql_impersonate = None
+    state = SimpleNamespace(
+        settings=settings,
+        started=asyncio.Event(),
+        draining=asyncio.Event(),
+        drained=asyncio.Event(),
+        entered=asyncio.Event(),
+        mode="stop",
+        failure=RuntimeError("display storage unavailable"),
+        events=events,
+        signals=signals,
+        sessionmaker=object(),
+        services=services,
+        service=service,
+        private_storage=object(),
+    )
+    state.drained.set()
+
+    async def prepare(_factory, _storage, _secrets, stop, *_outputs):
+        """Expose completion, cancellation, failure and a held shutdown drain."""
+        state.stop = stop
+        events.append("consumer started")
+        state.started.set()
+        try:
+            if state.mode == "return":
+                return
+            if state.mode == "cancel":
+                raise asyncio.CancelledError
+            if state.mode == "error":
+                raise state.failure
+            await stop.wait()
+            events.append("consumer draining")
+            state.draining.set()
+            await state.drained.wait()
+        finally:
+            events.append("consumer stopped")
+
+    @asynccontextmanager
+    async def worker(*_args):
+        """Record when Temporal polling starts and when its context is closed."""
+        events.append("worker entered")
+        state.entered.set()
+        try:
+            yield
+        finally:
+            events.append("worker exited")
+
+    state.consumer = AsyncMock(side_effect=prepare)
+    monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
+    monkeypatch.setattr(main, "get_settings", lambda: core)
+    monkeypatch.setattr(main, "get_api_settings", lambda: api)
+    monkeypatch.setattr(main, "database_settings", lambda *_: api)
+    monkeypatch.setattr(main, "get_sessionmaker", lambda *_: state.sessionmaker)
+    monkeypatch.setattr(
+        main,
+        "acquire_instance_locks",
+        lambda *_: SimpleNamespace(release=lambda: events.append("locks released")),
+    )
+    monkeypatch.setattr(main, "acquire_control_lease", AsyncMock(return_value=lease))
+    monkeypatch.setattr(main, "assert_database_schema_current", AsyncMock())
+    monkeypatch.setattr(main, "assert_verifier_parity", AsyncMock())
+    monkeypatch.setattr(main, "build_services", lambda **_: services)
+    monkeypatch.setattr(main, "warm_runner_code", AsyncMock())
+    monkeypatch.setattr(main, "JobService", lambda *_args, **_kwargs: service)
+    monkeypatch.setattr(
+        main,
+        "connect_temporal",
+        AsyncMock(return_value=SimpleNamespace(start_workflow=AsyncMock())),
+    )
+    monkeypatch.setattr(main, "set_dispatcher_waker", Mock())
+    for name in (
+        "JobActivities",
+        "RepoImportActivities",
+        "PluginRunActivities",
+        "TaskQaActivities",
+    ):
+        monkeypatch.setattr(
+            main, name, lambda *_args, **_kwargs: SimpleNamespace(all=lambda: [])
+        )
+    monkeypatch.setattr(main, "github_app_config", lambda *_: None)
+    monkeypatch.setattr(main, "run_reads", lambda *_: None)
+    monkeypatch.setattr(main, "build_plugin_run_deps", AsyncMock())
+    monkeypatch.setattr(main, "ensure_schedules", AsyncMock())
+    monkeypatch.setattr(main, "_worker", worker)
+    monkeypatch.setattr(main, "fail_fast", asyncio.Event())
+    monkeypatch.setattr(main, "fail_fast_causes", [])
+    monkeypatch.setattr(
+        main,
+        "dispose_engine",
+        AsyncMock(side_effect=lambda: events.append("engine disposed")),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.display_preparation.run_display_preparation", state.consumer
+    )
+    monkeypatch.setattr(
+        "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
+        lambda *_: state.private_storage,
+    )
+    monkeypatch.setattr(
+        asyncio.get_running_loop(),
+        "add_signal_handler",
+        lambda sig, handler: signals.__setitem__(sig, handler),
+    )
+    return state
+
+
+@pytest.mark.parametrize("scope", ["control", "shared", "host", "imports"])
+async def test_only_control_queue_starts_display_consumer(lifecycle, scope):
+    """Each non-control scope polls without starting a display consumer."""
+    lifecycle.settings.serves = [scope]
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        if scope == "control":
+            await asyncio.wait_for(lifecycle.started.wait(), 2)
+            lifecycle.consumer.assert_awaited_once_with(
+                lifecycle.sessionmaker,
+                lifecycle.services.storage,
+                lifecycle.services.secrets,
+                lifecycle.stop,
+                lifecycle.service._lane_output_storage,
+                lifecycle.private_storage,
+            )
+        else:
+            lifecycle.consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    expected = (
+        ["lease released", "locks released"]
+        if scope == "control"
+        else ["engine disposed", "locks released"]
+    )
+    assert lifecycle.events[-2:] == expected
+
+
+@pytest.mark.parametrize("mode", ["return", "cancel", "error"])
+async def test_unexpected_consumer_exit_stops_worker_and_releases_resources(
+    lifecycle, mode
+):
+    """Normal completion, cancellation and exceptions cannot leave polling alive."""
+    lifecycle.mode = mode
+    expected = RuntimeError if mode == "error" else WorkerFailFast
+    message = {
+        "return": "display preparation consumer stopped unexpectedly",
+        "cancel": "display preparation consumer was cancelled",
+        "error": "display storage unavailable",
+    }[mode]
+    with pytest.raises(expected, match=message) as stopped:
+        await asyncio.wait_for(main.run(), 2)
+    if mode == "error":
+        assert stopped.value is lifecycle.failure
+    assert lifecycle.stop.is_set()
+    assert lifecycle.events == [
+        "worker entered",
+        "consumer started",
+        "consumer stopped",
+        "worker exited",
+        "service closed",
+        "engine disposed",
+        "lease released",
+        "locks released",
+    ]
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+async def test_shutdown_drains_consumer_before_closing_worker_resources(lifecycle, sig):
+    """Both stop signals let display preparation finish before resources close."""
+    lifecycle.drained.clear()
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.started.wait(), 2)
+        lifecycle.signals[sig]()
+        await asyncio.wait_for(lifecycle.draining.wait(), 2)
+        assert not running.done()
+        assert lifecycle.events == [
+            "worker entered",
+            "consumer started",
+            "consumer draining",
+        ]
+        lifecycle.drained.set()
+        await asyncio.wait_for(running, 2)
+    finally:
+        lifecycle.drained.set()
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    assert lifecycle.events[3:] == [
+        "consumer stopped",
+        "worker exited",
+        "service closed",
+        "engine disposed",
+        "lease released",
+        "locks released",
+    ]

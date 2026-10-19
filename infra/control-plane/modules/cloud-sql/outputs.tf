@@ -45,3 +45,11 @@ output "migrator_service_account" {
 output "migrator_database_user" {
   value = google_sql_user.migrator.name
 }
+
+output "logical_decoding_enabled" {
+  value = var.logical_decoding_enabled
+}
+
+output "connector_enforcement" {
+  value = google_sql_database_instance.this.settings[0].connector_enforcement
+}

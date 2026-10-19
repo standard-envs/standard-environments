@@ -208,6 +208,9 @@ async def serve(settings: WorkerSettings) -> None:
         await dispose_engine()
         raise
 
+    from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+    from ge_api.services.display_preparation import run_display_preparation
+
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -219,11 +222,51 @@ async def serve(settings: WorkerSettings) -> None:
         async with contextlib.AsyncExitStack() as stack:
             for worker in workers:
                 await stack.enter_async_context(worker)
+            preparation = (
+                asyncio.create_task(
+                    run_display_preparation(
+                        sessionmaker,
+                        services.storage,
+                        services.secrets,
+                        stop,
+                        service._lane_output_storage,
+                        build_private_evidence_storage(
+                            get_settings(), get_api_settings(), services.storage
+                        ),
+                    )
+                )
+                if "control" in queues
+                else None
+            )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
-            await asyncio.wait({stopped, failed}, return_when=asyncio.FIRST_COMPLETED)
-            stopped.cancel()
-            failed.cancel()
+            watched: set[asyncio.Task[Any]] = {stopped, failed}
+            if preparation is not None:
+                watched.add(preparation)
+            try:
+                completed, _pending = await asyncio.wait(
+                    watched, return_when=asyncio.FIRST_COMPLETED
+                )
+                if (
+                    preparation is not None
+                    and preparation in completed
+                    and not stop.is_set()
+                ):
+                    if preparation.cancelled():
+                        raise WorkerFailFast(
+                            "display preparation consumer was cancelled"
+                        )
+                    preparation.result()
+                    raise WorkerFailFast(
+                        "display preparation consumer stopped unexpectedly"
+                    )
+            finally:
+                stop.set()
+                if preparation is not None and not preparation.done():
+                    await preparation
+                stopped.cancel()
+                failed.cancel()
+                await asyncio.gather(stopped, failed, return_exceptions=True)
         if fail_fast_causes:
             # Another process, or this one restarted, retries the activity.
             raise fail_fast_causes[0]

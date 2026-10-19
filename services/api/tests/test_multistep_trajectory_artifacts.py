@@ -1213,3 +1213,25 @@ def test_metrics_reader_returns_explicit_source_metadata(tmp_path):
     assert source.document == read_sealed_trajectory(
         resolved, step_names=["first", "second", "missing"]
     )
+
+
+@pytest.mark.parametrize(
+    "scope,count",
+    [
+        ("agent/trajectory.json", 2),
+        ("steps/first/agent/trajectory.json", 1),
+        ("steps/second/agent/trajectory.json", 1),
+    ],
+)
+def test_prepared_step_scopes_reuse_general_reader(tmp_path, scope, count):
+    """Prepared playback preserves the existing root and per-step artifact contracts."""
+    from ge_api.services.trial_display import extract_playback
+    from ge_core.scrubber import Scrubber
+
+    _trial(tmp_path)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    metadata, chunks, total = extract_playback(resolved, scope, Scrubber())
+    assert metadata["step_count"] == count
+    assert len(chunks) == count
+    assert total > 0
+    assert all(json.loads(chunk["content"])["source"] == "agent" for chunk in chunks)

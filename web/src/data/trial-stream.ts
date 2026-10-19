@@ -375,6 +375,11 @@ const trajectorySchema: z.ZodType<AtifTrajectory> = z
     }
   });
 
+/** Validate one complete prepared step without reserializing previously loaded evidence. */
+export function parseRecordedStepText(text: string): AtifStep {
+  return stepSchema.parse(JSON.parse(text));
+}
+
 /** Parse a complete ATIF artifact without making callers duplicate its schema. */
 export function parseRecordedTrajectoryText(text: string): AtifTrajectory | null {
   try {

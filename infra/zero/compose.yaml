@@ -1,0 +1,30 @@
+services:
+  zero:
+    image: ${GE_ZERO_IMAGE:?immutable Zero pilot image required}
+    init: true
+    restart: unless-stopped
+    network_mode: host
+    user: "1000:1000"
+    env_file: /etc/ge-zero/zero.env
+    environment:
+      NODE_ENV: production
+      ZERO_REPLICA_FILE: /data/replica.db
+    volumes:
+      - /var/lib/ge-zero:/data
+    tmpfs:
+      - /run/ge-zero:uid=1000,gid=1000,mode=0700
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4848/keepalive').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

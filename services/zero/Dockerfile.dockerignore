@@ -1,0 +1,7 @@
+**
+!services/
+!services/zero/
+!services/zero/package.json
+!services/zero/package-lock.json
+!services/zero/src/
+!services/zero/src/**

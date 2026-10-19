@@ -86,6 +86,9 @@ class ApiSettings(BaseSettings):
     cloud_sql_impersonate: str = ""
     #: Emitted SQL, for debugging a query nobody can explain.
     database_echo: bool = False
+    #: Optional internal Zero pilot; tokens are scoped to read authorization only.
+    zero_enabled: bool = False
+    zero_signing_secret: SecretStr | None = None
     #: Pool sizing is deliberately small: the API is IO-bound on Postgres and a
     #: large pool on a laptop mostly buys connection-limit errors.
     database_pool_size: int = 10

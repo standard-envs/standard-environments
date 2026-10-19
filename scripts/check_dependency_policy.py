@@ -19,7 +19,7 @@ DEPENDENCY_SECTIONS = ("dependencies", "optionalDependencies", "devDependencies"
 EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?$")
 PINNED_GIT = re.compile(r"^.+\s@\sgit\+https://[^@]+@[0-9a-f]{40}(?:#.*)?$")
 EXACT_NODE = re.compile(r"^(?:npm:[^@]+@)?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
-EXACT_PACKAGE_MANAGER = re.compile(r"^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+EXACT_PACKAGE_MANAGER = re.compile(r"^(?:pnpm|npm)@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 # A release version, prerelease suffix included, as it appears inside a download URL.
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]*[0-9A-Za-z])?")
 # Strings and heredocs are read before comments, so `//` in a URL is never a comment.

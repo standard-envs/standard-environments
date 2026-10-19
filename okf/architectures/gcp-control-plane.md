@@ -262,3 +262,7 @@ index operations; rerunning an interrupted build replaces an invalid index and
 retains a completed one. Downgrades drop the indexes within the migration
 transaction so a later refusal rolls back the entire downgrade. Application pool
 sizes and process counts are unchanged. No shared response cache is introduced.
+
+## Optional Zero display replica
+
+`infra/control-plane/dev/zero.tf` defaults the pilot off. Enabling it creates a separate e2-standard-2 in us-east1-b with a 50 GiB SSD and dedicated Cloud SQL IAM identity, and adds `cloudsql.logical_decoding=on` through the database module. Connector enforcement stays REQUIRED; the Node application owns the Cloud SQL connector's Unix-socket adapter for Zero's postgres.js driver. The change needs a reviewed Cloud SQL restart window and a current cost check before applying. The [Zero display sync note](zero-display-sync.md) defines publication and authorization boundaries, and [pilot operations](../../infra/zero/README.md) records deployment and rollback. No pilot infrastructure is applied by adding these files.

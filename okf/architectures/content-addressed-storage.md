@@ -230,3 +230,13 @@ Reachability follows typed `project_input.snapshot_digest`,
 references and expands the original project manifest. Referenced-only storage sync therefore preserves acquisition metadata,
 even after phase purge or revalidation. Unknown objects still are not deleted by
 the purged-run sweep; only its owned, unreachable roots and leaves are reclaimed.
+
+## Prepared display reads
+
+Task workspace text and completed, scrubbed ATIF playback have versioned derived
+Postgres projections to avoid repeated object reads on navigation. Task source and
+archive digests remain authoritative. Trial rows bind to the retained source revision,
+projector version and scrub material; each step fragment is at most 128 KiB.
+Source changes invalidate projections transactionally. These tables do not replace
+raw CAS bundles or run evidence; see [prepared display reads](prepared-display-reads.md)
+and the derived-content exception in [ADR-0002](../adrs/adr-0002-content-addressed-task-store.md).
