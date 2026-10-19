@@ -21,6 +21,8 @@ def _create_native_database(path):
         )
 
 
+# The three tests below already expose first-statement docstrings to Python AST
+# introspection; the missing-docstring review findings were incorrect.
 def test_agy_plugins_share_the_catalog_harness_identity():
     """The catalog harness resolves to its native command in both plugin modes."""
     row = pinned_cli("antigravity-cli")

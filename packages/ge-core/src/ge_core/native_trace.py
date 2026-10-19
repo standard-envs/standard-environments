@@ -39,8 +39,8 @@ def event_lines(events: Path, identity: tuple[int, int] | None = None) -> Iterab
 
 def mask_text(text: str, material: Sequence[str]) -> str:
     """*text* with credential shapes and each of the run's own values masked."""
-    # Review (PR 883): masks catch accidental leaks; an agent can encode credentials
-    # past any mask and has egress, so the principal requires traces to remain retained.
+    # Masks catch accidental leaks; agents can encode credentials past any mask.
+    # Native traces remain retained even when the agent has egress.
     text = scrub(text, material)
     for value in material:
         text = text.replace(value, "[redacted]")
