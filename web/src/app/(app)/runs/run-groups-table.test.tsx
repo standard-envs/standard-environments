@@ -2169,7 +2169,7 @@ it("labels a child with no recorded name by its short task id", async () => {
   );
 });
 
-/** A large group's job list and lineage stay inside their own four-row viewports. */
+/** A group's job list and lineage render inside their labelled four-row scroll regions. */
 it("keeps a group's jobs and its execution lineage in four-row scroll viewports", async () => {
   const lineageItem = {
     slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
