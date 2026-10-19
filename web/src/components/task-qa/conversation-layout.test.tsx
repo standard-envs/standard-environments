@@ -120,6 +120,7 @@ it("collapses narrow selectors and keeps the composer available after reopening 
   expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
   const edit = screen.getByRole("button", { name: "Edit selection" });
   expect(edit).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
   const user = userEvent.setup();
   await user.click(edit);

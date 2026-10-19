@@ -2,7 +2,8 @@
 (() => {
   const workspace = document.querySelector('[data-aui-thread-root][data-compact="true"]');
   const selectors = workspace?.querySelector('aside[aria-label="Task QA controls"]');
-  const input = workspace?.querySelector('textarea');
+  const composerSelector = 'textarea[aria-label="Message Task QA"]';
+  const input = workspace?.querySelector(composerSelector);
   const action = Array.from(workspace?.querySelectorAll('button') ?? []).find(
     (button) => ['Send', 'Prepare refinement'].includes(button.textContent.trim()),
   );
@@ -21,7 +22,7 @@
     inputInsidePanel: textbox.left >= panel.left && textbox.right <= panel.right,
     actionReachable: send.top >= panel.top && send.bottom <= Math.min(panel.bottom, innerHeight),
     drawerAboveInput: drawer.bottom <= textbox.top,
-    oneComposer: workspace.querySelectorAll('textarea').length === 1,
+    oneComposer: workspace.querySelectorAll(composerSelector).length === 1,
   };
   const failed = Object.entries(checks).filter(([, passed]) => !passed).map(([name]) => name);
   if (failed.length) throw new Error(`Task QA drawer geometry failed: ${failed.join(', ')}`);
