@@ -33,3 +33,10 @@
   status: pass
   method: "Read shared SQLite snapshot binding and one-shot usage aggregation against the note"
   details: "SQLite opens verified private hardlinks for the database and journals, with uploader identity preserved and scratch outside the sandbox. Shared run-stream identities contribute usage once while retaining all session ATIFs; incomplete conversions remain unknown."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/plugin-agy"
+  at: "2026-10-19T00:43:02Z"
+  kind: reread
+  status: pass
+  method: "Read protobuf retention guard, native cumulative-counter merge and bounded ATIF conversion against the note"
+  details: "Ambiguous credential-bearing wire bytes refuse retention; missing or invalid native counters preserve baseline values across live, restored and one-shot results; optional ATIF parsing is bounded while native traces remain uncapped with explicit failure status."

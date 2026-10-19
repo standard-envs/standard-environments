@@ -45,6 +45,7 @@ covers:
   - "packages/ge-core/tests/test_agy_checkpoint_security.py"
   - "packages/ge-core/tests/test_agy_checkpoint_freshness.py"
   - "packages/ge-core/tests/test_agy_conversation.py"
+  - "packages/ge-core/tests/test_plugin_atif_limits.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
@@ -390,6 +391,12 @@ conversion failure preserves the native checkpoint and records `atif_status` on
 the native artifact. Generated ATIF is masked again before retention and hashing,
 including text a converter reads from an auxiliary event stream. The chat labels
 failed conversions and exports retain that status.
+Optional ATIF processing bounds each converter input (including auxiliary streams)
+and produced trajectory to 8 MiB before parsing. A pre-parse scan limits nesting
+to 64 and unquoted structural delimiters to 100,000. Verified, bounded descriptor
+reads create converter snapshots, so growth after a size check cannot bypass the
+byte limit. Over-limit ATIF keeps the native trace uncapped and records failure
+through the one-shot receipt or conversation artifact status.
 Antigravity separately declares SQLite resume-state paths. The trusted parent takes
 a WAL-consistent snapshot through private hardlinks to checked database and journal
 inodes. Directory traversal and file opens refuse symlinks; the uploader passes its
@@ -397,7 +404,10 @@ already-checked file identity. SQLite opens only the private aliases, and change
 or incomplete journal sets fail before retention. Scratch must share the source
 filesystem and remain outside the child sandbox. The parent checks the measured
 table and column schema, masks protobuf
-text while rebuilding wire lengths, and vacuums obsolete pages. CAS stores that state
+text while rebuilding wire lengths, and vacuums obsolete pages. If credential
+material remains in bytes whose text/message type cannot be established, masking
+refuses the checkpoint before writing its envelope; valid protobuf syntax alone
+does not establish that a blob is a nested message. CAS stores that state
 as an `agy-sqlite-v1` JSON/base64 envelope at the native `.db` path, with explicit
 encoding metadata; this artifact is decoded before native resume and excluded from ATIF
 conversion. Restore validates the envelope before invoking `--conversation`.
@@ -414,6 +424,10 @@ include cache reads and writes; both conversation and one-shot modes use shared
 `cached_input_tokens` and `cache_write_input_tokens` fields for those portions.
 Antigravity usage results are cumulative across turns and native resume; the adapter
 restores the last stream counters and records only the increase for each new turn.
+Live turns, restored streams and one-shot totals merge valid native counters
+individually; missing or invalid fields preserve the last valid value. Input and
+cache-read counters stay separate until normalization, so partial reports cannot
+reset the baseline or charge prior turns again.
 Its cached input is included in shared input totals and also recorded separately.
 One-shot plugin runs record the sum of Harbor's per-session counts over every
 agent session (`plugin_exec.session_usage`). When several transcripts use the same

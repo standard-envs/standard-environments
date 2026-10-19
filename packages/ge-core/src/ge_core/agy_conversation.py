@@ -16,7 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 from ge_core.agy_checkpoint import restore_database
-from ge_core.agy_usage import agy_usage
+from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.conversation_harness import ToolHandler
 from ge_core.pinned_clis import plain_file
 from ge_core.thread_work import shielded_thread
@@ -248,7 +248,9 @@ class AgyConversation:
                 try:
                     event = json.loads(line)
                     if event.get("event") == "result":
-                        self.native_usage = agy_usage(event["result"]["usage"])
+                        self.native_usage.update(
+                            agy_counters(event["result"].get("usage"))
+                        )
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
 
@@ -360,12 +362,17 @@ class AgyConversation:
                         }
                 elif kind == "result":
                     result = event["result"]
-                    cumulative = agy_usage(result.get("usage", {}))
-                    usage = {
-                        key: max(0, value - self.native_usage.get(key, 0))
-                        for key, value in cumulative.items()
-                    }
-                    self.native_usage = cumulative
+                    previous = agy_usage(self.native_usage)
+                    counters = agy_counters(result.get("usage"))
+                    self.native_usage.update(counters)
+                    usage = (
+                        {
+                            key: max(0, value - previous.get(key, 0))
+                            for key, value in agy_usage(self.native_usage).items()
+                        }
+                        if counters
+                        else {}
+                    )
                     for key, value in usage.items():
                         self.usage[key] = self.usage.get(key, 0) + value
                     status = result.get("status")

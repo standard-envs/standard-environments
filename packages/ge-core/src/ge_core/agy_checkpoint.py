@@ -60,7 +60,7 @@ def _encode(value: int) -> bytes:
     return bytes(result)
 
 
-def mask_payload(data: bytes, mask: Callable[[str], str], depth: int = 0) -> bytes:
+def _mask_payload(data: bytes, mask: Callable[[str], str], depth: int) -> bytes:
     """Walk protobuf wire fields; mask leaf text and rebuild changed string lengths."""
     if depth > 64:
         raise ValueError("Antigravity checkpoint nesting exceeds its limit")
@@ -82,7 +82,7 @@ def mask_payload(data: bytes, mask: Callable[[str], str], depth: int = 0) -> byt
                 end = offset + length
                 if end > len(data):
                     raise ValueError("Truncated protobuf field")
-                child = mask_payload(data[offset:end], mask, depth + 1)
+                child = _mask_payload(data[offset:end], mask, depth + 1)
                 output += _encode(tag) + _encode(len(child)) + child
                 offset = end
                 continue
@@ -96,6 +96,16 @@ def mask_payload(data: bytes, mask: Callable[[str], str], depth: int = 0) -> byt
         return mask(data.decode("utf-8", errors="surrogateescape")).encode(
             "utf-8", errors="surrogateescape"
         )
+
+
+def mask_payload(data: bytes, mask: Callable[[str], str], depth: int = 0) -> bytes:
+    """Rebuild masked wire lengths and refuse credentials in ambiguous wire bytes."""
+    output = _mask_payload(data, mask, depth)
+    text = output.decode("utf-8", errors="surrogateescape")
+    # Valid wire syntax does not establish whether bytes are text or a message.
+    if mask(text) != text:
+        raise ValueError("Antigravity checkpoint retains an unmasked credential")
+    return output
 
 
 def _validate(database: sqlite3.Connection) -> None:

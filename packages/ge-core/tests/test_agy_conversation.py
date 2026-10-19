@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from ge_core.conversation import conversation_clis
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import last_message, parse_usage
@@ -136,6 +138,123 @@ def test_malformed_agy_results_do_not_discard_report(tmp_path):
     )
     assert parse_usage(path) is None
     assert last_message(path) is None
+
+
+def test_agy_report_keeps_each_last_valid_native_counter(tmp_path):
+    """Incomplete terminal results cannot discard earlier native session totals."""
+    path = tmp_path / "events.jsonl"
+    path.write_text(
+        "\n".join(
+            json.dumps({"event": "result", "result": result})
+            for result in (
+                {
+                    "usage": {
+                        "input_tokens": 10,
+                        "cache_read_tokens": 3,
+                        "output_tokens": 2,
+                    }
+                },
+                {"status": "ERROR"},
+                {"usage": {"input_tokens": 15}},
+                {"usage": {"input_tokens": None, "cache_read_tokens": 5}},
+                {"usage": {"output_tokens": 4}},
+                {"usage": {"input_tokens": True, "cache_read_tokens": -1}},
+                {"usage": {}},
+            )
+        )
+    )
+    assert parse_usage(path) == {
+        "input_tokens": 20,
+        "cached_input_tokens": 5,
+        "output_tokens": 4,
+    }
+
+
+USAGE_SERVER = r"""
+import json, sys
+
+print(json.dumps({'event':'init','conversation_id':'native-agy','init':{}}), flush=True)
+for line in sys.stdin:
+    result = json.loads(json.loads(line)['message']['content'])
+    print(json.dumps({'event':'result','result':result}), flush=True)
+"""
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_incomplete_results_preserve_warm_and_restored_usage(tmp_path, resumed):
+    """Missing or invalid native counters survive live turns and restored streams."""
+    import asyncio
+    import sys
+
+    from ge_core.agy_conversation import AgyConversation
+
+    async def tool(name, arguments):
+        """Provide no tools while exercising native usage events."""
+        return {}
+
+    results = [
+        {"usage": {"input_tokens": 10, "cache_read_tokens": 3, "output_tokens": 2}},
+        {"status": "ERROR"},
+        {"status": "CANCELED", "usage": None},
+        {"status": "ERROR", "usage": []},
+        {"usage": {"input_tokens": 15}},
+        {"usage": {"input_tokens": None, "cache_read_tokens": 5, "output_tokens": 4}},
+        {
+            "usage": {
+                "input_tokens": True,
+                "cache_read_tokens": -1,
+                "output_tokens": "bad",
+            }
+        },
+        {
+            "status": "SUCCESS",
+            "usage": {"input_tokens": 20, "cache_read_tokens": 6, "output_tokens": 5},
+        },
+    ]
+    expected = [
+        {"input_tokens": 13, "cached_input_tokens": 3, "output_tokens": 2},
+        {},
+        {},
+        {},
+        {"input_tokens": 5, "cached_input_tokens": 0, "output_tokens": 0},
+        {"input_tokens": 2, "cached_input_tokens": 2, "output_tokens": 2},
+        {},
+        {"input_tokens": 6, "cached_input_tokens": 1, "output_tokens": 1},
+    ]
+    if resumed:
+        runtime = tmp_path / ".gemini/antigravity-cli"
+        database = runtime / "conversations/native-agy.db"
+        database.parent.mkdir(parents=True)
+        database.write_bytes(b"SQLite format 3\x00")
+        (runtime / "stream.jsonl").write_text(
+            "\n".join(
+                json.dumps({"event": "result", "result": result})
+                for result in results[:-1]
+            )
+            + "\n"
+        )
+        results, expected = results[-1:], expected[-1:]
+    harness = AgyConversation(
+        [sys.executable, "-u", "-c", USAGE_SERVER], tool, cwd=str(tmp_path)
+    )
+    try:
+        await harness.open(
+            thread_id="native-agy" if resumed else None,
+            model="fixture",
+            instructions="",
+            tools=[],
+        )
+        for result, usage in zip(results, expected, strict=True):
+            async with asyncio.timeout(5):
+                events = [event async for event in harness.turn(json.dumps(result))]
+            assert events[-1]["payload"]["usage"] == usage
+        assert harness.usage == {
+            "input_tokens": 6 if resumed else 26,
+            "cached_input_tokens": 1 if resumed else 6,
+            "output_tokens": 1 if resumed else 5,
+        }
+    finally:
+        await harness.close()
 
 
 SERVER = r'''

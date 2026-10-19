@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from ge_core.agy_checkpoint import masked_database, restore_database
+from ge_core.agy_checkpoint import mask_payload, masked_database, restore_database
 from ge_core.plugin_exec import _masked
 from ge_core.plugin_session import _stage_checkpoint
 
@@ -46,6 +46,45 @@ def _nested_text(value: str) -> bytes:
 def _mask(value: str) -> str:
     """Use the runtime's credential masking for synthetic fixture material."""
     return _masked(value, (SECRET, DELETED_SECRET))
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_checkpoint_refuses_credentials_that_are_valid_protobuf(nested: bool):
+    """Wire syntax cannot distinguish a credential from three integer fields."""
+    secret = "8oXg0e"
+    payload = _nested_text(secret) if nested else secret.encode()
+    with pytest.raises(ValueError, match="unmasked credential"):
+        mask_payload(payload, lambda value: _masked(value, (secret,)))
+
+
+def test_checkpoint_preserves_nontext_wire_values():
+    """Unmatched integer and fixed-width values retain their original encodings."""
+    payload = b"\x08\x96\x01\x11\xff\x00\x80\x01\x02\x03\x04\x05\x1d\xff\x00\x80\x01"
+    assert mask_payload(payload, _mask) == payload
+    assert mask_payload(b"8oXg0e", _mask) == b"8oXg0e"
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_checkpoint_emits_no_envelope_for_ambiguous_credentials(
+    native_database: Path, nested: bool
+):
+    """Ambiguous secrets refuse retention before any encoded database is written."""
+    secret = "8oXg0e"
+    payload = _nested_text(secret) if nested else secret.encode()
+    with sqlite3.connect(native_database) as connection:
+        connection.execute(
+            "INSERT INTO steps (idx, step_payload) VALUES (1, ?)", (payload,)
+        )
+    target = io.StringIO()
+    with pytest.raises(ValueError, match="unmasked credential"):
+        masked_database(
+            native_database, target, lambda value: _masked(value, (secret,))
+        )
+    assert target.getvalue() == ""
+    with sqlite3.connect(native_database) as connection:
+        assert connection.execute("SELECT step_payload FROM steps").fetchone() == (
+            payload,
+        )
 
 
 @pytest.fixture

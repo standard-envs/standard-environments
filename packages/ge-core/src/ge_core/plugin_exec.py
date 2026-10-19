@@ -24,7 +24,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from ge_core.agy_usage import agy_usage
+from ge_core.agy_usage import agy_counters, agy_usage
 from ge_core.bundle import skill_reference_parts
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
@@ -186,7 +186,7 @@ def parse_usage(events: Path) -> dict[str, int] | None:
             result = event.get("result")
             native = result.get("usage", {}) if isinstance(result, dict) else {}
             if isinstance(native, dict):
-                cumulative = agy_usage(native)
+                cumulative.update(agy_counters(native))
             continue
         usage = event.get("usage")
         if event.get("type") not in ("turn.completed", "result") or not isinstance(
@@ -198,7 +198,7 @@ def parse_usage(events: Path) -> dict[str, int] | None:
         for key, value in usage.items():
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 totals[key] = totals.get(key, 0) + value
-    for key, value in cumulative.items():
+    for key, value in agy_usage(cumulative).items():
         totals[key] = totals.get(key, 0) + value
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
@@ -471,10 +471,58 @@ _CUTS = ' \t",;'
 _KEY_BEGIN, _KEY_END = "-----BEGIN", "-----END"
 
 
+#: ATIF is optional: cap its parsing and structural copies, never native retention.
+MAX_ATIF_BYTES = 8 * 1024 * 1024
+MAX_ATIF_DEPTH = 64
+MAX_ATIF_TOKENS = 100_000
+
+
+class AtifLimitExceeded(ValueError):
+    """ATIF processing exceeded its byte, nesting or structural-token budget."""
+
+
+def _atif_bytes(source: Path, identity: tuple[int, int] | None = None) -> bytes:
+    """Bound bytes and JSON complexity from a verified regular descriptor."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(source, flags), "rb") as incoming:
+        info = os.fstat(incoming.fileno())
+        if not stat.S_ISREG(info.st_mode) or (
+            identity is not None and (info.st_dev, info.st_ino) != identity
+        ):
+            raise ValueError("not the file that was checked")
+        if info.st_size > MAX_ATIF_BYTES:
+            raise AtifLimitExceeded("ATIF source exceeds its byte limit")
+        data = incoming.read(MAX_ATIF_BYTES + 1)
+    if len(data) > MAX_ATIF_BYTES:
+        raise AtifLimitExceeded("ATIF source exceeds its byte limit")
+    depth = tokens = 0
+    quoted = escaped = False
+    for char in data:
+        if quoted and char in (10, 13):
+            quoted = escaped = False
+        elif quoted:
+            if escaped:
+                escaped = False
+            elif char == 92:
+                escaped = True
+            elif char == 34:
+                quoted = False
+        elif char == 34:
+            quoted = True
+        elif char in b"{}[],:":
+            tokens += 1
+            if char in b"{[":
+                depth += 1
+            elif char in b"}]":
+                depth = max(0, depth - 1)
+            if depth > MAX_ATIF_DEPTH or tokens > MAX_ATIF_TOKENS:
+                raise AtifLimitExceeded("ATIF source exceeds its structural limit")
+    return data
+
+
 def mask_trajectory(source: Path, target: IO[str], material: Sequence[str]) -> None:
-    """Mask ATIF keys and values while retaining valid JSON structure."""
-    with source.open(encoding="utf-8") as incoming:
-        value = json.load(incoming)
+    """Mask bounded ATIF keys and values while retaining valid JSON structure."""
+    value = json.loads(_atif_bytes(source))
     json.dump(scrub_structure(value, lambda text: _masked(text, material)), target)
 
 
@@ -597,14 +645,11 @@ def harbor_conversion(
     try:
         linked = logs / place / (filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
-        os.link(path, linked, follow_symlinks=False)
-        info = linked.lstat()
-        if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
-            raise ValueError("not the file that was checked")
+        linked.write_bytes(_atif_bytes(path, identity))
         if events is not None and stream_name and plain_file(events.parent, events):
-            shutil.copyfile(events, logs / stream_name)
             stream_info = events.stat()
             usage_source = (stream_info.st_dev, stream_info.st_ino)
+            (logs / stream_name).write_bytes(_atif_bytes(events, usage_source))
         made = AgentFactory.get_agent_class(AgentName(agent))(
             logs_dir=logs, model_name=model
         )
