@@ -146,17 +146,11 @@ async def regrade_task_choices(
 
     tasks = [asyncio.create_task(inspect(task)) for task in versions]
     try:
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        return await asyncio.gather(*tasks)
     finally:
         for pending in tasks:
             pending.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-    choices: list[RegradeTaskChoice] = []
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
-        choices.append(result)
-    return choices
 
 
 def default_regrade_choice(

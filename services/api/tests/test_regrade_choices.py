@@ -154,3 +154,59 @@ async def test_cancelling_choices_drains_active_bundle_reads(monkeypatch):
         await asyncio.gather(request, return_exceptions=True)
     assert request.cancelled()
     assert active == 0
+
+
+@pytest.mark.parametrize("failure", ["own", "outage"])
+async def test_fatal_bundle_errors_cancel_and_drain_blocked_siblings(
+    monkeypatch, failure
+):
+    """A known fatal read returns without waiting for stalled or queued versions."""
+    session, trial, versions = _choices()
+    failed = versions[0] if failure == "own" else versions[1]
+    error = (
+        regrade.RegradeEligibilityUnavailable("unreadable")
+        if failure == "own"
+        else TaskStorageUnreachable()
+    )
+    entered = asyncio.Event()
+    blocked = asyncio.Event()
+    started = []
+    active = 0
+
+    async def inspect(task, **_kwargs):
+        """Fail one read after the first batch starts; every sibling stays blocked."""
+        nonlocal active
+        started.append(task)
+        active += 1
+        if active == 4:
+            entered.set()
+        try:
+            await entered.wait()
+            if task is failed:
+                raise error
+            await blocked.wait()
+            return []
+        finally:
+            await asyncio.sleep(0)
+            active -= 1
+
+    monkeypatch.setattr(regrade, "stored_task_regrade_reasons", inspect)
+    request = asyncio.create_task(
+        regrade.regrade_task_choices(
+            session,
+            trial,
+            principal=Principal(user_id="owner", role=Role.CONTRIBUTOR),
+            storage=AsyncMock(spec=ObjectStorage),
+        )
+    )
+    try:
+        done, _ = await asyncio.wait({request}, timeout=0.5)
+        assert request in done, "fatal read waited for blocked sibling bundles"
+        with pytest.raises(type(error)) as raised:
+            await request
+        assert raised.value is error
+        assert active == 0
+        assert len(started) < len(versions)
+    finally:
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)

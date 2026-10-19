@@ -5,3 +5,10 @@
   status: pass
   method: "Read the retained detail paragraph against the workbench terminal-state effect, trialDetailQuery freshness and the actual-verifier metadata transition regression. Existing initial inspector sharing and fresh rewards tests remain. Other note sections not reread."
   details: "Terminal workbench refresh invalidates the exact viewer-scoped detail before refreshing verifier, preventing cached partial grading metadata from surviving completion."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/trial-read-latency"
+  at: "2026-10-19T19:08:08Z"
+  kind: reread
+  status: pass
+  method: "Read regrade_task_choices gather/finally lifecycle and fatal own-version/storage barrier regressions against the bounded-read paragraph. Successful choices keep version order; fatal exceptions cancel and drain tasks without awaiting queued batches. Other note sections not reread."
+  details: "Known fatal eligibility reads now stop blocked siblings promptly; per-sibling temporary refusal and four-reader bound remain."
