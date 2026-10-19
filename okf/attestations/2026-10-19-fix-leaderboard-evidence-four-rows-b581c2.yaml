@@ -5,3 +5,10 @@
   status: pass
   method: "Read the Overall leaderboard section's opening paragraphs against custom-benchmark-leaderboard.tsx Evidence (FourRowScroll around the Task grades by round table); the new region test red then green; measured on the live c01beb85 leaderboard in headless Chrome as dev-admin: each opened Details caps at header plus four rows (208px) over 20-80 grade rows. The rest of the note was not re-read."
   details: "Leaderboard evidence (2026-10-19): one sentence says a ranked configuration's task grades by round show four rows and scroll the rest."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-leaderboard-evidence-four-rows"
+  at: "2026-10-19T20:39:32Z"
+  kind: reread
+  status: pass
+  method: "Read the recent-runs FourRowScroll sentence against four-row-scroll.tsx measure(): the header term now adds table.caption height; four-row-scroll.test caption test red then green; headless Chrome on the live leaderboard shows the fourth grade row inside the viewport and the fifth at its edge (224px). The rest of the note was not re-read."
+  details: "Four-row caption (2026-10-19): the FourRowScroll sentence says a table's visible caption counts with its header."
