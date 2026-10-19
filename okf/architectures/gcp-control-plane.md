@@ -19,7 +19,6 @@ sources:
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
-  - resource: ".notes/tickets/functional/173-host-the-control-plane-on-gcp.md"
 covers:
   - "infra/control-plane/**"
   - "services/api/src/ge_api/performance.py"
@@ -160,7 +159,7 @@ environment has a branch policy and no required reviewers; the owner actor and
 workflow restrictions provide the authorization boundary. GitHub OIDC is restricted to the
 immutable owner actor, repository, migration workflow on `main`, the dispatch or
 `workflow_run` event, and migration environment; it may
-impersonate only the migrator service account. The workflow rechecks CI, refuses stale commits, serializes migration
+impersonate only the migrator service account. The workflow rechecks CI, refuses a commit `main` has passed with a newer migration, serializes migration
 jobs, never cancels an in-progress migration, and verifies the exact repository
 head with zero pending migrations before reporting success.
 

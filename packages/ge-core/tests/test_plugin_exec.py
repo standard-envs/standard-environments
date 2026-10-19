@@ -151,7 +151,7 @@ def _fake_sandbox(tmp_path: Path) -> Path:
 
 #: run-analysis's own check, run by this interpreter: the fake sandbox looks up no PATH.
 REAL_CHECK = (sys.executable, "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish")
-REAL_CHECK += ("--out", "{out}")
+REAL_CHECK += ("--out", "{out}", "--partial")
 
 
 def _with_check(
@@ -567,6 +567,7 @@ def test_run_analysis_declares_its_own_finish_step_as_its_check() -> None:
         "finish",
         "--out",
         "{out}",
+        "--partial",
     )
 
 

@@ -13,10 +13,6 @@ tags:
 timestamp: "2026-10-12T00:13:34.463797+00:00"
 status: stable
 sources:
-  - ".notes/planning/131-authoring-ui-spec.md"
-  - ".notes/planning/117-dataset-import-admin-ui-design.md"
-  - ".notes/tickets/functional/137-streaming-everywhere.md"
-  - ".notes/acceptance/p1-118-ticket113/README.md"
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
   - by: "codex/benchmark-grading-evidence"
@@ -44,8 +40,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/schemas/task-toml.md"
-supersedes:
-  - ".notes/planning/131-authoring-ui-spec.md"
+supersedes: []
 covers:
   - "services/api/src/ge_api/services/task_tree.py"
   - "services/api/src/ge_api/routers/tasks.py"

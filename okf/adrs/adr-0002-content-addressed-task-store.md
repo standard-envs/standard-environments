@@ -13,7 +13,6 @@ timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
-  - ".notes/tickets/PROGRESS.md"
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"

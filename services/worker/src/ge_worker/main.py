@@ -38,7 +38,7 @@ from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings, get_api_settings
-from ge_api.temporal_client import connect_temporal
+from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
@@ -351,6 +351,7 @@ def _worker(
             client,
             task_queue=queue,
             workflows=[RepoImportWorkflow],
+            workflow_runner=WORKFLOW_RUNNER,
             activities=list(imports),
             max_concurrent_activities=settings.max_concurrent_imports,
             graceful_shutdown_timeout=grace,
@@ -367,6 +368,7 @@ def _worker(
                 PluginRunWorkflow,
                 TaskQaWorkflow,
             ],
+            workflow_runner=WORKFLOW_RUNNER,
             activities=[*control, *imports, *plugin_runs],
             graceful_shutdown_timeout=grace,
         )
@@ -374,6 +376,7 @@ def _worker(
         client,
         task_queue=queue,
         workflows=[JobWorkflow],
+        workflow_runner=WORKFLOW_RUNNER,
         activities=job,
         max_concurrent_activities=settings.max_concurrent_activities,
         graceful_shutdown_timeout=grace,

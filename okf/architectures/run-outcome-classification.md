@@ -21,8 +21,6 @@ sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
-  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
-  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "services/api/src/ge_api/services/results.py"
   - resource: "packages/ge-core/src/ge_core/harbor/reward_dimensions.py"
   - resource: "packages/ge-core/src/ge_core/harbor/verifier_details.py"
@@ -393,6 +391,15 @@ Rules that keep it honest:
   replacement trial once a later successful replacement of the same original
   exists, so repeated regrades never double-count one agent attempt in run or
   dataset grade queries.
+- **A regraded trial shows its regrade's grades.** `GET /trials/{id}` on an original
+  attempt names the trial of its newest succeeded, unpurged regrade in
+  `grading_retry_trial_id`, the one `authoritative_trial` counts (a later pending,
+  failed or purged regrade does not hide or replace it), and the Grades panel on the
+  task workbench and the trial page loads that trial's rewards and criteria with a
+  "regraded" tag (`fetchTrialVerifier`, every lane), keeping the original's grading
+  when the regrade cannot be read. A regrade's own page shows itself. The original's
+  rows are unchanged; the field is filled only for the trial's submitter, as the
+  other `grading_retry_*` fields are.
 
 ## Two axes, never summed
 
@@ -588,7 +595,9 @@ lane.
 `RunRead` also carries `model_quantization`, `model_reasoning` (`supports`,
 `default_effort`) and, since 2026-10-04, `model_sampling` (the set fields only, null
 for the server's default), read from the frozen `job_gateway_routes` row, null for any
-non-self-hosted route. The completed-runs view shows the recorded `model_parameters`
+non-self-hosted route, except that since 2026-10-19 a catalog route returns the
+`model_reasoning` it froze (whether the model takes an effort, and the provider's
+advertised default), so a gateway run with no chosen effort reads `model default: <effort>`. The completed-runs view shows the recorded `model_parameters`
 under the model, or the route's sampling when no configuration is recorded
 (`runSamplingLabel`). Since 2026-10-07 `RunRead` and `JobRead` also carry
 `model_load_settings` and `model_parallel_slots`, what a Studio model's route froze,

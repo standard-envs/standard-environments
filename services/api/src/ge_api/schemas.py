@@ -2408,6 +2408,8 @@ class TrialRead(ORMModel):
     grading_retry_reason: str | None = None
     grading_retry_job_id: UUID | None = None
     grading_retry_job_status: str | None = None
+    #: The trial the latest regrade produced, once that regrade succeeded.
+    grading_retry_trial_id: UUID | None = None
     can_analyze: bool = False
     #: The trial's summary score, embedded in the list projection (ticket
     #: 139-A item 2). `TrialRead` is built from a `Trial` row and the scores
@@ -3225,6 +3227,8 @@ class AgentCredentialChoiceRead(BaseModel):
     model catalog that credential path derives (SPEC §8.4a: choice, never a guess)."""
 
     credential_id: UUID
+    #: The row's own provider, which may differ from the agent's primary route.
+    provider: CredentialProvider
     kind: CredentialKind
     source: CredentialSource
     label: str

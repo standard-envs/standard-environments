@@ -697,6 +697,44 @@ async def test_launch_enqueues_and_returns_job_id(
     assert read_back.json()["trial_ids"] == []
 
 
+async def test_a_launch_refused_platform_spend_reads_no_catalog(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    """Codex security review (PR 1100): a user refused platform spend never waits on the
+    catalog read that freezes a route's reasoning; a stalled refresh holds nothing."""
+    import ge_api.services.jobs as jobs_module
+
+    asked: list[str] = []
+
+    async def recording(intent, catalogs):  # noqa: ANN001, ANN202
+        """Record the lookup and change nothing."""
+        asked.append(intent.plan.gateway_model)
+        return intent
+
+    monkeypatch.setattr(jobs_module, "_with_catalog_reasoning", recording)
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _hosted(api_app)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    assert asked == []
+
+
 async def test_explicit_litellm_gateway_persists_one_opaque_route(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -4177,6 +4215,107 @@ async def test_failed_grading_replacement_can_be_retried_without_losing_history(
     )
     assert detail.json()["grading_retry_job_id"] == second.json()["job_id"]
     assert detail.json()["grading_retry_job_status"] == "pending"
+
+
+async def test_a_succeeded_regrade_names_the_trial_it_graded(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Pages showing the source trial find the regrade's grading through this id;
+    a replacement that has not succeeded names none."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="replacement-succeeded"
+    )
+    retry = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert retry.status_code == 202, retry.text
+    pending = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert pending.json()["grading_retry_trial_id"] is None
+
+    replacement = await session.get(JobSubmission, retry.json()["job_id"])
+    assert replacement is not None
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}, n_total_trials=1))
+    regraded = Trial(
+        trial_id=uuid4(),
+        job_id=replacement.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+        finished_at=datetime.now(UTC),
+    )
+    session.add(regraded)
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_retry_job_status"] == "succeeded"
+    assert detail.json()["grading_retry_trial_id"] == str(regraded.trial_id)
+    # Only the original attempt names its regrade; a regrade's own page shows itself.
+    own = await client.get(
+        f"/trials/{regraded.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert own.json()["grading_retry_trial_id"] is None
+
+    # A later regrade still running or failed does not hide the succeeded one.
+    newer = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert newer.status_code == 202, newer.text
+    while_newer_runs = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert while_newer_runs.json()["grading_retry_job_id"] == newer.json()["job_id"]
+    assert while_newer_runs.json()["grading_retry_trial_id"] == str(regraded.trial_id)
+
+    # Batch ingestion gives sibling regrades the agent phase's window, so the
+    # newer one wins on its job, not on a tied trial finished_at.
+    newer_job = await session.get(JobSubmission, newer.json()["job_id"])
+    assert newer_job is not None
+    session.add(Job(job_id=newer_job.job_id, harbor_payload={}, n_total_trials=1))
+    newest = Trial(
+        trial_id=uuid4(),
+        job_id=newer_job.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+        finished_at=regraded.finished_at,
+    )
+    session.add(newest)
+    newer_job.status = RunStatus.SUCCEEDED
+    newer_job.finished_at = replacement.finished_at
+    # Separate requests in production; one test transaction gives both one now().
+    newer_job.submitted_at = replacement.submitted_at + timedelta(seconds=1)
+    await session.flush()
+    both = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert both.json()["grading_retry_trial_id"] == str(newest.trial_id)
+
+    # A purged regrade's grades are gone, so the older retained one is shown.
+    newer_job.purged_at = datetime.now(UTC)
+    await session.flush()
+    after_purge = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert after_purge.json()["grading_retry_trial_id"] == str(regraded.trial_id)
 
 
 async def test_a_nonretryable_grading_replacement_no_longer_blocks_a_new_regrade(

@@ -28,8 +28,7 @@ related:
 depends_on: []
 implements:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
-supersedes:
-  - ".notes/planning/131-harbor-task-shape.md"
+supersedes: []
 ---
 
 # Schema: Harbor task.toml Specification

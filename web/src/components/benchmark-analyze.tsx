@@ -309,11 +309,13 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
 
 /** One row per model and reasoning setting of the selected group; each row expands to the runs it pools,
  *  or, for GE Analyze, carries its own analysis status, report and launch with nothing to select. */
-function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, select, limit, launchable, analyze = false, onView, onLaunched, picks = {}, onPick }: {
+function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, select, limit, launchable, analyze = false, viewing, onView, onLaunched, picks = {}, onPick }: {
   rows: Candidate[];
   /** Rows and runs whose every run the viewer submitted, or any for an admin. */
   launchable: ReadonlySet<string>;
   analyze?: boolean;
+  /** The row whose report shows below the table, marked in it. */
+  viewing?: string | null;
   /** Shows a row's report below the table. */
   onView?: (id: string) => void;
   /** Hears that a row launched an analysis, so the report below the table reloads. */
@@ -353,7 +355,7 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
     <p className="text-xs text-muted">Rows follow the selected leaderboard group: one per model and reasoning setting. GE analyze reads every graded attempt a row pools.</p>
     <div className="mt-2"><FourRowScroll label="Model rows"><table aria-label="Model rows" className="w-full text-left text-sm">
       <thead className="sticky top-0 z-10 bg-bg"><tr><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Analysis</th></tr></thead>
-      <tbody>{matching.map((row) => <tr key={row.id} className="border-t border-border-soft align-top">
+      <tbody>{matching.map((row) => <tr key={row.id} aria-current={row.id === viewing ? "true" : undefined} className={`border-t border-border-soft align-top ${row.id === viewing ? "bg-elev" : ""}`}>
         {settings(row)}
         <td className="py-2">{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
       </tr>)}</tbody>
@@ -623,6 +625,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const [refreshes, setRefreshes] = useState(0);
   const comparisonKey = JSON.stringify([group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
+  const viewedReport = useRef<HTMLDivElement>(null);
+  // The report renders below the table, often off screen, so each View analysis click brings it into view;
+  // its box keeps at least a screen's height while a row is viewed, so that scroll can reach it.
+  useEffect(() => { if (viewed) viewedReport.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [viewed]);
   const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; pages: ReadonlyMap<number, Candidate[]> }>({ key: "", shown: [], pages: new Map() });
   if (custom && groupRows && group.query.data && (paged.key !== comparisonKey || paged.shown !== shown)) {
     const pages = new Map(paged.key === comparisonKey ? paged.pages : []);
@@ -832,11 +838,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
-    {custom ? <ModelRowSelector analyze={analyzeRows} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
+    {custom ? <ModelRowSelector analyze={analyzeRows} viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
       : null}
     {custom && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
     {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
     {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
-    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /> : null}
+    {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;
 }

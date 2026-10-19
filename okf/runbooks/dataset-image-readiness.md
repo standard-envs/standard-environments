@@ -23,7 +23,6 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/harbor/image_sources.py"
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
-  - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
   by: "claude/docker-auto-publish"
   at: "2026-10-12T13:56:04Z"

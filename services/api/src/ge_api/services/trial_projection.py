@@ -65,6 +65,7 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.runs import pick_reward
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.trial_policy import authoritative_trial
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import (
@@ -75,6 +76,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +219,21 @@ async def load_trial_detail(
             detail.grading_retry_job_status = str(retry_job.status)
             if grading_replacement_is_active(retry_job):
                 detail.grading_retry_reason = GRADING_ACTIVE_REPLACEMENT
+        if root is trial:
+            # Only the original names a regrade: the one the leaderboards count, so a
+            # pending, failed, purged or outranked regrade is never shown.
+            detail.grading_retry_trial_id = await session.scalar(
+                sa.select(Trial.trial_id)
+                .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+                .where(
+                    JobSubmission.retry_of_trial_id == trial.trial_id,
+                    JobSubmission.status == RunStatus.SUCCEEDED,
+                    JobSubmission.purged_at.is_(None),
+                    authoritative_trial(Trial),
+                )
+                .order_by(Trial.trial_id.desc())
+                .limit(1)
+            )
         if detail.grading_retry_reason is None:
             # Any retained trial is regradable (principal, 2026-09-15); what
             # went wrong last time is on `attempt_failure`, not a gate here.

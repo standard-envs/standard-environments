@@ -125,22 +125,21 @@ jobs:
           persist-credentials: false
           ref: ${{ env.MIGRATION_SHA }}
 
-      - name: Require current main with successful CI before setup
+      # The guard runs from the workflow's own main commit, never from the commit it judges,
+      # which may also predate the script.
+      - name: Check out the migration guard from the workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .migration-guard
+          sparse-checkout: infra/main-vm/require-migration-head.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Require main's migrations and successful CI before setup
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-          test "$MIGRATION_SHA" = "$current_main"
-          conclusion="$(gh api --method GET \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f head_sha="$MIGRATION_SHA" \
-            -f branch=main \
-            -f event=push \
-            -f status=completed \
-            -f per_page=20 \
-            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
-          test "$conclusion" = success
+        run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
@@ -183,22 +182,10 @@ jobs:
           echo "$PROXY_SHA256  $proxy" | sha256sum --check --strict
           chmod 0700 "$proxy"
 
-      - name: Require current main with successful CI before authentication
+      - name: Require main's migrations and successful CI before authentication
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-          test "$MIGRATION_SHA" = "$current_main"
-          conclusion="$(gh api --method GET \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f head_sha="$MIGRATION_SHA" \
-            -f branch=main \
-            -f event=push \
-            -f status=completed \
-            -f per_page=20 \
-            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
-          test "$conclusion" = success
+        run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
@@ -243,8 +230,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-          test "$MIGRATION_SHA" = "$current_main"
+          "$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"
           uv run --no-sync python scripts/migrate.py
           report="$(uv run --no-sync python scripts/migrations_report.py)"
           printf '%s\n' "$report"

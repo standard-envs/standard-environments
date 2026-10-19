@@ -1,0 +1,21 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-report-split"
+  at: "2026-10-19T18:36:16Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against GEAnalysisResults, TaskAnalysis, GroupAnalysis and panelStart in ge-analysis-results.tsx, and the new ge-analysis-results test (red before)."
+  details: "In-place report: Task analyses one row per task with its executions; Capability group analysis section; files panel opens on the results table."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-report-split"
+  at: "2026-10-19T18:36:17Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against viewedReport/viewing in benchmark-analyze.tsx and the new benchmark-analyze test (red before), confirmed live on a worktree server."
+  details: "Analyze: View analysis scrolls the report into view and marks its row."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-report-split"
+  at: "2026-10-19T18:54:42Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against byTask, outcome and TaskAnalysis in ge-analysis-results.tsx and the two new tests (red before)."
+  details: "Task analyses rows group by task_id with a task_name fallback; pass count over recorded outcomes; every execution labeled."

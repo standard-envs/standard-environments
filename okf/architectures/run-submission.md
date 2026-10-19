@@ -610,7 +610,11 @@ state no launch limit and take the Settings number.
 
 ## Agent reasoning effort (2026-09-14)
 
-A run may carry one reasoning effort for its single native agent. The provider
+A run may carry one reasoning effort for its single native agent. A gateway launch
+with none chosen freezes the catalog row's reasoning on its route instead
+(`_with_catalog_reasoning`, and the own-key path from its admitted row): whether the
+model takes an effort and the provider's default, read allow-stale, so an unreadable
+catalog freezes nothing and refuses nothing (2026-10-19). The provider
 registry row is the whole rule: `effort_agent_kwarg` names the Harbor
 `agents[].kwargs` key (codex → `reasoning_effort`), `effort_values` is the
 closed vocabulary, and the live catalog model's `efforts` narrows it per slug.
@@ -2624,7 +2628,8 @@ those readers can observe its cached page without adding network reads or pollin
 ## In-app plugin runs (2026-10-11)
 
 Expanded run-group controls preserve shared report reads while offering a new GE Analyze
-launch only to the group submitter or an authorized operator.
+launch only to the group submitter or an authorized operator. An expanded group's job list and
+its execution lineage each show four rows and scroll the rest (`FourRowScroll`).
 
 Task QA's `trace-to-skill` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation

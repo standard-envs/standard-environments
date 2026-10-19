@@ -11,9 +11,7 @@ tags:
   - security-isolation
 timestamp: "2026-10-02T06:39:13Z"
 status: stable
-sources:
-  - ".notes/tickets/PROGRESS.md"
-  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
+sources: []
 verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"

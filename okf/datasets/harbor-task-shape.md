@@ -31,8 +31,7 @@ implements:
   - "okf/schemas/task-toml.md"
 covers:
   - "packages/ge-core/src/ge_core/harbor/scaffold.py"
-supersedes:
-  - ".notes/planning/131-harbor-task-shape.md"
+supersedes: []
 ---
 
 # Canonical Harbor Task Shape Specification

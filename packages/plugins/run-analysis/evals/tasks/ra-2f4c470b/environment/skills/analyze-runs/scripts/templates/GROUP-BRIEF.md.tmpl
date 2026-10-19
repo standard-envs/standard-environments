@@ -19,18 +19,23 @@ report was written from:
 
 1. `{{analysis_path}}`: a thorough analysis of this capability group. After the marker line:
    - `# {{capability_label}}: analysis`
-   - `## Results`: the two tables under "Numbers" below, copied unchanged.
+   - `## Results`: the tables under "Numbers" below, copied unchanged.
    - `## Patterns in what worked`: strengths that recur across tasks, each naming its tasks.
    - `## Patterns in what failed`: one subsection per error type that occurs, with the failure
      modes behind it, the tasks it hit, and whether it looks like one shared cause or several.
    - `## What changed across rounds`: which tasks recovered on a rerun, which kept failing, and
      why, as far as the task analyses show.
+   - `## Cost and time`: from the "Cost, tokens and time" table and the task table's agent
+     minutes and cost: which targets and tasks cost the most or ran longest, what drove it (input
+     tokens, the cached share, output and thinking tokens, agent minutes), and whether the reward
+     paid for it. End with ideas to cut cost or time, each citing the numbers it rests on.
    - `## Where and how to improve`: ordered by how many executions each change would affect.
 2. `{{summary_path}}`: a short summary, at most 25 lines after the marker line:
    - `# {{capability_label}}: summary`
    - the headline result in one or two sentences, using numbers from "Numbers";
    - the top three failure causes with their counts;
-   - the top three improvements.
+   - the top three improvements;
+   - the cost and time headline in one sentence, with its numbers.
 
 Rules:
 
@@ -53,5 +58,13 @@ Rules:
 ## Task analyses to read
 
 {{analyses}}
+
+## Files you may open
+
+Read the task analyses first. Open these to check a claim or explain a number, never to count:
+`metrics.json` holds every execution's tokens, cost and timing, and each facts file one task's
+run facts.
+
+{{files}}
 
 When you finish, reply with only the two paths you wrote.

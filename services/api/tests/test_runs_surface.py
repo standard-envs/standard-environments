@@ -2008,6 +2008,46 @@ async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
     assert platform["model_reasoning"] is None
 
 
+async def test_a_catalog_route_reports_the_providers_default_effort(
+    client, session: AsyncSession, users
+) -> None:
+    """A platform route freezes only its catalog reasoning; nothing self-hosted shows."""
+    from decimal import Decimal
+
+    from ge_api.db.tables import JobGatewayRoute
+
+    task = await _task(session, name="catalog-run", visibility=TaskVisibility.PRIVATE)
+    model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    job = await _run(
+        session,
+        task=task,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        agents=["codex"],
+        models=[model],
+    )
+    # `_with_catalog_reasoning` froze OpenRouter's advertised default at submission.
+    session.add(
+        JobGatewayRoute(
+            job_id=job.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{job.job_id}",
+            model=model,
+            model_supports_reasoning=True,
+            model_default_reasoning_effort="high",
+            protocol="openai_compatible",
+            max_budget_usd=Decimal("1.0"),
+            secret_ref=f"secret://gateway/{job.job_id}",
+        )
+    )
+    await session.commit()
+
+    row = _row(await _page(client, RUNNER), job)
+    assert row["model_reasoning"] == {"supports": True, "default_effort": "high"}
+    assert row["model_quantization"] is None
+    assert row["model_sampling"] is None
+
+
 async def test_only_a_runs_submitter_reads_its_extra_arguments(
     client, session: AsyncSession, users, corpus
 ) -> None:

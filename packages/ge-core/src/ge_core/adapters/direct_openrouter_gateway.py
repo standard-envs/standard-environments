@@ -196,6 +196,7 @@ class _Reasoning(_Tolerant):
     """The provider's advertised per-model reasoning effort choices."""
 
     supported_efforts: _Items16 = []
+    default_effort: _Text | None = None
 
 
 class _ProviderModel(_Tolerant):
@@ -295,6 +296,14 @@ def _catalog_model(row: dict[str, object], observed_at: datetime) -> CatalogMode
     """One provider row as a catalog model; raises `ValueError` or
     `ArithmeticError` when its schema or price is unusable."""
     item = _ProviderModel.model_validate(row)
+    # The pinned LiteLLM maps max to xhigh, so max cannot be offered faithfully.
+    efforts = (
+        tuple(value for value in item.reasoning.supported_efforts if value != "max")
+        if "reasoning_effort" in item.supported_parameters
+        and item.reasoning is not None
+        else ()
+    )
+    default = item.reasoning.default_effort if item.reasoning is not None else None
     return CatalogModel(
         provider_model_id=item.id,
         harbor_model_name=f"openrouter/{item.id}",
@@ -304,13 +313,9 @@ def _catalog_model(row: dict[str, object], observed_at: datetime) -> CatalogMode
         input_modalities=tuple(item.architecture.input_modalities),
         output_modalities=tuple(item.architecture.output_modalities),
         supported_parameters=tuple(item.supported_parameters),
-        # The pinned LiteLLM maps max to xhigh, so max cannot be offered faithfully.
-        efforts=tuple(
-            value for value in item.reasoning.supported_efforts if value != "max"
-        )
-        if "reasoning_effort" in item.supported_parameters
-        and item.reasoning is not None
-        else (),
+        efforts=efforts,
+        # A run that names no effort reasons at this one; one not offered is dropped.
+        default_effort=default if default in efforts else None,
         price=_price(item.pricing, observed_at),
     )
 

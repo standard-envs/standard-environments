@@ -144,7 +144,9 @@ To change the pin:
    locally instead of sending the OpenAI-only compaction item a gateway rejects), and the
    2026-10-19 move to `112aa97d`, harbor-patches#39, patch `grok-session-auth` (grok-build runs on a
    `grok login` session named by `GROK_AUTH_JSON_PATH`, staged in a fresh root-owned directory and
-   removed after every step).)
+   removed after every step), and the 2026-10-19 move to `c56dab51`, harbor-patches#40, patch
+   `compose-cp-absolute-host-paths` (`docker compose cp` gets absolute host paths, so a relative
+   trial directory no longer fails every copy and falls back to engine cp or tar).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
