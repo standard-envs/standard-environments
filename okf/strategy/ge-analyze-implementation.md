@@ -726,7 +726,8 @@ A row's snapshot is cached in the browser until its trial list changes, and Anal
 reads the leaderboard page once per comparison instead of polling it.
 On the GE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.
-The Metrics row table's hint names the GE Analyze tab as where a row's reports are.
+The Metrics row table's hint names the GE Analyze tab as where a row's reports are;
+its JSX escapes the apostrophe so the unchanged wording passes the web lint gate.
 The narrowed set is stored in `analysis_trials`, staged with only those trials (job bodies unredacted), and matched exactly.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
 fetch full trajectory bodies. Both responses share a typed compact projection contract,
