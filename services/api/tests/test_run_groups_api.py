@@ -923,6 +923,7 @@ async def test_an_unstamped_job_beside_an_attested_one_keeps_its_group_in_the_co
 async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
     client, session, users
 ) -> None:
+    """A failed slot retried to a graded replacement keeps its group in the cohort."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -1020,15 +1021,6 @@ async def test_a_retried_slots_ungraded_predecessor_does_not_bar_the_cohort(
     group = created.json()
     await _finish_with_receipt_evidence(session, group, tasks)
     source = await session.get(JobSubmission, UUID(group["children"][0]["job_id"]))
-    replaced = await session.scalar(
-        sa.select(TrialReward)
-        .join(Trial, Trial.trial_id == TrialReward.trial_id)
-        .where(Trial.job_id == UUID(group["children"][0]["job_id"]))
-        .limit(1)
-    )
-    assert replaced is not None
-    replaced.status, replaced.value = RewardStatus.ERRORED, None
-    replaced.error, replaced.kind = "verifier failed", "verifier_error"
     slot = await session.scalar(
         sa.select(RunGroupAttemptSlot)
         .where(RunGroupAttemptSlot.group_id == UUID(group["group_id"]))
@@ -1036,6 +1028,15 @@ async def test_a_retried_slots_ungraded_predecessor_does_not_bar_the_cohort(
         .limit(1)
     )
     assert source is not None and slot is not None
+    # The helper names each trial by its sample ordinal: error the replaced slot's.
+    replaced = await session.scalar(
+        sa.select(TrialReward)
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
+        .where(Trial.trial_name == f"receipt-{source.job_id}-{slot.sample_ordinal}")
+    )
+    assert replaced is not None
+    replaced.status, replaced.value = RewardStatus.ERRORED, None
+    replaced.error, replaced.kind = "verifier failed", "verifier_error"
     source.status = RunStatus.FAILED
     source.terminal_status = RunStatus.FAILED
     source.failure_stage = "agent"
