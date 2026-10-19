@@ -37,3 +37,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for runGroupsQuery, run-groups-hooks, Analyze and analysis history after run-submission.md gained a client run-list-cache paragraph; no server orchestration or Task QA workflow changed. These dependency notes were not reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/analyze-read-dedup"
+  at: "2026-10-19T18:05:46Z"
+  kind: reread
+  status: pass
+  method: "Read fallback ownership query against immutable RunGroup constructors and installed TanStack per-observer focus/freshness logic; added off-page ownership cache regression. Other dataset passages were not reread."
+  details: "Restore indefinite freshness for immutable fallback submitter observation while shared run-detail observers retain their own policies."

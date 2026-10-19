@@ -418,6 +418,8 @@ metrics remain readable; their dashboards can use current authorized group, job 
 
 Analyze reuses the benchmark's loaded run page for submitter checks; runs outside
 that page use the authorized run-detail read, and admins need no ownership reads.
+The fallback observer keeps each run's immutable submitter fresh indefinitely;
+other observers of that shared run-detail query retain their own freshness rules.
 The [shared analysis reads](../strategy/ge-analyze-implementation.md#shared-analysis-reads)
 keep report controls, in-page results and standalone reports on the same per-user cache.
 

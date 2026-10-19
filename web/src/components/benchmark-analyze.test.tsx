@@ -102,6 +102,20 @@ it("allows admins to launch model-row analyses without fetching run ownership", 
   expect(fetchRunGroup).not.toHaveBeenCalled();
 });
 
+it("keeps immutable off-page ownership cached after other run details become stale", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ids = [...new Set([...groupPage.items, ...groupPage.incomplete].flatMap((row) => row.evidence.map((item) => item.group_id)))];
+  for (const groupId of ids) client.setQueryData(["run-group", "dev-contributor", groupId], {
+    groupId, submittedBy: "dev-contributor",
+  }, { updatedAt: Date.now() - 60_000 });
+  const user = userEvent.setup();
+  mount("custom", client);
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await waitFor(() => expect(screen.getAllByText("Analyze control").every((control) => control.getAttribute("data-launchable") === "true")).toBe(true));
+  expect(fetchRunGroup).not.toHaveBeenCalled();
+});
+
 it("keeps foreign cached owners blocked and reads only missing owners", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
