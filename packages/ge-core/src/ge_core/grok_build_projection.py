@@ -10,7 +10,7 @@ import math
 import re
 from typing import Any
 
-from harbor.agents.installed.grok_build import GrokUsage
+from harbor.agents.installed.grok_build import GrokBuild, GrokUsage
 from pydantic import ValidationError
 
 from ge_core.codex_projection import (
@@ -69,12 +69,16 @@ class IncrementalGrokBuildProjector:
         #: Outstanding calls by id, in order, each with its title and reasoning: grok
         #: may open a second call before the first one's update arrives.
         self.pending_calls: dict[str, tuple[dict[str, Any], str, str | None]] = {}
-        #: Each finished run's `end` total, and the calls of the run still going.
-        self.ended_usage: list[GrokUsage] = []
-        self.run_usage: list[GrokUsage] = []
+        #: Usage as Harbor reads it: every call, then the latest `end` or `error`
+        #: total and reported cost, which replace the calls' sum (subagents included).
+        self.calls: list[GrokUsage] = []
+        self.terminal: GrokUsage | None = None
+        self.reported_cost: float | None = None
+        self.can_estimate = True
 
     @property
     def has_pending(self) -> bool:
+        """Whether text, reasoning or a tool call is still waiting to become a step."""
         return (
             bool(self.pending_text)
             or bool(self.pending_thought)
@@ -82,6 +86,7 @@ class IncrementalGrokBuildProjector:
         )
 
     def feed(self, lines: list[str], *, finalize: bool = False) -> Projection:
+        """Project *lines*, closing every pending step when *finalize*, and snapshot."""
         steps: list[dict[str, Any]] = []
         for line in lines:
             steps.extend(self.feed_line(line))
@@ -111,6 +116,13 @@ class IncrementalGrokBuildProjector:
             self.loose_text = join_loose_parts(self.pending_text, self.loose_text + 1)
             return steps
         self._flush_text(steps)
+        if kind in ("end", "error"):
+            self.terminal = _usage(event)
+            self.reported_cost = _reported_cost(event)
+            self.can_estimate = not (
+                event.get("usage_is_incomplete") is True
+                or event.get("cost_is_partial") is True
+            )
         if kind == "thought" and isinstance(event.get("data"), str):
             # A new model turn: like text, it closes calls still waiting for output.
             self._flush_calls(steps)
@@ -121,15 +133,10 @@ class IncrementalGrokBuildProjector:
         elif kind == "usage":
             usage = _usage(event)
             if usage is not None:
-                self.run_usage.append(usage)
+                self.calls.append(usage)
         elif kind == "end":
             self._flush_calls(steps)
             self._flush_thought(steps)
-            # Harbor reads `end` as the run's authoritative total, subagents included.
-            total = _usage(event) or GrokUsage.sum(self.run_usage)
-            if total is not None:
-                self.ended_usage.append(total)
-            self.run_usage.clear()
         elif kind == "tool_call" and isinstance(event.get("toolCallId"), str):
             # A second call may open before the first update; both stay pending.
             self._open_call(event)
@@ -156,18 +163,38 @@ class IncrementalGrokBuildProjector:
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
-        usage = GrokUsage.sum([*self.ended_usage, *self.run_usage])
+        """*steps* with the run's tokens and cost: the terminal event's when it has
+        come, else the calls so far on top of any total a restore carried over."""
+        summed = GrokUsage.sum(self.calls)
+        usage = self.terminal or summed
+        restored = self.total_usage.get("total_tokens") if self.total_usage else None
+        carried = (
+            restored
+            if self.terminal is None
+            and isinstance(restored, int)
+            and not isinstance(restored, bool)
+            else None
+        )
         total_tokens = None
-        estimated_cost = None
-        if usage is not None:
-            total_tokens = usage.prompt_tokens + usage.completion_tokens
+        if usage is not None or carried is not None:
+            total_tokens = (carried or 0) + (
+                usage.prompt_tokens + usage.completion_tokens if usage else 0
+            )
+        estimated_cost = self.reported_cost
+        if (
+            estimated_cost is None
+            and usage is not None
+            and carried is None
+            and self.can_estimate
+            and (self.terminal is None or summed == self.terminal)
+        ):
             estimated_cost = self._estimate(
                 {
                     "input_tokens": usage.prompt_tokens,
                     "cached_input_tokens": usage.cache_read_input_tokens,
                     "cache_write_input_tokens": usage.cache_creation_input_tokens,
                     "output_tokens": usage.completion_tokens,
-                    "total_tokens": total_tokens,
+                    "total_tokens": usage.prompt_tokens + usage.completion_tokens,
                 }
             )
         return Projection(
@@ -266,6 +293,7 @@ class IncrementalGrokBuildProjector:
     def _flush_call(
         self, steps: list[dict[str, Any]], call_id: str, output: str | None
     ) -> None:
+        """Emit the pending call *call_id* as one step carrying *output*."""
         call, title, reasoning = self.pending_calls.pop(call_id)
         self._emit(
             steps,
@@ -331,3 +359,22 @@ def _usage(event: dict[str, Any]) -> GrokUsage | None:
         return GrokUsage.model_validate(payload)
     except ValidationError:
         return None
+
+
+def _reported_cost(event: dict[str, Any]) -> float | None:
+    """The run cost a terminal event reports, read as Harbor reads it; None when
+    partial or absent."""
+    if event.get("cost_is_partial") is True:
+        return None
+    ticks = event.get("total_cost_usd_ticks")
+    if isinstance(ticks, int) and not isinstance(ticks, bool) and ticks >= 0:
+        return ticks / GrokBuild._USD_TICKS_PER_DOLLAR
+    cost = event.get("total_cost_usd")
+    if (
+        isinstance(cost, (int, float))
+        and not isinstance(cost, bool)
+        and math.isfinite(cost)
+        and cost >= 0
+    ):
+        return float(cost)
+    return None

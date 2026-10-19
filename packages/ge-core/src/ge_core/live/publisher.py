@@ -76,7 +76,9 @@ class LiveTrialPublisher:
     ) -> None:
         """Use the given tailers, or default ones for native, raw and verifier logs."""
         self._tailer = tailer or CodexNativeTailer(estimate_cost=estimate_live_cost)
-        self._raw_tailer = raw_tailer or RawTextNativeTailer()
+        self._raw_tailer = raw_tailer or RawTextNativeTailer(
+            estimate_cost=estimate_live_cost
+        )
         self._verifier_tailer = verifier_tailer or RawTextNativeTailer()
         self._retry_trials: set[Path] = set()
         # Trials whose stream file cannot take the waiting message: held paused.

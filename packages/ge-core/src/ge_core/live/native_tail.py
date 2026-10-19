@@ -259,8 +259,10 @@ class CodexNativeTailer:
 class RawTextNativeTailer:
     """Project untrusted plaintext transcripts in UTF-8-safe chunks."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, estimate_cost: CostEstimator | None = None) -> None:
+        """Start with no tails; *estimate_cost* prices usage the projectors count."""
         self._tails: dict[Path, _RawTailState] = {}
+        self._estimate_cost = estimate_cost
 
     @property
     def active_tail_count(self) -> int:
@@ -385,6 +387,7 @@ class RawTextNativeTailer:
                 last_step_id=last_step_id,
                 agent_name=agent_name,
                 structured=structured,
+                estimate_cost=self._estimate_cost,
             )
             if state is None and last_step_id:
                 raise TailLimitError("durable native cursor is unavailable")
@@ -400,7 +403,11 @@ class RawTextNativeTailer:
             raise TailLimitError("native log committed history changed")
         if not continued:
             projector = (
-                incremental_projector_for(agent_name, next_step_id=last_step_id + 1)
+                incremental_projector_for(
+                    agent_name,
+                    next_step_id=last_step_id + 1,
+                    estimate_cost=self._estimate_cost,
+                )
                 if structured
                 else None
             )
@@ -1015,6 +1022,7 @@ def _restore_raw_state(
     last_step_id: int,
     agent_name: str,
     structured: bool,
+    estimate_cost: CostEstimator | None = None,
 ) -> _RawTailState | None:
     """Rebuild a raw tail from the last published batch's cursor, or None when it no
     longer matches the file."""
@@ -1030,7 +1038,9 @@ def _restore_raw_state(
         last_step_id=last_step_id,
     )
     projector = (
-        incremental_projector_for(agent_name, next_step_id=last_step_id + 1)
+        incremental_projector_for(
+            agent_name, next_step_id=last_step_id + 1, estimate_cost=estimate_cost
+        )
         if structured
         else None
     )

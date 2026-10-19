@@ -1418,3 +1418,53 @@ def test_tail_follows_a_log_past_the_old_100000_event_limit(tmp_path: Path) -> N
             break
     assert len(messages) == count
     assert messages[-1] == f"m{count - 1}"
+
+
+#: A real grok 1.0.62 step log (job 15979071): `usage` lines 27, 35 and 57, `end` last.
+GROK_STREAM = (FIXTURES / "grok-build-1.0.62-stream.txt").read_text().splitlines()
+
+
+def test_a_grok_log_is_priced_with_the_tailer_estimator(tmp_path: Path) -> None:
+    """The raw tailer hands its estimator to the projector, as the codex tailer does."""
+    trial, transcript = _raw_trial(tmp_path, agent="grok-build")
+    transcript.write_text("\n".join(GROK_STREAM[:-1]) + "\n")
+    priced: list[dict] = []
+
+    def estimate(_model: str | None, usage: dict) -> float:
+        """Record what the tailer priced."""
+        priced.append(usage)
+        return 0.25
+
+    result = RawTextNativeTailer(estimate_cost=estimate).tail(
+        trial, last_step_id=0, agent_name="grok-build"
+    )
+
+    assert result.projection.estimated_cost_usd == 0.25
+    assert priced[-1]["total_tokens"] == result.projection.total_tokens > 0
+
+
+def test_a_resumed_grok_tail_continues_the_published_total(tmp_path: Path) -> None:
+    """After a restart, calls add to the published total until `end` replaces it."""
+    trial, transcript = _raw_trial(tmp_path, agent="grok-build")
+    transcript.write_text("\n".join(GROK_STREAM[:30]) + "\n")
+    first = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name="grok-build")
+    assert first.cursor is not None and first.projection.total_tokens == 14_796
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor,
+            steps=first.projection.steps,
+            last_step_id=first.projection.steps[-1]["step_id"],
+            total_tokens=first.projection.total_tokens,
+        ),
+    )
+    with transcript.open("a") as stream:
+        stream.write("\n".join(GROK_STREAM[30:40]) + "\n")
+
+    resumed = RawTextNativeTailer().tail(
+        trial,
+        last_step_id=first.projection.steps[-1]["step_id"],
+        agent_name="grok-build",
+    )
+
+    assert resumed.projection.total_tokens == 14_796 + 21_421

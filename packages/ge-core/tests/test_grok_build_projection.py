@@ -210,13 +210,12 @@ def test_a_1062_stream_shows_reasoning_and_no_unrecognised_events() -> None:
     assert projection.total_tokens == 1_208_871
 
 
-def test_the_live_total_counts_calls_until_their_run_ends() -> None:
-    """Before `end` the total is the calls so far; `end` replaces them with its own."""
+def test_the_live_total_counts_calls_until_end_replaces_them() -> None:
+    """Before `end` the total is the calls so far; `end` then stands, as in Harbor."""
     lines = FIXTURE_1062.read_text().splitlines()
     projector = IncrementalGrokBuildProjector()
-    before_end = projector.feed(lines[:-1])
-    assert before_end.total_tokens == 14_796 + 21_421 + 69_757
-    second_run = _line(
+    assert projector.feed(lines[:-1]).total_tokens == 14_796 + 21_421 + 69_757
+    late_call = _line(
         type="usage",
         usage={
             "input_tokens": 100,
@@ -226,12 +225,20 @@ def test_the_live_total_counts_calls_until_their_run_ends() -> None:
             "reasoning_tokens": 0,
         },
     )
-    after = projector.feed([lines[-1], second_run])
-    assert after.total_tokens == 1_208_871 + 1_010
+    assert projector.feed([lines[-1], late_call]).total_tokens == 1_208_871
 
 
-def test_live_cost_is_estimated_from_grok_usage_in_the_shared_shape() -> None:
-    """The estimator gets input with cache included, as `estimate_live_cost` expects."""
+def test_a_restored_total_carries_until_end() -> None:
+    """A restore seeds `total_usage`; later calls add to it and `end` replaces it."""
+    lines = FIXTURE_1062.read_text().splitlines()
+    projector = IncrementalGrokBuildProjector(next_step_id=9)
+    projector.total_usage = {"total_tokens": 500_000}
+    assert projector.feed([lines[35]]).total_tokens == 500_000 + 21_421
+    assert projector.feed([lines[-1]]).total_tokens == 1_208_871
+
+
+def test_live_cost_is_estimated_until_grok_reports_it() -> None:
+    """Calls are priced in the shared shape; then the `end` reported cost wins."""
     seen: list[tuple[str | None, dict]] = []
 
     def estimate(model: str | None, usage: dict) -> float:
@@ -240,12 +247,22 @@ def test_live_cost_is_estimated_from_grok_usage_in_the_shared_shape() -> None:
         return 0.5
 
     lines = FIXTURE_1062.read_text().splitlines()
-    projection = GrokBuildProjector(estimate_cost=estimate).project(lines)
-    assert projection.estimated_cost_usd == 0.5
+    projector = IncrementalGrokBuildProjector(estimate_cost=estimate)
+    assert projector.feed(lines[:-1]).estimated_cost_usd == 0.5
     assert seen[-1][1] == {
-        "input_tokens": 75_150 + 1_131_264,
-        "cached_input_tokens": 1_131_264,
+        "input_tokens": 5_039 + 9_600 + 20_179 + 1_152 + 362 + 69_376,
+        "cached_input_tokens": 9_600 + 1_152 + 69_376,
         "cache_write_input_tokens": 0,
-        "output_tokens": 2_457,
-        "total_tokens": 1_208_871,
+        "output_tokens": 157 + 90 + 19,
+        "total_tokens": 14_796 + 21_421 + 69_757,
     }
+    assert projector.feed([lines[-1]]).estimated_cost_usd == 0.730674
+
+
+def test_a_partial_reported_cost_is_not_shown() -> None:
+    """An `end` marking its cost partial gives no cost, as Harbor reads it."""
+    projector = IncrementalGrokBuildProjector(estimate_cost=lambda _m, _u: 0.5)
+    end = _line(
+        type="end", total_cost_usd=3.0, cost_is_partial=True, usage_is_incomplete=True
+    )
+    assert projector.feed([end]).estimated_cost_usd is None
