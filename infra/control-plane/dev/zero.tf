@@ -156,3 +156,48 @@ resource "google_compute_firewall" "zero_from_main" {
 output "zero_internal_ip" {
   value = var.zero_enabled ? google_compute_instance.zero["ge-dev-zero"].network_interface[0].network_ip : null
 }
+
+locals {
+  zero_storage_alerts = {
+    database_disk = {
+      name      = "ge-dev-pg disk above 80 percent"
+      metric    = "cloudsql.googleapis.com/database/disk/utilization"
+      selector  = ""
+      threshold = 0.8
+    }
+    database_wal = {
+      name      = "ge-dev-pg WAL above 1 GiB"
+      metric    = "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type"
+      selector  = " AND metric.labels.data_type = \"Wal\""
+      threshold = 1073741824
+    }
+  }
+}
+
+resource "google_monitoring_alert_policy" "zero_storage" {
+  for_each              = var.zero_enabled ? local.zero_storage_alerts : {}
+  display_name          = each.value.name
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = each.value.name
+    condition_threshold {
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"${each.value.metric}\"${each.value.selector}"
+      comparison      = "COMPARISON_GT"
+      threshold_value = each.value.threshold
+      duration        = "300s"
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_MAX"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "Cloud SQL storage exceeded the Zero pilot warning threshold for five minutes. Inspect pg_replication_slots retained bytes and consumer lag using infra/zero/README.md; this capacity alert does not measure logical-slot lag. Preserve replication slots while diagnosing."
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}

@@ -42,4 +42,16 @@ run "zero_pilot_contract" {
     condition     = toset(keys(google_project_iam_member.zero)) == toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser", "roles/logging.logWriter"])
     error_message = "Zero must not inherit the control-plane runtime's credentials or storage roles."
   }
+  assert {
+    condition     = toset(keys(google_monitoring_alert_policy.zero_storage)) == toset(["database_disk", "database_wal"])
+    error_message = "The enabled pilot needs both database disk and WAL capacity alerts."
+  }
+  assert {
+    condition     = google_monitoring_alert_policy.zero_storage["database_disk"].conditions[0].condition_threshold[0].threshold_value == 0.8 && google_monitoring_alert_policy.zero_storage["database_wal"].conditions[0].condition_threshold[0].threshold_value == 1073741824
+    error_message = "Pilot storage warnings must remain at 80 percent disk and 1 GiB WAL."
+  }
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.zero_storage["database_wal"].conditions[0].condition_threshold[0].filter, "metric.labels.data_type = \"Wal\"")
+    error_message = "The WAL condition must use the verified live Cloud SQL metric label."
+  }
 }

@@ -51,6 +51,7 @@ jobs:
     timeout-minutes: 90
     env:
       COMMIT: ${{ github.event.workflow_run.head_sha }}
+      NEXT_PUBLIC_GE_ZERO_URL: ${{ vars.NEXT_PUBLIC_GE_ZERO_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

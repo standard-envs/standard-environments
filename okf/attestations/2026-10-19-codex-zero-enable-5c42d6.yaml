@@ -1,0 +1,27 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T15:44:17Z"
+  kind: reread
+  status: pass
+  method: "Read changed Zero deployment, storage alert and automatic web-build passages against zero.tf, verified live metric descriptors and Wal series, candidate zero-pilot.tfvars and build-images.yml. Unchanged sections were not reverified."
+  details: "Candidate immutable pilot deployment, capacity alerts and durable optional web endpoint; no infrastructure applied."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T15:44:17Z"
+  kind: reread
+  status: pass
+  method: "Read changed Zero deployment, storage alert and automatic web-build passages against zero.tf, verified live metric descriptors and Wal series, candidate zero-pilot.tfvars and build-images.yml. Unchanged sections were not reverified."
+  details: "Candidate immutable pilot deployment, capacity alerts and durable optional web endpoint; no infrastructure applied."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T15:44:17Z"
+  kind: reread
+  status: pass
+  method: "Read changed Zero deployment, storage alert and automatic web-build passages against zero.tf, verified live metric descriptors and Wal series, candidate zero-pilot.tfvars and build-images.yml. Unchanged sections were not reverified."
+  details: "Candidate immutable pilot deployment, capacity alerts and durable optional web endpoint; no infrastructure applied."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/zero-enable"
+  at: "2026-10-19T15:44:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Zero, replica, logical and WAL; no passage describes the optional display pilot or its capacity alerts. This deployment candidate changes no compute-usage meter. The note body was not reread."

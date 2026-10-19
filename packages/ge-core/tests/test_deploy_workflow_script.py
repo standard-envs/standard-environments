@@ -648,3 +648,11 @@ def test_the_plugin_job_is_found_where_terraform_put_it(tmp_path: Path) -> None:
     assert status == 0
     assert "compute instances describe ge-dev-main --zone us-east1-b" in calls
     assert "beta run jobs update ge-plugin-run-eu --region europe-west4" in calls
+
+
+def test_automatic_web_build_reads_the_persistent_zero_url() -> None:
+    """Each automatic web build preserves the configured optional Zero endpoint."""
+    build = _workflow(WORKFLOWS / "build-images.yml")["jobs"]["build"]
+    assert build["env"]["NEXT_PUBLIC_GE_ZERO_URL"] == (
+        "${{ vars.NEXT_PUBLIC_GE_ZERO_URL }}"
+    )
