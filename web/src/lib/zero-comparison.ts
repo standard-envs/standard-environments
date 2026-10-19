@@ -9,7 +9,7 @@ import { benchmarkFromWire, benchmarkWireSchema } from "@/data/custom-benchmarks
 import { groupsSchema, pageSchema } from "@/data/custom-benchmark-leaderboard";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
-import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
+import { useInvalidateZeroReadClient, useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
 const documentSchema = z.object({
   version: z.literal(1), benchmark: benchmarkWireSchema.transform(benchmarkFromWire),
@@ -25,6 +25,7 @@ type ComparisonRow = z.infer<typeof rowSchema>;
 /** Render only the current viewer's live comparison; cold or revoked reads require fresh REST fallback. */
 export function useZeroComparison(input: ComparisonArgs, enabled = true) {
   const zero = useZeroReadClient();
+  const invalidateZero = useInvalidateZeroReadClient();
   const { identity } = useIdentity();
   const valid = comparisonArgs.safeParse(input);
   const requestKey = valid.success ? comparisonRequestKey(valid.data) : "";
@@ -84,7 +85,7 @@ export function useZeroComparison(input: ComparisonArgs, enabled = true) {
       body: JSON.stringify({ requestKeys: [requestKey] }), signal: controller.signal,
     }).then((response) => {
       if ([401, 403, 404].includes(response.status)) {
-        if (response.status !== 404) void zero?.close();
+        if (response.status !== 404 && zero) invalidateZero(zero);
         setDenial((previous) => previous?.key === key && previous.zero === zero ? previous : { key, zero });
         setSnapshot((previous) => previous?.key === key ? { ...previous, row: undefined, removedAt: previous.removedAt || Date.now() } : previous);
       } else if (!response.ok) throw new Error("Renewal unavailable");
@@ -97,7 +98,7 @@ export function useZeroComparison(input: ComparisonArgs, enabled = true) {
     if (snapshot?.key === key && snapshot.removedAt > 0) renew();
     const timer = setInterval(renew, 60_000);
     return () => { clearInterval(timer); if (retry) clearTimeout(retry); controller.abort(); };
-  }, [enabled, connected, requestKey, key, snapshot?.removedAt, snapshot?.key, zero]);
+  }, [enabled, connected, requestKey, key, snapshot?.removedAt, snapshot?.key, zero, invalidateZero]);
   const row = enabled && !denied && connected && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
   const freshAfter = snapshot?.key === key ? snapshot.zero !== zero || !connected && snapshot.row ? Infinity : snapshot.removedAt : 0;
   return {

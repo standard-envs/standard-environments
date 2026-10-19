@@ -14,8 +14,8 @@ import { comparisonReplica, comparisonRow, COMPARISON_CANDIDATE } from "@/lib/ze
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
-const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+const synced = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 /** Model rows of the recorded Group 2 page: gpt-6-luna at xhigh and at low. */

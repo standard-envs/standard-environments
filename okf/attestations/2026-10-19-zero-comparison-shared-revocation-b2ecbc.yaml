@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:51:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero architecture note and shared provider/comparison hook changes against the actual-provider regression. Verified denial RED output and 197-case focused GREEN output; hosted delivery remains unverified."
+  details: "Document cross-consumer revocation markers, 30-second credential retry, fresh-client construction and stale callback rejection."

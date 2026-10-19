@@ -21,8 +21,8 @@ import * as taskQaApi from "@/data/task-qa-client";
 import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
-const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+const synced = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
 
 const routerPush = vi.hoisted(() => vi.fn());
 const routerReplace = vi.hoisted(() => vi.fn());

@@ -7,9 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { comparisonReplica, comparisonRow, COMPARISON_BENCHMARK } from "./zero-comparison.test-support";
 import { useZeroComparison } from "./zero-comparison";
 
-const context = vi.hoisted(() => ({ userId: "alice", zero: undefined as unknown }));
+const context = vi.hoisted(() => ({ userId: "alice", zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: context.userId } }) }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => context.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => context.invalidate, useZeroReadClient: () => context.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
 
 /** Display the actual parsed hook output and its fallback boundary. */
 function Probe({ benchmarkId = COMPARISON_BENCHMARK, candidateIds = null, enabled = true }: { benchmarkId?: string; candidateIds?: string[] | null; enabled?: boolean }) {
