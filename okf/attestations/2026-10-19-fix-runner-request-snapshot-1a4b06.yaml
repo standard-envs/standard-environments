@@ -1,0 +1,7 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-runner-request-snapshot"
+  at: "2026-10-19T16:15:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through security-threat-model.md and test_gcp_batch_runner.py. Searched the note for contract, source commit, once per process, warm, snapshot and worker_runner: its contract mentions are Skill2Env's own contracts.py and image readiness, none describing runner_contract caching or build_request pairing. The note body was not re-read."
+  details: "This PR pairs the worker's runner commit and contract in one startup snapshot; nothing in this note states the old caching."
