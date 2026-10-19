@@ -25365,6 +25365,18 @@
             ],
             "title": "Grading Retry Reason"
           },
+          "grading_retry_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grading Retry Trial Id"
+          },
           "grading_retryable": {
             "default": false,
             "title": "Grading Retryable",
@@ -26001,6 +26013,18 @@
               }
             ],
             "title": "Grading Retry Reason"
+          },
+          "grading_retry_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grading Retry Trial Id"
           },
           "grading_retryable": {
             "default": false,

@@ -59,6 +59,14 @@ export default function VerifierPanel({ config, data, actions }: Props) {
         <Chip tone={graded ? "ok" : "neutral"}>
           {voided ? "No score" : notJudged ? "Not graded" : graded ? "Scored" : "No score recorded"}
         </Chip>
+        {data.verifier.regrade ? (
+          <Chip
+            tone="accent"
+            title={`Scores from regrade job ${data.verifier.regrade.jobId ?? "unknown"}, trial ${data.verifier.trialId}; the original attempt's grading is on that trial's history.`}
+          >
+            regraded
+          </Chip>
+        ) : null}
         {data.verifier.gradingType ? (
           <span title="Grading method declared in the task's metadata; not a record of which checks ran.">
             {GRADING_LABELS[data.verifier.gradingType] ?? data.verifier.gradingType.replaceAll("_", " ")}
