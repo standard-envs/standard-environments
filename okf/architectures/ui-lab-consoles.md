@@ -495,7 +495,9 @@ handoff and the saved Prompts file scope; later evidence changes require Apply.
 Successful Prompts view saves refresh the mounted Task QA prompt permissions and
 refinement file defaults after the server accepts the selection.
 Refine skills uses the same chat for discussion, with separate Prepare proposal,
-Launch and reviewed draft application actions. Closing the panel leaves an active
+Launch and reviewed draft application actions. Prepare asks for an objective of
+at most 16,000 characters without shortening the saved discussion. Each proposal
+has one revise control before and after draft application. Closing the panel leaves an active
 turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages
 have no entry point. History offers older conversation pages. Published task

@@ -14,6 +14,7 @@ export function PromptsDraftReview({
   diffPaths,
   ready,
   busy,
+  revising,
   onBusyChange,
   onClearError,
   onRefresh,
@@ -28,6 +29,7 @@ export function PromptsDraftReview({
   diffPaths: string[];
   ready: boolean;
   busy: boolean;
+  revising: boolean;
   onBusyChange: (busy: boolean) => void;
   onClearError: () => void;
   onRefresh: () => Promise<void>;
@@ -105,8 +107,10 @@ export function PromptsDraftReview({
       {applied ? (
         <p role="status">Saved as drafts. <a className="underline" href={`/benchmarks/custom/${benchmarkId}?view=prompts`}>Open Prompts to test changes</a></p>
       ) : null}
-      {ready && applied ? (
-        <button className="button-secondary" onClick={onRevise}>Refine these drafts with feedback</button>
+      {ready ? (
+        <button className="button-secondary" disabled={busy} onClick={onRevise}>
+          {revising ? "Loading skills…" : applied ? "Refine these drafts with feedback" : "Revise proposal"}
+        </button>
       ) : null}
     </>
   );

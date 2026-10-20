@@ -195,7 +195,9 @@ The single composer selects Ask a question or Refine skills without clearing its
 Refine skills opens the selector rail and skill-file controls. Send continues the
 conversation with a refinement intent; Prepare proposal separately freezes the draft
 objective and saved discussion. Completed, failed and interrupted turns can supply
-the latest user objective after Send clears the composer. Launch and reviewed
+the latest user objective after Send clears the composer. Objectives over 16,000
+characters disable Prepare with guidance to enter a concise objective; the saved
+discussion remains unchanged. Launch and reviewed
 application remain separate
 actions. Preparation waits for the active discussion to finish or be stopped. Evidence selectors and skill
 files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
@@ -664,7 +666,11 @@ available when history pages or filters change, and scrolls into keyboard focus 
 preparation. A locally prepared proposal stays current until an unfiltered first-page
 server refresh includes it; the newest server revision then becomes current, including
 proposals prepared in another tab. Revising restores its objective and files into the same composer after
-loading current target choices; stale targets show an error beside the action.
+loading current target choices; stale targets show an error beside the action. Each ready
+proposal exposes one revise control, including Prompts candidates before and after draft application.
+A lost-response preparation retry reuses its request ID only while the objective,
+selection and terminal discussion turn IDs are unchanged; completed, failed and
+interrupted user corrections all start a new preparation identity.
 Current-proposal refresh failures stay visible outside collapsed controls with Retry
 current proposal, including when no candidate was cached. The same refresh failure is
 not repeated inside the history controls.
