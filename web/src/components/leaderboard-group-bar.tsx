@@ -55,6 +55,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const selectedRead = candidateIds !== null && selectionLive.document && (!pageLive.document || selectionLive.document.source_version >= pageLive.document.source_version) ? selectionLive : pageLive;
   const revoked = (!pageLive.document && pageLive.freshAfter > 0) || (candidateIds !== null && !selectionLive.document && selectionLive.freshAfter > 0);
   const live = { ...selectedRead, document: revoked ? undefined : selectedRead.document,
+    metricsReady: !revoked && selectedRead.document !== undefined && (candidateIds === null || selectedRead === selectionLive),
     freshAfter: Math.max(pageLive.freshAfter, selectionLive.freshAfter),
     fallbackReady: candidateIds === null ? pageLive.fallbackReady : selectionLive.fallbackReady };
   const restScope = live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [];

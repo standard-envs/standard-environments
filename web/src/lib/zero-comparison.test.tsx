@@ -120,6 +120,50 @@ it.each(["removed", "offline replacement"])("enables fresh authorized REST after
   expect(detail).toHaveBeenCalledTimes(2);
 });
 
+/** Each new loss of ready data reauthorizes REST without repeated absence changing its key. */
+it.each(["row removal", "disconnect", "client removal", "offline replacement"])("advances a same-clock REST boundary on %s after ready data returns", async (event) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  try {
+    const replica = comparisonReplica(); context.zero = replica;
+    const detail = vi.spyOn(benchmarkApi, "fetchCustomBenchmark")
+      .mockResolvedValueOnce(customBenchmark({ name: "Initial REST", benchmarkId: COMPARISON_BENCHMARK }))
+      .mockResolvedValueOnce(customBenchmark({ name: "Previously authorized REST", benchmarkId: COMPARISON_BENCHMARK }))
+      .mockImplementation(() => new Promise(() => {}));
+    const view = render(<QueryClientProvider client={client}><RestFallbackProbe /></QueryClientProvider>);
+    await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+    act(() => replica.publish(() => undefined));
+    expect(await screen.findByText("Previously authorized REST")).toBeInTheDocument();
+    const previous = JSON.parse(screen.getByRole("status").textContent ?? "{}").freshAfter;
+    expect(previous).toBe(1000);
+    act(() => replica.publish(comparisonRow));
+    expect(screen.getByText("Synced private benchmark")).toBeInTheDocument();
+    const replacement = comparisonReplica(); replacement.disconnect();
+    /** Repeat the same loss notification without introducing another ready row or client. */
+    const revoke = () => {
+      if (event === "row removal") replica.publish(() => undefined);
+      else if (event === "disconnect") replica.disconnect();
+      else {
+        context.zero = event === "client removal" ? undefined : replacement;
+        view.rerender(<QueryClientProvider client={client}><RestFallbackProbe /></QueryClientProvider>);
+      }
+    };
+    await act(async () => { revoke(); });
+    expect(screen.queryByText("Previously authorized REST")).not.toBeInTheDocument();
+    const boundary = JSON.parse(screen.getByRole("status").textContent ?? "{}").freshAfter;
+    expect(boundary).toBeGreaterThan(previous);
+    expect(Number.isFinite(boundary)).toBe(true);
+    await waitFor(() => expect(detail).toHaveBeenCalledTimes(3));
+    expect(client.getQueryState(customBenchmarkKeys.detail(context.userId, COMPARISON_BENCHMARK, boundary))?.fetchStatus).toBe("fetching");
+    const renewals = vi.mocked(fetch).mock.calls.length;
+    await act(async () => { revoke(); });
+    expect(JSON.parse(screen.getByRole("status").textContent ?? "{}").freshAfter).toBe(boundary);
+    expect(detail).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(renewals);
+  } finally { client.clear(); vi.useRealTimers(); }
+});
+
 /** Repeated denials cannot reuse an authorized response cached before the new refusal. */
 it("requires a new REST authorization boundary for every denial after ready data returns", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });

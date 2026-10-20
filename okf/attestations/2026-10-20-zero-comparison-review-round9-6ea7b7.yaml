@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T15:38:43Z"
+  kind: reread
+  status: pass
+  method: "Read updated revocation and Metrics fallback claims against shared boundary helper, exact selection readiness, and focused hook/Analyze regressions; inspected extraction preserves shared setup. Other architecture sections were not reverified."
+  details: "All new revocations advance REST authorization monotonically; ready exact selections fall back for omitted Metrics; Zero Analyze scenarios moved to their own module."

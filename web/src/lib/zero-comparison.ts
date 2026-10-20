@@ -31,6 +31,11 @@ function comparisonScope(input: ComparisonArgs, userId: string) {
   return parsed.success ? JSON.stringify([userId, comparisonRequestKey(parsed.data)]) : undefined;
 }
 
+/** Give each new revocation a fresh REST cache key even when the clock repeats or moves backward. */
+function nextRevocationBoundary(previous: number) {
+  return Math.max(Date.now(), previous + 1);
+}
+
 /** Share an existing read only with descendants using the same viewer, replica, and viewport. */
 export function ZeroComparisonProvider({ input, value, enabled = true, children }: {
   input: ComparisonArgs; value: ComparisonRead; enabled?: boolean; children: ReactNode;
@@ -74,14 +79,20 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
   if (!enabled && fallbackKey) setFallbackKey("");
   useEffect(() => {
     let active = true;
+    let wasConnected = zero?.connection.state.current.name === "connected";
     // Bind provider changes after connection callbacks have flushed, including an offline replacement.
     queueMicrotask(() => {
-      if (active) setSnapshot((previous) => previous && previous.zero !== zero
-        ? { ...previous, zero, row: undefined, removedAt: previous.removedAt || Date.now() } : previous);
+      if (active) setSnapshot((previous) => {
+        if (!previous || previous.zero === zero) return previous;
+        const needsFreshBoundary = previous.row !== undefined || previous.removedAt === 0;
+        const removedAt = needsFreshBoundary ? nextRevocationBoundary(previous.removedAt) : previous.removedAt;
+        return { ...previous, zero, row: undefined, removedAt };
+      });
     });
     const unsubscribe = zero?.connection.state.subscribe((state) => {
       setConnection({ zero, connected: state.name === "connected" });
-      if (state.name !== "connected") setSnapshot((previous) => previous ? { ...previous, row: undefined, removedAt: Date.now() } : previous);
+      if (state.name !== "connected" && wasConnected) setSnapshot((previous) => previous ? { ...previous, row: undefined, removedAt: nextRevocationBoundary(previous.removedAt) } : previous);
+      wasConnected = state.name === "connected";
     });
     return () => { active = false; unsubscribe?.(); };
   }, [zero]);
@@ -97,7 +108,7 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
         let removedAt = 0;
         if (previous?.key === key) {
           removedAt = previous.removedAt;
-          if (!row && previous.row) removedAt = Date.now();
+          if (!row && previous.row) removedAt = nextRevocationBoundary(previous.removedAt);
         }
         return { key, zero, row, removedAt };
       });
@@ -128,7 +139,7 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
       if ([401, 403, 404].includes(response.status)) {
         if (zero) invalidateZero(zero);
         setDenial((previous) => previous?.key === key && previous.zero === zero ? previous : { key, zero });
-        setSnapshot((previous) => previous?.key === key ? { ...previous, row: undefined, removedAt: Math.max(Date.now(), previous.removedAt + 1) } : previous);
+        setSnapshot((previous) => previous?.key === key ? { ...previous, row: undefined, removedAt: nextRevocationBoundary(previous.removedAt) } : previous);
       } else if (!response.ok) throw new Error("Renewal unavailable");
       delay = 1000;
     }).catch(() => {
