@@ -1076,6 +1076,28 @@ def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path)
     assert json.loads((logs / "reward.json").read_text()) == {"reward": 1.0}
 
 
+def test_a_group_check_never_writes_through_a_link_the_analyst_planted(tmp_path: Path) -> None:
+    """Review (security, PR 1125): the check writes as root, so a link the analyst left at a log
+    file must not carry that write elsewhere; the files are replaced, never followed."""
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    bundle = json.loads(json.dumps(BUNDLE))
+    bundle["agent"] |= {"home": str(tmp_path / "home"), "skills_dir": str(tmp_path / "skills"),
+                        "python": sys.executable}  # fmt: skip
+    logs, victim = tmp_path / "logs", tmp_path / "victim"
+    logs.mkdir()
+    victim.write_text("keep")
+    (logs / "plan.json").symlink_to(victim)
+    (logs / "reward.json").symlink_to(victim)
+    script = generate.group_check_sh(bundle, found, "unclassified").replace("/logs/verifier", str(logs))
+    script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
+    subprocess.run(["bash", "-c", script], capture_output=True)
+    assert victim.read_text() == "keep"
+    assert not (logs / "reward.json").is_symlink()
+    assert json.loads((logs / "reward.json").read_text()) == {"reward": 0.0}
+
+
 #: Cases with their inputs written locally by snapshot.py, whose plan can be run again here.
 STAGED = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.LOCAL_INPUTS}"))
 
