@@ -3,7 +3,7 @@
   at: "2026-10-20T15:17:29Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched the body for sharp, wrangler, landing, override, package.json and pnpm; the landing hits (lines 206-208, 380-381) describe deploy-landing.yml and its frozen pnpm install, which still succeeds on the new lock. No other passage was re-read."
+  method: "Dependency-only: Searched the body for sharp, wrangler, landing, override, package.json and pnpm; the landing hits (lines 206-208, 380-381) describe deploy-landing.yml and its frozen pnpm install. Separately ran `pnpm install --frozen-lockfile --ignore-scripts` in landing/ on this branch's lock; it exited 0. wrangler deploy was not run. No other passage was re-read."
   details: "landing/package.json adds a pnpm override pinning sharp 0.35.5 (Aikido advisory GHSA-wq5f-xc86-pv6w)."
 - note: "okf/architectures/zero-display-sync.md"
   by: "claude/fix-aikido-2026-10-20"

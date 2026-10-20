@@ -51,6 +51,19 @@ def _node_locked_versions(lock: Path, package: str) -> list[str]:
     ]
 
 
+def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
+    """Return the versions a package.json pins for a package, overrides included."""
+    import json
+
+    document = json.loads(manifest.read_text())
+    sections = [document.get(name, {}) for name in ("dependencies", "devDependencies")]
+    sections += [
+        document.get("overrides", {}),
+        document.get("pnpm", {}).get("overrides", {}),
+    ]
+    return [section[package] for section in sections if package in section]
+
+
 @pytest.mark.parametrize(
     "lock,package,floor",
     [
@@ -65,7 +78,9 @@ def _node_locked_versions(lock: Path, package: str) -> list[str]:
     ],
 )
 def test_node_security_floor(lock: str, package: str, floor: str) -> None:
-    """Require every locked copy of a Node package to include its advisory fixes."""
+    """Require the manifest pin and every locked copy to include the advisory fixes."""
+    pins = _node_manifest_pins((ROOT / lock).parent / "package.json", package)
+    assert all(Version(pin) >= Version(floor) for pin in pins), pins
     versions = _node_locked_versions(ROOT / lock, package)
     assert versions, f"{package} missing from {lock}"
     assert all(Version(version) >= Version(floor) for version in versions), versions
