@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T10:48:20Z"
+  kind: reread
+  status: pass
+  method: "Read the verification section against CLAUDE.md and run_touched_tests.py production_gate/touched_surfaces/execute_gate; only that section was reverified."
+  details: "Clarify principal instruction: affected behavior tests only, no entire owning suite or whole gate; explicitly scoped commands and no-verify when current hook overselects."

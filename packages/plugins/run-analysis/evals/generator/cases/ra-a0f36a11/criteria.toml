@@ -1,0 +1,10 @@
+# The owner's notes on what analysis a0f36a11's report got wrong, as rows beside the shared rubric.
+
+[explains-cost]
+dimension = "analysis"
+type = "rubric"
+weight = 1.0
+applies = "always"
+source = "owner note 2026-10-20 on analysis a0f36a11: it did not consider time and token counts"
+description = "For each task, the report uses the run's time, cost and token counts: it says why the run used as much as it did and what specifically took the time or the tokens (a step repeated, a long tool output, a stuck command), rather than only quoting the numbers."
+levels = ["time, cost and tokens are not used", "the numbers are quoted but not explained", "each task's time, cost and tokens are explained by what specifically drove them"]

@@ -210,6 +210,7 @@ async def serve(settings: WorkerSettings) -> None:
         raise
 
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+    from ge_api.services.comparison_reads import run_comparison_preparation
     from ge_api.services.display_preparation import run_display_preparation
 
     stop = asyncio.Event()
@@ -239,35 +240,53 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            comparison_preparation = (
+                asyncio.create_task(
+                    run_comparison_preparation(
+                        sessionmaker, services.identity.principal_for, stop
+                    )
+                )
+                if "control" in queues
+                and getattr(get_api_settings(), "zero_enabled", False)
+                else None
+            )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
+            consumers = {
+                name: task
+                for name, task in (
+                    ("comparison", comparison_preparation),
+                    ("display", preparation),
+                )
+                if task is not None
+            }
             watched: set[asyncio.Task[Any]] = {stopped, failed}
-            if preparation is not None:
-                watched.add(preparation)
+            watched.update(consumers.values())
             try:
                 completed, _pending = await asyncio.wait(
                     watched, return_when=asyncio.FIRST_COMPLETED
                 )
-                if (
-                    preparation is not None
-                    and preparation in completed
-                    and not stop.is_set()
-                ):
-                    if preparation.cancelled():
+                for name, consumer in consumers.items():
+                    if consumer in completed and not stop.is_set():
+                        if consumer.cancelled():
+                            raise WorkerFailFast(
+                                f"{name} preparation consumer was cancelled"
+                            )
+                        consumer.result()
                         raise WorkerFailFast(
-                            "display preparation consumer was cancelled"
+                            f"{name} preparation consumer stopped unexpectedly"
                         )
-                    preparation.result()
-                    raise WorkerFailFast(
-                        "display preparation consumer stopped unexpectedly"
-                    )
             finally:
                 stop.set()
-                if preparation is not None and not preparation.done():
-                    await preparation
+                outcomes = await asyncio.gather(
+                    *consumers.values(), return_exceptions=True
+                )
                 stopped.cancel()
                 failed.cancel()
                 await asyncio.gather(stopped, failed, return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome, Exception):
+                    raise outcome
         if fail_fast_causes:
             # Another process, or this one restarted, retries the activity.
             raise fail_fast_causes[0]

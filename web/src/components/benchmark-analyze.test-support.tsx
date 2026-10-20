@@ -1,0 +1,80 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, vi } from "vitest";
+import * as identityStore from "@/lib/identity-store";
+import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
+import { fetchRunObservability } from "@/data/run-observability";
+import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
+import { BenchmarkAnalyze } from "./benchmark-analyze";
+
+const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+export const synced = syncedState;
+
+export const FIRST = "11111111-1111-4111-8111-111111111111";
+/** Model rows of the recorded Group 2 page: gpt-6-luna at xhigh and at low. */
+export const XHIGH_ROW = "row:sha256:53109caf75f526c9ea3ae9d26f9cb9abf38a040f99a454907d5f7c29e396d337";
+export const LOW_ROW = "row:sha256:ad55d4efe660b640bb26265318a837946d24e3a3eeb1eb11bf3602372bf5a608";
+export const SECOND = "22222222-2222-4222-8222-222222222222";
+
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
+vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
+export const CANCELLED = "44444444-4444-4444-8444-444444444444";
+/** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
+const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
+vi.mock("@/data/run-groups-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/run-groups-client")>(),
+  fetchRunGroup: vi.fn(async (groupId: string) => ({ groupId, submittedBy: "dev-contributor" })),
+  fetchRunGroups: vi.fn(async () => ({ total: 3, items: ([[FIRST, progress(6, 0)], [SECOND, progress(6, 0)], [CANCELLED, progress(0, 6)]] as const).map(([id, counts]) => ({
+    groupId: id, submittedBy: "dev-contributor", createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
+    attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskName: "code-review/ge-d02", taskVersion: id === SECOND ? 5 : 4, taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
+  })) })),
+}));
+vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/run-observability")>(),
+  fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report),
+  fetchTrialSetObservability: vi.fn(async (id: string, trialIds: readonly string[]) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: trialIds.map((trial) => ({ execution_id: trial, trial_id: trial, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "gpt-6-luna", configuration: { harness_version: id }, outcome: "scored", reward: id === XHIGH_ROW ? .5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: {}, criteria: [] })) })) }));
+vi.mock("@/data/custom-benchmarks-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmarks-client")>(),
+  // The recorded wire bodies, so the page schema parses what production sends.
+  fetchCustomBenchmarkJson: vi.fn(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage) }));
+vi.mock("@/data/analysis-export", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/analysis-export")>();
+  return { ...actual, buildExport: vi.fn(actual.buildExport) };
+});
+vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
+vi.mock("@/data/analyses-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/analyses-client")>(),
+  fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
+  // A ready analysis always names its entry file (`AnalysisDetail.entryFile`).
+  fetchAnalysis: vi.fn(async () => ({ entryFile: "SUMMARY.md", files: [{ path: "SUMMARY.md" }, { path: "metrics.json" }] })),
+  fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
+  launchAnalysis: vi.fn(async (target) => ({ status: "queued", analysisId: target.groupId })),
+  launchComparison: vi.fn(async () => ({ analysisId: "33333333-3333-4333-8333-333333333333", status: "queued" })),
+  previewAnalysisDeletion: vi.fn(),
+  deleteAnalysis: vi.fn(),
+  // The API returns each file with its path (`taskFileFromWire`), whatever file is asked for.
+  fetchAnalysisFile: vi.fn(async (id, path) => ({ path, content: JSON.stringify({
+    schema: 1, extractor_version: 1, scope: "benchmark executions; excludes analyst usage",
+    executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? 0.5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: { weaknesses: ["Missed edge case"] } }],
+  }) })),
+}));
+
+beforeEach(() => {
+  synced.zero = undefined;
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  // jsdom has no layout; viewing a GE Analyze report scrolls it into view.
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  localStorage.clear();
+  vi.clearAllMocks();
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage);
+  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
+});
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+
+/** Mount the real comparison view with isolated query state. */
+export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}

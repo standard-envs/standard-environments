@@ -55,6 +55,9 @@ An absent step stays pending while the trial's preparation request is active;
 only a completed preparation can establish that the step artifact is absent.
 
 A durable database queue leases preparation to a serial control-worker consumer.
+Display and comparison consumers share worker supervision: unexpected cancellation
+or completion fails the worker, and shutdown observes both consumers' outcomes
+before propagating a failure.
 Publication, terminal ingestion and source changes enqueue work. Preparation publishes
 one complete revision atomically. Queue generations preserve an update that arrives
 during a lease; expired leases can be retried. Five failed attempts leave a visible
@@ -90,6 +93,12 @@ invalidation triggers absent while the pilot is disabled.
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.
+A comparison-renewal 401/403/404 clears the shared provider for task, trial and comparison
+consumers together; task/trial revocation markers persist until fresh replacement
+rows arrive. Reauthorization waits 30 seconds and creates a new client, while stale
+callbacks from the rejected client cannot invalidate that replacement.
+A replacement client reauthorizes and registers comparison keys removed by TTL cleanup;
+the rejected client stops renewing those keys.
 
 Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.

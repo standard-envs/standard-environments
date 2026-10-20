@@ -270,6 +270,13 @@ describe("displayModelName", () => {
     );
   });
 
+  it("drops the route a harness's provider adds in front of the self-hosted name", () => {
+    // Codex runs carry `openai/self-hosted/<id>`; claude-code runs carry `self-hosted/<id>`.
+    expect(displayModelName(`openai/self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    // Another provider's own `self-hosted/...` id is that provider's model, not ours.
+    expect(displayModelName("openrouter/self-hosted/foo")).toBe("openrouter/self-hosted/foo");
+  });
+
   it("keeps a single-segment name whole", () => {
     expect(displayModelName("self-hosted/gpt-oss:20b")).toBe("gpt-oss:20b");
   });
@@ -277,11 +284,6 @@ describe("displayModelName", () => {
   it("shows only the model, however deep the server's own id is", () => {
     // The slug is the server's model id (a Hugging Face repo such as unsloth/<model>), so it may nest.
     expect(displayModelName(`self-hosted/models/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
-  });
-
-  it("drops the gateway route Harbor puts before a self-hosted model", () => {
-    // Harbor's `model_name` for a gateway-routed self-hosted run (test_self_hosted_run_api.py).
-    expect(displayModelName(`openai/self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
   });
 
   it("leaves every other id alone so distinct models stay distinct", () => {

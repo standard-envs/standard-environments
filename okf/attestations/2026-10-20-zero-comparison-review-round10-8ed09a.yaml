@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T15:57:02Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison query, schema, fallback hook and REST cache identities against unavailable source-version behavior; checked publication allowlists and both upgrade paths. Other architecture sections were not reverified."
+  details: "Unavailable comparisons publish authorized source-version metadata to refresh REST fallback; ready rows retain published document versions. Publication allows eleven comparison columns."

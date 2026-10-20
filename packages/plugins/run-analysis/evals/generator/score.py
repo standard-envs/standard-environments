@@ -7,6 +7,8 @@ box). Prints one line per analysis and keeps each one's reward.json and reward-d
 its work folder. Run from
 a checkout holding the root `.env`; the judge's credential comes from the environment, by the
 names the code-review bundle's `judge_env` lists, or from `CODEX_AUTH_JSON_PATH` for Codex.
+`--case <folder>` grades the case's own recorded report with its criteria rows and writes the
+score as its baseline.json, which later runs of the case are read against.
 
     CODEX_AUTH_JSON_PATH=~/.codex/auth.json uv run python \
         packages/plugins/run-analysis/evals/generator/score.py --analysis 183ea869 \
@@ -17,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime
+import io
 import json
 import os
 import shutil
@@ -32,7 +36,7 @@ import collect_report  # noqa: E402
 import generate  # noqa: E402
 import snapshot  # noqa: E402
 
-from ge_core.run_plugins import copy_skill, plugin  # noqa: E402
+from ge_core.run_plugins import Plugin, copy_skill, plugin  # noqa: E402
 
 #: The local grader image; Docker's layer cache keeps a rebuild to the rubric's own COPY.
 IMAGE = "run-analysis-grader:local"
@@ -41,8 +45,13 @@ PLATFORM = "linux/amd64"
 
 
 def stage(analysis: str, case: Path) -> None:
-    """Snapshot *analysis*'s inputs and report into *case*, unless an earlier run already did."""
-    if (case / generate.LOCAL_INPUTS).is_dir() and (case / generate.REPORT).is_file():
+    """Snapshot *analysis*'s inputs and report into *case*; a case already snapshotted only gets
+    its staged files fetched by its pointer, so its committed files never change."""
+    if (case / generate.CASE).is_file() and (case / generate.POINTER).is_file():
+        if not (case / generate.REPORT).is_file():
+            raise SystemExit(f"{case.name} holds no recorded report to grade")
+        if not generate.inputs_current(case):
+            asyncio.run(snapshot.fetch_inputs(case))
         return
 
     async def run() -> None:
@@ -52,11 +61,41 @@ def stage(analysis: str, case: Path) -> None:
     asyncio.run(run())
 
 
-def collect(case: Path, run: Path) -> Path:
-    """Lay out the case's inputs and recorded report as the agent left them, then run the collect
-    hook; returns the artifacts folder the grader reads."""
-    facts = tomllib.loads((case / "case.toml").read_text())
+def plugin_at(version: str | None, trees: Path) -> Plugin:
+    """The run-analysis plugin at *version*, from this repository's history (the newest commit
+    holding it), unpacked under *trees* once; the current plugin for its own version or None."""
+    # Review note (gitar, PR 1125): a version names one tree only while every script change bumps it;
+    # nothing under the plugin changed while it was 0.6.0 (#1054 to #1107), so Argon's checker is the
+    # one the app ran. A case recorded on a version with several trees would need its commit in case.toml.
     found = plugin("run-analysis", generate.PACKAGE.parent)
+    if version is None or version == found.version:
+        return found
+    rel = generate.PACKAGE.relative_to(generate.REPO_ROOT).as_posix()
+    tree = trees / f"run-analysis@{version}"
+    git = ["git", "-C", str(generate.REPO_ROOT)]
+    if not tree.is_dir():
+        commits = subprocess.run([*git, "log", "--format=%H", "--", f"{rel}/plugin.toml"],
+                                 check=True, capture_output=True, text=True).stdout.split()  # fmt: skip
+        commit = next((c for c in commits if tomllib.loads(subprocess.run(
+            [*git, "show", f"{c}:{rel}/plugin.toml"], check=True, capture_output=True, text=True,
+        ).stdout)["version"] == version), None)  # fmt: skip
+        if commit is None:
+            raise SystemExit(f"no commit holds run-analysis {version}")
+        archive = subprocess.run([*git, "archive", "--format=tar", commit, rel], check=True,
+                                 capture_output=True).stdout  # fmt: skip
+        partial = tree.with_name(tree.name + ".partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(partial, filter="data")
+        partial.rename(tree)
+    return plugin("run-analysis", tree / Path(rel).parent)
+
+
+def collect(case: Path, run: Path, found: Plugin | None = None) -> Path:
+    """Lay out the case's inputs and report as the agent left them and run the collect hook with
+    *found*'s skill (the current one by default); returns the artifacts folder the grader reads."""
+    facts = generate.case_facts(case)
+    found = found or plugin("run-analysis", generate.PACKAGE.parent)
     skill = run / "skills" / found.skill.name
     copy_skill(found, skill)
     inputs = skill / found.inputs.folder
@@ -110,23 +149,39 @@ def grade(tests: Path, artifacts: Path, verifier: Path, env: dict[str, str]) -> 
 
 
 def score(analysis: str, root: Path, bundle: dict, shared: dict, rows: dict[str, dict],
-          env: dict[str, str]) -> dict:  # fmt: skip
-    """Grade one recorded report; returns its reward.json."""
+          env: dict[str, str], case: Path | None = None) -> dict:  # fmt: skip
+    """Grade one recorded report, as *case* when given (its own rows included); returns its
+    reward.json."""
     work = root / analysis
-    case = work / "case"
+    case = case or work / "case"
     stage(analysis, case)
     run = work / "run"
     shutil.rmtree(run, ignore_errors=True)
-    artifacts = collect(case, run)
+    # The app checked the report with the skill that wrote it, so the baseline does too.
+    producer = plugin_at(generate.report_version(generate.case_facts(case)), root / "plugins")
+    artifacts = collect(case, run, producer)
     criteria, multi_step = generate.load_scan(case)
-    facts = {"previous": tomllib.loads((case / "case.toml").read_text()).get("previous")}
+    facts = {"previous": generate.case_facts(case).get("previous")}
     tests = run / "tests"
     generate.write_files(tests, generate.grader_files(
-        case=facts, criteria=criteria, multi_step=multi_step, rows=rows, bundle=bundle, shared=shared))  # fmt: skip
+        case=facts, criteria=criteria, multi_step=multi_step, rows=generate.case_criteria(bundle, case, rows),
+        bundle=bundle, shared=shared))  # fmt: skip
     verifier = work / "verifier"
     shutil.rmtree(verifier, ignore_errors=True)
     grade(tests, artifacts, verifier, env)
     return json.loads((verifier / "reward.json").read_text())
+
+
+def write_baseline(case: Path, analysis: str, reward: dict, judge: str, model: str | None,
+                   today: datetime.date | None = None) -> dict:  # fmt: skip
+    """Record a case's recorded-report score as its baseline.json; returns what was written."""
+    facts = generate.case_facts(case)
+    if not str(facts.get("report", "")).startswith(analysis):
+        raise SystemExit(f"{case.name} replays {facts.get('report')}, not {analysis}; its baseline is that report's")
+    baseline = {"analysis": facts["report"], "judge": judge, "model": model,
+                "graded": (today or datetime.date.today()).isoformat(), "reward": reward}  # fmt: skip
+    (case / generate.BASELINE).write_text(json.dumps(baseline, indent=1, sort_keys=True) + "\n")
+    return baseline
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -136,20 +191,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--work", type=Path, required=True, help="one folder per analysis is kept under it")
     p.add_argument("--judge", required=True, help="Reward Kit agent backend: claude-code, codex, agy or fx")
     p.add_argument("--model", help="the judge's model")
+    p.add_argument("--case", type=Path, help="with one --analysis, the case it is: write its baseline.json")
     args = p.parse_args(argv)
+    if args.case and len(args.analysis) != 1:
+        p.error("--case takes exactly one --analysis, the case's recorded report")
     bundle, shared = generate.load_bundle(HERE / "bundle.toml")
     rows = generate.load_criteria(bundle)
     env = judge_env(shared) | {"REWARDKIT_JUDGE": args.judge}
     if args.model:
         env["REWARDKIT_MODEL"] = args.model
+    unscored = 0
     for analysis in args.analysis:
         try:
-            reward = score(analysis, args.work.expanduser(), bundle, shared, rows, env)
-        except (subprocess.CalledProcessError, FileNotFoundError, SystemExit) as exc:
+            reward = score(analysis, args.work.expanduser(), bundle, shared, rows, env, args.case)
+        except (subprocess.CalledProcessError, FileNotFoundError, SystemExit, generate.GenerationError) as exc:
             print(analysis, f"not scored: {exc}", flush=True)
+            unscored += 1
             continue
         print(analysis, " ".join(f"{k}={v:.2f}" for k, v in reward.items()), flush=True)
-    return 0
+        if args.case:
+            write_baseline(args.case, analysis, reward, args.judge, args.model)
+            print(f"baseline written to {args.case / generate.BASELINE}", flush=True)
+    return 1 if unscored else 0
 
 
 if __name__ == "__main__":

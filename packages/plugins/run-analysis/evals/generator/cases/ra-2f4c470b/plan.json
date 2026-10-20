@@ -1,0 +1,17 @@
+{
+ "capability_group_agents": 7,
+ "groups": [
+  "data_analysis_modeling",
+  "analysis_reasoning",
+  "research_information_retrieval",
+  "knowledge_question_answering",
+  "content_transformation",
+  "communication_support",
+  "safety_robustness"
+ ],
+ "master_agents": 1,
+ "mode": "round",
+ "plan_inputs": "sha256:015b3becfe7bf7413ee20149a4ced1e75f4fd96272ed612fcd6531c0eb5fa448",
+ "plan_producer": "run-analysis@0.7.0",
+ "total_agents": 8
+}

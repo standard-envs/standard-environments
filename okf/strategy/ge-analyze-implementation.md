@@ -119,8 +119,11 @@ app. No new trial, analysis, copied benchmark or hosted database migration was u
 The private Analyze tab now includes visual summary cards, reward distribution,
 execution outcomes, task and criterion bars, token composition, cost/score and
 duration/score scatterplots, tool frequency and telemetry coverage. Chart clicks
-open filtered trial evidence. Compare runs charts selected runs in submission order,
-shows resource totals side by side and plots paired task-score deltas around zero.
+open filtered trial evidence. Compare runs draws one labelled bar per selected run
+group, baseline first then selection order, for whichever metric its picker names
+(mean reward, cost, input, output or cached tokens, tool calls, agent time, total
+duration). It uses no date axis because a run group pools runs. It also shows
+resource totals side by side and plots paired task-score deltas around zero.
 The existing narrative analysis remains separately accessible.
 
 Older analyses do not need regeneration for these charts: the dashboard can read

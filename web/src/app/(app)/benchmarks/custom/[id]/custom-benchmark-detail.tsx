@@ -55,6 +55,8 @@ import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
+import { ZeroComparisonProvider, useZeroComparison } from "@/lib/zero-comparison";
+import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
@@ -103,10 +105,18 @@ function CustomBenchmarkDetailView({
   const router = useRouter();
   const queryClient = useQueryClient();
   const label = useTaxonomyLabels();
-  const benchmark = useCustomBenchmark(identity.userId, benchmarkId);
   const source = customBenchmarkSource(benchmarkId);
   const [requestedView, selectView] = useUrlView(initialView);
   const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;
+  const comparisonEnabled = view === "analyze" || view === "leaderboard";
+  const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
+  const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId };
+  const liveComparison = useZeroComparison(comparisonInput, comparisonEnabled);
+  const [authorizationBoundary, setAuthorizationBoundary] = useState({ userId: identity.userId, after: 0 });
+  const previousBoundary = authorizationBoundary.userId === identity.userId ? authorizationBoundary.after : 0;
+  const readEpoch = Math.max(previousBoundary, liveComparison.freshAfter);
+  if (authorizationBoundary.userId !== identity.userId || Number.isFinite(readEpoch) && readEpoch > previousBoundary) setAuthorizationBoundary({ userId: identity.userId, after: Number.isFinite(readEpoch) ? readEpoch : previousBoundary });
+  const benchmark = useCustomBenchmark(identity.userId, benchmarkId, readEpoch);
   // Set during render, React's pattern for state that follows a prop, so no effect pass.
   const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
@@ -154,7 +164,7 @@ function CustomBenchmarkDetailView({
       queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.list(identity.userId), exact: true }),
       queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.shared(identity.userId), exact: true }),
       queryClient.invalidateQueries({
-        queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId),
+        queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId, readEpoch),
         exact: true,
       }),
     ]);
@@ -195,12 +205,14 @@ function CustomBenchmarkDetailView({
     }
   }
 
-  const data = benchmark.data;
+  const authorizedData = Number.isFinite(readEpoch) ? benchmark.data : undefined;
+  const data = liveComparison.document?.benchmark ?? authorizedData;
   const archived = data?.archivedAt != null;
-  const mayManage = data?.canShare ?? (capabilities.isAdmin || data?.ownerId === identity.userId);
-  const editable = capabilities.canWrite && (data?.canEdit ?? (capabilities.isAdmin || data?.ownerId === identity.userId)) && !archived;
+  const mayManage = !!authorizedData && (authorizedData.canShare ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId));
+  const editable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
 
   return (
+    <ZeroComparisonProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col overflow-hidden [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
         eyebrow={
@@ -455,6 +467,7 @@ function CustomBenchmarkDetailView({
         </>
       )}
     </div>
+    </ZeroComparisonProvider>
   );
 }
 

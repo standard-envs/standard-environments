@@ -74,16 +74,23 @@ them together and rejects blank instructions on new runs and receipts while
 retaining compatibility with legacy receipts that omit the field.
 Check the transcript for the plugin reads before claiming a toolkit review.
 
-The first push runs the hook's changed-surface selector once: owning test suites,
-relevant contract targets and the selected language's static checks.
-Changed source selects its owning suites alongside explicit touched tests;
-shared Python runtime inputs select concrete reader and guard tests rather than
-all Python suites. Relevant dependency, lock, schema and static checks remain.
-Selected Python suites run serially. Unmapped source refuses the push with its
-paths so an owning test surface can be added; a missing PR base requires fetching
-it. Repository-wide test runs are disabled, including `GE_PRE_PUSH_FULL=1` and
-missing-classifier fallbacks.
-Review-round fixes keep the focused checks and `--no-verify` exception in CLAUDE.md.
+Verification covers changed files and directly affected behavior, plus relevant
+shared contracts and static checks. Package ownership alone does not authorize
+running every API, worker or web test. The current hook can select entire owning
+suites, so inspect its selection before execution; when it exceeds the affected
+surface, run the relevant commands explicitly and push with `--no-verify`, recording
+the exact commands, results and omitted scope. This also applies to the first push.
+Necessary language checks such as `tsc` may still require project context; state
+that scope separately from test selection. Run tests serially and do not repeat
+explicit verification through the hook. Review-round fixes cover their affected
+surface. Repository-wide test runs remain disabled.
+
+For performance work, apply the Evidence rules in `CLAUDE.md` before implementation
+and retain the baseline, trace, acceptance target and isolated experiment results
+in the PR evidence.
+Verification requires a comparable before/after run of the reported flow, including
+data parity and live updates where applicable; unavailable runtime evidence remains
+unverified even when focused tests and reviews pass.
 
 ## Quiet Codex PR watcher
 
@@ -127,7 +134,8 @@ The local process does not promise notifications after the host session exits.
 
 The project `.codex/hooks.json` registers a native command `Stop` hook that starts
 an explicitly armed PR watcher after the orchestrator's turn ends.
-Arm it from the feature checkout with the orchestrator's UUID, never a worker's:
+Arm it from the checkout where the orchestrator's Stop hook runs, using the
+orchestrator's UUID, never a worker's:
 
 ```sh
 python3 scripts/watch_pr_hook.py arm PR_NUMBER \
@@ -136,6 +144,12 @@ python3 scripts/watch_pr_hook.py arm PR_NUMBER \
 ```
 
 Arming only registers the watch; the next trusted `Stop` hook launches it.
+Registration is keyed by checkout and thread, so a session rooted in the main
+checkout cannot discover a registration created from its feature worktree.
+Run `status --thread ORCHESTRATOR_UUID` from the session checkout to verify the
+registration and inspect its PID and JSONL events separately to verify launch.
+If automatic launch is unavailable, start the trusted handler's `run REGISTRATION_PATH`
+as a background process with retained output and report that manual fallback.
 Codex must load and trust the project hook before this lifecycle entrypoint runs.
 Codex 0.163.0 resolves linked-worktree project hooks from the common checkout's
 `.codex` directory; the feature worktree's hook is not discoverable through that

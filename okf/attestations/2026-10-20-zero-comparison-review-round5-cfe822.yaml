@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T14:28:13Z"
+  kind: reread
+  status: pass
+  method: "Read added bootstrap, runtime schema and fallback boundary claims against the three-file diff and recorded focused test output; read comparison evidence against measured logs. Other run-submission sections were not reverified."
+  details: "Align runtime head and publication test contracts; explicit fallback branches; measured performance limits."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T14:28:13Z"
+  kind: reread
+  status: pass
+  method: "Read added bootstrap, runtime schema and fallback boundary claims against the three-file diff and recorded focused test output; read comparison evidence against measured logs. Other run-submission sections were not reverified."
+  details: "Align runtime head and publication test contracts; explicit fallback branches; measured performance limits."

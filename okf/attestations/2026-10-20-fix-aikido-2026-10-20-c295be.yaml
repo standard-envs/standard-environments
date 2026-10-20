@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-aikido-2026-10-20"
+  at: "2026-10-20T15:17:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for sharp, wrangler, landing, override, package.json and pnpm; the landing hits (lines 206-208, 380-381) describe deploy-landing.yml and its frozen pnpm install. Separately ran `pnpm install --frozen-lockfile --ignore-scripts` in landing/ on this branch's lock; it exited 0. wrangler deploy was not run. No other passage was re-read."
+  details: "landing/package.json adds a pnpm override pinning sharp 0.35.5 (Aikido advisory GHSA-wq5f-xc86-pv6w)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-aikido-2026-10-20"
+  at: "2026-10-20T15:17:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for tinypool, oxfmt, override, package.json, npm ci and dependency versions; no hits. The body was not re-read."
+  details: "services/zero/package.json adds an npm override pinning tinypool 2.1.2 under oxfmt (Aikido advisories GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-aikido-2026-10-20"
+  at: "2026-10-20T15:17:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for Next.js versions, 16.3/16.4, sharp, tinypool, image optimization, pnpm and package.json; the only hits are unrelated QA-plugin override passages. The body was not re-read."
+  details: "web/package.json moves next and eslint-config-next 16.3.8 to 16.4.1 and overrides tinypool to 2.1.2 (Aikido advisories)."

@@ -1,0 +1,21 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T13:46:02Z"
+  kind: reread
+  status: pass
+  method: "Read registration(), hook(), arm(), launch() and run() against the runbook; compared status from root and feature checkouts and manually invoked the registered handler, observing a PID and accepted queue receipt; automatic native Stop execution is not yet proven."
+  details: "Arm from the orchestrator session checkout, distinguish registration from launch, and document the manual fallback."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T13:46:03Z"
+  kind: reread
+  status: pass
+  method: "Read comparison preparation, neutral selection contract, activation guard, ordered invalidation SQL and comparison hook changes against the directly affected comparison paragraphs; infrastructure and deployment sections were not reverified."
+  details: "Record default group parity, incremental payload budget, source-version page boundaries, disabled invalidation behavior and expired-key reauthorization."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T13:46:04Z"
+  kind: reread
+  status: pass
+  method: "Read comparison renewal effect and existing shared-provider replacement lifecycle against only the optional-pilot revocation paragraph; other prepared artifact contracts were not reverified."
+  details: "Include renewal404 in shared-client invalidation and replacement registration after TTL cleanup."

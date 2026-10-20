@@ -21,8 +21,8 @@ export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
   shared: (userId: string) => ["custom-benchmarks", userId, "shared"] as const,
   list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
-  detail: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId] as const,
+  detail: (devUserId: string, benchmarkId: string, readEpoch = 0) =>
+    ["custom-benchmarks", devUserId, benchmarkId, ...(readEpoch > 0 ? ["sync-fallback", readEpoch] : [])] as const,
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
   rounds: (devUserId: string, benchmarkId: string) =>
@@ -51,9 +51,10 @@ export function useCustomBenchmarks(devUserId: string, enabled = true) {
 }
 
 /** One of the caller's custom benchmarks. */
-export function useCustomBenchmark(devUserId: string, benchmarkId: string) {
+export function useCustomBenchmark(devUserId: string, benchmarkId: string, readEpoch = 0) {
   return useBenchmarkQuery({
-    queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId),
+    queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId, readEpoch),
+    enabled: Number.isFinite(readEpoch),
     queryFn: ({ signal }) => fetchCustomBenchmark(benchmarkId, signal),
   });
 }

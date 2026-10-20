@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission, leaderboard_budget
-from ge_api.db.tables import CustomBenchmark
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
@@ -59,6 +58,7 @@ from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
     benchmark_leaderboard,
 )
+from ge_api.services.custom_benchmark_reads import benchmark_read
 from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
@@ -82,7 +82,7 @@ from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.task_reads import task_reads
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
 router = APIRouter(prefix="/custom-benchmarks", tags=["custom-benchmarks"])
@@ -113,38 +113,6 @@ def benchmark_fields(body: CustomBenchmarkWrite) -> BenchmarkFields:
         environment_keys=tuple(body.environment_keys),
         tags=tuple(body.tags),
         visibility=body.visibility,
-    )
-
-
-def benchmark_read(
-    benchmark: CustomBenchmark,
-    task_count: int,
-    principal: Principal,
-    *,
-    edit_granted: bool = False,
-) -> CustomBenchmarkRead:
-    """Serialize caller edit/share authority and benchmark lifecycle."""
-    can_share = principal.is_admin or benchmark.owner_id == principal.user_id
-    return CustomBenchmarkRead(
-        can_edit=(principal.is_admin or principal.role is Role.CONTRIBUTOR)
-        and (can_share or edit_granted)
-        and benchmark.archived_at is None
-        and benchmark.deletion_started_at is None,
-        can_share=can_share,
-        benchmark_id=benchmark.benchmark_id,
-        owner_id=benchmark.owner_id,
-        name=benchmark.name,
-        description=benchmark.description,
-        visibility=benchmark.visibility,
-        domain_keys=list(benchmark.domain_keys),
-        capability_keys=list(benchmark.capability_keys),
-        environment_keys=list(benchmark.environment_keys),
-        taxonomy_version=benchmark.taxonomy_version,
-        tags=list(benchmark.tags),
-        task_count=task_count,
-        archived_at=benchmark.archived_at,
-        created_at=benchmark.created_at,
-        updated_at=benchmark.updated_at,
     )
 
 

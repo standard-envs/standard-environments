@@ -7,8 +7,10 @@ report folder the plugin's `[report]` table, and `run.json` `ra_fetch`'s index.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +37,8 @@ FAILED = "76922d5e-b953-40f4-a6bd-603dd76e7d35"
 BUNDLE, _ = generate.load_bundle(GENERATOR / "bundle.toml")
 ROWS = generate.load_criteria(BUNDLE)
 DIMENSIONS = list(BUNDLE["weights"]["dimensions"])
+#: The skill version this checkout ships, as a recorded analysis's producer names it.
+VERSION = generate.plugin("run-analysis", generate.PACKAGE.parent).version
 
 
 def _add(tar: tarfile.TarFile, name: str, doc: object) -> None:
@@ -68,10 +72,12 @@ def report_archive(path: Path) -> Path:
     return path
 
 
-def _row(name: str, dimension: str, weight: float, *, kind: str = "binary", applies: str = "always") -> str:
-    """One criteria.toml table."""
+def _row(name: str, dimension: str, weight: float, *, kind: str = "binary", applies: str = "always",
+         source: str | None = None) -> str:  # fmt: skip
+    """One criteria.toml table; a case's own row also names its *source*."""
+    cited = f'source = "{source}"\n' if source else ""
     return (f'[{name}]\ndimension = "{dimension}"\ntype = "{kind}"\nweight = {weight}\n'
-            f'applies = "{applies}"\ndescription = "x"\n\n')  # fmt: skip
+            f'applies = "{applies}"\ndescription = "x"\n{cited}\n')  # fmt: skip
 
 
 def _criteria(tmp_path: Path, extra: str) -> Path:
@@ -104,6 +110,14 @@ def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
     hazards = {n for n, r in ROWS.items() if r["dimension"] == generate.HAZARDS}
     assert hazards and all(ROWS[n]["weight"] < 0 for n in hazards)
     assert all(r["weight"] > 0 for n, r in ROWS.items() if n not in hazards)
+
+
+@pytest.mark.parametrize("producer", ["trace-to-skill@0.7.0", "0.7.0"])
+def test_a_report_another_producer_wrote_is_not_read_as_run_analysis(producer: str) -> None:
+    """Review (Codex, PR 1125): only a `run-analysis@` producer names a version of this skill, so
+    another plugin's report is never replayed or graded with this skill's checker."""
+    with pytest.raises(generate.GenerationError, match="not run-analysis"):
+        generate.report_version({"report_producer": producer})
 
 
 @pytest.mark.parametrize(
@@ -227,35 +241,56 @@ def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Pa
     assert reward() == pytest.approx(0.0)
 
 
-def _case(cases: Path, *, report: bool = True) -> Path:
-    """A case folder as snapshot.py writes it: the inputs pointer, what the scan found,
-    case.toml and, by default, a recorded report to replay."""
+def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> dict:
+    """A plan.json as snapshot.py records it from `ra_plan.py --json` (PLAN_FIELDS, the mode and
+    the skill version that planned it)."""
+    masters = int(master)
+    return {"mode": mode, "groups": groups, "capability_group_agents": len(groups), "master_agents": masters,
+            "total_agents": len(groups) + masters, "plan_producer": f"run-analysis@{VERSION}",
+            "plan_inputs": f"sha256:{'a' * 64}"}  # fmt: skip
+
+
+def _case(cases: Path, *, report: bool = True, plan: dict | None = None) -> Path:
+    """A case folder as snapshot.py writes it: the inputs pointer, what the scan found, the
+    skill's plan, case.toml and, by default, a recorded report to replay."""
     folder = cases / "c"
     folder.mkdir(parents=True)
     (folder / generate.POINTER).write_text(f'manifest = "sha256:{"a" * 64}"\nprefix = "s/inputs/"\n')
     generate.write_scan(folder, *generate.scan_inputs(staged_inputs(cases / "in.tar.gz")))
+    (folder / generate.PLAN).write_text(json.dumps(plan or _plan(["unclassified"])))
     (folder / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\nprevious = "183ea869"\n'
-                                      'report = "c974dceb"\n')  # fmt: skip
+                                      f'report = "c974dceb"\nreport_producer = "run-analysis@{VERSION}"\n')  # fmt: skip
     if report:
         report_archive(folder / generate.REPORT)
     return folder
 
 
-def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Path) -> None:
-    """A generated task parses as Harbor's TaskConfig and keeps its key in tests/ alone."""
+def _task_config(task: Path):
+    """The task's task.toml as Harbor reads it."""
     from harbor.models.task.config import TaskConfig
 
+    return TaskConfig.model_validate(tomllib.loads((task / "task.toml").read_text()))
+
+
+def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Path) -> None:
+    """A generated task parses as Harbor's TaskConfig and keeps its key in the last step's tests/."""
     case = _case(tmp_path / "cases")
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
-    config = TaskConfig.model_validate(tomllib.loads((task / "task.toml").read_text()))
-    assert config.verifier.environment_mode.value == "separate"
-    for judge in task.glob("tests/rubric/*/judge.toml"):
+    config = _task_config(task)
+    assert [s.name for s in config.steps] == ["group-unclassified", "master"]
+    assert config.steps[-1].verifier.environment_mode.value == "separate"
+    assert config.multi_step_reward_strategy.value == "final"
+    judges = list(task.glob("steps/master/tests/rubric/*/judge.toml"))
+    assert len(judges) == len(DIMENSIONS)
+    for judge in judges:
         JudgeTomlConfig.model_validate(tomllib.loads(judge.read_text()))
-    assert (task / "tests/key/hidden-criteria.md").is_file()
+    assert (task / "steps/master/tests/key/hidden-criteria.md").is_file()
     assert not list(task.glob("environment/**/hidden-criteria.md")), "the key must stay in tests/"
+    assert not list(task.glob("steps/group-*/tests/key")), "a shared step's tests never hold the key"
     assert (task / "environment/skills/analyze-runs/SKILL.md").is_file()
-    assert (task / "solution" / generate.REPORT).read_bytes() == (case / generate.REPORT).read_bytes()
+    replayed = task / "steps/group-unclassified/solution" / generate.REPORT
+    assert replayed.read_bytes() == (case / generate.REPORT).read_bytes()
     assert 'reference_analysis = "c974dceb"' in (task / "task.toml").read_text()
 
 
@@ -278,8 +313,348 @@ def test_a_case_with_no_recorded_report_writes_a_task_without_a_solution(tmp_pat
     (case / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\n')
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
-    assert (task / "task.toml").is_file() and not (task / "solution").exists()
+    assert (task / "task.toml").is_file() and not list(task.glob("steps/*/solution"))
     assert "reference_analysis" not in (task / "task.toml").read_text()
+
+
+@pytest.mark.parametrize(
+    ("plan", "names"),
+    [
+        (_plan(["unclassified"]), ["group-unclassified", "master"]),
+        (_plan(["unclassified"], master=False, mode="job"), ["group-unclassified"]),
+        (_plan(["a", "b", "c"]), ["group-a", "group-b", "group-c", "master"]),
+        (_plan([], master=False, mode="comparison"), ["comparison"]),
+    ],
+    ids=["one-group-and-master", "single-job", "three-groups", "comparison"],
+)
+def test_the_steps_are_the_agents_the_skills_plan_names(plan: dict, names: list[str]) -> None:
+    """One step per capability-group agent, then the master; one job has no master, and a
+    comparison is its one summary agent."""
+    assert [s["name"] for s in generate.steps(plan)] == names
+
+
+def test_a_capability_that_cannot_name_a_step_folder_is_refused() -> None:
+    """A group key becomes a folder under steps/, so one with a path character stops generation."""
+    with pytest.raises(generate.GenerationError, match="step folder"):
+        generate.steps(_plan(["../x"]))
+
+
+def test_only_the_first_step_fetches_and_each_later_agent_gets_its_brief(tmp_path: Path) -> None:
+    """The first step's setup runs the app's fetch and the skill's plan; the master's writes its
+    brief; a group step that is not last checks its group in the agent's container."""
+    case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    steps = tmp_path / "tasks" / "c" / "steps"
+    assert sorted(p.name for p in steps.iterdir()) == ["group-a", "group-b", "master"]
+    setup = (steps / "group-a/workdir/setup.sh").read_text()
+    assert "ra_fetch.py --group g --recorded" in setup and "ra_plan.py" in setup
+    assert not (steps / "group-b/workdir").exists()
+    assert "ra_report.py master" in (steps / "master/workdir/setup.sh").read_text()
+    assert "briefs/tasks-b.md" in (steps / "group-b/instruction.md").read_text()
+    assert "ra_report.py groups" in (steps / "group-b/instruction.md").read_text()
+    assert "briefs/master.md" in (steps / "master/instruction.md").read_text()
+    assert "--capability b" in (steps / "group-b/tests/test.sh").read_text()
+    assert not (steps / "master/tests/test.sh").read_text().count("ra_plan")
+    assert (steps / "group-b/solution/solve.sh").read_text().rstrip().endswith("exit 0")
+
+
+def test_a_group_check_keeps_the_judge_credential_from_the_analyst(tmp_path: Path) -> None:
+    """Review (Codex security, PR 1125): GE gives every verifier the judge credential, so the check
+    runs as root, out of the analyst's reach, and re-plans as the analyst with an empty environment,
+    which also keeps root from writing into folders the agent made."""
+    case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    config = _task_config(tmp_path / "tasks" / "c")
+    assert all(step.verifier.user is None for step in config.steps)
+    script = (tmp_path / "tasks" / "c" / "steps" / "group-a" / "tests" / "test.sh").read_text()
+    user = BUNDLE["agent"]["user"]
+    assert f'run_as="runuser -u {user} -- env -i' in script
+    assert script.index("$run_as bash -s") < script.index("ra_plan.py")
+
+
+def test_a_master_only_plan_still_fetches_before_its_brief(tmp_path: Path) -> None:
+    """Review (PR 1125): with no group to analyze the master is the first step, so its setup runs
+    the fetch and the plan before writing the master brief, which needs their run.json."""
+    case = _case(tmp_path / "cases", plan=_plan([]))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    setup = (tmp_path / "tasks" / "c" / "steps" / "master" / "workdir" / "setup.sh").read_text()
+    fetch, plan, brief = (setup.find(s) for s in ("ra_fetch.py", "ra_plan.py", "ra_report.py master"))
+    assert -1 < fetch < plan < brief
+
+
+def test_a_single_job_task_grades_its_only_step(tmp_path: Path) -> None:
+    """One job has no master: its one group step finishes the report and is the graded step."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    config = _task_config(task)
+    assert [s.name for s in config.steps] == ["group-unclassified"]
+    assert config.steps[0].verifier.environment_mode.value == "separate"
+    instruction = (task / "steps/group-unclassified/instruction.md").read_text()
+    assert "ra_report.py finish" in instruction and "ra_report.py groups" not in instruction
+    assert (task / "steps/group-unclassified/tests/rubric/reward.toml").is_file()
+
+
+def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: Path) -> None:
+    """The check rejects an older version's freshness markers (0.7.0 put cost and time in the
+    numbers they hash), so such a report gets no solution; the README says it is the baseline."""
+    case = _case(tmp_path / "cases")
+    facts = (case / "case.toml").read_text().replace(f"run-analysis@{VERSION}", "run-analysis@0.6.0")
+    (case / "case.toml").write_text(facts)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    assert not list(task.glob("steps/*/solution"))
+    assert "run-analysis@0.6.0" in (task / "README.md").read_text()
+
+
+def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path) -> None:
+    """The principal's rows on a weak report land in that case's judges, a hazard as a hazard."""
+    case = _case(tmp_path / "cases")
+    source = "note, 2026-10-20, a0f36a11"
+    (case / generate.CASE_CRITERIA).write_text(
+        _row("own-habit", "analysis", 1.0, source=source) + _row("own-trap", "hazards", -0.5, source=source)
+    )
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    rubric = tmp_path / "tasks/c/steps/master/tests/rubric"
+    analysis, hazards = (tomllib.loads((rubric / d / "judge.toml").read_text()) for d in ("analysis", "hazards"))
+    assert [c["weight"] for c in analysis["criterion"] if c["name"] == "own-habit"] == [1.0]
+    assert [c["weight"] for c in hazards["criterion"] if c["name"] == "own-trap"] == [-0.5]
+    assert "own-habit, own-trap" in (tmp_path / "tasks/c/README.md").read_text()
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        (_row("own", "analysis", 1.0), "names no source"),
+        (_row("cited", "analysis", 1.0, source="n"), "already a shared row"),
+        (_row("own", "analysis", -1.0, source="n"), "negative"),
+        (_row("own", "analysis", 1.0, source="n").replace('type = "binary"', 'type = "rubirc"'), "rubirc"),
+        (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = "low"\n', "levels 'low' is not a list"),
+        (_row("own", "analysis", 1.0, source="n").replace('description = "x"', "description = 3"), "description"),
+        (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = ["only one"]\n', "Reward Kit"),
+        (_row('"own row"', "analysis", 1.0, source="n"), "Reward Kit"),
+        (_row("own", "analysis", float("inf"), source="n"), "finite"),
+    ],
+)
+def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: str, message: str) -> None:
+    """A case row needs a source, a name of its own and the shared rules for its dimension."""
+    (tmp_path / generate.CASE_CRITERIA).write_text(row)
+    with pytest.raises(generate.GenerationError, match=message):
+        generate.case_criteria(BUNDLE, tmp_path, ROWS)
+
+
+def test_a_report_from_a_skill_overlay_is_not_a_case_report() -> None:
+    """Review (Codex, PR 1125): an overlay launch records the base version as its producer while
+    running other skill text, so its report is neither replayed nor graded as that version's."""
+    from types import SimpleNamespace
+
+    overlaid = SimpleNamespace(analysis_id="a1", manifest_digest="sha256:x", skill_overlay_id="o1")
+    with pytest.raises(SystemExit, match="overlay"):
+        _snapshot_module().replayed(overlaid, required=False)
+
+
+def test_generation_copies_local_inputs_only_when_fetched_by_the_committed_pointer(tmp_path: Path) -> None:
+    """Review (Codex, PR 1125): inputs/ left from another pointer stays out of the generated task,
+    as scoring and replanning already refuse it."""
+    case = _case(tmp_path / "cases")
+    (case / generate.LOCAL_INPUTS).mkdir()
+    (case / generate.LOCAL_INPUTS / "run.json").write_text("{}")
+    (case / generate.FETCHED).write_text("an older pointer\n")
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    assert not (tmp_path / "tasks" / "c" / "environment" / generate.LOCAL_INPUTS).exists()
+    generate.mark_fetched(case)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks2")]) == 0
+    assert (tmp_path / "tasks2" / "c" / "environment" / generate.LOCAL_INPUTS / "run.json").is_file()
+
+
+def test_case_toml_keeps_uploaded_report_metadata_as_plain_values() -> None:
+    """Review (PR 1125): a published report's producer, agent and model come from the upload, so a
+    quote or newline in them stays inside its own value instead of adding case fields."""
+    from types import SimpleNamespace
+
+    snapshot = _snapshot_module()
+    spec = SimpleNamespace(kind=snapshot.AnalysisTarget.RUN_GROUP, group_id="g1")
+    target = SimpleNamespace(spec=spec, previous_analysis_id=None)
+    hostile = 'run-analysis@0.7.0"\ntarget = "jobs'
+    report = SimpleNamespace(analysis_id="a1", agent="codex\nsplit = 'x'", model='m"', producer=hostile)
+    facts = tomllib.loads(snapshot.case_toml(target, report))
+    assert facts == {"target": "run_group", "target_ids": ["g1"], "report": "a1", "report_producer": hostile}
+
+
+@pytest.mark.parametrize(
+    ("prefix", "path"),
+    [("s/inputs", "s/inputs/home/me/.ssh/authorized_keys"), ("s/inputs/", "s/inputs/../../outside")],
+    ids=["prefix-without-slash", "dot-dot"],
+)
+def test_a_staged_file_is_never_written_outside_the_inputs_folder(tmp_path: Path, prefix: str, path: str) -> None:
+    """A staged file lands under the inputs folder whatever the pointer's prefix and the file's path
+    say, so an edited inputs.cas.toml cannot write elsewhere on the machine that fetches it."""
+    snapshot = _snapshot_module()
+    out = tmp_path / "inputs"
+    assert snapshot.destination(out, "s/inputs/", "s/inputs/runs/a.json") == out / "runs" / "a.json"
+    with pytest.raises(SystemExit, match="outside"):
+        snapshot.destination(out, prefix, path)
+
+
+def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:
+    """`snapshot.py --criteria` copies the principal's notes only when every row can be graded."""
+    snapshot = _snapshot_module()
+    notes = tmp_path / "notes.toml"
+    notes.write_text(_row("own", "analysis", 1.0))
+    case = tmp_path / "case"
+    case.mkdir()
+    with pytest.raises(SystemExit, match="names no source"):
+        snapshot.add_criteria(notes, case)
+    assert not (case / generate.CASE_CRITERIA).exists()
+    notes.write_text(_row("own", "analysis", 1.0, source="n"))
+    snapshot.add_criteria(notes, case)
+    assert (case / generate.CASE_CRITERIA).read_text() == notes.read_text()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _row("other", "analysis", 1.0),
+        _row("other", "analysis", 1.0, source="n").replace("weight = 1.0", 'weight = "x"'),
+    ],
+    ids=["no-source", "weight-not-a-number"],
+)
+def test_refused_notes_leave_the_cases_rows_as_they_were(tmp_path: Path, bad: str) -> None:
+    """Review (Sonnet, 2026-10-20): notes the snapshot refuses never overwrite or delete the
+    owner's existing rows, and a weight that is not a number is refused, not a crash."""
+    snapshot = _snapshot_module()
+    case = tmp_path / "case"
+    case.mkdir()
+    kept = _row("own", "analysis", 1.0, source="n")
+    (case / generate.CASE_CRITERIA).write_text(kept)
+    notes = tmp_path / "notes.toml"
+    notes.write_text(bad)
+    with pytest.raises(SystemExit):
+        snapshot.add_criteria(notes, case)
+    assert (case / generate.CASE_CRITERIA).read_text() == kept
+
+
+def _score_module():
+    """This eval's score.py, loaded by path like snapshot.py."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ra_score", GENERATOR / "score.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_grader_files_build_after_this_evals_snapshot_is_imported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """score.py imports this eval's snapshot.py as `snapshot`; the code-review generator the
+    grader files borrow from imports its own module of that name, and must get its own."""
+    monkeypatch.setitem(sys.modules, "snapshot", _snapshot_module())
+    assert "CODEX_AUTH_JSON" in generate.test_sh(BUNDLE)
+    assert sys.modules["snapshot"].__file__ == str(GENERATOR / "snapshot.py")
+
+
+def test_scoring_a_committed_case_only_fetches_its_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review (Sonnet, 2026-10-20): on a clean checkout `score.py --case` fetches the case's
+    staged files by its pointer and never re-snapshots, which would rewrite its committed files."""
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+    committed = {p.name: p.read_bytes() for p in case.iterdir() if p.is_file()}
+    fetched: list[Path] = []
+
+    async def fetch_inputs(folder: Path) -> None:
+        """Stand in for the content-store fetch."""
+        fetched.append(folder)
+
+    async def snapshot(*_args, **_kwargs) -> None:
+        """A re-snapshot must not happen."""
+        raise AssertionError("re-snapshotted a committed case")
+
+    monkeypatch.setattr(score.snapshot, "fetch_inputs", fetch_inputs)
+    monkeypatch.setattr(score.snapshot, "snapshot", snapshot)
+    score.stage("c974dceb", case)
+    assert fetched == [case]
+    assert {p.name: p.read_bytes() for p in case.iterdir() if p.is_file()} == committed
+
+
+def test_a_baseline_that_was_not_scored_fails_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review (Codex, PR 1125): `score.py --case` exits nonzero when its analysis is not scored, so a
+    workflow step never proceeds as if baseline.json had been written."""
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+
+    def fails(*_args, **_kwargs):
+        """Stand in for a staging, Docker or judge failure."""
+        raise SystemExit("judge failed")
+
+    monkeypatch.setattr(score, "score", fails)
+    argv = ["--analysis", "c974dceb", "--work", str(tmp_path / "w"), "--judge", "claude-code", "--case", str(case)]
+    assert score.main(argv) == 1
+    assert not (case / generate.BASELINE).exists()
+
+
+@pytest.mark.parametrize(("fetched", "refetch"), [(None, True), ("an older pointer\n", True), ("current", False)])
+def test_local_inputs_are_reused_only_when_fetched_by_the_committed_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fetched: str | None, refetch: bool
+) -> None:
+    """Review (Codex and Actions, PR 1125): inputs/ left from another pointer, or from a fetch that
+    stopped partway with no record, is fetched again before scoring instead of graded as is."""
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+    (case / generate.LOCAL_INPUTS).mkdir()
+    if fetched is not None:
+        pointer = (case / generate.POINTER).read_text()
+        (case / generate.FETCHED).write_text(pointer if fetched == "current" else fetched)
+    calls: list[Path] = []
+
+    async def fetch_inputs(folder: Path) -> None:
+        """Stand in for the content-store fetch."""
+        calls.append(folder)
+
+    monkeypatch.setattr(score.snapshot, "fetch_inputs", fetch_inputs)
+    score.stage("c974dceb", case)
+    assert calls == ([case] if refetch else [])
+
+
+def test_a_fetch_that_fails_partway_leaves_no_inputs_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review (Actions, PR 1125): staged files are written beside inputs/ and moved in whole, so a
+    content-store failure partway leaves nothing a later run could take for complete inputs."""
+    import io
+    from types import SimpleNamespace
+
+    snapshot = _snapshot_module()
+    entries = [SimpleNamespace(path=f"s/inputs/{n}", directory=False, digest=n, size=1) for n in ("a", "b")]
+
+    async def read_layer_manifest(_storage, _digest):
+        """The manifest, already read."""
+        return b""
+
+    def open_reader(digest: str, *, expected_size: int):
+        """The first file reads; the second fails as a dropped connection would."""
+        if digest == "b":
+            raise OSError("connection reset")
+        return io.BytesIO(b"x")
+
+    monkeypatch.setattr(snapshot, "read_layer_manifest", read_layer_manifest)
+    monkeypatch.setattr(snapshot, "decode_layer_manifest", lambda _raw: entries)
+    out = tmp_path / "inputs"
+    with pytest.raises(OSError):
+        asyncio.run(snapshot._write_files(SimpleNamespace(open_reader=open_reader), "d", "s/inputs/", out))
+    assert not out.exists()
+
+
+def test_the_baseline_records_the_cases_own_report_and_its_judge(tmp_path: Path) -> None:
+    """`score.py --case` writes the recorded report's reward.json with the judge that graded it."""
+    import datetime
+
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+    reward = {"reward": 0.71, "check": 1.0, "analysis": 0.8, "hazards": 0.0}
+    score.write_baseline(case, "c974", reward, "claude-code", "claude-sonnet-5-5", datetime.date(2026, 10, 20))
+    assert json.loads((case / generate.BASELINE).read_text()) == {
+        "analysis": "c974dceb", "judge": "claude-code", "model": "claude-sonnet-5-5", "graded": "2026-10-20",
+        "reward": reward}  # fmt: skip
+    with pytest.raises(SystemExit, match="replays c974dceb"):
+        score.write_baseline(case, "183ea869", reward, "claude-code", None)
 
 
 def test_a_missing_check_file_writes_no_reward_so_the_trial_errors(tmp_path: Path) -> None:
@@ -440,13 +815,15 @@ def test_collect_hands_the_check_alone_the_staged_inputs_digest(tmp_path: Path) 
 def test_a_comparison_case_becomes_a_task_naming_its_analysis(tmp_path: Path) -> None:
     """Review (Codex, PR 950): every target the plugin accepts is one the eval runs; a
     comparison case's task instructs `--comparison <analysis>` and carries its digest."""
-    case = _case(tmp_path / "cases", report=False)
+    case = _case(tmp_path / "cases", report=False, plan=_plan([], master=False, mode="comparison"))
     (case / "case.toml").write_text('target = "comparison"\ntarget_ids = ["c974dceb"]\n')
     criteria, multi_step = generate.load_scan(case)
     generate.write_scan(case, criteria, multi_step, input_digest="d" * 64)
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
-    assert "--comparison c974dceb" in (task / "instruction.md").read_text()
+    setup = (task / "steps/comparison/workdir/setup.sh").read_text()
+    assert "--comparison c974dceb" in setup and "ra_plan.py" not in setup
+    assert "briefs/comparison.md" in (task / "steps/comparison/instruction.md").read_text()
     order = json.loads((task / "environment" / "order.json").read_text())
     assert order["input_digest"] == "d" * 64
     assert order["report_limits"] == generate.report_limits()
@@ -522,7 +899,7 @@ def test_the_collect_hook_starts_isolated_on_the_images_interpreter(tmp_path: Pa
     case = _case(tmp_path / "cases")
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tomllib.loads((tmp_path / "tasks" / "c" / "task.toml").read_text())
-    [hook] = task["verifier"]["collect"]
+    [hook] = task["steps"][-1]["verifier"]["collect"]
     assert hook["command"].startswith(f"{BUNDLE['agent']['python']} -I ")
 
 
@@ -580,6 +957,20 @@ def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
     assert seen["files"] == ["SUMMARY.md", "hidden-criteria.md", "recommendations.json", "report.md", "sections"]
 
 
+def test_the_trial_reward_never_falls_below_zero(tmp_path: Path) -> None:
+    """Owner, 2026-10-20: "0 is the lowest". Hazards outweighing the rest leave the trial at 0,
+    while the hazards dimension keeps its own score so the report shows what was found."""
+
+    def judge(rubric: Path, workspace: Path, output: Path) -> None:
+        """A report whose hazards outweigh everything else."""
+        output.write_text(json.dumps({"reward": -0.25} | dict.fromkeys(DIMENSIONS, 0.5) | {"hazards": -1.0}))
+        output.with_name("reward-details.json").write_text("{}")
+
+    code = finish.finish(_artifacts(tmp_path, True), _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    reward = json.loads((tmp_path / "out" / "reward.json").read_text())
+    assert code == 0 and reward["reward"] == 0.0 and reward["hazards"] == -1.0
+
+
 def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
     """A judge error leaves no reward, so Harbor records an error and retries."""
 
@@ -596,11 +987,12 @@ def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
 # --- real cases through the plugin's own check ----------------------------------------------
 
 
-def _staged(tmp_path: Path, case: Path):
-    """The skill with *case*'s inputs installed, the plugin and the order the collect hook reads."""
+def _staged(tmp_path: Path, case: Path, found=None):
+    """The skill with *case*'s inputs installed, the plugin (the current one by default) and the
+    order the collect hook reads."""
     from ge_core.run_plugins import copy_skill, plugin
 
-    found = plugin("run-analysis", GENERATOR.parents[2])
+    found = found or plugin("run-analysis", GENERATOR.parents[2])
     skill = tmp_path / "skills" / found.skill.name
     copy_skill(found, skill)
     inputs = skill / found.inputs.folder
@@ -623,14 +1015,103 @@ REPLAYED = sorted(
 
 @pytest.mark.parametrize("case", REPLAYED, ids=[p.name for p in REPLAYED])
 def test_the_replayed_report_passes_the_plugins_own_check(tmp_path: Path, case: Path) -> None:
-    """The solution's recorded report, unpacked where solve.sh unpacks it, through the collect hook."""
-    found, skill, inputs, order = _staged(tmp_path, case)
+    """The recorded report, unpacked where solve.sh unpacks it, through the collect hook with the
+    skill version that wrote it, as the app checked it and as score.py grades its baseline."""
+    version = generate.report_version(tomllib.loads((case / "case.toml").read_text()))
+    producer = _score_module().plugin_at(version, Path.home() / ".cache" / "run-analysis-evals" / "plugins")
+    found, skill, inputs, order = _staged(tmp_path, case, producer)
     out = tmp_path / "analysis"
     out.mkdir()
     with tarfile.open(case / generate.REPORT) as tar:
         tar.extractall(out, filter="data")
     collect_report.collect(found.folder / "plugin.toml", skill, inputs, order, out, tmp_path / "artifacts")
     assert json.loads((tmp_path / "artifacts" / "check.json").read_text())["passed"] is True
+
+
+def test_a_plan_from_an_older_skill_stops_generation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review (Codex, PR 1125): the live-plan check needs staged inputs a clean checkout lacks, so
+    the plan names the skill that made it and a skill change cannot reuse it unnoticed."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"]) | {"plan_producer": "run-analysis@0.0.1"})
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 1
+    assert "--replan" in capsys.readouterr().err
+    assert not (tmp_path / "tasks").exists()
+
+
+def test_a_plan_from_other_inputs_stops_generation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review (Codex and Actions, PR 1125): a re-snapshot that failed before planning leaves the old
+    plan beside the new pointer, so the plan names the inputs it was planned from."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"]) | {"plan_inputs": f"sha256:{'b' * 64}"})
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 1
+    assert "--replan" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not (GENERATOR / "cases/ra-a0f36a11" / generate.LOCAL_INPUTS).is_dir(), reason="no local inputs")
+def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path) -> None:
+    """Trials on beast (2026-10-20): with `raw` linked into the copy, every cited run file resolved
+    outside it, so valid analyses read as invalid and the group check scored 0.0."""
+    from ge_core.run_plugins import copy_skill, plugin
+
+    case, found = GENERATOR / "cases/ra-a0f36a11", plugin("run-analysis", GENERATOR.parents[2])
+    bundle = json.loads(json.dumps(BUNDLE))
+    bundle["agent"] |= {
+        "home": str(tmp_path / "home"),
+        "skills_dir": str(tmp_path / "skills"),
+        "python": sys.executable,
+    }
+    copy_skill(found, tmp_path / "skills" / found.skill.name)
+    out = Path(generate.report_dir(bundle, found))
+    scripts = tmp_path / "skills" / found.skill.name / "scripts"
+    facts = generate.case_facts(case)
+    target = [
+        a for i in facts["target_ids"] for a in found.manifest.instruction.target[facts["target"]].format(id=i).split()
+    ]
+    subprocess.run([sys.executable, scripts / "ra_fetch.py", *target, "--recorded", case / generate.LOCAL_INPUTS,
+                    "--out", out, "--json"], check=True, capture_output=True)  # fmt: skip
+    with tarfile.open(case / generate.REPORT) as tar:
+        tar.extractall(out, filter="data")
+    logs = tmp_path / "logs"
+    script = generate.group_check_sh(bundle, found, "unclassified").replace("/logs/verifier", str(logs))
+    script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
+    subprocess.run(["bash", "-c", script], check=True)
+    assert json.loads((logs / "reward.json").read_text()) == {"reward": 1.0}
+
+
+def test_a_group_check_never_writes_through_a_link_the_analyst_planted(tmp_path: Path) -> None:
+    """Review (security, PR 1125): the check writes as root, so a link the analyst left at a log
+    file must not carry that write elsewhere; the files are replaced, never followed."""
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    bundle = json.loads(json.dumps(BUNDLE))
+    bundle["agent"] |= {"home": str(tmp_path / "home"), "skills_dir": str(tmp_path / "skills"),
+                        "python": sys.executable}  # fmt: skip
+    logs, victim = tmp_path / "logs", tmp_path / "victim"
+    logs.mkdir()
+    victim.write_text("keep")
+    (logs / "plan.json").symlink_to(victim)
+    (logs / "reward.json").symlink_to(victim)
+    script = generate.group_check_sh(bundle, found, "unclassified").replace("/logs/verifier", str(logs))
+    script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
+    subprocess.run(["bash", "-c", script], capture_output=True)
+    assert victim.read_text() == "keep"
+    assert not (logs / "reward.json").is_symlink()
+    assert json.loads((logs / "reward.json").read_text()) == {"reward": 0.0}
+
+
+#: Cases with their inputs written locally by snapshot.py, whose plan can be run again here.
+STAGED = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.LOCAL_INPUTS}"))
+
+
+@pytest.mark.parametrize("case", STAGED, ids=[p.name for p in STAGED])
+def test_each_cases_steps_are_the_skills_plan_for_its_inputs_now(case: Path) -> None:
+    """Review (Sonnet, 2026-10-20): the steps come from a recorded plan.json while a trial runs
+    the live plan, so a skill change to its grouping must fail here until the case is replanned."""
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    live = _snapshot_module().plan_facts(found, generate.case_facts(case), case / generate.LOCAL_INPUTS)
+    stamps = {"plan_producer": f"run-analysis@{found.version}", "plan_inputs": generate.pointer_manifest(case)}
+    assert live | stamps == generate.load_plan(case), f"replan it: snapshot.py --replan {case}"
 
 
 def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:
@@ -672,10 +1153,11 @@ def test_recorded_cases_keep_inputs_outside_replaceable_skills() -> None:
         if not (folder / "case.toml").is_file():
             continue
         case = generate.load_case(folder, found)
-        instruction = generate.instruction(found, case, bundle)
-        task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False))
-        assert f"--recorded {inputs}" in instruction
-        assert f"--inputs {inputs}" in task["verifier"]["collect"][0]["command"]
+        plan = generate.load_plan(folder)
+        setup = generate.setup_sh(bundle, found, case, plan)
+        task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False, generate.steps(plan)))
+        assert f"--recorded {inputs}" in setup
+        assert f"--inputs {inputs}" in task["steps"][-1]["verifier"]["collect"][0]["command"]
     assert f"COPY inputs/ {inputs}/" in generate.agent_dockerfile(bundle, shared, found)
 
 
@@ -685,7 +1167,8 @@ def test_recorded_case_build_hosts_are_unique() -> None:
     found = generate.plugin("run-analysis", generate.PACKAGE.parent)
     folder = next(p for p in sorted(generate.CASES.iterdir()) if (p / "case.toml").is_file())
     case = generate.load_case(folder, found)
-    task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False))
+    layout = generate.steps(generate.load_plan(folder))
+    task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False, layout))
     hosts = task["metadata"]["ge"]["build_network"]["allowed_hosts"]
     assert len(hosts) == len(set(hosts))
 

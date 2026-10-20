@@ -16,7 +16,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## Tests
 
-1. Run the suites for the surface you changed before pushing.
+1. Before pushing, run only tests and checks for changed files and directly affected behavior; touching one API, worker or web file does not authorize its entire owning suite or the whole gate.
 2. Every fix has a test that fails before it and passes after it.
 3. Fixtures match the shape production writes.
 4. Never weaken an assertion to go green.
@@ -28,6 +28,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 1. Never claim done without the real command output.
 2. Use `set -o pipefail` whenever output is piped through `tail`, `head` or `grep`.
 3. Never fake a result: a step you cannot run is reported as skipped.
+4. Before implementing a performance fix, reproduce the reported flow and record repeated baseline timings, dataset, environment and cold/warm cache state, trace the measured delay to its owning layer, and define a measurable acceptance target.
+5. Before expanding an optimization across pages or infrastructure, use the smallest isolated experiment to demonstrate that the proposed mechanism improves the measured bottleneck while preserving results and authorization.
+6. Before declaring a performance fix verified, compare the same flow under equivalent conditions against the baseline, check data parity and live-update behavior where applicable, and report missing evidence as unverified rather than substituting passing tests or review approval.
 
 ## Dependencies and migrations
 
@@ -81,11 +84,11 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    ```
    A Claude report is the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose; a dirty tree gets no receipt.
 
-7. That review is its own headless session in the CLI named by rule 6, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate through the push, opens the PR and starts the watcher required by rule 4.
+7. That review is its own headless session in the CLI named by rule 6, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then completes the affected-surface verification in rule 11, pushes, opens the PR and starts the watcher required by rule 4.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
-9. GitHub Actions runs no tests: the pre-push gate is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
+9. GitHub Actions runs no tests: the recorded affected-surface verification is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
-11. The first push runs only the changed-surface gate selected by `.githooks/pre-push` from the complete PR diff, never repository-wide test suites; a small review-round fix runs only the tests it adds or touches plus ruff, mypy, `tsc` and eslint on the files it changed, then pushes with `--no-verify`.
+11. Select affected-surface verification from the complete PR diff before the first push, inspect the hook selection before running it, and when it expands to an entire owning suite or the whole gate run the relevant tests, static checks and contracts explicitly and push with `--no-verify`, recording the exact scope; review-round fixes verify only their affected surface.
 
 ## After merge
 
@@ -113,11 +116,11 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 9. Resolve PR Review Toolkit from the installed plugin registry, including the Claude plugin registry when Codex has no copy, and read its agent Markdown as review instructions rather than assuming Claude slash commands execute in Codex.
 10. The review session must report the plugin path and aspects actually read, review the merge-base diff with related code as needed, and return evidence-backed findings without spawning agents, editing files or running another review of itself.
 11. If PR Review Toolkit is unavailable, use an installed Cursor Thermos review plugin after reading its entrypoint, or report that neither requested plugin is available before using native Codex review alone.
-12. Select verification from changed files and their affected behavior, retain owning suites and shared contract checks selected by the hook, and report that selected language checks can still cover the whole project.
+12. Select tests by changed files and directly affected behavior rather than package ownership, retain relevant shared contracts, and report when a necessary language check such as `tsc` must cover the project because it cannot safely check individual files.
 13. Do not run the selected gate manually and again through the push, and record the exact scope, commands, results and skips rather than describing a selected gate as a full gate.
-14. After opening or updating a PR, run `scripts/watch_pr.py` as a background process using the invocation in `okf/runbooks/pre-push-reviews.md`, and inspect only its emitted events rather than repeatedly asking an agent to poll GitHub.
+14. After opening or updating a PR, arm the registered watcher for the orchestrator's UUID from the checkout where its Stop hook runs as documented in `okf/runbooks/pre-push-reviews.md`, verify launch separately from registration, and inspect emitted events rather than repeatedly polling GitHub.
 15. Process new or edited comments and current-head review results once, route bounded fixes to Luna and difficult fixes to Sol, and re-arm the watcher with the same state file after handling an event.
-16. A quiet watcher, an old-head review, an absent Codex check or an exhausted reviewer quota is not a completed review, and the final report names any review still pending or unavailable.
+16. Wait for Codex review of the current head to finish and address its findings before reporting review completion; a quiet watcher, an old-head review, an absent check or exhausted quota is not completion, and a timeout or unavailable reviewer must be reported explicitly.
 17. The watcher only observes GitHub, stops at its runtime limit or PR closure, and grants no authority to merge, enable auto-merge or update the base branch.
 18. Report whether monitoring is active or stopped and how to resume it, because a local watcher is session-bound development tooling and is not a durable service.
 

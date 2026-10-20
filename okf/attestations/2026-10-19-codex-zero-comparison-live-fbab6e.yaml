@@ -1,0 +1,79 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: reread
+  status: pass
+  method: "Read the full Zero architecture note against schema, named queries, bridge, worker, source invalidation migration, preparation service, publication upgrade and focused parity/race/security tests; runtime/browser rollout remains separate."
+  details: "Added viewer-scoped comparison pages, bounded live generation rebuilds, revocation/purge and existing-pilot rollout requirements."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for OpenAPI, sync, authorization, projections, models and schemas and inspected generated OpenAPI/model export/schema-test diff: only comparison sync DTOs, model export and derived JSON allowlist changed; these notes were not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for OpenAPI, sync, authorization, projections, models and schemas and inspected generated OpenAPI/model export/schema-test diff: only comparison sync DTOs, model export and derived JSON allowlist changed; these notes were not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for OpenAPI, sync, authorization, projections, models and schemas and inspected generated OpenAPI/model export/schema-test diff: only comparison sync DTOs, model export and derived JSON allowlist changed; these notes were not re-read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for OpenAPI, sync, authorization, projections, models and schemas and inspected generated OpenAPI/model export/schema-test diff: only comparison sync DTOs, model export and derived JSON allowlist changed; these notes were not re-read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for OpenAPI, sync, authorization, projections, models and schemas and inspected generated OpenAPI/model export/schema-test diff: only comparison sync DTOs, model export and derived JSON allowlist changed; these notes were not re-read in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for OpenAPI, sync, authorization, projections, models and schemas and inspected generated OpenAPI/model export/schema-test diff: only comparison sync DTOs, model export and derived JSON allowlist changed; these notes were not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for OpenAPI, sync, authorization, projections, models and schemas and inspected generated OpenAPI/model export/schema-test diff: only comparison sync DTOs, model export and derived JSON allowlist changed; these notes were not re-read in full."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for observability, metrics and snapshots and read run-observability.ts diff: exports existing snapshotReport and clones its jobs map before adapting it; numeric/scoring calculations are unchanged. Full implementation/math notes were not re-read."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for observability, metrics and snapshots and read run-observability.ts diff: exports existing snapshotReport and clones its jobs map before adapting it; numeric/scoring calculations are unchanged. Full implementation/math notes were not re-read."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for builder, staging, shared web, archives and backup references; read builder diff adding only comparison.ts to staged shared Zero sources. Image identities, CLI wheel/source chain and dump behavior are unchanged; full notes were not re-read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for builder, staging, shared web, archives and backup references; read builder diff adding only comparison.ts to staged shared Zero sources. Image identities, CLI wheel/source chain and dump behavior are unchanged; full notes were not re-read."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:40:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for builder, staging, shared web, archives and backup references; read builder diff adding only comparison.ts to staged shared Zero sources. Image identities, CLI wheel/source chain and dump behavior are unchanged; full notes were not re-read."

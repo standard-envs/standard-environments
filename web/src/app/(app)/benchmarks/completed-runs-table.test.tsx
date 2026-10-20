@@ -15,7 +15,7 @@ import {
   CompletedRunsTable,
   runContinuationLabel,
   runSkillOverlayLabel,
-  runSamplingValues,
+  runSamplingLabel,
   runModelLabel,
   runReasoningLabel,
 } from "./completed-runs-table";
@@ -67,28 +67,32 @@ describe("runModelLabel", () => {
       named,
     );
   });
-  it("names a gateway-routed self-hosted model once", () => {
-    const nemotron = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
-    const configuration = {
-      digest: "sha256:" + "b".repeat(64),
-      modelProvider: "self-hosted",
-      modelName: `unsloth/${nemotron}`,
-      modelQuantization: "UD-Q4_K_XL",
-      harness: "codex",
-      harnessVersion: "0.163.0",
-      reasoningEffort: "on",
-      agentOptions: {},
-      judge: { backend: "none", model: "", effort: "", modelQuantization: null },
-    } as unknown as NonNullable<Run["evaluationConfigurations"]>[number];
-    expect(
-      runModelLabel(
-        run({
-          model: `openai/self-hosted/unsloth/${nemotron}`,
-          modelQuantization: "UD-Q4_K_XL",
-          evaluationConfigurations: [configuration],
-        }),
-      ),
-    ).toBe(`${nemotron} · UD-Q4_K_XL`);
+});
+
+describe("self-hosted model cell", () => {
+  const NEMOTRON = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
+  // Shapes the `/runs` rows carry for a codex run and its resolved configuration.
+  const codex = () => run({
+    agent: "codex",
+    model: `openai/self-hosted/unsloth/${NEMOTRON}`,
+    modelQuantization: "UD-Q4_K_XL",
+    modelSampling: { temperature: 0.65, top_p: 0.95 },
+    evaluationConfigurations: [{
+      digest: "sha256:" + "b".repeat(64), modelProvider: "self-hosted", modelName: `unsloth/${NEMOTRON}`,
+      modelQuantization: "UD-Q4_K_XL", harness: "codex", harnessVersion: "0.163.0", reasoningEffort: "provider_default",
+      agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null },
+    }],
+  });
+
+  it("names a routed self-hosted model once", () => {
+    expect(runModelLabel(codex())).toBe(`${NEMOTRON} · UD-Q4_K_XL`);
+  });
+
+  it("keeps the frozen settings behind a toggle", async () => {
+    renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[codex()]} />);
+    expect(screen.queryByText("temperature 0.65 · top_p 0.95")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: `${NEMOTRON} · UD-Q4_K_XL` }));
+    expect(screen.getByText("temperature 0.65 · top_p 0.95")).toBeInTheDocument();
   });
 });
 
@@ -129,10 +133,7 @@ describe("runReasoningLabel", () => {
   });
 });
 
-/** The cell's settings as one line, or null when the run froze none. */
-const runSamplingLabel = (run: Run) => runSamplingValues(run).join(" · ") || null;
-
-describe("runSamplingValues", () => {
+describe("runSamplingLabel", () => {
   it("names the sampling a run froze and stays silent for the server default", () => {
     expect(runSamplingLabel(run())).toBeNull();
     expect(runSamplingLabel(run({ modelSampling: {} }))).toBeNull();
@@ -474,6 +475,19 @@ it.each([false, true])("renders token totals with partial coverage %s", (partial
   expect(screen.getByText(`Input: 1,000${coverage}`)).toBeInTheDocument();
   expect(screen.getByText(`Output: 50${partial ? " · partial (5/8 trajectories)" : ""}`)).toBeInTheDocument();
   expect(screen.getByText("Cached input: 100 · partial (3/8 trajectories)")).toBeInTheDocument();
+});
+
+/** The Tokens cell opens from the same arrow as the Model cell, not the browser's marker. */
+it("opens the token breakdown from an arrow in place of the default marker", () => {
+  const metrics = retainedMetricsSchema.parse({
+    total_trajectories: 1, observed_trajectories: 1,
+    known_prompt_tokens: 1000, prompt_tokens_covered_trajectories: 1,
+    known_completion_tokens: 50, completion_tokens_covered_trajectories: 1,
+  });
+  renderTable(<CompletedRunsTable ariaLabel="Token arrow" runs={[run({ retainedMetrics: metrics })]} />);
+  const summary = screen.getByText("1,050 total").closest("summary")!;
+  expect(summary).toHaveClass("list-none");
+  expect(summary.querySelectorAll("svg")).toHaveLength(2);
 });
 
 /** Unknown inventory prevents a complete total even when known counts match. */
@@ -955,16 +969,4 @@ it("breaks equal-score ties by trial ID and reports fractional grades as non-pas
   expect(screen.getByText("120 total")).toBeInTheDocument();
   expect(screen.getByText("$0.20")).toBeInTheDocument();
   expect(screen.getAllByText("0.00%")).toHaveLength(3);
-});
-
-/** The model's name shows alone; its frozen settings open on a click, one per line. */
-it("folds a run's frozen settings under its model name", async () => {
-  const user = userEvent.setup();
-  renderTable(<CompletedRunsTable ariaLabel="Settings" runs={[run({ modelSampling: { temperature: 0.6, top_p: 0.95 }, modelParallelSlots: 1 })]} />);
-  const details = screen.getByText("temperature 0.6").closest("details")!;
-  expect(details).not.toHaveAttribute("open");
-  expect(screen.getByText("top_p 0.95").closest("details")).toBe(details);
-  expect(screen.getByText("lanes 1").closest("details")).toBe(details);
-  await user.click(within(details).getByText(LEGACY));
-  expect(details).toHaveAttribute("open");
 });

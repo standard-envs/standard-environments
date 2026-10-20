@@ -1,3 +1,4 @@
+import { comparisonReplica, comparisonRow } from "@/lib/zero-comparison.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -19,6 +20,9 @@ import * as taskQaApi from "@/data/task-qa-client";
 
 import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
+
+const synced = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
 
 const routerPush = vi.hoisted(() => vi.fn());
 const routerReplace = vi.hoisted(() => vi.fn());
@@ -75,6 +79,7 @@ import {
 } from "./custom-benchmark-detail.test-support";
 
 beforeEach(() => {
+  synced.zero = undefined;
   // No repository keeps these benchmarks, so the repository panel stays empty.
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -1802,4 +1807,67 @@ it("keeps sharing but hides deletion for an owner without write capability", asy
   await userEvent.setup().click(await screen.findByRole("button", { name: "Benchmark actions" }));
   expect(screen.getByRole("menuitem", { name: "Share…" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Delete…" })).not.toBeInTheDocument();
+});
+
+/** Snapshot display stays usable while fresh REST permissions are unresolved. */
+it("renders the ready synced benchmark header and leaderboard while its detail GET stalls", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const replica = comparisonReplica((args) => ({ ...comparisonRow(args, 120, 81, 1, "dev-contributor"), benchmarkId: BENCHMARK_ID,
+    document: { ...comparisonRow(args).document, benchmark: { ...comparisonRow(args).document.benchmark, benchmark_id: BENCHMARK_ID } } }));
+  synced.zero = replica;
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockImplementation(() => new Promise(() => {}));
+  renderDetail("leaderboard");
+  expect(await screen.findByRole("heading", { name: "Synced private benchmark" })).toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Create group" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();
+  expect(leaderboardApi.fetchLeaderboardGroupsSummary).not.toHaveBeenCalled();
+  expect(leaderboardApi.fetchBenchmarkLeaderboard).not.toHaveBeenCalled();
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByRole("heading", { name: "Synced private benchmark" })).not.toBeInTheDocument();
+  vi.unstubAllEnvs();
+});
+
+/** A REST request issued before removal cannot reauthorize the new fallback observer. */
+it("ignores a late pre-revocation detail response and waits for fresh REST authority", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  synced.zero = replica;
+  let oldResponse!: (value: customBenchmarksApi.CustomBenchmark) => void;
+  let freshResponse!: (value: customBenchmarksApi.CustomBenchmark) => void;
+  const detail = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark")
+    .mockImplementationOnce(() => new Promise((resolve) => { oldResponse = resolve; }))
+    .mockImplementation(() => new Promise((resolve) => { freshResponse = resolve; }));
+  renderDetail("leaderboard");
+  expect(await screen.findByRole("heading", { name: "Synced private benchmark" })).toBeInTheDocument();
+  await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(detail).toHaveBeenCalledTimes(2));
+  await act(async () => { oldResponse(customBenchmark({ name: "Stale private response", canEdit: true, canShare: true })); });
+  expect(screen.queryByRole("heading", { name: "Stale private response" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();
+  await act(async () => { freshResponse(customBenchmark({ name: "Fresh authorized response", canEdit: true, canShare: true })); });
+  expect(await screen.findByRole("heading", { name: "Fresh authorized response" })).toBeInTheDocument();
+  vi.unstubAllEnvs();
+});
+
+it("shares one live comparison subscription and renewal between header and leaderboard", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  serve([member(1)]);
+  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  synced.zero = replica;
+  const fetcher = vi.fn<(path: string) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  const view = renderDetail("leaderboard");
+  try {
+    expect(await screen.findByRole("heading", { name: "Synced private benchmark" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect({ subscriptions: replica.requests.length,
+      renewals: fetcher.mock.calls.filter(([path]) => String(path).endsWith("/sync/comparisons/renew")).length,
+    }).toEqual({ subscriptions: 1, renewals: 1 });
+  } finally { view.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
 });

@@ -4339,6 +4339,98 @@
         "title": "CodexModelJobEnvSelectors",
         "type": "object"
       },
+      "ComparisonRenewal": {
+        "description": "Mounted keys only; callers cannot renew another viewer's prepared data.",
+        "properties": {
+          "requestKeys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Requestkeys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requestKeys"
+        ],
+        "title": "ComparisonRenewal",
+        "type": "object"
+      },
+      "ComparisonSelection": {
+        "additionalProperties": false,
+        "description": "A stable bounded viewport whose defaults require no previous settings read.",
+        "properties": {
+          "benchmarkId": {
+            "format": "uuid",
+            "title": "Benchmarkid",
+            "type": "string"
+          },
+          "candidateIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidateids"
+          },
+          "groupId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groupid"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "partitionId": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partitionid"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "benchmarkId"
+        ],
+        "title": "ComparisonSelection",
+        "type": "object"
+      },
       "CompletedRoundMemberRead": {
         "description": "One trial counted in a completed round, with the job and run group it ran in.",
         "properties": {
@@ -23081,6 +23173,14 @@
       "SyncAuthorizationRequest": {
         "description": "A bounded set; empty requests still revalidate the caller's identity.",
         "properties": {
+          "comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonSelection"
+            },
+            "maxItems": 8,
+            "title": "Comparisons",
+            "type": "array"
+          },
           "resources": {
             "items": {
               "$ref": "#/components/schemas/SyncResource"
@@ -40793,6 +40893,50 @@
           }
         },
         "summary": "Authorize",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/sync/comparisons/renew": {
+      "post": {
+        "description": "Keep active subscriptions live without an expensive page GET or render gate.",
+        "operationId": "renewComparisonReads",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonRenewal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Renewcomparisonreads",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Comparison Reads",
         "tags": [
           "sync"
         ]

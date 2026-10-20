@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Validate each task analysis against the error-type registry and the index, and write ledger.tsv.
+Exit 0 when every task that ran has a valid analysis, 1 with one numbered line per problem."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import ra_common
+from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
+
+FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+#: Facts a script owns; an analysis that states one could disagree with the index.
+SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
+LEDGER_COLUMNS = ("task_id", "task", "capability", "state", "problems", "analysis_path")
+
+
+def parse_block(text: str) -> dict[str, Any]:
+    """The last fenced json block of an analysis, or a ValueError saying what to fix."""
+    blocks = FENCED_JSON_RE.findall(text)
+    if not blocks:
+        raise ValueError("has no fenced json block: end the file with ```json ... ``` holding the typed fields")
+    try:
+        block = json.loads(blocks[-1])
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"last json block is not valid JSON ({exc.msg} at line {exc.lineno} of the block)") from None
+    if not isinstance(block, dict):
+        raise ValueError("last json block must be a JSON object")  # noqa: TRY004 - callers report every parse problem as ValueError
+    return block
+
+
+def _strings(value: Any) -> bool:
+    """Whether *value* is a list of strings."""
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _suggestions(block: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The block's suggestions, or None when they are not a list of objects."""
+    suggestions = block.get("suggestions", [])
+    if not isinstance(suggestions, list) or not all(isinstance(s, dict) for s in suggestions):
+        return None
+    return suggestions
+
+
+#: A cost, token or time figure as the usage table prints it ($1.45, 96%, 15.8M, 243k, 29.7 minutes), so a
+#: model name such as gpt-5 does not count as citing a number.
+USAGE_NUMBER = re.compile(r"\$\d|\d(?:\.\d+)?\s*(?:%|[MkK]\b|min(?:utes?)?\b|hours?\b|seconds?\b|tokens?\b)")
+
+
+def check_loop(
+    block: dict[str, Any],
+    prior: list[dict[str, Any]],
+    wheres: tuple[str, ...] = ra_common.SUGGESTION_WHERE,
+    limit: int | None = ra_common.MAX_SUGGESTIONS,
+) -> list[str]:
+    """Problems with the analysis's suggestions and its verdicts on the earlier ones."""
+    problems: list[str] = []
+    suggestions = _suggestions(block)
+    if suggestions is None:
+        problems.append("suggestions must be a list of objects")
+        suggestions = []
+    if limit is not None and len(suggestions) > limit:
+        problems.append(f"suggestions holds at most {limit}, most useful first")
+    # Said where the refusal is, so an analyst that suggests an agent change learns where it goes.
+    moved = "" if "agent_setup" in wheres else "; how the agent works goes in `misses` as a habit"
+    for number, suggestion in enumerate(suggestions, start=1):
+        if suggestion.get("where") not in wheres:
+            problems.append(f"suggestion {number}: where must be one of: {', '.join(wheres)}{moved}")
+        for name in ("change", "expect"):
+            value = suggestion.get(name)
+            if not isinstance(value, str) or not value.strip():
+                problems.append(f"suggestion {number}: {name} must be one sentence")
+        change = suggestion.get("change")
+        if (
+            suggestion.get("where") == ra_common.RUN_SETUP
+            and isinstance(change, str)
+            and not USAGE_NUMBER.search(change)
+        ):
+            problems.append(f"suggestion {number}: a run_setup change cites the cost, token or time number it rests on")
+    verdicts = block.get("verdicts", [])
+    if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
+        return [*problems, "verdicts must be a list of objects, one per earlier suggestion"]
+    expected = [item["id"] for item in prior]
+    given = [verdict.get("id") for verdict in verdicts]
+    problems += [f"needs a verdict on earlier suggestion {item}" for item in expected if item not in given]
+    problems += [
+        f"gives a verdict on {item}, which is not an earlier suggestion for this task"
+        for item in given
+        if item not in expected
+    ]
+    repeats = Counter(item for item in given if isinstance(item, str))
+    problems += [f"verdict on {item} appears more than once" for item in sorted(repeats) if repeats[item] > 1]
+    for verdict in verdicts:
+        if verdict.get("verdict") not in ra_common.VERDICTS:
+            problems.append(f"verdict on {verdict.get('id')} must be one of: {', '.join(ra_common.VERDICTS)}")
+        elif not isinstance(verdict.get("evidence"), str) or not verdict["evidence"].strip():
+            problems.append(f"verdict on {verdict.get('id')} needs evidence from this run")
+    return problems
+
+
+def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
+    """Problems with the analysis's `misses`: each a known cause and, where it carries one, a habit."""
+    misses = block.get("misses")
+    if not isinstance(misses, list) or not all(isinstance(m, dict) for m in misses):
+        return ["misses must be a list of objects, empty when nothing was missed"]
+    problems: list[str] = []
+    for number, miss in enumerate(misses, start=1):
+        cause, habit = miss.get("cause"), miss.get("habit", "")
+        if not isinstance(cause, str) or cause not in causes:
+            problems.append(f"miss {number}: cause must be one of: {', '.join(causes)}")
+        elif not isinstance(habit, str):
+            problems.append(f"miss {number}: habit must be a string")
+        elif causes[cause]["habit"] and not habit.strip():
+            problems.append(f"miss {number}: cause `{cause}` needs the habit that would have caught it")
+    return problems
+
+
+def check_run_block(
+    text: str, habits: list[tuple[str, str, str]], task_count: int, prior: list[dict[str, Any]]
+) -> list[str]:
+    """Problems with the master summary's block: each run suggestion cites the recorded habits it
+    merges by id, from enough tasks, and each earlier run suggestion gets a verdict."""
+    try:
+        block = parse_block(text)
+    except ValueError as exc:
+        return [str(exc)]
+    problems = check_loop(block, prior, ra_common.RUN_SUGGESTION_WHERE, limit=None)
+    need = min(ra_common.RUN_SUGGESTION_TASKS, task_count)
+    rows = {ra_common.habit_id(number): row for number, row in enumerate(habits, start=1)}
+    for number, suggestion in enumerate(_suggestions(block) or [], start=1):
+        if suggestion.get("where") == ra_common.RUN_SETUP:
+            continue
+        cited = suggestion.get("habits")
+        if not isinstance(cited, list) or not cited or not _strings(cited):
+            problems.append(f"suggestion {number}: habits must list the ids (H1, H2...) of the habits it merges")
+            continue
+        unknown = [habit for habit in cited if habit not in rows]
+        if unknown:
+            problems.append(f"suggestion {number}: no recorded habit has the id {', '.join(unknown)}")
+        elif len({rows[habit][0] for habit in cited}) < need:
+            problems.append(f"suggestion {number}: the habits it merges come from fewer than {need} tasks")
+    return problems
+
+
+def check_observations(entry: dict[str, Any], out: Path) -> list[str]:
+    """Validate optional behavior metadata and require explicit evidence locators."""
+    observations = entry.get("observations", [])
+    if not isinstance(observations, list):
+        return ["observations must be a list"]
+    problems = []
+    for observation in observations:
+        if not isinstance(observation, dict):
+            problems.append("observation must be an object")
+            continue
+        if not all(isinstance(observation.get(key), str) and observation[key].strip() for key in ("kind", "finding")):
+            problems.append("observation needs kind and finding strings")
+        if observation.get("basis") not in ("observed", "inferred"):
+            problems.append("observation basis must be observed or inferred")
+        evidence = observation.get("evidence")
+        if not isinstance(evidence, list) or not evidence:
+            problems.append("observation needs evidence locators")
+            continue
+        for ref in evidence:
+            if not isinstance(ref, dict):
+                problems.append("observation evidence must be an object")
+                continue
+            path = ref.get("path")
+            if not isinstance(path, str) or not path.startswith(("raw/", "facts/")) or ".." in Path(path).parts:
+                problems.append("observation evidence path must be relative to raw/ or facts/")
+            else:
+                try:
+                    evidence_file = (out / path).resolve(strict=True)
+                    retained = evidence_file.is_relative_to(out.resolve()) and evidence_file.is_file()
+                except (OSError, ValueError, RuntimeError):
+                    retained = False
+                if not retained:
+                    problems.append("observation evidence must identify a retained file under the analysis output")
+            if not isinstance(ref.get("locator"), str) or not ref["locator"].strip():
+                problems.append("observation evidence needs a locator")
+    return problems
+
+
+def check_analysis(
+    text: str,
+    task_id: str,
+    executions: list[dict[str, Any]],
+    registry: dict[str, Any],
+    prior: list[dict[str, Any]] | None = None,
+    *,
+    out: Path,
+    causes: dict[str, Any],
+    wheres: tuple[str, ...] = ra_common.TASK_SUGGESTION_WHERE,
+) -> list[str]:
+    """Every problem in one task's analysis; an empty list means it is valid."""
+    try:
+        block = parse_block(text)
+    except ValueError as exc:
+        return [str(exc)]
+    problems = [f"states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in block]
+    if block.get("task_id") != task_id:
+        problems.append(f"task_id must be {task_id}")
+    for name in ("what_changed", "improvement"):
+        if not isinstance(block.get(name), str):
+            problems.append(f"{name} must be a string")
+    problems += check_loop(block, prior or [], wheres)
+    problems += check_misses(block, causes)
+    entries = block.get("executions")
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        return [*problems, "executions must be a list of objects, one per execution"]
+    held = {e["execution_id"]: e for e in executions}
+    ids = [entry.get("execution_id") for entry in entries]
+    named = {execution_id for execution_id in ids if isinstance(execution_id, str)}
+    problems += [f"missing execution {execution_id}" for execution_id in held if execution_id not in named]
+    counts = Counter(execution_id for execution_id in ids if isinstance(execution_id, str))
+    problems += [
+        f"execution {execution_id} appears more than once" for execution_id in sorted(named) if counts[execution_id] > 1
+    ]
+    for entry in entries:
+        execution_id = entry.get("execution_id")
+        if not isinstance(execution_id, str):
+            problems.append(f"execution_id must be a string, got {json.dumps(execution_id)}")
+            continue
+        if execution_id not in held:
+            problems.append(f"names execution {execution_id}, which the index does not hold for this task")
+            continue
+        where = f"execution {execution_id}"
+        problems += [f"{where}: {message}" for message in check_observations(entry, out)]
+        problems += [
+            f"{where} states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry
+        ]
+        error_type = entry.get("error_type") or None
+        if error_type is not None and not isinstance(error_type, str):
+            problems.append(f"{where}: error_type must be a string naming one cause, one of: {', '.join(registry)}")
+        elif held[execution_id]["passed"]:
+            if error_type:
+                problems.append(f"{where} passed, so its error_type must be empty")
+        elif error_type is None:
+            problems.append(
+                f"{where} has no recorded pass and needs an error_type "
+                f"(unknown with an error_reason for missing grading evidence), one of: {', '.join(registry)}"
+            )
+        elif error_type not in registry:
+            problems.append(f"{where} has error_type `{error_type}`, which is not one of: {', '.join(registry)}")
+        elif error_type == "unknown" and not str(entry.get("error_reason") or "").strip():
+            problems.append(f"{where} uses `unknown`, which needs an error_reason saying what was checked")
+        for name in ("strengths", "weaknesses"):
+            if not _strings(entry.get(name)):
+                problems.append(f"{where}: {name} must be a list of strings")
+        if not isinstance(entry.get("failure_mode", ""), str):
+            problems.append(f"{where}: failure_mode must be a string")
+    return problems
+
+
+def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str]]]:
+    """Each task that ran mapped to its state (pending, valid or invalid) and its problems;
+    drafts are promoted first, since every reader passes through here."""
+    ra_common.promote_drafts(out, index)
+    registry = ra_common.load_config("error-types.toml")
+    causes = ra_common.load_config("miss-causes.toml")
+    wheres = ra_common.task_suggestion_where(index)
+    prior = ra_common.prior_suggestions(out)
+    results: dict[str, tuple[str, list[str]]] = {}
+    for task_id, executions in ra_common.rounds(index).items():
+        if not executions:
+            continue
+        path = out / ra_common.analysis_path(index, task_id)
+        if not path.is_file():
+            results[task_id] = ("pending", ["no analysis file yet"])
+            continue
+        earlier = prior.get(index["tasks"][task_id]["name"], [])
+        text = path.read_text(encoding="utf-8")
+        problems = check_analysis(text, task_id, executions, registry, earlier, out=out, causes=causes, wheres=wheres)
+        results[task_id] = ("invalid" if problems else "valid", problems)
+    return results
+
+
+def write_ledger(out: Path, index: dict[str, Any], results: dict[str, tuple[str, list[str]]]) -> None:
+    """Record each task's state as of this check."""
+    lines = ["\t".join(LEDGER_COLUMNS)]
+    for task_id, (state, problems) in results.items():
+        task = index["tasks"][task_id]
+        row = (
+            task_id,
+            task["name"],
+            task["capability_key"],
+            state,
+            str(len(problems) if state == "invalid" else 0),
+            ra_common.analysis_path(index, task_id),
+        )
+        lines.append("\t".join(row))
+    ra_common.write_text(out / "ledger.tsv", "\n".join(lines) + "\n")
+
+
+@cli
+def main(argv: list[str] | None = None) -> int:
+    """Check every task analysis under an output folder."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--out", required=True, type=Path, help="output folder holding run.json")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    index = ra_common.load_index(args.out)
+    results = check_all(args.out, index)
+    write_ledger(args.out, index, results)
+    problems = [
+        {"task_id": task_id, "analysis_path": ra_common.analysis_path(index, task_id), "message": message}
+        for task_id, (_, messages) in results.items()
+        for message in messages
+    ]
+    states = [state for state, _ in results.values()]
+    payload = {state: states.count(state) for state in ("valid", "invalid", "pending")} | {"problems": problems}
+    lines = [f"{number}. {p['analysis_path']}: {p['message']}" for number, p in enumerate(problems, start=1)]
+    emit(payload, args.json, lines or [f"{len(states)} task analyses are valid"])
+    return EXIT_FINDINGS if problems else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())
