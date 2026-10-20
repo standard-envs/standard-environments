@@ -595,8 +595,9 @@ discovery shares the bounded Prompts listing and its explicit 404/409/429 failur
 the generic task-manifest reader retains its per-object cap without that listing policy.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
-For My Tasks and ordinary collections, the task set comes from the proposing
-turn's saved scope, so later evidence changes cannot alter the comparison.
+For My Tasks and ordinary collections, the task set and detached discovery come from
+the proposing turn's saved scope, so later evidence changes cannot alter the comparison
+or spend its discovery allowance on unrelated tasks.
 Comparison preparation reuses detached verified bases, then revalidates conversation,
 proposal and repository identity before saving its frozen arms. Discovery and later
 draft-revision/config reads share one manifest budget and digest cache across both

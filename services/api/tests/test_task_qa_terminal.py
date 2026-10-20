@@ -80,8 +80,9 @@ async def test_failed_reason_survives_history_export_and_feedback(
     assert next_turn["error"] is None
 
 
+@pytest.mark.parametrize("bounded_discovery", [False, True])
 async def test_approved_experiment_uses_proposing_turn_after_selection_changes(
-    client, session, qa, bundle_storage, tmp_path
+    client, session, qa, bundle_storage, tmp_path, monkeypatch, bounded_discovery
 ):
     """A proposal keeps its original task scope when later chat selection moves on."""
     from ge_api.services.authoring import _stored_harbor_digest
@@ -130,11 +131,46 @@ async def test_approved_experiment_uses_proposing_turn_after_selection_changes(
         },
     )
     assert changed.status_code == 200, changed.text
+    reads = []
+    if bounded_discovery:
+        from test_prompt_discovery import _task_configs
+
+        from ge_api import prompt_listing_limits
+        from ge_api.db.tables import DraftRevision, Task, TaskDraft
+
+        original = bundle_storage.get_prefix
+        task = await session.get_one(Task, UUID(context["task_ids"][0]))
+        revision_digest = await session.scalar(
+            sa.select(DraftRevision.manifest_digest)
+            .join(TaskDraft, TaskDraft.current_revision_id == DraftRevision.revision_id)
+            .where(TaskDraft.base_task_id == task.task_id)
+        )
+        assert task.archive_digest is not None and revision_digest is not None
+        manifests = {task.archive_digest, revision_digest}
+        configs = await _task_configs(bundle_storage, [task.archive_digest])
+        allowance = (
+            sum([len(await original(key, 16 * 1024 * 1024 + 1)) for key in manifests])
+            + sum(configs.values())
+            + 1
+        )
+        monkeypatch.setattr(prompt_listing_limits, "MAX_MANIFEST_READ_BYTES", allowance)
+
+        async def observed(key, max_bytes):
+            """Measure comparison manifests/configs, including the unrelated task."""
+            raw = await original(key, max_bytes)
+            if key in manifests or key in configs or key == other.archive_digest:
+                reads.append((key, len(raw)))
+            return raw
+
+        monkeypatch.setattr(bundle_storage, "get_prefix", observed)
     prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
     assert prepared.status_code == 200, prepared.text
     assert prepared.json()["task_ids"] == context["task_ids"]
     assert set(prepared.json()["task_drafts"]) == set(context["task_ids"])
     assert prepared.json()["affected_task_ids"] == context["task_ids"]
+    if bounded_discovery:
+        assert other.archive_digest not in {key for key, _ in reads}
+        assert sum(size for _, size in reads) <= allowance
 
 
 async def test_experiment_refuses_proposal_from_another_session(

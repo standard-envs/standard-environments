@@ -644,6 +644,9 @@ async def experiment(
         raise HTTPException(404, "Proposal not found")
     inputs = None
     if proposal.status == "approved" and not proposal.experiment:
+        turn = await db.get(TaskQaTurn, proposal.turn_id)
+        if turn is None or turn.session_id != session_id:
+            raise HTTPException(404, "Proposal turn not found in this conversation")
         state = approval_state(row, proposal)
         source_identity = (
             await workspace.read_prompt_source_identity(db, row.benchmark_id)
@@ -656,7 +659,7 @@ async def experiment(
             principal,
             github,
             row,
-            row.context,
+            turn.context,
             {change["path"] for change in proposal.changes},
             source_identity=source_identity,
         )
