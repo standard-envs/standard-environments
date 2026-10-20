@@ -64,6 +64,9 @@ def stage(analysis: str, case: Path) -> None:
 def plugin_at(version: str | None, trees: Path) -> Plugin:
     """The run-analysis plugin at *version*, from this repository's history (the newest commit
     holding it), unpacked under *trees* once; the current plugin for its own version or None."""
+    # Review note (gitar, PR 1125): a version names one tree only while every script change bumps it;
+    # nothing under the plugin changed while it was 0.6.0 (#1054 to #1107), so Argon's checker is the
+    # one the app ran. A case recorded on a version with several trees would need its commit in case.toml.
     found = plugin("run-analysis", generate.PACKAGE.parent)
     if version is None or version == found.version:
         return found
