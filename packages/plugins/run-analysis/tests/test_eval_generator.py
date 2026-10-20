@@ -358,6 +358,16 @@ def test_a_group_check_runs_as_the_analyst_not_root(tmp_path: Path) -> None:
     assert users["master"] is None
 
 
+def test_a_master_only_plan_still_fetches_before_its_brief(tmp_path: Path) -> None:
+    """Review (PR 1125): with no group to analyze the master is the first step, so its setup runs
+    the fetch and the plan before writing the master brief, which needs their run.json."""
+    case = _case(tmp_path / "cases", plan=_plan([]))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    setup = (tmp_path / "tasks" / "c" / "steps" / "master" / "workdir" / "setup.sh").read_text()
+    fetch, plan, brief = (setup.find(s) for s in ("ra_fetch.py", "ra_plan.py", "ra_report.py master"))
+    assert -1 < fetch < plan < brief
+
+
 def test_a_single_job_task_grades_its_only_step(tmp_path: Path) -> None:
     """One job has no master: its one group step finishes the report and is the graded step."""
     case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
@@ -411,6 +421,20 @@ def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: 
     (tmp_path / generate.CASE_CRITERIA).write_text(row)
     with pytest.raises(generate.GenerationError, match=message):
         generate.case_criteria(BUNDLE, tmp_path, ROWS)
+
+
+def test_case_toml_keeps_uploaded_report_metadata_as_plain_values() -> None:
+    """Review (PR 1125): a published report's producer, agent and model come from the upload, so a
+    quote or newline in them stays inside its own value instead of adding case fields."""
+    from types import SimpleNamespace
+
+    snapshot = _snapshot_module()
+    spec = SimpleNamespace(kind=snapshot.AnalysisTarget.RUN_GROUP, group_id="g1")
+    target = SimpleNamespace(spec=spec, previous_analysis_id=None)
+    hostile = 'run-analysis@0.7.0"\ntarget = "jobs'
+    report = SimpleNamespace(analysis_id="a1", agent="codex\nsplit = 'x'", model='m"', producer=hostile)
+    facts = tomllib.loads(snapshot.case_toml(target, report))
+    assert facts == {"target": "run_group", "target_ids": ["g1"], "report": "a1", "report_producer": hostile}
 
 
 def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:

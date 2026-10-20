@@ -98,18 +98,21 @@ def target_ids(target: StagingTarget, report: Analysis | None) -> list[str]:
 def case_toml(target: StagingTarget, report: Analysis | None, split: str | None = None) -> str:
     """The case's machine facts: the target the analyst is given and what was staged with it."""
     previous = target.previous_analysis_id
+    # Values go through json.dumps, a valid TOML basic string, since a published report's
+    # producer, agent and model come from its upload.
+    q = json.dumps
     lines = [
         "# Written by snapshot.py beside inputs.cas.toml and scan.json; regenerate them together.",
-        f'target = "{target.spec.kind.value}"',
-        "target_ids = [" + ", ".join(f'"{i}"' for i in target_ids(target, report)) + "]",
-        f'previous = "{previous}"' if previous else "# previous: none staged",
+        f"target = {q(target.spec.kind.value)}",
+        "target_ids = [" + ", ".join(q(i) for i in target_ids(target, report)) + "]",
+        f"previous = {q(str(previous))}" if previous else "# previous: none staged",
     ]
     if report is not None:
-        lines += [f'report = "{report.analysis_id}"  # {report.agent} {report.model}',
+        lines += [f"report = {q(str(report.analysis_id))}  # " + " ".join(f"{report.agent} {report.model}".split()),
                   "# The skill version that wrote the report: its check is the one the report passed.",
-                  f'report_producer = "{report.producer}"']  # fmt: skip
+                  f"report_producer = {q(report.producer)}"]  # fmt: skip
     if split:
-        lines.append(f'split = "{split}"  # a label: do not tune the skill against this case')
+        lines.append(f"split = {q(split)}  # a label: do not tune the skill against this case")
     return "\n".join(lines) + "\n"
 
 
