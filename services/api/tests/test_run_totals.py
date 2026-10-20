@@ -188,3 +188,18 @@ async def test_a_regrade_the_viewer_cannot_see_is_not_counted(client, session, u
     page = await _page(client, task, OWNER, 20)
 
     assert page["grade_counts"] == {str(latest.trial_id): 2}
+
+
+async def test_a_run_the_list_cannot_show_is_not_totalled(client, session, users):
+    """An imported run with no job task is never listed, so it adds nothing."""
+    task, group = await _public_family(session)
+    await _trial(session, group, task, reward=1.0)
+    imported, _trial_row = await _trial(session, group, task, reward=0.0, member=False)
+    # Ingest's shape for an imported Harbor job directory: no job-level task.
+    imported.task_id = None
+    await session.flush()
+    await _project(session, task)
+
+    [total] = (await _page(client, task, OWNER, 20))["configurations"]
+
+    assert (total["trial_count"], total["success_count"]) == (1, 1)

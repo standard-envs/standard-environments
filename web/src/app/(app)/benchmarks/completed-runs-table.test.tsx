@@ -925,7 +925,7 @@ it("does not wait on usage a loaded run never recorded", () => {
 
 /** Rows group on the configuration identity the server totals, so one total backs one row. */
 it("groups runs the server totals as one configuration into one row", () => {
-  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: { task_continuation: true }, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: { continue_until_budget: true }, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
   const first = run({ taskId: "task", taskVersion: 1, jobId: "a", trialIds: ["a1"], trialRewards: { a1: 1 }, evaluationConfigurations: [config], continuation: { applied: ["codex"], unsupported: [] } });
   renderTable(<CompletedRunsTable ariaLabel="One configuration" groupRounds totals={totals("task", "same", { trialCount: 2 })} runs={[first,
     { ...first, jobId: "b", trialIds: ["b1"], continuation: { applied: [], unsupported: ["codex"] } }]} />);

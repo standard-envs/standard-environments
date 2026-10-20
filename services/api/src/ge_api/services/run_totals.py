@@ -105,6 +105,8 @@ async def _configuration_totals(
             # The family names the indexed rows; the version narrows within them.
             sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(families),
             TrialOutcome.task_id == sa.any_(_uuids(task_ids)),
+            # The run list files a run under its job's task, so only those runs count.
+            JobSubmission.task_id == TrialOutcome.task_id,
             TrialOutcome.evaluation_config_digest.is_not(None),
             job_visible_to(principal),
             trial_visible_to(principal),
