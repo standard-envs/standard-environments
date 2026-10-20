@@ -225,3 +225,4 @@ are excluded, but should be included separately if it is pertinant; missing repo
 continue to fail validation.
 
 - [Aikido security findings, 2026-10-05](research/aikido-2026-10-05.md)
+- [Aikido Node dependency findings, 2026-10-20](research/aikido-2026-10-20.md)

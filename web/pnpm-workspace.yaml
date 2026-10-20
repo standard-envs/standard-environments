@@ -1,19 +1,19 @@
 minimumReleaseAge: 20160
 
-# Aikido 48014941; principal approved only these security-release versions.
+# Next 16.4.1 security release (GHSA-2464-fhr4-w9xw, GHSA-673q-mjm6-r5xr); principal approved 2026-10-20.
 minimumReleaseAgeExclude:
-  - next@16.3.8
-  - '@next/env@16.3.8'
-  - '@next/eslint-plugin-next@16.3.8'
-  - '@next/swc-darwin-x64@16.3.8'
-  - '@next/swc-darwin-arm64@16.3.8'
-  - '@next/swc-linux-x64-gnu@16.3.8'
-  - '@next/swc-linux-x64-musl@16.3.8'
-  - '@next/swc-win32-x64-msvc@16.3.8'
-  - '@next/swc-linux-arm64-gnu@16.3.8'
-  - '@next/swc-linux-arm64-musl@16.3.8'
-  - '@next/swc-win32-arm64-msvc@16.3.8'
-  - eslint-config-next@16.3.8
+  - next@16.4.1
+  - '@next/env@16.4.1'
+  - '@next/eslint-plugin-next@16.4.1'
+  - '@next/swc-darwin-x64@16.4.1'
+  - '@next/swc-darwin-arm64@16.4.1'
+  - '@next/swc-linux-x64-gnu@16.4.1'
+  - '@next/swc-linux-x64-musl@16.4.1'
+  - '@next/swc-win32-x64-msvc@16.4.1'
+  - '@next/swc-linux-arm64-gnu@16.4.1'
+  - '@next/swc-linux-arm64-musl@16.4.1'
+  - '@next/swc-win32-arm64-msvc@16.4.1'
+  - eslint-config-next@16.4.1
 
 ignoredBuiltDependencies:
   - sharp
