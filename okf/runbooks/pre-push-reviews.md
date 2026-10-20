@@ -134,7 +134,8 @@ The local process does not promise notifications after the host session exits.
 
 The project `.codex/hooks.json` registers a native command `Stop` hook that starts
 an explicitly armed PR watcher after the orchestrator's turn ends.
-Arm it from the feature checkout with the orchestrator's UUID, never a worker's:
+Arm it from the checkout where the orchestrator's Stop hook runs, using the
+orchestrator's UUID, never a worker's:
 
 ```sh
 python3 scripts/watch_pr_hook.py arm PR_NUMBER \
@@ -143,6 +144,12 @@ python3 scripts/watch_pr_hook.py arm PR_NUMBER \
 ```
 
 Arming only registers the watch; the next trusted `Stop` hook launches it.
+Registration is keyed by checkout and thread, so a session rooted in the main
+checkout cannot discover a registration created from its feature worktree.
+Run `status --thread ORCHESTRATOR_UUID` from the session checkout to verify the
+registration and inspect its PID and JSONL events separately to verify launch.
+If automatic launch is unavailable, start the trusted handler's `run REGISTRATION_PATH`
+as a background process with retained output and report that manual fallback.
 Codex must load and trust the project hook before this lifecycle entrypoint runs.
 Codex 0.163.0 resolves linked-worktree project hooks from the common checkout's
 `.codex` directory; the feature worktree's hook is not discoverable through that

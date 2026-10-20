@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { analyzedTarget, fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroup, fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
+import { analyzeReportKey } from "@/lib/comparison-query-keys";
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
 import type { BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
@@ -638,7 +639,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and an edited group or a Refresh starts over, so a row the leaderboard dropped is not kept.
   const [refreshes, setRefreshes] = useState(0);
-  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
+  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, group.live.document?.source_version, refreshes]);
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
@@ -701,7 +702,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
-    queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace, pickedFor(picked, c.id), c.trialIds?.join(","), group.live.freshAfter, workspace === "metrics" && group.live.document?.metrics[c.id] !== undefined ? group.live.revision : null, comparisonKey],
+    queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, liveRevision: workspace === "metrics" && group.live.document?.metrics[c.id] !== undefined ? group.live.revision : null, comparisonScope: comparisonKey }),
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const raw = workspace === "metrics" ? group.live.document?.metrics[c.id] : undefined;
       if (raw !== undefined) {
@@ -714,8 +715,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     // A row's trial set is fixed, so its metrics never go stale; its analyses do, since a launch adds one.
     staleTime: workspace === "metrics" && c.trialIds ? Infinity : undefined,
     // A new pick keeps this run's current report on screen until the picked one loads.
-    placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: ["analyze-metrics", identity.userId, c.target ?? c.id, workspace] })
-      .findLast(([key, data]) => data !== undefined && key[5] === c.trialIds?.join(",") && key[6] === group.live.freshAfter && key[8] === comparisonKey)?.[1],
+    placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })
+      .findLast(([, data]) => data !== undefined)?.[1],
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   });
   const reports = useQueries({ queries: chosen.map(reportQuery) });

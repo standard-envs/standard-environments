@@ -12,7 +12,7 @@ import { useIdentity } from "@/lib/identity";
 import { useInvalidateZeroReadClient, useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
 const documentSchema = z.object({
-  version: z.literal(1), benchmark: benchmarkWireSchema.transform(benchmarkFromWire),
+  version: z.literal(1), source_version: z.number().int().nonnegative(), benchmark: benchmarkWireSchema.transform(benchmarkFromWire),
   groups: groupsSchema.pick({ archived: true, groups: true }), page: pageSchema,
   metrics: z.record(z.string(), z.unknown()),
 });
@@ -110,7 +110,7 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
     return () => clearTimeout(timer);
   }, [enabled, key]);
   useEffect(() => {
-    if (!enabled || !connected || !requestKey) return;
+    if (!enabled || !connected || !requestKey || denied) return;
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout> | undefined;
     let delay = 1000;
@@ -124,8 +124,9 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ requestKeys: [requestKey] }), signal: controller.signal,
     }).then((response) => {
+      if (controller.signal.aborted) return;
       if ([401, 403, 404].includes(response.status)) {
-        if (response.status !== 404 && zero) invalidateZero(zero);
+        if (zero) invalidateZero(zero);
         setDenial((previous) => previous?.key === key && previous.zero === zero ? previous : { key, zero });
         setSnapshot((previous) => previous?.key === key ? { ...previous, row: undefined, removedAt: previous.removedAt || Date.now() } : previous);
       } else if (!response.ok) throw new Error("Renewal unavailable");
@@ -138,7 +139,7 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
     if (snapshot?.key === key && snapshot.removedAt > 0) renew();
     const timer = setInterval(renew, 60_000);
     return () => { clearInterval(timer); if (retry) clearTimeout(retry); controller.abort(); };
-  }, [enabled, connected, requestKey, key, snapshot?.removedAt, snapshot?.key, zero, invalidateZero]);
+  }, [enabled, connected, requestKey, key, snapshot?.removedAt, snapshot?.key, zero, invalidateZero, denied]);
   const row = enabled && !denied && connected && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
   const freshAfter = snapshot?.key === key ? snapshot.zero !== zero || !connected && snapshot.row ? Infinity : snapshot.removedAt : 0;
   return {
@@ -152,8 +153,10 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
 /** Overlay a ready replica value without persisting it or exposing a pre-revocation REST result. */
 export function comparisonReadResult<T>(query: UseQueryResult<T, Error>, data: T | undefined, freshAfter: number, updating = false, updatedAt = 0): UseQueryResult<T, Error> {
   if (data !== undefined) return { ...query, data, error: null, status: "success", isError: false, isPending: false, isSuccess: true,
-    isLoading: false, isFetching: updating, isPlaceholderData: false, dataUpdatedAt: updatedAt } as UseQueryResult<T, Error>;
+    isLoading: false, isInitialLoading: false, isLoadingError: false, isRefetchError: false, isRefetching: updating,
+    isFetching: updating, fetchStatus: updating ? "fetching" : "idle", isPaused: false, isPlaceholderData: false, dataUpdatedAt: updatedAt } as UseQueryResult<T, Error>;
   if (freshAfter > 0 && query.isPlaceholderData) return { ...query, data: undefined, status: "pending", isSuccess: false,
-    isPending: true, isError: false, error: null, isPlaceholderData: false } as UseQueryResult<T, Error>;
+    isPending: true, isError: false, error: null, isPlaceholderData: false, isRefetchError: false, isLoadingError: false,
+    isRefetching: false, isLoading: query.isFetching, isInitialLoading: query.isFetching } as UseQueryResult<T, Error>;
   return query;
 }

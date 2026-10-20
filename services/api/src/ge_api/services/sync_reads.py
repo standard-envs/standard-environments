@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.comparison_contracts import ComparisonSelection
 from ge_api.db.tables import JobSubmission, RunGroup, Task, Trial
 from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
-from ge_api.services.comparison_reads import ComparisonSelection
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.task_access import visible_to

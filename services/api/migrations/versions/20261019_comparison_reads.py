@@ -53,6 +53,16 @@ INVALIDATE = """
 CREATE FUNCTION dirty_comparison_reads() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE sources text; changed boolean;
 BEGIN
+ IF NOT EXISTS (SELECT 1 FROM sync_authorization_epoch WHERE id=1 AND enabled) THEN
+  -- New benchmarks retain a baseline counter for first-registration races.
+  -- Disabled source writes otherwise skip transition scans and dependency walks.
+  IF TG_TABLE_NAME = 'custom_benchmarks' AND TG_OP = 'INSERT' THEN
+   INSERT INTO comparison_source_versions(benchmark_id)
+    SELECT benchmark_id FROM new_comparison_rows ORDER BY benchmark_id
+   ON CONFLICT(benchmark_id) DO NOTHING;
+  END IF;
+  RETURN NULL;
+ END IF;
  IF TG_OP = 'UPDATE' THEN
   SELECT EXISTS((TABLE old_comparison_rows EXCEPT TABLE new_comparison_rows)
     UNION ALL (TABLE new_comparison_rows EXCEPT TABLE old_comparison_rows))
@@ -110,6 +120,7 @@ BEGIN
   INSERT INTO comparison_source_versions(benchmark_id, version)
    SELECT benchmark_id,1 FROM custom_benchmarks
    WHERE benchmark_id IN (SELECT id FROM dependencies)
+   ORDER BY benchmark_id
   ON CONFLICT(benchmark_id) DO UPDATE
    SET version=comparison_source_versions.version+1
   RETURNING benchmark_id

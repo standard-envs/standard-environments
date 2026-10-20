@@ -280,7 +280,7 @@ async def test_worker_publishes_atomically_and_dirty_lease_never_wins(
         )
     )
 
-    async def racing(source, principal, selection):
+    async def racing(source, principal, selection, **_kwargs):
         """Advance the data generation after the worker has captured its lease."""
         await source.execute(
             sa.update(ComparisonRead).values(generation=ComparisonRead.generation + 1)
@@ -395,7 +395,7 @@ async def test_epoch_change_during_worker_build_never_publishes_old_authority(
         join_transaction_mode="create_savepoint",
     )
 
-    async def racing(source, principal, selection):
+    async def racing(source, principal, selection, **_kwargs):
         """Change authority after the compute lease has captured its epoch."""
         await source.execute(
             sa.update(SyncAuthorizationEpoch).values(

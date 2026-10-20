@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import { useCustomBenchmark } from "@/data/custom-benchmarks-hooks";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { comparisonReplica, comparisonRow, COMPARISON_BENCHMARK } from "./zero-comparison.test-support";
-import { ZeroComparisonProvider, useZeroComparison } from "./zero-comparison";
+import { comparisonReadResult, ZeroComparisonProvider, useZeroComparison } from "./zero-comparison";
 
 const context = vi.hoisted(() => ({ userId: "alice", zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: context.userId } }) }));
@@ -186,4 +186,38 @@ it("shares removal boundaries, preserves repeated absence, and resets a changed 
   view.rerender(<SharedOwner benchmarkId={next}><Probe benchmarkId={next} /></SharedOwner>);
   expect(replacement.requests).toHaveLength(1);
   expect(screen.getAllByRole("status").every((node) => node.textContent?.includes('"n_input_tokens":240'))).toBe(true);
+});
+
+/** Definitive refusal stops the old client even when provider teardown has not completed. */
+it("stops renewing a denied comparison while its provider remains mounted", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const original = context.invalidate;
+  context.invalidate = vi.fn();
+  try {
+    context.zero = comparisonReplica();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    render(<Probe />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally { context.invalidate = original; vi.useRealTimers(); }
+});
+
+/** Real observer results expose every dependent flag affected by a display overlay. */
+it("normalizes REST error and placeholder flags when displaying a replica or fresh pending result", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["overlay"], "old REST");
+  const failed = new QueryObserver(client, { queryKey: ["overlay"], queryFn: async () => { throw new Error("REST unavailable"); } });
+  await failed.refetch();
+  expect(failed.getCurrentResult().isRefetchError).toBe(true);
+  const ready = comparisonReadResult(failed.getCurrentResult(), "live replica", 0, true, 123);
+  expect(ready).toMatchObject({ status: "success", error: null, isRefetchError: false, isLoadingError: false,
+    isPending: false, isInitialLoading: false, isLoading: false, isFetching: true, isRefetching: true, fetchStatus: "fetching", dataUpdatedAt: 123 });
+  const placeholder = new QueryObserver(client, { queryKey: ["placeholder"], queryFn: () => new Promise<string>(() => {}), placeholderData: "private REST" });
+  const unsubscribe = placeholder.subscribe(() => {});
+  expect(placeholder.getCurrentResult()).toMatchObject({ isPlaceholderData: true, isRefetching: true });
+  expect(comparisonReadResult(placeholder.getCurrentResult(), undefined, 1)).toMatchObject({ data: undefined, status: "pending",
+    isPending: true, isPlaceholderData: false, isInitialLoading: true, isLoading: true, isRefetching: false, isLoadingError: false, isRefetchError: false });
+  unsubscribe(); client.clear();
 });

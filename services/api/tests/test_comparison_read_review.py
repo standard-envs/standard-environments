@@ -234,9 +234,9 @@ async def test_source_before_initial_registration_cannot_publish_old_payload(
     computed = asyncio.Event()
     original = comparison_reads.comparison_document
 
-    async def observe(*args):
+    async def observe(*args, **kwargs):
         """Signal after reading the old committed source, before publication begins."""
-        result = await original(*args)
+        result = await original(*args, **kwargs)
         computed.set()
         return result
 
@@ -362,7 +362,7 @@ async def test_hot_failed_request_does_not_starve_an_older_eligible_view(
     await session.flush()
     calls = []
 
-    async def fail_hot(_session, _principal, selection):
+    async def fail_hot(_session, _principal, selection, **_kwargs):
         """Keep the hot request failing while another viewer can publish normally."""
         calls.append(selection.benchmark_id)
         if selection.benchmark_id == hot.benchmark_id:
@@ -407,9 +407,9 @@ async def test_parent_delete_and_publication_do_not_invert_locks(
     resume = asyncio.Event()
     original = comparison_reads.comparison_document
 
-    async def pause(*args):
+    async def pause(*args, **kwargs):
         """Pause after reading source data and before the publication transaction."""
-        document = await original(*args)
+        document = await original(*args, **kwargs)
         computed.set()
         await resume.wait()
         return document

@@ -118,9 +118,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 11. If PR Review Toolkit is unavailable, use an installed Cursor Thermos review plugin after reading its entrypoint, or report that neither requested plugin is available before using native Codex review alone.
 12. Select tests by changed files and directly affected behavior rather than package ownership, retain relevant shared contracts, and report when a necessary language check such as `tsc` must cover the project because it cannot safely check individual files.
 13. Do not run the selected gate manually and again through the push, and record the exact scope, commands, results and skips rather than describing a selected gate as a full gate.
-14. After opening or updating a PR, run `scripts/watch_pr.py` as a background process using the invocation in `okf/runbooks/pre-push-reviews.md`, and inspect only its emitted events rather than repeatedly asking an agent to poll GitHub.
+14. After opening or updating a PR, arm the registered watcher for the orchestrator's UUID from the checkout where its Stop hook runs as documented in `okf/runbooks/pre-push-reviews.md`, verify launch separately from registration, and inspect emitted events rather than repeatedly polling GitHub.
 15. Process new or edited comments and current-head review results once, route bounded fixes to Luna and difficult fixes to Sol, and re-arm the watcher with the same state file after handling an event.
-16. A quiet watcher, an old-head review, an absent Codex check or an exhausted reviewer quota is not a completed review, and the final report names any review still pending or unavailable.
+16. Wait for Codex review of the current head to finish and address its findings before reporting review completion; a quiet watcher, an old-head review, an absent check or exhausted quota is not completion, and a timeout or unavailable reviewer must be reported explicitly.
 17. The watcher only observes GitHub, stops at its runtime limit or PR closure, and grants no authority to merge, enable auto-merge or update the base branch.
 18. Report whether monitoring is active or stopped and how to resume it, because a local watcher is session-bound development tooling and is not a durable service.
 

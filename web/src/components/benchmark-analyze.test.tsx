@@ -1400,7 +1400,7 @@ it("renders bare Analyze from a ready synced page and streams numeric updates wi
   act(() => replica.publish((args) => ({ ...comparisonRow(args, 120, 81, 1, "dev-contributor"), generation: 2 })));
   expect(screen.getByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
   act(() => replica.publish((args) => comparisonRow(args, 240, 82, 2, "dev-contributor")));
-  expect(screen.getByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
+  expect(screen.queryByText("Input tokens (includes cache): 120 (1/1 complete)")).not.toBeInTheDocument();
   expect(await screen.findByText("Input tokens (includes cache): 240 (1/1 complete)")).toBeInTheDocument();
   expect(screen.getByText(/of 82/)).toBeInTheDocument();
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
@@ -1438,11 +1438,43 @@ it("retains the synced page through a cold selection and replaces only selected 
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
   act(() => replica.publish((args) => {
-    const row = comparisonRow(args, 120, 81, 2, "dev-contributor");
+    const row = comparisonRow(args, args.candidateIds === null ? 120 : 360, 81, 2, "dev-contributor");
     return args.candidateIds === null ? row : { ...row, document: { ...row.document,
       metrics: { [LOW_ROW]: row.document.metrics[COMPARISON_CANDIDATE] } } };
   }));
-  expect(await screen.findByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
+  expect(await screen.findByText("Input tokens (includes cache): 360 (1/1 complete)")).toBeInTheDocument();
+  expect(screen.queryByText("Input tokens (includes cache): 120 (1/1 complete)")).not.toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Model rows" })).toBeInTheDocument();
+  expect(screen.getByText(/of 81/)).toBeInTheDocument();
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+});
+
+/** A published generation invalidates visited offsets before they can feed Metrics or Task QA. */
+it.each(["mounted", "first-seen"])("discards accumulated live pages when a new generation reaches a %s offset", async (transition) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  let generation = 1;
+  /** Publish the recorded rows at separate offsets, then drop the old first-page evidence. */
+  const published = (args: Parameters<typeof comparisonRow>[0]) => {
+    const row = comparisonRow(args, 120, 51, generation, "dev-contributor");
+    return { ...row, updatedAt: generation * 1000 + (args.offset ?? 0), document: { ...row.document, page: { ...row.document.page, limit: 50,
+      items: args.offset === 50 ? [low] : generation === 1 ? [xhigh] : [], incomplete: [] }, metrics: {} } };
+  };
+  const replica = comparisonReplica(published); synced.zero = replica;
+  const user = userEvent.setup();
+  mount("custom");
+  if (transition === "first-seen") generation = 2;
+  await user.click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
+  await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" });
+  if (transition === "mounted") {
+    expect(screen.queryByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).not.toBeInTheDocument();
+    act(() => { generation = 2; replica.publish(published); });
+  }
+  expect(await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).toBeInTheDocument();
+  expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
+  await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
 });

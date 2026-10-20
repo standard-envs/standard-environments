@@ -49,7 +49,7 @@ function Probe() {
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); sync.options.length = 0; sync.rejectors.length = 0; sync.connect.mockClear(); sync.close.mockClear(); });
 
-it.each([401, 403])("invalidates all provider consumers when comparison renewal returns %s", async (status) => {
+it.each([401, 403, 404])("invalidates all provider consumers when comparison renewal returns %s", async (status) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   let tokens = 0;

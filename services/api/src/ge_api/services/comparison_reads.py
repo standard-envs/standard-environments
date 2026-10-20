@@ -13,12 +13,11 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic.alias_generators import to_camel
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api import leaderboard_admission
+from ge_api.comparison_contracts import ComparisonSelection
 from ge_api.db.tables import (
     ComparisonRead,
     ComparisonSourceVersion,
@@ -45,37 +44,6 @@ MAX_ACTIVE_REQUESTS = 256
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 MAX_ATTEMPTS = 5
 CLEANUP_SECONDS = 60
-
-
-class ComparisonSelection(BaseModel):
-    """A stable bounded viewport whose defaults require no previous settings read."""
-
-    model_config = ConfigDict(
-        alias_generator=to_camel, populate_by_name=True, extra="forbid"
-    )
-    benchmark_id: UUID
-    group_id: UUID | None = None
-    partition_id: str | None = Field(default=None, max_length=256)
-    revision: str | None = Field(default=None, max_length=256)
-    offset: int = Field(default=0, ge=0, le=10000)
-    candidate_ids: list[str] | None = Field(default=None, max_length=8)
-
-    def request_key(self) -> str:
-        """Match the Zero client's canonical selection key byte for byte."""
-        return json.dumps(
-            [
-                str(self.benchmark_id),
-                str(self.group_id) if self.group_id else None,
-                self.partition_id,
-                self.revision,
-                self.offset,
-                sorted(set(self.candidate_ids))
-                if self.candidate_ids is not None
-                else None,
-            ],
-            separators=(",", ":"),
-            ensure_ascii=False,
-        )
 
 
 async def _clean_requests(session: AsyncSession, now: datetime) -> None:
@@ -249,8 +217,22 @@ async def renew_comparisons(
     return await register_comparisons(session, principal, selections, epoch)
 
 
+def _bounded_document_size(value: Any, limit: int) -> int:
+    """Stop counting encoded bytes as soon as the remaining document budget fails."""
+    encoded_bytes = 0
+    for chunk in json.JSONEncoder(default=str, ensure_ascii=False).iterencode(value):
+        encoded_bytes += len(chunk.encode("utf-8"))
+        if encoded_bytes > limit:
+            raise ValueError("comparison_read_limit")
+    return encoded_bytes
+
+
 async def comparison_document(
-    session: AsyncSession, principal: Principal, selection: ComparisonSelection
+    session: AsyncSession,
+    principal: Principal,
+    selection: ComparisonSelection,
+    *,
+    source_version: int | None = None,
 ) -> dict[str, Any]:
     """Compute exactly the existing visible page and supported row observation
     inputs."""
@@ -260,12 +242,15 @@ async def comparison_document(
     if detail.benchmark.deletion_started_at is not None:
         raise CustomBenchmarkNotFound("benchmark deletion has started")
     groups = await read_groups(session, detail.benchmark, principal, summary_only=True)
+    effective_group_id = selection.group_id
+    if effective_group_id is None and groups.groups:
+        effective_group_id = groups.groups[0].group_id
     page = await benchmark_leaderboard(
         session,
         detail.benchmark,
         principal,
         revision=selection.revision,
-        group_id=selection.group_id,
+        group_id=effective_group_id,
         partition_id=selection.partition_id,
         limit=50,
         offset=selection.offset,
@@ -292,22 +277,9 @@ async def comparison_document(
             )
         )
     metrics: dict[str, Any] = {}
-    for key in selected:
-        if key not in candidates or not candidates[key]:
-            continue
-        try:
-            snapshot = await indexed_snapshot(
-                session, principal, "trials", trial_set(sorted(candidates[key]))
-            )
-        except HTTPException as exc:
-            if exc.status_code == 413:
-                continue
-            raise
-        metrics[key] = ObservabilitySnapshotRead.model_validate(snapshot).model_dump(
-            mode="json", exclude_unset=True
-        )
     document = {
         "version": 1,
+        "source_version": source_version,
         "benchmark": benchmark_read(
             detail.benchmark,
             detail.task_count,
@@ -318,11 +290,28 @@ async def comparison_document(
         "page": page.model_dump(mode="json"),
         "metrics": metrics,
     }
-    encoded_bytes = 0
-    for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(document):
-        encoded_bytes += len(chunk.encode("utf-8"))
-        if encoded_bytes > MAX_DOCUMENT_BYTES:
-            raise ValueError("comparison_read_limit")
+    encoded_bytes = _bounded_document_size(document, MAX_DOCUMENT_BYTES)
+    for key in selected:
+        if key in metrics or key not in candidates or not candidates[key]:
+            continue
+        try:
+            snapshot = await indexed_snapshot(
+                session, principal, "trials", trial_set(sorted(candidates[key]))
+            )
+        except HTTPException as exc:
+            if exc.status_code == 413:
+                continue
+            raise
+        # Entry braces replace the empty metrics braces; later entries add ", ".
+        remaining = MAX_DOCUMENT_BYTES - encoded_bytes + (0 if metrics else 2)
+        _bounded_document_size({key: snapshot}, remaining)
+        metric = ObservabilitySnapshotRead.model_validate(snapshot).model_dump(
+            mode="json", exclude_unset=True
+        )
+        del snapshot
+        entry_bytes = _bounded_document_size({key: metric}, remaining)
+        encoded_bytes += entry_bytes - (0 if metrics else 2)
+        metrics[key] = metric
     return document
 
 
@@ -356,8 +345,7 @@ async def prepare_comparison_once(
                 ComparisonRead.renewed_at >= now - REQUEST_TTL,
                 eligible,
             )
-            # Pending writes keep queue position; every completed attempt moves
-            # availability behind older eligible work, including after failure.
+            # Attempts move behind older work; pending writes retain queue position.
             # New source versions reset retry admission, never its backoff.
             .order_by(ComparisonRead.available_at, ComparisonRead.snapshot_id)
             .with_for_update(of=ComparisonRead, skip_locked=True)
@@ -399,7 +387,9 @@ async def prepare_comparison_once(
                 raise CustomBenchmarkNotFound("viewer unavailable")
             async with sessions() as session:
                 await session.execute(sa.text("SET LOCAL statement_timeout = '10s'"))
-                document = await comparison_document(session, principal, selection)
+                document = await comparison_document(
+                    session, principal, selection, source_version=source_version
+                )
     except (CustomBenchmarkNotFound, HTTPException, ValueError) as exc:
         failure = "unavailable"
         logger.info("comparison preparation refused type=%s", type(exc).__name__)

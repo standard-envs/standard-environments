@@ -10,7 +10,7 @@ const TRIAL = "44444444-4444-4444-8444-444444444444";
 /** Use original API DTOs and a minimal exact observability snapshot, including a recorded zero. */
 export function comparisonDocument(tokens = 120, total = page.total) {
   return {
-    version: 1 as const,
+    version: 1 as const, source_version: 1,
     benchmark: { benchmark_id: COMPARISON_BENCHMARK, owner_id: "alice", can_edit: true, can_share: true,
       name: "Synced private benchmark", description: "", visibility: "private", domain_keys: [], capability_keys: [], environment_keys: [],
       taxonomy_version: "v1", tags: [], task_count: 1, archived_at: null, created_at: "2026-10-12T12:00:00Z", updated_at: "2026-10-12T12:00:00Z" },
@@ -27,7 +27,7 @@ export function comparisonDocument(tokens = 120, total = page.total) {
 export function comparisonRow(args: ComparisonArgs, tokens = 120, total?: number, generation = 1, userId = "alice") {
   return { snapshotId: "snapshot", userId, benchmarkId: args.benchmarkId, requestKey: comparisonRequestKey(args), generation,
     publishedGeneration: generation, authorizationEpoch: 1, state: "ready", updatedAt: generation * 1000,
-    document: { ...comparisonDocument(tokens, total), benchmark: { ...comparisonDocument(tokens, total).benchmark, benchmark_id: args.benchmarkId }, page: { ...comparisonDocument(tokens, total).page, offset: args.offset ?? 0 } } };
+    document: { ...comparisonDocument(tokens, total), source_version: generation, benchmark: { ...comparisonDocument(tokens, total).benchmark, benchmark_id: args.benchmarkId }, page: { ...comparisonDocument(tokens, total).page, offset: args.offset ?? 0 } } };
 }
 
 /** Drive the production hook's subscription and connection lifecycle without a network service. */

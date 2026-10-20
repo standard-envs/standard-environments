@@ -93,10 +93,12 @@ invalidation triggers absent while the pilot is disabled.
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.
-A comparison-renewal 401/403 clears the shared provider for task, trial and comparison
+A comparison-renewal 401/403/404 clears the shared provider for task, trial and comparison
 consumers together; task/trial revocation markers persist until fresh replacement
 rows arrive. Reauthorization waits 30 seconds and creates a new client, while stale
 callbacks from the rejected client cannot invalidate that replacement.
+A replacement client reauthorizes and registers comparison keys removed by TTL cleanup;
+the rejected client stops renewing those keys.
 
 Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.
