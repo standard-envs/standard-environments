@@ -6,8 +6,11 @@ The target is a recorded analysis's (its launcher reads it, and its report becom
 solution) or a run group's (its submitter reads it; `--report` names a recorded analysis of that
 group to replay); `--previous` stages an earlier analysis's recommendations, which the app allows
 only for a different run group. Run once per case from a checkout holding the root `.env`. It
-writes the pointer to the staged files (`inputs.cas.toml`), what they hold (`scan.json`) and
-`case.toml`, all committed, plus the files themselves in `inputs/` for local runs (gitignored).
+writes the pointer to the staged files (`inputs.cas.toml`), what they hold (`scan.json`), the
+skill's plan for them (`plan.json`: which agents run, so the task's steps) and `case.toml`, all
+committed, plus the files themselves in `inputs/` for local runs (gitignored). `--criteria` adds the
+principal's notes on the recorded report as the case's own rubric rows (`criteria.toml`);
+`--replan <case>` records the plan of a case snapshotted before plans were recorded.
 
     uv run python packages/plugins/run-analysis/evals/generator/snapshot.py \
         --analysis 183ea869 --out packages/plugins/run-analysis/evals/generator/cases/<slug>
@@ -18,9 +21,16 @@ from __future__ import annotations
 import argparse
 import asyncio
 import gzip
+import json
 import shutil
+import subprocess
+import sys
 import tarfile
+import tempfile
+import tomllib
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 import generate
 import sqlalchemy as sa
@@ -37,7 +47,7 @@ from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.plugin_exec import staged_input_digest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, plugin, plugins_root
+from ge_core.run_plugins import Plugin, copy_skill, plugin, plugins_root
 
 #: The recorded report's archive inside a case folder; `generate.py` reads it.
 REPORT_ARCHIVE = "report.tar.gz"
@@ -45,6 +55,10 @@ REPORT_ARCHIVE = "report.tar.gz"
 CASE_FILE = "case.toml"
 #: Every archive member gets this time and mode, so a snapshot is byte-stable.
 FIXED_MTIME = 946684800
+#: Where the skill runs its fetch and plan on a case's inputs; throwaway, outside the repository.
+PLAN_WORK = Path.home() / ".cache" / "run-analysis-evals" / "plans"
+#: The plan's agent counts and groups a case records; the rest of ra_plan's output is per run.
+PLAN_FIELDS = ("groups", "capability_group_agents", "master_agents", "total_agents")
 
 
 async def _one(model, column, prefix: str):
@@ -72,28 +86,86 @@ async def analysis_target(prefix: str) -> StagingTarget:
         return await staging_target(session, analysis)
 
 
-def case_toml(target: StagingTarget, report: Analysis | None) -> str:
-    """The case's machine facts: the target the analyst is given and what was staged with it."""
+def target_ids(target: StagingTarget, report: Analysis | None) -> list[str]:
+    """The ids the analyst is given for *target*, as the app's instruction names them."""
     spec = target.spec
     if spec.kind is AnalysisTarget.JOBS:
-        ids = [str(job_id) for job_id in spec.job_ids]
-    elif spec.kind is AnalysisTarget.COMPARISON:
+        return [str(job_id) for job_id in spec.job_ids]
+    if spec.kind is AnalysisTarget.COMPARISON:
         # The worker names a comparison by the comparison analysis itself (`_target_ids`).
         if report is None:
             raise SystemExit("a comparison case is snapshotted from its analysis: --analysis")
-        ids = [str(report.analysis_id)]
-    else:
-        ids = [str(spec.group_id if spec.kind is AnalysisTarget.RUN_GROUP else spec.round_id)]
+        return [str(report.analysis_id)]
+    return [str(spec.group_id if spec.kind is AnalysisTarget.RUN_GROUP else spec.round_id)]
+
+
+def case_toml(target: StagingTarget, report: Analysis | None, split: str | None = None) -> str:
+    """The case's machine facts: the target the analyst is given and what was staged with it."""
     previous = target.previous_analysis_id
     lines = [
         "# Written by snapshot.py beside inputs.cas.toml and scan.json; regenerate them together.",
-        f'target = "{spec.kind.value}"',
-        "target_ids = [" + ", ".join(f'"{i}"' for i in ids) + "]",
+        f'target = "{target.spec.kind.value}"',
+        "target_ids = [" + ", ".join(f'"{i}"' for i in target_ids(target, report)) + "]",
         f'previous = "{previous}"' if previous else "# previous: none staged",
     ]
     if report is not None:
-        lines.append(f'report = "{report.analysis_id}"  # {report.producer}, {report.agent} {report.model}')
+        lines += [f'report = "{report.analysis_id}"  # {report.agent} {report.model}',
+                  "# The skill version that wrote the report: its check is the one the report passed.",
+                  f'report_producer = "{report.producer}"']  # fmt: skip
+    if split:
+        lines.append(f'split = "{split}"  # a label: do not tune the skill against this case')
     return "\n".join(lines) + "\n"
+
+
+def _script(skill: Path, name: str, *args: str) -> dict:
+    """Run one of the skill's scripts as the app's analyst does and return its JSON output."""
+    done = subprocess.run([sys.executable, "-E", "-s", str(skill / "scripts" / name), *args, "--json"],
+                          capture_output=True, text=True, check=False)  # fmt: skip
+    if done.returncode != 0:
+        raise SystemExit(f"{name} failed ({done.returncode}): {done.stderr.strip()[-2000:]}")
+    return json.loads(done.stdout)
+
+
+def plan_facts(found: Plugin, case: dict, inputs: Path) -> dict:
+    """The skill's own plan for a case's staged *inputs*: the app's fetch (and earlier
+    recommendations, when staged), then the skill's step 2, run in a throwaway folder."""
+    PLAN_WORK.mkdir(parents=True, exist_ok=True)
+    forms = found.manifest.instruction.target
+    target = [arg for item in case["target_ids"] for arg in forms[case["target"]].format(id=item).split()]
+    with tempfile.TemporaryDirectory(dir=PLAN_WORK) as work:
+        skill, out = Path(work) / "skill", str(Path(work) / "analysis")
+        copy_skill(found, skill)
+        fetched = _script(skill, "ra_fetch.py", *target, "--recorded", str(inputs), "--out", out)
+        if fetched.get("mode") == "comparison":
+            # The comparison step is one agent; the skill's plan never runs for it.
+            return {"mode": "comparison", "groups": [], "capability_group_agents": 0, "master_agents": 0,
+                    "total_agents": 1}  # fmt: skip
+        if (inputs / "previous-recommendations.json").is_file():
+            _script(skill, "ra_previous.py", "--file", str(inputs / "previous-recommendations.json"), "--out", out)
+        planned = _script(skill, "ra_plan.py", "--out", out)
+        mode = json.loads((Path(out) / "run.json").read_text(encoding="utf-8"))["mode"]
+    return {"mode": mode, **{name: planned[name] for name in PLAN_FIELDS}}
+
+
+def write_plan(found: Plugin, folder: Path) -> dict:
+    """Record the skill's plan for a case's local inputs as its plan.json; returns it."""
+    case = tomllib.loads((folder / CASE_FILE).read_text(encoding="utf-8"))
+    plan = plan_facts(found, case, folder / generate.LOCAL_INPUTS)
+    generate.steps(plan)  # refuse a plan no task could be laid out from
+    (folder / generate.PLAN).write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return plan
+
+
+def add_criteria(notes: Path, folder: Path) -> None:
+    """Copy the principal's notes on the recorded report into the case as its own rubric rows,
+    refused unless every row could be graded beside the shared rubric."""
+    bundle, _ = generate.load_bundle(generate.HERE / "bundle.toml")
+    shutil.copyfile(notes, folder / generate.CASE_CRITERIA)
+    try:
+        generate.case_criteria(bundle, folder, generate.load_criteria(bundle))
+    except (generate.GenerationError, KeyError, tomllib.TOMLDecodeError) as exc:
+        (folder / generate.CASE_CRITERIA).unlink()
+        raise SystemExit(f"{notes}: {exc}") from exc
 
 
 def input_digest(found: Plugin, target: str, local: Path) -> str | None:
@@ -119,6 +191,16 @@ def replayed(recorded: Analysis | None, *, required: bool) -> Analysis | None:
     if required:
         raise SystemExit(f"analysis {recorded.analysis_id} recorded no report")
     return None
+
+
+def _reader(path: Path) -> Callable[[], IO[bytes]]:
+    """An opener for *path* in binary mode, called only when the scan reads the file."""
+
+    def opened() -> IO[bytes]:
+        """The file, opened for reading bytes."""
+        return path.open("rb")
+
+    return opened
 
 
 def clear_oracle(out: Path) -> None:
@@ -167,10 +249,16 @@ async def _write_tar(storage: ObjectStorage, manifest_digest: str, prefix: str, 
 
 
 async def snapshot(
-    target: StagingTarget, previous: str | None, report: str | None, out: Path, *, required: bool = True
+    target: StagingTarget,
+    previous: str | None,
+    report: str | None,
+    out: Path,
+    *,
+    required: bool = True,
+    split: str | None = None,
 ) -> None:
-    """Stage *target* (with *previous*'s recommendations), write the case's archives and facts,
-    and with *report* the recorded analysis to replay, which must analyze the same target."""
+    """Stage *target* (with *previous*'s recommendations), write the case's archives, facts and
+    plan, and with *report* the recorded analysis to replay, which must analyze the same target."""
     root = plugins_root()
     if root is None:
         raise SystemExit("no plugins root: run from the repository with its .env")
@@ -194,7 +282,7 @@ async def snapshot(
     count, size = await _write_files(services.storage, parts[0], prefix, local)
     files = sorted(p for p in local.rglob("*") if p.is_file())
     generate.write_scan(out, *generate.scan_files(
-        (f.relative_to(local).as_posix(), f.stat().st_size, f.open) for f in files),
+        (f.relative_to(local).as_posix(), f.stat().st_size, _reader(f)) for f in files),
         input_digest=input_digest(found, target.spec.kind.value, local))  # fmt: skip
     found_report = await _one(Analysis, Analysis.analysis_id, report) if report else None
     if found_report is not None:
@@ -208,27 +296,57 @@ async def snapshot(
     else:
         assert recorded.manifest_digest is not None
         await _write_tar(services.storage, recorded.manifest_digest, "", out / REPORT_ARCHIVE)
-    (out / CASE_FILE).write_text(case_toml(target, recorded), encoding="utf-8")
+    if split is None and (out / CASE_FILE).is_file():
+        split = tomllib.loads((out / CASE_FILE).read_text(encoding="utf-8")).get("split")
+    (out / CASE_FILE).write_text(case_toml(target, recorded, split), encoding="utf-8")
+    plan = write_plan(found, out)
     print(f"{target.spec.kind.value} previous {target.previous_analysis_id}: {count} files,"
-          f" {size} bytes staged, named by {parts[0]}")  # fmt: skip
+          f" {size} bytes staged, named by {parts[0]}; {plan['total_agents']} agents")  # fmt: skip
     await dispose_engine()
+
+
+async def replan(folder: Path) -> None:
+    """Record the plan of a case already snapshotted, fetching its staged files by its pointer
+    first when they are not here."""
+    root = plugins_root()
+    if root is None:
+        raise SystemExit("no plugins root: run from the repository with its .env")
+    found = plugin("run-analysis", root)
+    if not (folder / generate.LOCAL_INPUTS).is_dir():
+        pointer = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))
+        storage = build_services().storage
+        await _write_files(storage, pointer["manifest"], pointer["prefix"], folder / generate.LOCAL_INPUTS)
+    plan = write_plan(found, folder)
+    print(f"{folder.name}: {plan['total_agents']} agents, groups {plan['groups']}")
 
 
 async def _main(args: argparse.Namespace) -> None:
     """Resolve the target the arguments name, then snapshot it."""
+    if args.replan:
+        for folder in args.replan:
+            await replan(folder)
+        return
+    if args.out is None or not (args.group or args.analysis):
+        raise SystemExit("--out and --group or --analysis are required, unless --replan")
     target = await (group_target(args.group) if args.group else analysis_target(args.analysis))
-    await snapshot(target, args.previous, args.report or args.analysis, args.out, required=args.report is not None)
+    await snapshot(target, args.previous, args.report or args.analysis, args.out, required=args.report is not None,
+                   split="holdout" if args.holdout else None)  # fmt: skip
+    if args.criteria:
+        add_criteria(args.criteria, args.out)
 
 
 def main() -> None:
-    """Parse the command line and write one case's inputs pointer, scan and facts."""
+    """Parse the command line and write one case's inputs pointer, scan, plan and facts."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument("--group", help="run group id or unique prefix")
     source.add_argument("--analysis", help="a recorded analysis whose target to reuse")
+    source.add_argument("--replan", type=Path, nargs="+", help="case folders whose plan.json to record")
     parser.add_argument("--previous", help="stage this earlier analysis's recommendations")
     parser.add_argument("--report", help="with --group: a recorded analysis of the group to replay")
-    parser.add_argument("--out", type=Path, required=True, help="the case folder")
+    parser.add_argument("--criteria", type=Path, help="the principal's notes on the report, as criteria rows")
+    parser.add_argument("--holdout", action="store_true", help="label the case: do not tune the skill on it")
+    parser.add_argument("--out", type=Path, help="the case folder")
     asyncio.run(_main(parser.parse_args()))
 
 

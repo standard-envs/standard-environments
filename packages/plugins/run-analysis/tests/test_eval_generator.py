@@ -35,6 +35,8 @@ FAILED = "76922d5e-b953-40f4-a6bd-603dd76e7d35"
 BUNDLE, _ = generate.load_bundle(GENERATOR / "bundle.toml")
 ROWS = generate.load_criteria(BUNDLE)
 DIMENSIONS = list(BUNDLE["weights"]["dimensions"])
+#: The skill version this checkout ships, as a recorded analysis's producer names it.
+VERSION = generate.plugin("run-analysis", generate.PACKAGE.parent).version
 
 
 def _add(tar: tarfile.TarFile, name: str, doc: object) -> None:
@@ -68,10 +70,12 @@ def report_archive(path: Path) -> Path:
     return path
 
 
-def _row(name: str, dimension: str, weight: float, *, kind: str = "binary", applies: str = "always") -> str:
-    """One criteria.toml table."""
+def _row(name: str, dimension: str, weight: float, *, kind: str = "binary", applies: str = "always",
+         source: str | None = None) -> str:  # fmt: skip
+    """One criteria.toml table; a case's own row also names its *source*."""
+    cited = f'source = "{source}"\n' if source else ""
     return (f'[{name}]\ndimension = "{dimension}"\ntype = "{kind}"\nweight = {weight}\n'
-            f'applies = "{applies}"\ndescription = "x"\n\n')  # fmt: skip
+            f'applies = "{applies}"\ndescription = "x"\n{cited}\n')  # fmt: skip
 
 
 def _criteria(tmp_path: Path, extra: str) -> Path:
@@ -227,35 +231,54 @@ def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Pa
     assert reward() == pytest.approx(0.0)
 
 
-def _case(cases: Path, *, report: bool = True) -> Path:
-    """A case folder as snapshot.py writes it: the inputs pointer, what the scan found,
-    case.toml and, by default, a recorded report to replay."""
+def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> dict:
+    """A plan.json as snapshot.py records it from `ra_plan.py --json` (PLAN_FIELDS plus the mode)."""
+    masters = int(master)
+    return {"mode": mode, "groups": groups, "capability_group_agents": len(groups), "master_agents": masters,
+            "total_agents": len(groups) + masters}  # fmt: skip
+
+
+def _case(cases: Path, *, report: bool = True, plan: dict | None = None) -> Path:
+    """A case folder as snapshot.py writes it: the inputs pointer, what the scan found, the
+    skill's plan, case.toml and, by default, a recorded report to replay."""
     folder = cases / "c"
     folder.mkdir(parents=True)
     (folder / generate.POINTER).write_text(f'manifest = "sha256:{"a" * 64}"\nprefix = "s/inputs/"\n')
     generate.write_scan(folder, *generate.scan_inputs(staged_inputs(cases / "in.tar.gz")))
+    (folder / generate.PLAN).write_text(json.dumps(plan or _plan(["unclassified"])))
     (folder / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\nprevious = "183ea869"\n'
-                                      'report = "c974dceb"\n')  # fmt: skip
+                                      f'report = "c974dceb"\nreport_producer = "run-analysis@{VERSION}"\n')  # fmt: skip
     if report:
         report_archive(folder / generate.REPORT)
     return folder
 
 
-def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Path) -> None:
-    """A generated task parses as Harbor's TaskConfig and keeps its key in tests/ alone."""
+def _task_config(task: Path):
+    """The task's task.toml as Harbor reads it."""
     from harbor.models.task.config import TaskConfig
 
+    return TaskConfig.model_validate(tomllib.loads((task / "task.toml").read_text()))
+
+
+def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Path) -> None:
+    """A generated task parses as Harbor's TaskConfig and keeps its key in the last step's tests/."""
     case = _case(tmp_path / "cases")
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
-    config = TaskConfig.model_validate(tomllib.loads((task / "task.toml").read_text()))
-    assert config.verifier.environment_mode.value == "separate"
-    for judge in task.glob("tests/rubric/*/judge.toml"):
+    config = _task_config(task)
+    assert [s.name for s in config.steps] == ["group-unclassified", "master"]
+    assert config.steps[-1].verifier.environment_mode.value == "separate"
+    assert config.multi_step_reward_strategy.value == "final"
+    judges = list(task.glob("steps/master/tests/rubric/*/judge.toml"))
+    assert len(judges) == len(DIMENSIONS)
+    for judge in judges:
         JudgeTomlConfig.model_validate(tomllib.loads(judge.read_text()))
-    assert (task / "tests/key/hidden-criteria.md").is_file()
+    assert (task / "steps/master/tests/key/hidden-criteria.md").is_file()
     assert not list(task.glob("environment/**/hidden-criteria.md")), "the key must stay in tests/"
+    assert not list(task.glob("steps/group-*/tests/key")), "a shared step's tests never hold the key"
     assert (task / "environment/skills/analyze-runs/SKILL.md").is_file()
-    assert (task / "solution" / generate.REPORT).read_bytes() == (case / generate.REPORT).read_bytes()
+    replayed = task / "steps/group-unclassified/solution" / generate.REPORT
+    assert replayed.read_bytes() == (case / generate.REPORT).read_bytes()
     assert 'reference_analysis = "c974dceb"' in (task / "task.toml").read_text()
 
 
@@ -278,8 +301,153 @@ def test_a_case_with_no_recorded_report_writes_a_task_without_a_solution(tmp_pat
     (case / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\n')
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
-    assert (task / "task.toml").is_file() and not (task / "solution").exists()
+    assert (task / "task.toml").is_file() and not list(task.glob("steps/*/solution"))
     assert "reference_analysis" not in (task / "task.toml").read_text()
+
+
+@pytest.mark.parametrize(
+    ("plan", "names"),
+    [
+        (_plan(["unclassified"]), ["group-unclassified", "master"]),
+        (_plan(["unclassified"], master=False, mode="job"), ["group-unclassified"]),
+        (_plan(["a", "b", "c"]), ["group-a", "group-b", "group-c", "master"]),
+        (_plan([], master=False, mode="comparison"), ["comparison"]),
+    ],
+    ids=["one-group-and-master", "single-job", "three-groups", "comparison"],
+)
+def test_the_steps_are_the_agents_the_skills_plan_names(plan: dict, names: list[str]) -> None:
+    """One step per capability-group agent, then the master; one job has no master, and a
+    comparison is its one summary agent."""
+    assert [s["name"] for s in generate.steps(plan)] == names
+
+
+def test_a_capability_that_cannot_name_a_step_folder_is_refused() -> None:
+    """A group key becomes a folder under steps/, so one with a path character stops generation."""
+    with pytest.raises(generate.GenerationError, match="step folder"):
+        generate.steps(_plan(["../x"]))
+
+
+def test_only_the_first_step_fetches_and_each_later_agent_gets_its_brief(tmp_path: Path) -> None:
+    """The first step's setup runs the app's fetch and the skill's plan; the master's writes its
+    brief; a group step that is not last checks its group in the agent's container."""
+    case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    steps = tmp_path / "tasks" / "c" / "steps"
+    assert sorted(p.name for p in steps.iterdir()) == ["group-a", "group-b", "master"]
+    setup = (steps / "group-a/workdir/setup.sh").read_text()
+    assert "ra_fetch.py --group g --recorded" in setup and "ra_plan.py" in setup
+    assert not (steps / "group-b/workdir").exists()
+    assert "ra_report.py master" in (steps / "master/workdir/setup.sh").read_text()
+    assert "briefs/tasks-b.md" in (steps / "group-b/instruction.md").read_text()
+    assert "ra_report.py groups" in (steps / "group-b/instruction.md").read_text()
+    assert "briefs/master.md" in (steps / "master/instruction.md").read_text()
+    assert "--capability b" in (steps / "group-b/tests/test.sh").read_text()
+    assert not (steps / "master/tests/test.sh").read_text().count("ra_plan")
+    assert (steps / "group-b/solution/solve.sh").read_text().rstrip().endswith("exit 0")
+
+
+def test_a_single_job_task_grades_its_only_step(tmp_path: Path) -> None:
+    """One job has no master: its one group step finishes the report and is the graded step."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    config = _task_config(task)
+    assert [s.name for s in config.steps] == ["group-unclassified"]
+    assert config.steps[0].verifier.environment_mode.value == "separate"
+    instruction = (task / "steps/group-unclassified/instruction.md").read_text()
+    assert "ra_report.py finish" in instruction and "ra_report.py groups" not in instruction
+    assert (task / "steps/group-unclassified/tests/rubric/reward.toml").is_file()
+
+
+def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: Path) -> None:
+    """The check rejects an older version's freshness markers (0.7.0 put cost and time in the
+    numbers they hash), so such a report gets no solution; the README says it is the baseline."""
+    case = _case(tmp_path / "cases")
+    facts = (case / "case.toml").read_text().replace(f"run-analysis@{VERSION}", "run-analysis@0.6.0")
+    (case / "case.toml").write_text(facts)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    assert not list(task.glob("steps/*/solution"))
+    assert "run-analysis@0.6.0" in (task / "README.md").read_text()
+
+
+def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path) -> None:
+    """The principal's rows on a weak report land in that case's judges, a hazard as a hazard."""
+    case = _case(tmp_path / "cases")
+    source = "note, 2026-10-20, a0f36a11"
+    (case / generate.CASE_CRITERIA).write_text(
+        _row("own-habit", "analysis", 1.0, source=source) + _row("own-trap", "hazards", -0.5, source=source)
+    )
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    rubric = tmp_path / "tasks/c/steps/master/tests/rubric"
+    analysis, hazards = (tomllib.loads((rubric / d / "judge.toml").read_text()) for d in ("analysis", "hazards"))
+    assert [c["weight"] for c in analysis["criterion"] if c["name"] == "own-habit"] == [1.0]
+    assert [c["weight"] for c in hazards["criterion"] if c["name"] == "own-trap"] == [-0.5]
+    assert "own-habit, own-trap" in (tmp_path / "tasks/c/README.md").read_text()
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        (_row("own", "analysis", 1.0), "names no source"),
+        (_row("cited", "analysis", 1.0, source="n"), "already a shared row"),
+        (_row("own", "analysis", -1.0, source="n"), "negative"),
+    ],
+)
+def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: str, message: str) -> None:
+    """A case row needs a source, a name of its own and the shared rules for its dimension."""
+    (tmp_path / generate.CASE_CRITERIA).write_text(row)
+    with pytest.raises(generate.GenerationError, match=message):
+        generate.case_criteria(BUNDLE, tmp_path, ROWS)
+
+
+def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:
+    """`snapshot.py --criteria` copies the principal's notes only when every row can be graded."""
+    snapshot = _snapshot_module()
+    notes = tmp_path / "notes.toml"
+    notes.write_text(_row("own", "analysis", 1.0))
+    case = tmp_path / "case"
+    case.mkdir()
+    with pytest.raises(SystemExit, match="names no source"):
+        snapshot.add_criteria(notes, case)
+    assert not (case / generate.CASE_CRITERIA).exists()
+    notes.write_text(_row("own", "analysis", 1.0, source="n"))
+    snapshot.add_criteria(notes, case)
+    assert (case / generate.CASE_CRITERIA).read_text() == notes.read_text()
+
+
+def _score_module():
+    """This eval's score.py, loaded by path like snapshot.py."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ra_score", GENERATOR / "score.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_grader_files_build_after_this_evals_snapshot_is_imported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """score.py imports this eval's snapshot.py as `snapshot`; the code-review generator the
+    grader files borrow from imports its own module of that name, and must get its own."""
+    monkeypatch.setitem(sys.modules, "snapshot", _snapshot_module())
+    assert "CODEX_AUTH_JSON" in generate.test_sh(BUNDLE)
+    assert sys.modules["snapshot"].__file__ == str(GENERATOR / "snapshot.py")
+
+
+def test_the_baseline_records_the_cases_own_report_and_its_judge(tmp_path: Path) -> None:
+    """`score.py --case` writes the recorded report's reward.json with the judge that graded it."""
+    import datetime
+
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+    reward = {"reward": 0.71, "check": 1.0, "analysis": 0.8, "hazards": 0.0}
+    score.write_baseline(case, "c974", reward, "claude-code", "claude-sonnet-5-5", datetime.date(2026, 10, 20))
+    assert json.loads((case / generate.BASELINE).read_text()) == {
+        "analysis": "c974dceb", "judge": "claude-code", "model": "claude-sonnet-5-5", "graded": "2026-10-20",
+        "reward": reward}  # fmt: skip
+    with pytest.raises(SystemExit, match="replays c974dceb"):
+        score.write_baseline(case, "183ea869", reward, "claude-code", None)
 
 
 def test_a_missing_check_file_writes_no_reward_so_the_trial_errors(tmp_path: Path) -> None:
@@ -440,13 +608,15 @@ def test_collect_hands_the_check_alone_the_staged_inputs_digest(tmp_path: Path) 
 def test_a_comparison_case_becomes_a_task_naming_its_analysis(tmp_path: Path) -> None:
     """Review (Codex, PR 950): every target the plugin accepts is one the eval runs; a
     comparison case's task instructs `--comparison <analysis>` and carries its digest."""
-    case = _case(tmp_path / "cases", report=False)
+    case = _case(tmp_path / "cases", report=False, plan=_plan([], master=False, mode="comparison"))
     (case / "case.toml").write_text('target = "comparison"\ntarget_ids = ["c974dceb"]\n')
     criteria, multi_step = generate.load_scan(case)
     generate.write_scan(case, criteria, multi_step, input_digest="d" * 64)
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
-    assert "--comparison c974dceb" in (task / "instruction.md").read_text()
+    setup = (task / "steps/comparison/workdir/setup.sh").read_text()
+    assert "--comparison c974dceb" in setup and "ra_plan.py" not in setup
+    assert "briefs/comparison.md" in (task / "steps/comparison/instruction.md").read_text()
     order = json.loads((task / "environment" / "order.json").read_text())
     assert order["input_digest"] == "d" * 64
     assert order["report_limits"] == generate.report_limits()
@@ -522,7 +692,7 @@ def test_the_collect_hook_starts_isolated_on_the_images_interpreter(tmp_path: Pa
     case = _case(tmp_path / "cases")
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tomllib.loads((tmp_path / "tasks" / "c" / "task.toml").read_text())
-    [hook] = task["verifier"]["collect"]
+    [hook] = task["steps"][-1]["verifier"]["collect"]
     assert hook["command"].startswith(f"{BUNDLE['agent']['python']} -I ")
 
 
@@ -596,11 +766,12 @@ def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
 # --- real cases through the plugin's own check ----------------------------------------------
 
 
-def _staged(tmp_path: Path, case: Path):
-    """The skill with *case*'s inputs installed, the plugin and the order the collect hook reads."""
+def _staged(tmp_path: Path, case: Path, found=None):
+    """The skill with *case*'s inputs installed, the plugin (the current one by default) and the
+    order the collect hook reads."""
     from ge_core.run_plugins import copy_skill, plugin
 
-    found = plugin("run-analysis", GENERATOR.parents[2])
+    found = found or plugin("run-analysis", GENERATOR.parents[2])
     skill = tmp_path / "skills" / found.skill.name
     copy_skill(found, skill)
     inputs = skill / found.inputs.folder
@@ -623,8 +794,11 @@ REPLAYED = sorted(
 
 @pytest.mark.parametrize("case", REPLAYED, ids=[p.name for p in REPLAYED])
 def test_the_replayed_report_passes_the_plugins_own_check(tmp_path: Path, case: Path) -> None:
-    """The solution's recorded report, unpacked where solve.sh unpacks it, through the collect hook."""
-    found, skill, inputs, order = _staged(tmp_path, case)
+    """The recorded report, unpacked where solve.sh unpacks it, through the collect hook with the
+    skill version that wrote it, as the app checked it and as score.py grades its baseline."""
+    version = generate.report_version(tomllib.loads((case / "case.toml").read_text()))
+    producer = _score_module().plugin_at(version, Path.home() / ".cache" / "run-analysis-evals" / "plugins")
+    found, skill, inputs, order = _staged(tmp_path, case, producer)
     out = tmp_path / "analysis"
     out.mkdir()
     with tarfile.open(case / generate.REPORT) as tar:
@@ -672,10 +846,11 @@ def test_recorded_cases_keep_inputs_outside_replaceable_skills() -> None:
         if not (folder / "case.toml").is_file():
             continue
         case = generate.load_case(folder, found)
-        instruction = generate.instruction(found, case, bundle)
-        task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False))
-        assert f"--recorded {inputs}" in instruction
-        assert f"--inputs {inputs}" in task["verifier"]["collect"][0]["command"]
+        plan = generate.load_plan(folder)
+        setup = generate.setup_sh(bundle, found, case, plan)
+        task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False, generate.steps(plan)))
+        assert f"--recorded {inputs}" in setup
+        assert f"--inputs {inputs}" in task["steps"][-1]["verifier"]["collect"][0]["command"]
     assert f"COPY inputs/ {inputs}/" in generate.agent_dockerfile(bundle, shared, found)
 
 
@@ -685,7 +860,8 @@ def test_recorded_case_build_hosts_are_unique() -> None:
     found = generate.plugin("run-analysis", generate.PACKAGE.parent)
     folder = next(p for p in sorted(generate.CASES.iterdir()) if (p / "case.toml").is_file())
     case = generate.load_case(folder, found)
-    task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False))
+    layout = generate.steps(generate.load_plan(folder))
+    task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False, layout))
     hosts = task["metadata"]["ge"]["build_network"]["allowed_hosts"]
     assert len(hosts) == len(set(hosts))
 

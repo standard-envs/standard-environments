@@ -1,0 +1,9 @@
+{
+ "capability_group_agents": 1,
+ "groups": [
+  "unclassified"
+ ],
+ "master_agents": 1,
+ "mode": "job",
+ "total_agents": 2
+}
