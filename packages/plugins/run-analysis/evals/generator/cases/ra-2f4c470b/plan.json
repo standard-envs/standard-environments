@@ -11,5 +11,6 @@
  ],
  "master_agents": 1,
  "mode": "round",
+ "plan_producer": "run-analysis@0.7.0",
  "total_agents": 8
 }

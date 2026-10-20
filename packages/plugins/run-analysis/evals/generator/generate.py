@@ -114,6 +114,11 @@ def load_case(folder: Path, found: Plugin) -> dict:
     for name in (POINTER, SCAN, PLAN):
         if not (folder / name).is_file():
             raise GenerationError(f"{folder.name}: no {name}; run snapshot.py first (--replan for {PLAN})")
+    # The steps follow the recorded plan while a trial runs the live one, so both come from one skill.
+    planned, current = load_plan(folder).get("plan_producer"), f"run-analysis@{found.version}"
+    if planned != current:
+        raise GenerationError(f"{folder.name}: {PLAN} was planned by {planned}, not {current}; "
+                              f"run snapshot.py --replan {folder}")  # fmt: skip
     return case
 
 

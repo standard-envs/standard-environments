@@ -232,10 +232,11 @@ def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Pa
 
 
 def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> dict:
-    """A plan.json as snapshot.py records it from `ra_plan.py --json` (PLAN_FIELDS plus the mode)."""
+    """A plan.json as snapshot.py records it from `ra_plan.py --json` (PLAN_FIELDS, the mode and
+    the skill version that planned it)."""
     masters = int(master)
     return {"mode": mode, "groups": groups, "capability_group_agents": len(groups), "master_agents": masters,
-            "total_agents": len(groups) + masters}  # fmt: skip
+            "total_agents": len(groups) + masters, "plan_producer": f"run-analysis@{VERSION}"}  # fmt: skip
 
 
 def _case(cases: Path, *, report: bool = True, plan: dict | None = None) -> Path:
@@ -864,6 +865,15 @@ def test_the_replayed_report_passes_the_plugins_own_check(tmp_path: Path, case: 
     assert json.loads((tmp_path / "artifacts" / "check.json").read_text())["passed"] is True
 
 
+def test_a_plan_from_an_older_skill_stops_generation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review (Codex, PR 1125): the live-plan check needs staged inputs a clean checkout lacks, so
+    the plan names the skill that made it and a skill change cannot reuse it unnoticed."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"]) | {"plan_producer": "run-analysis@0.0.1"})
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 1
+    assert "--replan" in capsys.readouterr().err
+    assert not (tmp_path / "tasks").exists()
+
+
 @pytest.mark.skipif(not (GENERATOR / "cases/ra-a0f36a11" / generate.LOCAL_INPUTS).is_dir(), reason="no local inputs")
 def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path) -> None:
     """Trials on beast (2026-10-20): with `raw` linked into the copy, every cited run file resolved
@@ -906,7 +916,9 @@ def test_each_cases_steps_are_the_skills_plan_for_its_inputs_now(case: Path) -> 
 
     found = plugin("run-analysis", GENERATOR.parents[2])
     live = _snapshot_module().plan_facts(found, generate.case_facts(case), case / generate.LOCAL_INPUTS)
-    assert live == generate.load_plan(case), f"replan it: snapshot.py --replan {case}"
+    assert live | {"plan_producer": f"run-analysis@{found.version}"} == generate.load_plan(case), (
+        f"replan it: snapshot.py --replan {case}"
+    )
 
 
 def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:

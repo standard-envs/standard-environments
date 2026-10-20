@@ -146,7 +146,7 @@ def plan_facts(found: Plugin, case: dict, inputs: Path) -> dict:
 def write_plan(found: Plugin, folder: Path) -> dict:
     """Record the skill's plan for a case's local inputs as its plan.json; returns it."""
     case = generate.case_facts(folder)
-    plan = plan_facts(found, case, folder / generate.LOCAL_INPUTS)
+    plan = plan_facts(found, case, folder / generate.LOCAL_INPUTS) | {"plan_producer": f"run-analysis@{found.version}"}
     generate.steps(plan)  # refuse a plan no task could be laid out from
     (folder / generate.PLAN).write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return plan
