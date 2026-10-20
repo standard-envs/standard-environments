@@ -92,7 +92,11 @@ set's `ge.toml`, the set its import came from (`repo-imports.md`), so two plugin
 one repository list their own prompts. `GET /custom-benchmarks/{id}/prompts` reads the
 tree at the benchmark's imported commit once, through the source's access check, and returns
 each skill folder with its files, the template files no skill folder holds, and each
-member task's `instruction.md`. Without `[prompts]` only the instructions are listed.
+member task's root and executable `steps/<name>/instruction.md` files from its
+imported bundle. Task QA uses the same instruction list, so opening Prompts retains
+step instructions selected in QA. Without `[prompts]` only instructions are listed.
+Listing uses the authorized task-manifest reader; missing tasks return 404 and
+unavailable or invalid task manifests return 409 through shared error translation.
 
 The owner may pick the prompts instead (Pick prompts on the tab). `GET
 /custom-benchmarks/{id}/prompts/tree` lists the commit's folders and files; `PUT

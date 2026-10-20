@@ -43,6 +43,7 @@ export function listingWire(overrides: Record<string, unknown> = {}) {
         name: "dev-contributor/ge-001",
         folder: "evals/tasks/ge-001",
         path: "evals/tasks/ge-001/instruction.md",
+        instruction_paths: ["evals/tasks/ge-001/instruction.md"],
         edited: true,
         draft_id: DRAFT,
         revision_id: REVISION,

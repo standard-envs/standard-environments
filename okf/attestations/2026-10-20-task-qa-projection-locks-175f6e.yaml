@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T12:48:19Z"
+  kind: reread
+  status: pass
+  method: "Read send/restore transaction boundaries and shared tree-error translation against Task QA selection paragraphs; read canonical instruction listing and Prompts reconciliation against the prompt listing paragraph. Other note sections were not reread."
+  details: "Release workspace locks before session locks, preserve history on manifest errors, and share executable instruction paths across Prompts and Task QA."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T12:48:19Z"
+  kind: reread
+  status: pass
+  method: "Read send/restore transaction boundaries and shared tree-error translation against Task QA selection paragraphs; read canonical instruction listing and Prompts reconciliation against the prompt listing paragraph. Other note sections were not reread."
+  details: "Release workspace locks before session locks, preserve history on manifest errors, and share executable instruction paths across Prompts and Task QA."

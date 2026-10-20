@@ -106,7 +106,7 @@ function openablePaths(listing: PromptListing): Set<string> {
   return new Set([
     ...listing.skills.flatMap((skill) => skill.files.map((file) => file.path)),
     ...listing.files.map((file) => file.path),
-    ...listing.tasks.map((task) => task.path),
+    ...listing.tasks.flatMap((task) => task.instructionPaths),
   ]);
 }
 const BUTTON =
@@ -353,7 +353,10 @@ function isEdited(listing: PromptListing, path: string): boolean {
   const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files];
   return (
     files.some((file) => file.path === path && file.edited) ||
-    listing.tasks.some((task) => task.path === path && task.edited)
+    listing.tasks.some((task) =>
+      (task.path === path && task.edited) ||
+      (task.instructionPaths.includes(path) && task.otherChanges.includes(path.slice(task.folder.length + 1))),
+    )
   );
 }
 
@@ -411,26 +414,45 @@ function PromptTree({
           <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
         </div>
         {listing.tasks.map((task) => (
-          <div key={task.taskId} className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
-            <input
-              type="checkbox"
-              className="accent-accent"
-              aria-label={`Select ${task.name}`}
-              checked={selected.has(task.taskId)}
-              onChange={() => onToggleSelected(task.taskId)}
-            />
-            <span className="min-w-0 flex-1 truncate" title={task.path}>
-              {task.name}
-            </span>
-            {task.edited ? <span className="text-accent">edited</span> : null}
-            <button
-              type="button"
-              className="text-accent underline-offset-2 hover:underline"
-              aria-pressed={open.includes(task.path)}
-              onClick={() => onToggleOpen(task.path)}
-            >
-              Open
-            </button>
+          <div key={task.taskId}>
+            <div className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
+              <input
+                type="checkbox"
+                className="accent-accent"
+                aria-label={`Select ${task.name}`}
+                checked={selected.has(task.taskId)}
+                onChange={() => onToggleSelected(task.taskId)}
+              />
+              <span className="min-w-0 flex-1 truncate" title={task.path}>
+                {task.name}
+              </span>
+              {task.edited ? <span className="text-accent">edited</span> : null}
+              <button
+                type="button"
+                className="text-accent underline-offset-2 hover:underline"
+                aria-pressed={open.includes(task.path)}
+                onClick={() => onToggleOpen(task.path)}
+              >
+                Open
+              </button>
+            </div>
+            {task.instructionPaths.filter((path) => path !== task.path).map((path) => (
+              <div key={path} className={cn(railRow(open.includes(path)), "ml-5")}>
+                <span className="min-w-0 flex-1 truncate" title={path}>
+                  {path.slice(task.folder.length + 1)}
+                </span>
+                {isEdited(listing, path) ? <span className="text-accent">edited</span> : null}
+                <button
+                  type="button"
+                  className="text-accent underline-offset-2 hover:underline"
+                  aria-label={`Open ${path.slice(task.folder.length + 1)}`}
+                  aria-pressed={open.includes(path)}
+                  onClick={() => onToggleOpen(path)}
+                >
+                  Open
+                </button>
+              </div>
+            ))}
           </div>
         ))}
       </section>

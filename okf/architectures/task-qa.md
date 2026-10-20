@@ -337,19 +337,22 @@ templates and bulk task selection. The optional `prompt_selection` baseline dist
 unchanged prompt scope from checkbox edits: evidence-only Apply retains newer Prompts
 choices, while stale prompt edits return 409. Compare and partial save share the
 Prompts transaction lock, acquired after eligible-file listing so GitHub reads do not
-block other prompt-view saves. The session row lock remains unchanged. Source failures leave history readable with an explicit
+block other prompt-view saves. Source failures leave history readable with an explicit
 selection error and refuse new messages until current prompt scope is available.
 Accepted message retries return their original turn without rereading prompt sources;
 reusing a request ID with changed content still returns 409. New sends resolve
-prompt sources before locking the session, then refresh ownership, context revision
+prompt sources and commit workspace synchronization before locking the session,
+then refresh ownership, context revision
 and active-turn state before admission. Creation and selection updates validate
 editable paths against that same eligible-file listing once in both repository
 benchmarks and My Tasks; a client-supplied baseline grants no file permissions.
 The latest prompt selection is applied only to the new turn's snapshot; sends
 leave the stored session context and its revision unchanged. Restoration retains
 the existing short session lock so history and its SSE cursor stay consistent.
-Failed restoration projections roll back workspace changes inside a savepoint
-before returning readable history with the source error.
+Restoration also ends workspace synchronization before taking that lock, avoiding
+the reverse lock order used by context updates and proposal approvals.
+Failed restoration projections, including unavailable task manifests, roll back
+workspace changes inside a savepoint before returning history with the source error.
 Each turn keeps its frozen prompt permissions and source bytes; changing Prompts
 affects future turns without changing historical evidence or an active turn.
 

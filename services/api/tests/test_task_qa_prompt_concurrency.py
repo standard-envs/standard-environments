@@ -1,9 +1,10 @@
 """Committed independent transactions preserve shared Prompts and QA selections."""
 
 import asyncio
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import (
@@ -12,16 +13,20 @@ from test_prompt_workspaces_api import (
     TEMPLATE,
     _linked,
     _listing,
+    _put,
     _view,
 )
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_selection import conversation
+from test_task_qa_prompt_sources import read_selected
 
-from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptViewWrite
+from ge_api.routers import task_qa as routes
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import task_qa_proposals
+from ge_api.task_qa_schemas import QaContext, QaContextUpdate, QaMessage
 from ge_core.ports.identity import Principal, Role
 
 
@@ -178,3 +183,159 @@ async def test_qa_reads_view_after_concurrent_prompts_transaction_commits(
             if not pending.done():
                 pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize("operation", ["send", "restore"])
+@pytest.mark.parametrize("writer", ["update", "approval"])
+async def test_prompt_projection_releases_workspace_before_session_lock(
+    client,
+    session,
+    isolated_engine,
+    bundle_storage,
+    api_app,
+    saved_prompt_view,
+    monkeypatch,
+    operation,
+    writer,
+):
+    """Projection cannot deadlock a real update or approval holding the chat lock."""
+    benchmark, row, _, principal = saved_prompt_view
+    edited = await _put(
+        client, str(benchmark), ORCHESTRATOR, b"# Existing workspace edit.\n"
+    )
+    assert edited.status_code == 200, edited.text
+    await session.commit()
+    session_id = UUID(row["session_id"])
+    proposal_id = None
+    if writer == "approval":
+        turn, route, headers, value = await read_selected(
+            client, session, row, ORCHESTRATOR
+        )
+        prepared = await client.post(
+            route + "/tools",
+            headers=headers,
+            json={
+                "turn_id": turn["turn_id"],
+                "name": "prepare_proposal",
+                "arguments": {
+                    "request_id": str(uuid4()),
+                    "rationale": "Clarify prompt",
+                    "changes": [
+                        {
+                            "path": ORCHESTRATOR,
+                            "base_digest": value["digest"],
+                            "content": "# Review the current diff carefully.\n",
+                        }
+                    ],
+                },
+            },
+        )
+        assert prepared.status_code == 200, prepared.text
+        proposal_id = UUID(prepared.json()["proposal_id"])
+        stored_turn = await session.get_one(TaskQaTurn, UUID(turn["turn_id"]))
+        stored_turn.status = "completed"
+        await session.commit()
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    projected, release_projection, writer_waiting = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    original_context = task_qa_proposals.prompt_context
+    async with factory() as projection_db, factory() as writer_db:
+
+        async def delayed_projection(db, *args, **kwargs):
+            """Pause after the real workspace lock and projection have completed."""
+            context = await original_context(db, *args, **kwargs)
+            if db is projection_db:
+                projected.set()
+                await release_projection.wait()
+            return context
+
+        async def project():
+            """Run the production router in an independently committed request."""
+            if operation == "restore":
+                result = await routes.read_session(
+                    session_id,
+                    principal,
+                    projection_db,
+                    api_app.state.github_app,
+                    bundle_storage,
+                )
+            else:
+                result = await routes.send_message(
+                    session_id,
+                    QaMessage(
+                        request_id=uuid4(),
+                        message="Discuss current prompts",
+                        context_revision=row["context_revision"],
+                    ),
+                    principal,
+                    projection_db,
+                    api_app.state.github_app,
+                    bundle_storage,
+                )
+            await projection_db.commit()
+            return result
+
+        async def write():
+            """Keep the router's session-first lock while entering prompt writes."""
+            await writer_db.get_one(TaskQaSession, session_id, with_for_update=True)
+            writer_waiting.set()
+            if writer == "update":
+                await routes.update_context(
+                    session_id,
+                    QaContextUpdate(
+                        expected_revision=row["context_revision"],
+                        context=QaContext(
+                            editable_paths=row["context"]["editable_paths"],
+                            prompt_selection=row["context"]["prompt_selection"],
+                        ),
+                    ),
+                    principal,
+                    writer_db,
+                    api_app.state.github_app,
+                    bundle_storage,
+                )
+            else:
+                assert proposal_id is not None
+                await routes.approve(
+                    session_id,
+                    proposal_id,
+                    principal,
+                    writer_db,
+                    bundle_storage,
+                    api_app.state.github_app,
+                )
+            await writer_db.commit()
+
+        monkeypatch.setattr(task_qa_proposals, "prompt_context", delayed_projection)
+        pending = asyncio.create_task(project())
+        writing = None
+        try:
+            await asyncio.wait_for(projected.wait(), timeout=5)
+            writing = asyncio.create_task(write())
+            await asyncio.wait_for(writer_waiting.wait(), timeout=5)
+            release_projection.set()
+            results = await asyncio.wait_for(
+                asyncio.gather(pending, writing, return_exceptions=True), timeout=8
+            )
+            assert results[1] is None, repr(results[1])
+            result = results[0]
+            if operation == "send" and writer == "update":
+                assert isinstance(result, HTTPException), repr(result)
+                assert result.status_code == 409
+            else:
+                assert isinstance(result, dict), repr(result)
+                if operation == "restore" and writer == "update":
+                    assert result["context_revision"] == row["context_revision"] + 1
+        finally:
+            release_projection.set()
+            tasks = [task for task in (pending, writing) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

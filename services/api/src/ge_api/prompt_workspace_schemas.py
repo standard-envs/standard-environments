@@ -39,6 +39,8 @@ class PromptTaskRead(BaseModel):
     name: str
     folder: str
     path: str
+    #: Executable root and single-step instruction files in the imported bundle.
+    instruction_paths: list[str] = Field(default_factory=list)
     edited: bool = False
     draft_id: UUID | None = None
     #: The draft's current revision, which a launch names to run it.

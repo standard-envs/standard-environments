@@ -70,7 +70,18 @@ async def editable_prompts(
                     items.append(
                         {"path": file.path, "kind": "skill", "commit": listing.commit}
                     )
-        tasks = [(task.task_id, task.folder) for task in listing.tasks]
+        for task in listing.tasks:
+            for path in task.instruction_paths:
+                items.append(
+                    {
+                        "path": path,
+                        "task_id": str(task.task_id),
+                        "relative_path": path.removeprefix(task.folder + "/"),
+                        "kind": "instruction",
+                        "commit": listing.commit,
+                    }
+                )
+        return items
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
     for task_id, folder in tasks:
@@ -83,7 +94,6 @@ async def editable_prompts(
                         "task_id": str(task_id),
                         "relative_path": entry.path,
                         "kind": "instruction",
-                        **({"commit": listing.commit} if benchmark_id else {}),
                     }
                 )
     return items

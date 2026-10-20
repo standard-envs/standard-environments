@@ -272,6 +272,8 @@ async def read_session(
         prompt_selection_error = str(workspace_error(exc).detail)
     except HTTPException as exc:
         prompt_selection_error = str(exc.detail)
+    # Finish workspace synchronization before taking the conversation lock.
+    await db.commit()
     # This existing lock protects the history/cursor read against broker appends.
     # It starts after remote prompt IO, which does not hold the session lock.
     refreshed = await db.get(
@@ -384,6 +386,8 @@ async def send_message(
         return _turn(existing)
     projected_revision = row.context_revision
     projected = await prompt_context(db, storage, principal, github, row, row.context)
+    # Workspace synchronization must release its locks before admission locks chat.
+    await db.commit()
     refreshed = await db.get(
         TaskQaSession, session_id, with_for_update=True, populate_existing=True
     )

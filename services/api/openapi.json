@@ -16230,6 +16230,13 @@
             "title": "Folder",
             "type": "string"
           },
+          "instruction_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Instruction Paths",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"

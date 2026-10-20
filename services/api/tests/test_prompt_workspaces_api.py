@@ -1336,6 +1336,12 @@ async def test_step_instruction_uses_the_executed_draft_and_reverts_independentl
     benchmark_id, _ = await _linked(client, repo)
     root = "evals/tasks/alpha/instruction.md"
     path = "evals/tasks/alpha/steps/review/instruction.md"
+    alpha = next(
+        task
+        for task in (await _listing(client, benchmark_id)).json()["tasks"]
+        if task["folder"] == "evals/tasks/alpha"
+    )
+    assert alpha["instruction_paths"] == [root, path]
     assert (
         await _get(client, benchmark_id, path)
     ).text == "Read this step carefully.\n"
@@ -1365,6 +1371,62 @@ async def test_step_instruction_uses_the_executed_draft_and_reverts_independentl
         for task in (await _listing(client, benchmark_id)).json()["tasks"]
         if task["folder"] == "evals/tasks/alpha"
     )["edited"]
+
+
+async def test_listing_exposes_only_executable_bundle_instructions(
+    client, session, users, repo
+) -> None:
+    """The shared listing includes executable steps and excludes other Markdown."""
+    folder = repo.folders["evals/tasks/alpha"]
+    paths = (
+        "steps/review/instruction.md",
+        "steps/review/references/instruction.md",
+        "notes/instruction.md",
+        "steps/review/README.md",
+    )
+    for path in paths:
+        file = folder / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("Prompt-related text.\n")
+    repo.install()
+    benchmark_id, _ = await _linked(client, repo, manifest=None)
+    listing = (await _listing(client, benchmark_id)).json()
+    alpha = next(task for task in listing["tasks"] if task["folder"].endswith("alpha"))
+    assert alpha["instruction_paths"] == [
+        "evals/tasks/alpha/instruction.md",
+        "evals/tasks/alpha/steps/review/instruction.md",
+    ]
+
+
+@pytest.mark.parametrize("failure", ["missing", "legacy", "unreadable", "corrupt"])
+async def test_listing_refuses_unavailable_instruction_manifests(
+    client, session, users, repo, bundle_storage, monkeypatch, failure
+) -> None:
+    """Prompt listing refuses unavailable or unverifiable instruction manifests."""
+    benchmark_id, _ = await _linked(client, repo)
+    listed = (await _listing(client, benchmark_id)).json()
+    task = await session.get_one(Task, UUID(listed["tasks"][0]["task_id"]))
+    if failure == "missing":
+        task.archive_digest = None
+    elif failure == "legacy":
+        task.archive_digest = (await bundle_storage.put_bytes(b"legacy tarball")).digest
+    else:
+        original = bundle_storage.get_prefix
+        digest = task.archive_digest
+
+        async def unavailable_manifest(key, max_bytes):
+            """Fail only this task's manifest read through the real reader."""
+            if key == digest:
+                if failure == "unreadable":
+                    raise OSError("storage unavailable")
+                return b"mismatched content"
+            return await original(key, max_bytes)
+
+        monkeypatch.setattr(bundle_storage, "get_prefix", unavailable_manifest)
+    await session.commit()
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 409, response.text
+    assert "task" in response.json()["detail"]
 
 
 async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(

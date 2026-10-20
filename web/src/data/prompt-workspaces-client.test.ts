@@ -53,6 +53,16 @@ it("maps the listing, keeping each draft's revision and other changes", async ()
   });
 });
 
+it("maps executable instruction paths and supports older root-only listings", async () => {
+  const wire = listingWire();
+  const root = wire.tasks[0]!.path;
+  const step = `${wire.tasks[0]!.folder}/steps/review/instruction.md`;
+  respond({ ...wire, tasks: [{ ...wire.tasks[0], instruction_paths: [root, step] }] });
+  expect((await fetchPromptListing(BENCHMARK)).tasks[0]?.instructionPaths).toEqual([root, step]);
+  respond({ ...wire, tasks: [{ ...wire.tasks[0], instruction_paths: undefined }] });
+  expect((await fetchPromptListing(BENCHMARK)).tasks[0]?.instructionPaths).toEqual([root]);
+});
+
 it("reads and saves a file as plain text under its encoded path", async () => {
   const read = respond("# Orchestrator\n");
   expect(await fetchPromptFile(BENCHMARK, "skills/a b/SKILL.md")).toBe("# Orchestrator\n");

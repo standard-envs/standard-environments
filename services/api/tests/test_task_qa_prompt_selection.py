@@ -25,6 +25,7 @@ from ge_api.db.tables import PromptWorkspaceDraft
 from ge_api.db.tables.prompt_workspaces import PromptWorkspace, PromptWorkspaceFile
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services.prompt_workspaces import WorkspaceRefused
+from ge_api.services.task_tree import TaskTreeUnavailable
 from ge_api.testing import as_user
 
 
@@ -102,6 +103,40 @@ async def test_apply_prompt_narrowing_preserves_other_prompts_view_fields(
         assert (await conversation(client, benchmark))["context"][
             "editable_paths"
         ] == selected
+
+
+async def test_qa_selects_executable_steps_from_the_shared_prompt_listing(
+    client, session, qa, repo
+):
+    """QA-selected step instructions remain openable in the shared Prompts view."""
+    step = repo.folders["evals/tasks/alpha"] / "steps/review/instruction.md"
+    step.parent.mkdir(parents=True)
+    step.write_text("Review this step.\n")
+    repo.install()
+    benchmark, _ = await _linked(client, repo)
+    row = await conversation(client, benchmark)
+    route = f"/task-qa/sessions/{row['session_id']}"
+    path = "evals/tasks/alpha/steps/review/instruction.md"
+    eligible = await client.get(route + "/prompts", headers=as_user(ADMIN))
+    assert eligible.status_code == 200, eligible.text
+    assert any(item["path"] == path for item in eligible.json())
+    updated = await client.put(
+        route + "/context",
+        headers=as_user(ADMIN),
+        json={
+            "expected_revision": row["context_revision"],
+            "context": {
+                "editable_paths": [path],
+                "prompt_selection": row["context"]["prompt_selection"],
+            },
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    listing = (await _listing(client, benchmark, ADMIN)).json()
+    assert listing["view"]["open_paths"] == [path]
+    assert path in listing["tasks"][0]["instruction_paths"]
+    restored = await client.get(route, headers=as_user(ADMIN))
+    assert restored.json()["context"]["editable_paths"] == [path]
 
 
 async def test_send_snapshots_latest_prompt_ticks_without_rewriting_old_turns(
@@ -274,7 +309,11 @@ async def test_prompt_context_uses_explicit_empty_listing(
 
 @pytest.mark.parametrize(
     "failure",
-    [HTTPException(503, "Source unavailable"), WorkspaceRefused("Source unavailable")],
+    [
+        HTTPException(503, "Source unavailable"),
+        WorkspaceRefused("Source unavailable"),
+        TaskTreeUnavailable("Source unavailable"),
+    ],
 )
 async def test_read_failure_rolls_back_flushed_workspace_draft_deletion(
     client, session, qa, repo, monkeypatch, failure

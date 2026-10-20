@@ -47,6 +47,7 @@ const twoTasks = (edited = true) =>
         name: "dev-contributor/ge-002",
         folder: "evals/tasks/ge-002",
         path: "evals/tasks/ge-002/instruction.md",
+        instruction_paths: ["evals/tasks/ge-002/instruction.md"],
         edited: false,
         draft_id: null,
         revision_id: null,
@@ -323,6 +324,43 @@ it("drops a remembered file the benchmark no longer lists", async () => {
   expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Edit src/plugin/skills/removed/SKILL.md" })).toBeNull();
   await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
+});
+
+it.each([false, true])("retains a QA-selected step instruction and lets Prompts reopen it (already mounted: %s)", async (mounted) => {
+  const user = userEvent.setup();
+  const root = "evals/tasks/ge-001/instruction.md";
+  const step = "evals/tasks/ge-001/steps/review/instruction.md";
+  const data = twoTasks();
+  listing = {
+    ...data,
+    tasks: data.tasks.map((task) => task.task_id === TASK
+      ? { ...task, instruction_paths: [root, step] }
+      : task),
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  remember(mounted ? [SKILL] : [step]);
+  render(<QueryClientProvider client={client}><PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} /></QueryClientProvider>);
+  await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
+  if (mounted) {
+    remember([step]);
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  }
+
+  const toggle = await screen.findByRole("button", { name: "Open steps/review/instruction.md" });
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByRole("textbox", { name: `Edit ${step}` })).toBeInTheDocument();
+  expect(savedOpen()).toEqual([step]);
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toHaveLength(0);
+
+  await user.click(toggle);
+  await waitFor(() => expect(savedOpen()).toEqual([]));
+  await user.click(toggle);
+  await waitFor(() => expect(savedOpen()).toEqual([step]));
+  cleanup();
+  renderWorkspace();
+  expect(await screen.findByRole("textbox", { name: `Edit ${step}` })).toBeInTheDocument();
+  expect(savedOpen()).toEqual([step]);
 });
 
 it("brings back ticked task instructions from the last visit", async () => {
