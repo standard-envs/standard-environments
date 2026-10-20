@@ -75,15 +75,14 @@ from ge_api.services.prompt_discovery import (
     WorkspaceInvalid,
     WorkspaceNotFound,
     WorkspaceRefused,
-    _fetch_repo_read,
-    _picked_prompts,
-    _repo_read_input,
     fetch_repo_read,
     load_base,
     lock_source,
     lock_source_import,
     prepare_repo_read,
+    prompts_from_picks,
     read_prompt_source_identity,
+    read_repo,
     revalidate_repo_read,
 )
 from ge_api.services.repo_imports import name_import
@@ -170,9 +169,7 @@ async def open_repo(
     prepared: RepoRead | None = None,
 ) -> RepoPrompts:
     """Bind authorized remote data to revalidated rows in the caller transaction."""
-    read = prepared or await _fetch_repo_read(
-        _repo_read_input(base, base.source.owner_id), github
-    )
+    read = prepared or await read_repo(base, github)
     revalidate_repo_read(base, read)
     if (base.source.full_name, base.source.default_branch) != (
         read.full_name,
@@ -209,7 +206,7 @@ async def open_repo(
     )
     prompts = report.manifest.prompts if report.manifest else Prompts()
     if picks is not None:
-        chosen = _picked_prompts(picks.picked_skills or [], picks.picked_files or [])
+        chosen = prompts_from_picks(picks.picked_skills or [], picks.picked_files or [])
         chosen = chosen.model_copy(update={"mirrors": prompts.mirrors})
         return RepoPrompts(read.token, report.tree, chosen, picked=True)
     return RepoPrompts(read.token, report.tree, prompts)
@@ -1372,7 +1369,7 @@ def _checked_picks(tree: list[TreeEntry], picks: PromptPicks) -> Prompts:
     """*picks* as prompts, once each skill names a folder and each file a file (or a
     glob matching one) of *tree*; `WorkspaceInvalid` names the first that does not."""
     try:
-        chosen = _picked_prompts(picks.skills, picks.files)
+        chosen = prompts_from_picks(picks.skills, picks.files)
     except ValidationError as exc:
         raise WorkspaceInvalid(
             f"not a repository path: {exc.errors()[0]['msg']}"

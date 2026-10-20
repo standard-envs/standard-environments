@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-discovery-api"
+  at: "2026-10-20T15:42:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the repository-discovery paragraph against read_repo, prompts_from_picks, prompt_workspaces.open_repo and the focused pick-conversion test; the rest of the note was not re-read."
+  details: "prompt_discovery.py exposes workspace-facing repository reads and pick conversion; prompt_workspaces.py uses those public helpers while preserving saved SKILL.md pick behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-discovery-api"
+  at: "2026-10-20T15:44:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md depends on prompt-workspaces.md. Searched task-qa.md for prompt_workspaces, prompt_discovery, read_repo, source identity and picked roots; it names the workspace service and describes unchanged source-identity and picked-root checks. Body not re-read."

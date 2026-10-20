@@ -123,8 +123,10 @@ manifest decoder threads finish, including repeated cancellation.
 Base and draft-revision manifests share the same request budget and digest cache;
 draft inspection reuses the verified base entries instead of reading them again.
 The normal draft-inspection API retains its own fetch when no listing entries are supplied.
-The focused `prompt_discovery.py` service owns detached reads and source identity;
-`prompt_workspaces.py` retains compatible imports for existing callers.
+The `prompt_discovery.py` service owns detached source reads and source identity.
+It also exposes workspace-facing repository reads and converts saved picks to
+executable prompts. `prompt_workspaces.py` retains compatible imports for existing
+callers.
 Prompts GET, PUT picks, and Task QA discovery prepare detached source/import inputs,
 end their read transaction explicitly, then authorize and fetch GitHub reports and trees
 without a DB session. Database synchronization re-reads and validates those inputs,

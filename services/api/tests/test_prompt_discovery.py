@@ -35,6 +35,17 @@ from ge_api.services.prompt_workspaces import WorkspaceRefused
 from ge_core.models.task import TaskVisibility
 
 
+def test_prompts_from_picks_runs_picked_skill_files_as_skill_folders() -> None:
+    """Normalize picked skill files to executable skill folders."""
+    from ge_api.services.prompt_discovery import prompts_from_picks
+    from ge_core.repo_manifest import Prompts
+
+    assert prompts_from_picks([SKILLS], [ORCHESTRATOR, TEMPLATE]) == Prompts(
+        skills=[SKILLS, "src/plugin/skills/review-orchestrator"],
+        files=[TEMPLATE],
+    )
+
+
 async def test_listing_batches_authorization_and_bounds_manifest_reads(
     client, session, engine, users, repo, tmp_path, bundle_storage, monkeypatch
 ) -> None:

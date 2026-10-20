@@ -171,6 +171,11 @@ async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRea
         return await _fetch_repo_read(prepared, github)
 
 
+async def read_repo(base: WorkspaceBase, github: GithubApp) -> RepoRead:
+    """Read the imported repository under its owner's access."""
+    return await _fetch_repo_read(_repo_read_input(base, base.source.owner_id), github)
+
+
 async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
     """Read source metadata and every needed tree without transaction ownership."""
     source = RepoSource(
@@ -236,7 +241,9 @@ async def read_prompt_source_identity(
     ).one_or_none()
     if row is None:
         return None
-    chosen = _picked_prompts(row[2] or [], row[3] or []) if row[2] is not None else None
+    chosen = (
+        prompts_from_picks(row[2] or [], row[3] or []) if row[2] is not None else None
+    )
     return PromptSourceIdentity(
         row[0],
         row[1],
@@ -245,9 +252,8 @@ async def read_prompt_source_identity(
     )
 
 
-def _picked_prompts(skills: list[str], files: list[str]) -> Prompts:
-    """Picks as prompts, a picked `SKILL.md` standing for its skill folder so its edits
-    run rather than only reaching the pull request."""
+def prompts_from_picks(skills: list[str], files: list[str]) -> Prompts:
+    """Convert picks to prompts, with a picked `SKILL.md` denoting its skill folder."""
     folders = [
         path.rpartition("/")[0] for path in files if path.endswith(f"/{SKILL_FILE}")
     ]
