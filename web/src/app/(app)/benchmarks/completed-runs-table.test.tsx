@@ -81,7 +81,7 @@ describe("self-hosted model cell", () => {
       digest: "sha256:" + "b".repeat(64), modelProvider: "self-hosted", modelName: `unsloth/${NEMOTRON}`,
       modelQuantization: "UD-Q4_K_XL", harness: "codex", harnessVersion: "0.163.0", reasoningEffort: "provider_default",
       agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null },
-    }] as unknown as NonNullable<Run["evaluationConfigurations"]>,
+    }],
   });
 
   it("names a routed self-hosted model once", () => {

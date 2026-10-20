@@ -28,8 +28,9 @@ function bareModel(id: string): string {
   return id.split("/").filter(Boolean).at(-1) ?? id;
 }
 
-/** The route a harness's provider puts in front of a self-hosted name (codex: `openai/`). */
-const SELF_HOSTED_ROUTE = new RegExp(`^[^/]+/(?=${SELF_HOSTED_MODEL_PREFIX})`);
+/** The gateway's OpenAI-compatible route (`harbor_model_name=f"openai/{...}"` in the API) that
+ * codex and other OpenAI-protocol harnesses carry in front of a self-hosted name. */
+const SELF_HOSTED_ROUTE = new RegExp(`^openai/(?=${SELF_HOSTED_MODEL_PREFIX})`);
 
 /** A run's model name for display: `self-hosted/<server model id>`, routed or not, shows as the
  * model alone; every other id is returned unchanged. Display only, never a key. */

@@ -273,6 +273,8 @@ describe("displayModelName", () => {
   it("drops the route a harness's provider adds in front of the self-hosted name", () => {
     // Codex runs carry `openai/self-hosted/<id>`; claude-code runs carry `self-hosted/<id>`.
     expect(displayModelName(`openai/self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    // Another provider's own `self-hosted/...` id is that provider's model, not ours.
+    expect(displayModelName("openrouter/self-hosted/foo")).toBe("openrouter/self-hosted/foo");
   });
 
   it("keeps a single-segment name whole", () => {
