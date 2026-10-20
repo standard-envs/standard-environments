@@ -60,6 +60,7 @@ from ge_api.task_qa_schemas import (
     QaRuntimeEvent,
     QaToolCall,
 )
+from ge_api.workspace_errors import WORKSPACE_FAILURES
 from ge_core.conversation_tools import PROMPT_TOOLS
 from ge_core.layer_manifest import LayerEntry
 from ge_core.scrubber import scrub
@@ -250,13 +251,17 @@ async def runtime_tool(
         else:
             tools = QaTools(db, principal, row, turn, run_reads(services, config))
             result = await tools.call(body.name, body.arguments)
+    except WORKSPACE_FAILURES:
+        raise
     except (KeyError, ValueError, TypeError) as exc:
         raise HTTPException(422, "Invalid evidence tool arguments") from exc
     if not writes_proposal:
-        # Reads hold no session lock during storage I/O; fence again before returning.
+        # Discard speculative writes before switching from source to session locks.
         if prompt_call:
-            await db.commit()
+            await db.rollback()
             db.expire_all()
+        # The broker's default session row lock lasts through request commit;
+        # concurrent evidence merges serialize here despite detached reads.
         row = await broker_session(db, session_id, generation, x_qa_capability)
         if prompt_call:
             principal = await DatabasePrincipalRepository.read_principal(
@@ -271,6 +276,21 @@ async def runtime_tool(
         assert current is not None
         if prompt_call and _runtime_prompt_state(row, current) != state:
             raise HTTPException(409, "Conversation changed; retry the prompt tool")
+        if prompt_call and inputs is not None and inputs.prepared is not None:
+            assert row.benchmark_id is not None and github is not None
+            await workspace.lock_source(db, row.benchmark_id)
+            await workspace.lock_source_import(db, row.benchmark_id)
+            base = await workspace.load_base(
+                db, principal, row.benchmark_id, refresh=True
+            )
+            await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+            if (
+                await workspace.read_prompt_source_identity(db, row.benchmark_id)
+                != inputs.discovery.source
+            ):
+                raise HTTPException(
+                    409, "Repository prompt source changed; retry the prompt tool"
+                )
         current.evidence = current.evidence + [
             source for source in turn.evidence if source not in current.evidence
         ]

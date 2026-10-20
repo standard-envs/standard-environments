@@ -17,6 +17,7 @@ class PromptDiscovery:
 
     files: list[dict[str, Any]]
     source: PromptSourceIdentity | None = None
+    skill_roots: tuple[str, ...] = ()
     budget: ManifestReadBudget | None = None
 
 
