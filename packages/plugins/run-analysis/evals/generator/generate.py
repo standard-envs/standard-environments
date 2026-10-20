@@ -502,7 +502,8 @@ for entry in {out}/* {out}/.[!.]*; do
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
 plan=$({py} -E -s {s}/ra_plan.py --out "$copy" --capability {capability} --json)
-# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent.
+# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent,
+# and -1 (a fail) when no task of that brief could be read, so a format drift never passes.
 {py} -I -c '
 import json, pathlib, re, sys
 write = re.compile(r"- write: `[^`]*/(draft-[^`/]+)`")
@@ -511,7 +512,7 @@ left = set()
 for pattern in ("tasks-" + sys.argv[3] + ".md", "tasks-" + sys.argv[3] + "-*.md"):
     for brief in pathlib.Path(sys.argv[1]).glob(pattern):
         left.update(write.findall(brief.read_text()))
-print(json.dumps(json.loads(sys.argv[4]) | {{"brief_tasks_left": len(mine & left)}}))' "$copy/briefs" {out}/briefs/{brief} {capability} "$plan"
+print(json.dumps(json.loads(sys.argv[4]) | {{"brief_tasks_left": len(mine & left) if mine else -1}}))' "$copy/briefs" {out}/briefs/{brief} {capability} "$plan"
 PLAN
 )
 printf '%s\n' "$plan" | put plan.json
@@ -851,8 +852,9 @@ def readme(b: dict, case: dict, keyed: bool, layout: list[dict], own: list[str],
         solution = "none yet; snapshot a recorded analysis of this target with `snapshot.py --analysis`."
     last = layout[-1]["name"]
     groups = [step["name"] for step in layout if step["kind"] == "group"]
-    agents = (f"one agent per capability group ({', '.join(f'`{g}`' for g in groups)}), each writing its tasks'"
-              f" analyses and its group report{', then `master`, the master summary' if last == 'master' else ''}")  # fmt: skip
+    agents = (f"one agent per task brief of at most 12 tasks, across the groups {', '.join(f'`{g}`' for g in groups)};"
+              " each writes its tasks' analyses and a group's last one its group report"
+              f"{', then `master`, the master summary' if last == 'master' else ''}")  # fmt: skip
     if layout[0]["kind"] == "comparison":
         agents = "one agent writing the comparison summary"
     rows = f" plus this case's own rows ({', '.join(own)}, in `cases/{case['slug']}/{CASE_CRITERIA}`)" if own else ""

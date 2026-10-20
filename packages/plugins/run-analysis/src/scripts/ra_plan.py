@@ -246,6 +246,9 @@ def main(argv: list[str] | None = None) -> int:
                 },
             )
 
+    # Review note (PR branch): a key ending in -<n> could share a brief name with another group's slice,
+    # but capability keys come from the controlled taxonomy (`ge_core.task_taxonomy`, all snake_case)
+    # or `unclassified`, so none carries a hyphen; one that did would need a new separator here.
     for pattern in (f"tasks-{only}.md", f"tasks-{only}-*.md") if only else ("tasks-*.md",):
         for stale in (out / "briefs").glob(pattern):
             stale.unlink()

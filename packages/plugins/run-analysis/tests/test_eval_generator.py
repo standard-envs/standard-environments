@@ -349,6 +349,36 @@ def test_a_group_planned_as_several_briefs_is_one_step_per_brief(tmp_path: Path)
     assert "briefs/tasks-a-1.md" in (steps / "group-a-1/tests/test.sh").read_text()
 
 
+@pytest.mark.parametrize(("brief_one", "reward"), [("- write: `/o/tasks/draft-t1.md`", 1.0), ("(no tasks)", 0.0)])
+def test_a_brief_check_scores_only_its_own_tasks_and_never_an_empty_brief(tmp_path: Path, brief_one: str,
+                                                                           reward: float) -> None:  # fmt: skip
+    """Review (Sonnet, PR branch): step 1 passes while brief 2's task is still pending, and a brief
+    whose tasks cannot be read scores 0.0 instead of passing by default."""
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    bundle = json.loads(json.dumps(BUNDLE))
+    bundle["agent"] |= {"home": str(tmp_path / "home"), "skills_dir": str(tmp_path / "skills"),
+                        "python": sys.executable}  # fmt: skip
+    out = Path(generate.report_dir(bundle, found))
+    (out / "briefs").mkdir(parents=True)
+    (out / "briefs" / "tasks-g-1.md").write_text(brief_one + "\n")
+    scripts = tmp_path / "skills" / found.skill.name / "scripts"
+    scripts.mkdir(parents=True)
+    # Stands in for the re-plan: only brief 2's task is still pending in the copy.
+    (scripts / "ra_plan.py").write_text(
+        "import pathlib, sys\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
+        "(out / 'briefs' / 'tasks-g-1.md').unlink()\n"
+        "(out / 'briefs' / 'tasks-g.md').write_text('- write: `/x/tasks/draft-t2.md`\\n')\n"
+        "print('{\"tasks_to_analyze\": 1}')\n"
+    )
+    logs = tmp_path / "logs"
+    script = generate.group_check_sh(bundle, found, "g", "tasks-g-1.md").replace("/logs/verifier", str(logs))
+    script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
+    subprocess.run(["bash", "-c", script], check=True, capture_output=True)
+    assert json.loads((logs / "reward.json").read_text()) == {"reward": reward}
+
+
 def test_a_capability_that_cannot_name_a_step_folder_is_refused() -> None:
     """A group key becomes a folder under steps/, so one with a path character stops generation."""
     with pytest.raises(generate.GenerationError, match="step folder"):

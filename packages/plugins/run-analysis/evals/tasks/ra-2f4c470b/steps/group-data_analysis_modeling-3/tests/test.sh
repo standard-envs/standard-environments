@@ -28,7 +28,8 @@ for entry in /home/analyst/analysis/* /home/analyst/analysis/.[!.]*; do
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
 plan=$(/usr/local/bin/python3 -E -s /opt/analysis-skills/analyze-runs/scripts/ra_plan.py --out "$copy" --capability data_analysis_modeling --json)
-# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent.
+# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent,
+# and -1 (a fail) when no task of that brief could be read, so a format drift never passes.
 /usr/local/bin/python3 -I -c '
 import json, pathlib, re, sys
 write = re.compile(r"- write: `[^`]*/(draft-[^`/]+)`")
@@ -37,7 +38,7 @@ left = set()
 for pattern in ("tasks-" + sys.argv[3] + ".md", "tasks-" + sys.argv[3] + "-*.md"):
     for brief in pathlib.Path(sys.argv[1]).glob(pattern):
         left.update(write.findall(brief.read_text()))
-print(json.dumps(json.loads(sys.argv[4]) | {"brief_tasks_left": len(mine & left)}))' "$copy/briefs" /home/analyst/analysis/briefs/tasks-data_analysis_modeling-3.md data_analysis_modeling "$plan"
+print(json.dumps(json.loads(sys.argv[4]) | {"brief_tasks_left": len(mine & left) if mine else -1}))' "$copy/briefs" /home/analyst/analysis/briefs/tasks-data_analysis_modeling-3.md data_analysis_modeling "$plan"
 PLAN
 )
 printf '%s

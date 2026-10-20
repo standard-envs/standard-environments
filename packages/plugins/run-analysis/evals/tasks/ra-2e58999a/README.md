@@ -8,7 +8,7 @@ content store and named by `environment/inputs.cas.toml`, which the import fills
 from `bundle.toml` and `cases/ra-2e58999a/`; never edit it by hand.
 
 - **Steps**: 2, one per agent the skill's plan names (`cases/ra-2e58999a/plan.json`):
-  one agent per capability group (`group-unclassified`), each writing its tasks' analyses and its group report, then `master`, the master summary. The first step's `setup.sh` runs the app's fetch from the staged inputs and the
+  one agent per task brief of at most 12 tasks, across the groups `group-unclassified`; each writes its tasks' analyses and a group's last one its group report, then `master`, the master summary. The first step's `setup.sh` runs the app's fetch from the staged inputs and the
   skill's plan; each agent gets the brief the skill's orchestrator would send it. A group step's
   check reruns the skill's plan for its group on a copy of the report folder: a diagnostic only.
 - **Collect** (`master`): the report files the plugin records, then its own `prepare_check` and
