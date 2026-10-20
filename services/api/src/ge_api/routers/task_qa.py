@@ -233,10 +233,8 @@ async def start_session(
 ) -> dict[str, Any]:
     """Start a conversation without launching compute until its first message."""
     from ge_api.services.task_qa_proposals import (
-        fetch_prompt_sources,
-        prepare_prompt_sources,
+        prepare_prompt_discovery,
         prompt_context,
-        prompt_context_files,
     )
 
     await validate_execution_capacity(
@@ -246,10 +244,7 @@ async def start_session(
         db, principal, body.benchmark_id, body.context.model_dump(mode="json")
     )
     candidate = TaskQaSession(benchmark_id=body.benchmark_id)
-    source = await prepare_prompt_sources(db, principal, candidate)
-    await db.commit()
-    prepared = await fetch_prompt_sources(source, github)
-    discovery = await prompt_context_files(
+    discovery = await prepare_prompt_discovery(
         db,
         storage,
         principal,
@@ -257,9 +252,7 @@ async def start_session(
         candidate,
         context,
         mode="update" if context.get("editable_paths") else "snapshot",
-        prepared=prepared,
     )
-    await db.commit()
     projected = await prompt_context(
         db,
         storage,
@@ -290,10 +283,8 @@ async def read_session(
 ) -> dict[str, Any]:
     """Restore a conversation after navigation, reconnect or runtime shutdown."""
     from ge_api.services.task_qa_proposals import (
-        fetch_prompt_sources,
-        prepare_prompt_sources,
+        prepare_prompt_discovery,
         prompt_context,
-        prompt_context_files,
     )
 
     row = await owned_session(db, principal, session_id)
@@ -301,20 +292,10 @@ async def read_session(
     prompt_selection_error = None
     projected = None
     try:
-        source = await prepare_prompt_sources(db, principal, row)
-        await db.commit()
-        prepared = await fetch_prompt_sources(source, github)
+        discovery = await prepare_prompt_discovery(
+            db, storage, principal, github, row, row.context, mode="read"
+        )
         async with db.begin_nested():
-            discovery = await prompt_context_files(
-                db,
-                storage,
-                principal,
-                github,
-                row,
-                row.context,
-                mode="read",
-                prepared=prepared,
-            )
             projected = await prompt_context(
                 db,
                 storage,
@@ -391,10 +372,8 @@ async def update_context(
         retain_analyze_snapshot,
     )
     from ge_api.services.task_qa_proposals import (
-        fetch_prompt_sources,
-        prepare_prompt_sources,
+        prepare_prompt_discovery,
         prompt_context,
-        prompt_context_files,
     )
 
     row = await owned_session(db, principal, session_id)
@@ -408,13 +387,9 @@ async def update_context(
     )
     requested = await freeze_analyze_context(db, principal, row.benchmark_id, requested)
     requested = await authorize_context(db, principal, row.benchmark_id, requested)
-    source = await prepare_prompt_sources(db, principal, row)
-    await db.commit()
-    prepared = await fetch_prompt_sources(source, github)
-    discovery = await prompt_context_files(
-        db, storage, principal, github, row, requested, mode="update", prepared=prepared
+    discovery = await prepare_prompt_discovery(
+        db, storage, principal, github, row, requested, mode="update"
     )
-    await db.commit()
     # Refresh under the lock so an intervening update replaces the identity-map row.
     await db.refresh(row, with_for_update=True)
     row = await session_for(db, principal, session_id)
@@ -456,20 +431,15 @@ async def send_message(
 ) -> dict[str, Any]:
     """Queue an idempotent turn for the deployment's durable dispatcher."""
     from ge_api.services.task_qa_proposals import (
-        fetch_prompt_sources,
-        prepare_prompt_sources,
+        prepare_prompt_discovery,
         prompt_context,
-        prompt_context_files,
     )
 
     row = await session_for(db, principal, session_id)
     existing = await existing_message(db, row, body)
     if existing is not None:
         return _turn(existing)
-    source = await prepare_prompt_sources(db, principal, row)
-    await db.commit()
-    prepared = await fetch_prompt_sources(source, github)
-    discovery = await prompt_context_files(
+    discovery = await prepare_prompt_discovery(
         db,
         storage,
         principal,
@@ -477,10 +447,7 @@ async def send_message(
         row,
         row.context,
         mode="snapshot",
-        prepared=prepared,
     )
-    # Workspace synchronization must release its locks before admission locks chat.
-    await db.commit()
     refreshed = await db.get(
         TaskQaSession, session_id, with_for_update=True, populate_existing=True
     )

@@ -5,6 +5,7 @@ description: "Editing a repository benchmark's skill, template and instruction p
 status: draft
 tags: [repo-sources, custom-benchmark, authoring, skill-overlay]
 sources:
+  - resource: "services/api/src/ge_api/services/prompt_discovery.py"
   - resource: "services/api/src/ge_api/services/prompt_workspaces.py"
   - resource: "services/api/src/ge_api/routers/prompt_workspaces.py"
   - resource: "web/src/components/prompts-workspace.tsx"
@@ -25,6 +26,7 @@ related:
   - "okf/datasets/custom-benchmarks.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/services/prompt_discovery.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/prompt_listing_limits.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
@@ -43,6 +45,8 @@ covers:
   - "services/api/tests/test_prompt_pull_requests_api.py"
   - "web/src/app/(app)/github/callback/page.tsx"
   - "services/api/tests/test_prompt_workspaces_api.py"
+  - "services/api/tests/test_prompt_discovery.py"
+  - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
   - "web/src/components/prompts-workspace.test.tsx"
   - "web/src/data/prompt-workspaces-client.ts"
@@ -118,10 +122,17 @@ manifest decoder threads finish, including repeated cancellation.
 Base and draft-revision manifests share the same request budget and digest cache;
 draft inspection reuses the verified base entries instead of reading them again.
 The normal draft-inspection API retains its own fetch when no listing entries are supplied.
-Prompts GET and Task QA discovery prepare detached source/import inputs, end their
-read transaction explicitly, then authorize and fetch GitHub reports and trees
+The focused `prompt_discovery.py` service owns detached reads and source identity;
+`prompt_workspaces.py` retains compatible imports for existing callers.
+Prompts GET, PUT picks, and Task QA discovery prepare detached source/import inputs,
+end their read transaction explicitly, then authorize and fetch GitHub reports and trees
 without a DB session. Database synchronization re-reads and validates those inputs,
 then applies authorized renames and legacy import naming in the caller's transaction.
+PUT picks takes its source advisory lock after GitHub completes, then holds a shared
+benchmark-link row lock while refreshing and validating the source/import and saving.
+A source or import changed during GitHub reads returns 409 without changing picks.
+PUT picks shares the same process/user admission as remote prompt discovery,
+returning 429 with `Retry-After: 30` when those slots are occupied.
 Shared helpers never commit approvals or other caller-owned writes. Discovery
 returns its files with the exact import and normalized configured roots it applied.
 A benchmark source lock serializes picked-root changes before workspace and view

@@ -297,7 +297,7 @@ async def read_tree(
 @router.put(
     "/{benchmark_id}/prompts/picks",
     response_model=PromptPicks,
-    responses=_ERRORS,
+    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
     summary="Pick the prompts this benchmark edits, in place of ge.toml",
 )
 async def put_picks(
@@ -310,7 +310,14 @@ async def put_picks(
 ) -> PromptPicks:
     """Skill folders and files of the imported commit; each must exist there."""
     try:
-        await set_picks(session, storage, principal, benchmark_id, github, body)
+        prepared = await prepare_repo_read(
+            session, principal, benchmark_id, writable=True
+        )
+        await session.commit()
+        fetched = await fetch_repo_read(prepared, github)
+        await set_picks(
+            session, storage, principal, benchmark_id, github, body, prepared=fetched
+        )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()

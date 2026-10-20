@@ -243,3 +243,56 @@ async def test_discussion_limits_are_explicit_and_keep_the_latest_correction(
         source for source in packet.sources if source.id == "discussion-coverage"
     )
     assert json.loads(coverage.text) == prepared["discussion"]
+
+
+async def test_oversized_utf8_human_discussion_preserves_its_tail(
+    client, session, api_app, bundle_storage, refinement
+):
+    """A maximum-length human message keeps its final correction within the byte cap."""
+    base, _, body = refinement
+    correction = "Final correction: keep the original behavior."
+    answer = "Acknowledged."
+    message = "🧭" * (64000 - len(correction)) + correction
+    assert len(message) == 64000
+    turn, _ = await discuss(
+        client,
+        session,
+        base,
+        body,
+        message,
+        answer,
+    )
+
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    human = next(
+        source
+        for source in packet.sources
+        if source.id == f"discussion:{turn.turn_id}:user"
+    )
+    assistant = next(
+        source
+        for source in packet.sources
+        if source.id == f"discussion:{turn.turn_id}:assistant"
+    )
+    dialogue = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    message_bytes = len(message.encode("utf-8"))
+    excerpt_bytes = len(human.text.encode("utf-8"))
+    answer_bytes = len(answer.encode("utf-8"))
+
+    assert human.text.endswith(correction)
+    assert all(
+        source.text.encode("utf-8").decode("utf-8") == source.text
+        for source in dialogue
+    )
+    assert excerpt_bytes <= 128 * 1024
+    assert sum(len(source.text.encode("utf-8")) for source in dialogue) <= 128 * 1024
+    assert human.omitted_bytes == message_bytes - excerpt_bytes
+    assert assistant.omitted_bytes == (
+        answer_bytes - len(assistant.text.encode("utf-8"))
+    )
+    assert prepared["discussion"]["omitted_bytes"] == (
+        human.omitted_bytes + assistant.omitted_bytes
+    )

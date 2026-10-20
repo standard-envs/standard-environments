@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-qa-import-lock"
+  at: "2026-10-20T15:03:26Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA shared prompt selection, discovery transaction, import identity, restoration savepoint and approval locking sections against task_qa router, task_qa_proposals, prompt_discovery lock helper and repo_imports finish_import/make_current; inspected affected concurrency tests. Executed five owning QA prompt suites (92 passed) and final prepared-picks concurrency cases (6 passed). Other architecture sections were not re-read."
+  details: "Centralized four QA routes on one phased discovery helper and held the repository benchmark link FOR SHARE across final identity validation and QA commit, covering import completion and Make current. Independent-transaction regression failed before locking and all six operation/import variants passed after."

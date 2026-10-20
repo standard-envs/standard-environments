@@ -178,6 +178,28 @@ async def prompt_context_files(
     )
 
 
+async def prepare_prompt_discovery(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+    *,
+    mode: PromptContextMode,
+) -> PromptDiscovery:
+    """End read and discovery transactions around remote IO before route mutations."""
+    source = await prepare_prompt_sources(db, principal, row)
+    await db.commit()
+    prepared = await fetch_prompt_sources(source, github)
+    async with db.begin_nested():
+        discovery = await prompt_context_files(
+            db, storage, principal, github, row, context, mode=mode, prepared=prepared
+        )
+    await db.commit()
+    return discovery
+
+
 async def prompt_context(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -206,6 +228,7 @@ async def prompt_context(
     eligible = {item["path"] for item in available}
     if benchmark_id is not None and mode != "read":
         await workspace.lock_source(db, benchmark_id)
+        await workspace.lock_source_import(db, benchmark_id)
         await workspace.lock_view(db, principal, benchmark_id)
     if discovery.source is not None:
         current = (

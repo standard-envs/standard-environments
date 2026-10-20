@@ -209,7 +209,7 @@ it("reopens a task instruction opened at the last visit", async () => {
   expect(screen.getAllByRole("button", { name: "Open" })[1]).toHaveAttribute("aria-pressed", "true");
 });
 
-it("opens a listed task step without offering or fetching its synthetic root", async () => {
+it("opens a listed task step without offering or fetching its synthetic root", /** Opens only the listed step file. */ async () => {
   const user = userEvent.setup();
   const root = "evals/tasks/ge-001/instruction.md";
   const step = "evals/tasks/ge-001/steps/review/instruction.md";
@@ -231,7 +231,7 @@ it("opens a listed task step without offering or fetching its synthetic root", a
   expect(fileReads.some((call) => call.url.endsWith(`/prompts/files/${root}`))).toBe(false);
 });
 
-it("keeps both declared root and step instructions openable", async () => {
+it("keeps both declared root and step instructions openable", /** Opens both declared instruction paths. */ async () => {
   const user = userEvent.setup();
   const root = "evals/tasks/ge-001/instruction.md";
   const step = "evals/tasks/ge-001/steps/review/instruction.md";

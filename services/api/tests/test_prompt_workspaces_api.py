@@ -3,35 +3,49 @@ its imported commit and edited on the platform, in GitHub's 2026-10-10 body shap
 
 from __future__ import annotations
 
-import asyncio
 import io
 import subprocess
 import sys
 import tarfile
-import threading
 import tracemalloc
 from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain importable
+    MARKER,
+    ORCHESTRATOR,
+    PLUGIN_FILES,
+    PROMPTS_MANIFEST,
+    REFERENCE,
+    SECURITY,
+    SKILLS,
+    TEMPLATE,
+    _files,
+    _linked,
+    _listing,
+    _many_tasks,
+    _picks,
+    _put,
+    committed,
+)
+from prompt_workspace_helpers import (
+    repo as repo,
+)
 from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import (
     COMMIT,
     REPO,
     SET_B,
-    FakeRepo,
     _import,
     _source,
-    task_folder,
     two_sets,
 )
-from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixture
 from test_repo_sources_api import (
     OWNER,
     PERMISSION,
     STRANGER,
-    VALID_MANIFEST,
     recorded,
 )
 
@@ -56,101 +70,7 @@ from ge_api.services.prompt_workspaces import (
 from ge_api.testing import as_user
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import decode_layer_manifest
-from ge_core.models.task import TaskVisibility
 from ge_core.repo_manifest import Prompts
-
-SKILLS = "src/plugin/skills"
-ORCHESTRATOR = f"{SKILLS}/review-orchestrator/SKILL.md"
-REFERENCE = f"{SKILLS}/review-orchestrator/references/checklist.md"
-SECURITY = f"{SKILLS}/review-security/SKILL.md"
-TEMPLATE = "scripts/templates/instruction.md.tmpl"
-PROMPTS_MANIFEST = (
-    VALID_MANIFEST.replace(b'"build/tasks"', b'"evals"')
-    + b'[prompts]\nskills = ["src/plugin/skills"]\n'
-    + b'files = ["scripts/templates/*.tmpl"]\n'
-)
-#: The plugin's files as the code-review repo commits them.
-PLUGIN_FILES = {
-    ORCHESTRATOR: b"---\nname: review-orchestrator\n---\n# Orchestrator\n",
-    REFERENCE: b"# Checklist\n- read the diff\n",
-    SECURITY: b"---\nname: review-security\n---\n# Security\n",
-    TEMPLATE: b"Review {{ repo }} carefully.\n",
-    "README.md": b"# plugin\n",
-}
-
-
-@pytest.fixture
-def repo(repo_fixture):  # noqa: F811 -- the imported fixture, by name
-    """The stand-in repository `test_repo_imports_api` builds, installed on the app."""
-    return repo_fixture
-
-
-def committed(
-    repo: FakeRepo, files: dict[str, bytes] | None = None, manifest: bytes | None = None
-) -> dict:
-    """Routes that add *files* to the repository's tree at `COMMIT` and serve *manifest*
-    as its `ge.toml`, for `repo.install(...)` once the folders are imported."""
-    base = repo.routes()[f"GET {REPO}/git/trees/{COMMIT}"][1]["tree"]
-    entries, routes = list(base), {}
-    for path, data in (PLUGIN_FILES if files is None else files).items():
-        parts = path.split("/")
-        for depth in range(1, len(parts)):
-            ancestor = "/".join(parts[:depth])
-            if not any(entry["path"] == ancestor for entry in entries):
-                entries.append(
-                    {
-                        "path": ancestor,
-                        "mode": "040000",
-                        "type": "tree",
-                        "sha": "t" + ancestor,
-                    }
-                )
-        sha = FakeRepo._blob_sha(data)
-        entries.append(
-            {
-                "path": path,
-                "mode": "100644",
-                "type": "blob",
-                "sha": sha,
-                "size": len(data),
-            }
-        )
-        routes[f"GET {REPO}/git/blobs/{sha}"] = (200, data)
-    routes[f"GET {REPO}/git/trees/{COMMIT}"] = (
-        200,
-        {"sha": COMMIT, "tree": entries, "truncated": False},
-    )
-    routes[f"GET {REPO}/commits/{COMMIT}"] = (200, recorded("commit_head"))
-    if manifest is not None:
-        routes[f"GET {REPO}/contents/ge.toml"] = (200, manifest)
-    return routes
-
-
-async def _linked(client, repo, *, manifest: bytes | None = PROMPTS_MANIFEST):
-    """Import the repository, keep a benchmark on it, and show the plugin's files in
-    the tree: (benchmark id, source id)."""
-    source_id = await _source(client)
-    created = await client.post(
-        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
-    )
-    assert created.status_code == 201, created.text
-    benchmark_id = created.json()["benchmark_id"]
-    linked = await client.put(
-        f"/repo-sources/{source_id}/benchmark",
-        json={"benchmark_id": benchmark_id},
-        headers=as_user(OWNER),
-    )
-    assert linked.status_code == 200, linked.text
-    assert (await _import(client, source_id)).status_code == 202
-    repo.install(committed(repo, manifest=manifest))
-    return benchmark_id, source_id
-
-
-async def _listing(client, benchmark_id: str, user: str = OWNER):
-    """GET the benchmark's prompt listing as *user*."""
-    return await client.get(
-        f"/custom-benchmarks/{benchmark_id}/prompts", headers=as_user(user)
-    )
 
 
 async def test_the_listing_names_skill_folders_templates_and_task_instructions(
@@ -369,20 +289,6 @@ async def test_a_benchmark_with_no_repository_has_no_prompts(
     listed = await _listing(client, created.json()["benchmark_id"])
     assert listed.status_code == 404
     assert "repository" in listed.json()["detail"]
-
-
-def _files(benchmark_id: str, path: str) -> str:
-    """The URL of one prompt file of the benchmark's workspace."""
-    return f"/custom-benchmarks/{benchmark_id}/prompts/files/{path}"
-
-
-async def _put(client, benchmark_id: str, path: str, body: bytes, user: str = OWNER):
-    """Save *body* as the workspace's content of *path*, as *user*."""
-    return await client.put(
-        _files(benchmark_id, path),
-        content=body,
-        headers={**as_user(user), "content-type": "text/plain"},
-    )
 
 
 async def _get(client, benchmark_id: str, path: str, user: str = OWNER):
@@ -768,24 +674,6 @@ async def test_a_file_that_is_not_the_size_its_tree_says_is_refused() -> None:
 
 
 SENTENCE = "Review with `review-orchestrator`."
-MARKER = "Review the diff."
-
-
-async def _many_tasks(client, repo, tmp_path, *, count: int = 16):
-    """Import *count* task folders, the first ten holding `MARKER` in their
-    instruction, and keep a benchmark on them: (benchmark id, source id)."""
-    folders = {}
-    for index in range(count - len(repo.folders)):
-        name = f"task{index:02d}"
-        folders[f"evals/tasks/{name}"] = task_folder(tmp_path / name, name, gate=None)
-    repo.folders.update(folders)
-    for index, folder in enumerate(repo.folders.values()):
-        text = (folder / "instruction.md").read_text()
-        (folder / "instruction.md").write_text(
-            text + (f"\n{MARKER}\n" if index < 10 else "\n")
-        )
-    repo.install()
-    return await _linked(client, repo)
 
 
 async def _bulk(client, benchmark_id: str, body: dict, user: str = OWNER):
@@ -1074,14 +962,6 @@ async def test_the_listing_names_each_drafts_revision_and_other_changes(
     assert by_draft[second]["revision_id"] == saved.json()["current"]["revision_id"]
     first_draft = (await client.get(f"/drafts/{first}", headers=as_user(OWNER))).json()
     assert by_draft[first]["revision_id"] == first_draft["current"]["revision_id"]
-
-
-async def _picks(client, benchmark_id: str, body: dict | None, user: str = OWNER):
-    """PUT the benchmark's picked prompts as *user*, or DELETE them with no *body*."""
-    url = f"/custom-benchmarks/{benchmark_id}/prompts/picks"
-    if body is None:
-        return await client.delete(url, headers=as_user(user))
-    return await client.put(url, json=body, headers=as_user(user))
 
 
 async def test_picked_prompts_replace_the_manifest_and_reach_edits_and_overlays(
@@ -1659,474 +1539,3 @@ def test_a_bulk_edit_never_names_more_tasks_than_a_benchmark_can_hold() -> None:
         adapter.validate_python(
             {"op": "replace", "task_ids": ids, "old": "a", "new": "b"}
         )
-
-
-async def test_listing_batches_authorization_and_bounds_manifest_reads(
-    client, session, engine, users, repo, tmp_path, bundle_storage, monkeypatch
-) -> None:
-    """A large listing authorizes once and reads eight immutable manifests at a time."""
-    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=17)
-    tasks = list(await session.scalars(sa.select(Task).order_by(Task.name)))
-    tasks[-1].archive_digest = tasks[-2].archive_digest
-    await session.commit()
-    digests = {task.archive_digest for task in tasks}
-    original = bundle_storage.get_prefix
-    active = peak = queries = 0
-    reads = []
-    first_batch = asyncio.Event()
-
-    async def read_manifest(key, max_bytes):
-        """Hold the first reads until the bounded batch starts together."""
-        nonlocal active, peak
-        assert key in digests
-        reads.append(key)
-        active += 1
-        peak = max(peak, active)
-        if active == 8:
-            first_batch.set()
-        try:
-            await asyncio.wait_for(first_batch.wait(), timeout=2)
-            return await original(key, max_bytes)
-        finally:
-            active -= 1
-
-    def count_queries(connection, cursor, statement, parameters, context, many):
-        """Count direct task lookups and reject SQL during concurrent object reads."""
-        nonlocal queries
-        assert active == 0
-        query = context.compiled.statement if context.compiled else None
-        if isinstance(query, sa.sql.Select) and any(
-            getattr(item, "name", None) == "tasks" for item in query.get_final_froms()
-        ):
-            queries += 1
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", read_manifest)
-    sa.event.listen(engine.sync_engine, "before_cursor_execute", count_queries)
-    try:
-        response = await _listing(client, benchmark_id)
-    finally:
-        sa.event.remove(engine.sync_engine, "before_cursor_execute", count_queries)
-    assert response.status_code == 200, response.text
-    assert queries == 1
-    assert len(reads) == len(set(reads)) == 16
-    assert peak == 8
-    assert active == 0
-    listed = response.json()["tasks"]
-    assert [task["folder"] for task in listed] == sorted(repo.folders)
-    assert len(listed) == 17
-    assert all(
-        task["instruction_paths"] == [f"{task['folder']}/instruction.md"]
-        for task in listed
-    )
-
-
-async def test_listing_authorizes_all_tasks_before_reading_manifests(
-    client, session, users, repo, bundle_storage, monkeypatch
-) -> None:
-    """An unreadable member refuses the listing before any manifest I/O starts."""
-    benchmark_id, _ = await _linked(client, repo)
-    task = await session.scalar(sa.select(Task).where(Task.name == "beta"))
-    assert task is not None
-    task.contributor_id = STRANGER
-    task.visibility = TaskVisibility.PRIVATE
-    await session.commit()
-    original = bundle_storage.get_prefix
-    reads = []
-
-    async def record_read(key, max_bytes):
-        """Record any manifest I/O attempted before authorization completes."""
-        reads.append(key)
-        return await original(key, max_bytes)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 404, response.text
-    assert reads == []
-
-
-async def test_listing_member_budget_refuses_before_manifest_io(
-    client, session, users, repo, bundle_storage, monkeypatch
-) -> None:
-    """A complete listing refuses excess members, including duplicate manifests."""
-    from ge_api import prompt_listing_limits as limits
-
-    benchmark_id, _ = await _linked(client, repo)
-    tasks = list(await session.scalars(sa.select(Task)))
-    tasks[1].archive_digest = tasks[0].archive_digest
-    await session.commit()
-    original = bundle_storage.get_prefix
-    reads = []
-
-    async def record_read(key, max_bytes):
-        """Retain every requested manifest read."""
-        reads.append(key)
-        return await original(key, max_bytes)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
-    monkeypatch.setattr(limits, "MAX_TASK_MANIFESTS", 1)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 409, response.text
-    assert "capacity" in response.json()["detail"]
-    assert reads == []
-    monkeypatch.setattr(limits, "MAX_TASK_MANIFESTS", 2)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 200, response.text
-    assert len(response.json()["tasks"]) == 2
-    assert len(reads) == 1
-
-
-@pytest.mark.parametrize("extra_probe_byte", [0, 1])
-async def test_listing_manifest_bytes_are_bounded_before_decoding(
-    client, session, users, repo, bundle_storage, monkeypatch, extra_probe_byte
-) -> None:
-    """The aggregate cap bounds transferred bytes and refuses before excess decode."""
-    from ge_api import prompt_listing_limits as limits
-    from ge_api.services import task_tree
-
-    benchmark_id, _ = await _linked(client, repo)
-    digests = list(await session.scalars(sa.select(Task.archive_digest)))
-    original = bundle_storage.get_prefix
-    total = sum([len(await original(key, 16 * 1024 * 1024 + 1)) for key in digests])
-    budget = total + extra_probe_byte
-    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", budget)
-    decoded, transferred = [], []
-    decode = task_tree._decode_entries
-
-    async def record_read(key, max_bytes):
-        """Retain transfer sizes and enforce each reader's aggregate allowance."""
-        raw = await original(key, max_bytes)
-        transferred.append(len(raw))
-        assert sum(transferred) <= budget
-        return raw
-
-    def record_decode(raw, digest, subject):
-        """Record only payloads admitted to the authoritative decoder."""
-        decoded.append(digest)
-        return decode(raw, digest, subject)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
-    monkeypatch.setattr(task_tree, "_decode_entries", record_decode)
-    response = await _listing(client, benchmark_id)
-    if extra_probe_byte:
-        assert response.status_code == 200, response.text
-        assert len(response.json()["tasks"]) == len(decoded) == 2
-    else:
-        assert response.status_code == 409, response.text
-        assert "capacity" in response.json()["detail"]
-        assert len(decoded) == 1
-    assert sum(transferred) <= budget
-    assert limits._listings_in_flight == {}
-
-
-@pytest.mark.parametrize("scope", ["user", "process"])
-async def test_listing_admission_refuses_before_source_or_manifest_reads(
-    client, users, repo, bundle_storage, monkeypatch, scope
-) -> None:
-    """User and process admission reject concurrent listing work before any reads."""
-    from ge_api import prompt_listing_limits as limits
-
-    benchmark_id, _ = await _linked(client, repo)
-    held = (
-        {OWNER: limits.MAX_LISTINGS_PER_USER}
-        if scope == "user"
-        else {
-            "other-a": limits.MAX_LISTINGS_PER_USER,
-            "other-b": limits.MAX_LISTINGS_PER_USER,
-        }
-    )
-    monkeypatch.setattr(limits, "_listings_in_flight", held)
-    reads = []
-    original = bundle_storage.get_prefix
-
-    async def record_read(key, max_bytes):
-        """Record unexpected storage reads after admission refusal."""
-        reads.append(key)
-        return await original(key, max_bytes)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 429, response.text
-    assert response.headers["Retry-After"] == "30"
-    assert reads == []
-    held.clear()
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 200, response.text
-    assert limits._listings_in_flight == {}
-
-
-async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
-    client, users, repo, monkeypatch
-) -> None:
-    """Cancellation drains running manifest threads before releasing listing slots."""
-    from ge_api import prompt_listing_limits as limits
-    from ge_api.services import task_tree
-
-    benchmark_id, _ = await _linked(client, repo)
-    started, release = threading.Event(), threading.Event()
-    decode = task_tree._decode_entries
-
-    def blocked_decode(raw, digest, subject):
-        """Retain a real decoder thread until the cancellation assertion finishes."""
-        started.set()
-        assert release.wait(timeout=5)
-        return decode(raw, digest, subject)
-
-    monkeypatch.setattr(task_tree, "_decode_entries", blocked_decode)
-    request = asyncio.create_task(_listing(client, benchmark_id))
-    try:
-        assert await asyncio.to_thread(started.wait, 3)
-        request.cancel()
-        await asyncio.sleep(0)
-        assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
-        request.cancel()
-        await asyncio.sleep(0)
-        assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
-    finally:
-        release.set()
-        await asyncio.gather(request, return_exceptions=True)
-    assert request.cancelled()
-    assert limits._listings_in_flight == {}
-
-
-@pytest.mark.parametrize(
-    ("saved", "open_paths", "skills", "expected"),
-    [
-        (True, [], [ORCHESTRATOR], []),
-        (True, ["stale.md", TEMPLATE], [ORCHESTRATOR], ["stale.md", TEMPLATE]),
-        (False, ["stale.md"], [ORCHESTRATOR, REFERENCE], [ORCHESTRATOR]),
-        (False, [], [REFERENCE], ["tasks/alpha/instruction.md"]),
-    ],
-)
-def test_effective_prompt_paths_preserves_saved_views_and_initial_defaults(
-    saved, open_paths, skills, expected
-) -> None:
-    """Prompts and QA share defaults while respecting saved empty or stale paths."""
-    from ge_api.prompt_workspace_schemas import PromptViewRead
-    from ge_api.services.prompt_workspaces import effective_prompt_paths
-
-    view = PromptViewRead(saved=saved, open_paths=open_paths)
-    assert (
-        effective_prompt_paths(view, skills, ["tasks/alpha/instruction.md"]) == expected
-    )
-
-
-async def test_listing_releases_database_transaction_during_github_reads(
-    client, session, users, repo, api_app, monkeypatch
-) -> None:
-    """Remote source discovery runs after the route releases its transaction."""
-    benchmark_id, _ = await _linked(client, repo)
-    transport = api_app.state.github_app._client._transport
-    original = transport.handler
-    reads = []
-
-    def observe(request):
-        """Record transaction state at every real GitHub transport request."""
-        reads.append((request.url.path, session.in_transaction()))
-        return original(request)
-
-    monkeypatch.setattr(transport, "handler", observe)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 200, response.text
-    assert reads
-    assert not any(held for _, held in reads), reads
-
-
-async def test_listing_reuses_base_and_budgets_draft_revision_manifests(
-    client, session, users, repo, bundle_storage, monkeypatch
-) -> None:
-    """Edited tasks fetch each base and draft revision once under the same budget."""
-    benchmark_id, _ = await _linked(client, repo)
-    saved = await _put(
-        client, benchmark_id, "evals/tasks/alpha/instruction.md", b"Edited prompt.\n"
-    )
-    assert saved.status_code == 200, saved.text
-    digests = list(await session.scalars(sa.select(Task.archive_digest)))
-    draft = await session.get_one(TaskDraft, UUID(saved.json()["draft_id"]))
-    revision = await session.get_one(DraftRevision, draft.current_revision_id)
-    expected = set(digests + [revision.manifest_digest])
-    original = bundle_storage.get_prefix
-    reads = []
-
-    async def observe(key, max_bytes):
-        """Count every manifest prefix and payload read through the real store."""
-        reads.append(key)
-        return await original(key, max_bytes)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 200, response.text
-    assert set(reads) == expected
-    assert len(reads) == len(expected)
-    edited = next(task for task in response.json()["tasks"] if task["edited"])
-    assert edited["revision_id"] == str(revision.revision_id)
-    assert edited["other_changes"] == []
-
-
-async def test_listing_draft_revision_cannot_bypass_aggregate_manifest_budget(
-    client, session, users, repo, bundle_storage, monkeypatch
-) -> None:
-    """Draft revisions consume the remaining aggregate allowance before decoding."""
-    from ge_api import prompt_listing_limits as limits
-
-    benchmark_id, _ = await _linked(client, repo)
-    saved = await _put(
-        client, benchmark_id, "evals/tasks/alpha/instruction.md", b"Edited prompt.\n"
-    )
-    assert saved.status_code == 200, saved.text
-    digests = list(await session.scalars(sa.select(Task.archive_digest)))
-    draft = await session.get_one(TaskDraft, UUID(saved.json()["draft_id"]))
-    revision = await session.get_one(DraftRevision, draft.current_revision_id)
-    original = bundle_storage.get_prefix
-    total = sum(
-        [
-            len(await original(key, 16 * 1024 * 1024 + 1))
-            for key in digests + [revision.manifest_digest]
-        ]
-    )
-    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", total - 1)
-    transferred = []
-
-    async def observe(key, max_bytes):
-        """Retain actual transfer sizes for base and draft manifests together."""
-        raw = await original(key, max_bytes)
-        transferred.append(len(raw))
-        return raw
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 409, response.text
-    assert "capacity" in response.json()["detail"]
-    assert sum(transferred) <= limits.MAX_MANIFEST_READ_BYTES
-
-
-@pytest.mark.parametrize("legacy_files", [[ORCHESTRATOR, ORCHESTRATOR], None])
-async def test_listing_source_identity_matches_normalized_legacy_picks(
-    client, session, users, repo, api_app, legacy_files
-) -> None:
-    """Legacy skill-file picks and absent file arrays share the applied identity."""
-    from ge_api.services import prompt_workspaces as workspace
-    from ge_core.ports.identity import Principal, Role
-
-    benchmark_id, _ = await _linked(client, repo)
-    link = await session.get_one(RepoBenchmark, UUID(benchmark_id))
-    session.add(
-        PromptWorkspace(
-            benchmark_id=UUID(benchmark_id),
-            import_id=link.import_id,
-            picked_skills=[],
-            picked_files=legacy_files,
-        )
-    )
-    await session.commit()
-    listing, identity = await workspace.discover_prompts(
-        session,
-        api_app.state.services.storage,
-        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
-        UUID(benchmark_id),
-        api_app.state.github_app,
-    )
-    assert identity == await workspace.read_prompt_source_identity(
-        session, UUID(benchmark_id)
-    )
-    assert identity.picked_skills == tuple(listing.roots.skills)
-    assert identity.picked_files == tuple(listing.roots.files)
-
-
-async def test_open_repo_flushes_authorized_rename_without_committing_caller(
-    client, session, users, repo, api_app
-) -> None:
-    """Authorized renames become visible without committing the caller writes."""
-    from ge_api.db.tables import RepoSource
-    from ge_api.services import prompt_workspaces as workspace
-    from ge_core.ports.identity import Principal, Role
-
-    benchmark_id, source_id = await _linked(client, repo)
-    source = await session.get_one(RepoSource, UUID(source_id))
-    source.full_name = "acme/previous-name"
-    await session.commit()
-    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    base = await workspace.load_base(session, principal, UUID(benchmark_id))
-    commits = []
-
-    def record_commit(sync_session):
-        """Record commits attempted while opening the caller's repository."""
-        commits.append(True)
-
-    sa.event.listen(session.sync_session, "after_commit", record_commit)
-    try:
-        await workspace.open_repo(session, base, api_app.state.github_app)
-        name = await session.scalar(
-            sa.select(RepoSource.full_name).where(
-                RepoSource.source_id == UUID(source_id)
-            )
-        )
-    finally:
-        sa.event.remove(session.sync_session, "after_commit", record_commit)
-    assert name == "davidbzyk/Ollama"
-    assert commits == []
-
-
-async def test_listing_unsaved_defaults_include_step_only_task_instructions(
-    client, session, users, repo, bundle_storage
-) -> None:
-    """A task without root instructions defaults to its real executable step prompt."""
-    benchmark_id, _ = await _linked(client, repo, manifest=None)
-    folder = repo.folders["evals/tasks/alpha"]
-    (folder / "instruction.md").unlink()
-    step = folder / "steps/review/instruction.md"
-    step.parent.mkdir(parents=True)
-    step.write_text("Review this step.\n")
-    task = await session.scalar(sa.select(Task).where(Task.name == "alpha"))
-    task.archive_digest = (await bundle_storage.put_dir_layered(folder)).digest
-    await session.commit()
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 200, response.text
-    assert response.json()["view"]["open_paths"] == [
-        "evals/tasks/alpha/steps/review/instruction.md",
-        "evals/tasks/beta/instruction.md",
-    ]
-
-
-async def test_phased_listing_revalidates_source_and_preserves_caller_transaction(
-    client, session, users, repo, api_app, bundle_storage
-) -> None:
-    """A changed source refuses prefetched data without committing caller writes."""
-    from ge_api.db.tables import RepoSource
-    from ge_api.services import prompt_workspaces as workspace
-    from ge_core.ports.identity import Principal, Role
-
-    benchmark_id, source_id = await _linked(client, repo)
-    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    prepared = await workspace.prepare_repo_read(session, principal, UUID(benchmark_id))
-    assert session.in_transaction()
-    await session.commit()
-    fetched = await workspace.fetch_repo_read(prepared, api_app.state.github_app)
-    assert not session.in_transaction()
-    await session.execute(
-        sa.update(RepoSource)
-        .where(RepoSource.source_id == UUID(source_id))
-        .values(github_user_id=1)
-    )
-    commits = []
-
-    def record_commit(sync_session):
-        """Record any unintended commit during stale-source refusal."""
-        commits.append(True)
-
-    sa.event.listen(session.sync_session, "after_commit", record_commit)
-    try:
-        with pytest.raises(WorkspaceRefused, match="source or import changed"):
-            await workspace.discover_prompts(
-                session,
-                bundle_storage,
-                principal,
-                UUID(benchmark_id),
-                api_app.state.github_app,
-                prepared=fetched,
-            )
-    finally:
-        sa.event.remove(session.sync_session, "after_commit", record_commit)
-    assert commits == []
-    assert session.in_transaction()

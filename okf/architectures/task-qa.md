@@ -351,9 +351,10 @@ the selection in Prompts; it never truncates, unchecks or overwrites that full v
 History remains readable with the selection error. Creation validates the projected
 selection before adding the conversation; source and scope failures admit no session
 or turn and do not advance the context revision.
-Creation, restoration, context updates and new sends capture authorized repository
-inputs, commit that read transaction, then fetch GitHub authorization, manifests and
-trees without an open database transaction.
+Creation, restoration, context updates and new sends share one discovery phase helper
+that captures authorized repository inputs, commits that read transaction, then fetches
+GitHub authorization, manifests and trees without an open database transaction.
+It commits local discovery before returning to each route's own mutation logic.
 Discovery binds those remote results to freshly checked source/import rows before
 reading local prompt metadata, and finishes before inserting the conversation.
 Context updates discover files before locking the session, then recheck ownership,
@@ -368,8 +369,11 @@ shared prompt-view lock and reads the latest saved selection using the discovere
 file list; concurrent Prompts saves cannot replace it before the turn is frozen.
 Creation, context updates and send carry discovered files and their source identity
 as one snapshot, including empty file lists. The source lock precedes workspace and
-per-user view locks; final mutations recheck the import and configured picked roots
-under that lock and return 409 if either changed after discovery. Pick saves and clears
+per-user view locks; final mutations take a shared repository-benchmark row lock
+between the source and view locks, then recheck the import and configured picked roots.
+They return 409 if either changed after discovery. The row lock prevents import
+completion and Make current from moving the import until the QA mutation commits.
+Pick saves and clears
 share the source lock, so they cannot overtake an admitted mutation.
 Creation and selection updates validate
 editable paths against that same eligible-file listing once in both repository

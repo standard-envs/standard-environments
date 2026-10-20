@@ -23,12 +23,12 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_selection import conversation
 from test_task_qa_prompt_sources import read_selected
 
-from ge_api.db.tables import RepoBenchmark, RepoImport
+from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptPicks, PromptViewWrite
 from ge_api.routers import task_qa as routes
 from ge_api.services import prompt_workspaces as workspace
-from ge_api.services import task_qa_proposals
+from ge_api.services import repo_imports, task_qa_proposals
 from ge_api.task_qa_schemas import QaContext, QaContextUpdate, QaCreate, QaMessage
 from ge_core.ports.identity import Principal, Role
 
@@ -62,7 +62,7 @@ async def saved_prompt_view(client, session, qa, repo):
     )
 
 
-@pytest.mark.parametrize("operation", ["create", "update", "send"])
+@pytest.mark.parametrize("operation", ["create", "read", "update", "send"])
 async def test_qa_github_transport_has_no_open_request_transaction(
     isolated_engine, bundle_storage, api_app, saved_prompt_view, monkeypatch, operation
 ):
@@ -85,6 +85,8 @@ async def test_qa_github_transport_has_no_open_request_transaction(
         args = (principal, db, api_app.state.github_app, bundle_storage)
         if operation == "create":
             result = await routes.start_session(QaCreate(benchmark_id=benchmark), *args)
+        elif operation == "read":
+            result = await routes.read_session(UUID(row["session_id"]), *args)
         elif operation == "update":
             result = await routes.update_context(
                 UUID(row["session_id"]),
@@ -363,6 +365,9 @@ async def test_picked_prompts_change_after_discovery_requires_reload(
     )
     if change == "clear":
         async with factory() as db:
+            source = await workspace.prepare_repo_read(db, principal, benchmark)
+            await db.commit()
+            prepared = await workspace.fetch_repo_read(source, api_app.state.github_app)
             await workspace.set_picks(
                 db,
                 bundle_storage,
@@ -370,6 +375,7 @@ async def test_picked_prompts_change_after_discovery_requires_reload(
                 benchmark,
                 api_app.state.github_app,
                 PromptPicks(skills=[ORCHESTRATOR.rsplit("/", 1)[0]], files=[]),
+                prepared=prepared,
             )
             await db.commit()
     ready, release = asyncio.Event(), asyncio.Event()
@@ -432,6 +438,11 @@ async def test_picked_prompts_change_after_discovery_requires_reload(
             async with factory() as db:
                 import_id = (await db.get_one(RepoBenchmark, benchmark)).import_id
                 if change == "set":
+                    source = await workspace.prepare_repo_read(db, principal, benchmark)
+                    await db.commit()
+                    prepared = await workspace.fetch_repo_read(
+                        source, api_app.state.github_app
+                    )
                     await workspace.set_picks(
                         db,
                         bundle_storage,
@@ -439,6 +450,7 @@ async def test_picked_prompts_change_after_discovery_requires_reload(
                         benchmark,
                         api_app.state.github_app,
                         PromptPicks(skills=[], files=[]),
+                        prepared=prepared,
                     )
                 else:
                     await workspace.clear_picks(db, principal, benchmark)
@@ -855,6 +867,136 @@ async def test_prompt_projection_releases_workspace_before_session_lock(
         finally:
             release_projection.set()
             tasks = [task for task in (pending, writing) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "send"])
+@pytest.mark.parametrize("switch", ["finish", "make_current"])
+async def test_import_switch_waits_for_qa_projection_commit(
+    isolated_engine,
+    bundle_storage,
+    api_app,
+    saved_prompt_view,
+    monkeypatch,
+    operation,
+    switch,
+):
+    """Import completion and rollback cannot move the import after QA checks it."""
+    benchmark, row, _, principal = saved_prompt_view
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as db:
+        linked = await db.get_one(RepoBenchmark, benchmark)
+        current = await db.get_one(RepoImport, linked.import_id)
+        imported = RepoImport(
+            source_id=linked.source_id,
+            commit_sha="b" * 40,
+            manifest_path=current.manifest_path,
+            gate_evidence=current.gate_evidence,
+            state="running" if switch == "finish" else "done",
+        )
+        db.add(imported)
+        await db.flush()
+        tasks = await db.scalars(
+            sa.select(RepoImportTask).where(
+                RepoImportTask.import_id == current.import_id
+            )
+        )
+        for task in tasks:
+            db.add(
+                RepoImportTask(
+                    import_id=imported.import_id,
+                    path=task.path,
+                    tree_sha=task.tree_sha,
+                    state=task.state,
+                    task_id=task.task_id,
+                    trusted=task.trusted,
+                )
+            )
+        await db.commit()
+        source_id, import_id = linked.source_id, imported.import_id
+    checked, release, switching = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original = task_qa_proposals.prompt_context
+    async with factory() as request_db:
+
+        async def paused_projection(db, *args, **kwargs):
+            """Pause after final identity and permission checks, before QA writes."""
+            result = await original(db, *args, **kwargs)
+            if db is request_db:
+                checked.set()
+                await release.wait()
+            return result
+
+        async def mutate():
+            """Commit a production QA mutation on its own independent connection."""
+            args = (principal, request_db, api_app.state.github_app, bundle_storage)
+            if operation == "create":
+                result = await routes.start_session(
+                    QaCreate(benchmark_id=benchmark), *args
+                )
+            elif operation == "update":
+                result = await routes.update_context(
+                    UUID(row["session_id"]),
+                    QaContextUpdate(
+                        expected_revision=row["context_revision"],
+                        context=QaContext(
+                            editable_paths=row["context"]["editable_paths"],
+                            prompt_selection=row["context"]["prompt_selection"],
+                        ),
+                    ),
+                    *args,
+                )
+            else:
+                result = await routes.send_message(
+                    UUID(row["session_id"]),
+                    QaMessage(
+                        request_id=uuid4(),
+                        message="Use this import",
+                        context_revision=row["context_revision"],
+                    ),
+                    *args,
+                )
+            await request_db.commit()
+            return result
+
+        async def move_import():
+            """Use the real import activation path in an independent transaction."""
+            async with factory() as db:
+                switching.set()
+                if switch == "finish":
+                    await repo_imports.finish_import(db, import_id)
+                else:
+                    await repo_imports.make_current(db, principal, source_id, import_id)
+                await db.commit()
+
+        monkeypatch.setattr(task_qa_proposals, "prompt_context", paused_projection)
+        pending, moving = asyncio.create_task(mutate()), None
+        try:
+            await asyncio.wait_for(checked.wait(), timeout=5)
+            moving = asyncio.create_task(move_import())
+            await asyncio.wait_for(switching.wait(), timeout=5)
+            finished, _ = await asyncio.wait([moving], timeout=0.25)
+            assert not finished, (
+                "Repository import moved after QA's final identity check"
+            )
+            release.set()
+            result, _ = await asyncio.wait_for(
+                asyncio.gather(pending, moving), timeout=8
+            )
+            assert (
+                result["context"]["editable_paths"] == row["context"]["editable_paths"]
+            )
+            async with factory() as db:
+                assert (
+                    await db.get_one(RepoBenchmark, benchmark)
+                ).import_id == import_id
+        finally:
+            release.set()
+            tasks = [task for task in (pending, moving) if task is not None]
             for task in tasks:
                 if not task.done():
                     task.cancel()

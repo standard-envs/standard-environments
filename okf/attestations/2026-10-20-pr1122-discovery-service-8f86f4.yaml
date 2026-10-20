@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-discovery-service"
+  at: "2026-10-20T15:03:59Z"
+  kind: reread
+  status: pass
+  method: "Scoped read: What is listed paragraphs for listing budgets, detached remote reads, source identity, picks and default instructions against prompt_discovery.py, prompt_workspaces.py listing/open_repo/set_picks, router read_prompts/put_picks, prompt_listing_limits.py, task_tree.py ManifestReadBudget and moved discovery regressions/shared helpers. Remaining UI, overlay, bulk editing and pull-request sections were not re-read."
+  details: "Extracted detached repository protocol and source identity into prompt_discovery.py with compatible service reexports; PUT picks fetches GitHub before source/link locks, refreshes and revalidates before saving, and shares remote-read admission. Moved listing regressions to a focused module without removing prior test functions."
