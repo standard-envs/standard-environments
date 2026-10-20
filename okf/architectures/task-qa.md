@@ -620,6 +620,8 @@ file reads and saves. The source/import/view/workspace locks remain held through
 current root and selection checks, digest checks, every candidate write and the event.
 Prepared skill bases are keyed by their verified Git blob SHA at the imported commit;
 current workspace edits and instruction drafts are read again under those locks.
+An approval regression returns mismatched blob bytes and checks the exact refusal
+and unchanged proposal, workspace files and events; removing the hash check fails it.
 A changed conversation or displayed candidate returns 409, and a repeated approved
 candidate returns its existing receipt. No approval write commits before final apply.
 An empty eligible-file listing rejects approval without a second listing or a draft write.

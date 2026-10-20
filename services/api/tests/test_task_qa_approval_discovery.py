@@ -1,8 +1,10 @@
 """Approval fetches remote inputs before its atomic, revalidated write phase."""
 
 import asyncio
+import hashlib
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -13,7 +15,7 @@ from task_qa_prompt_concurrency_support import (
 from task_qa_prompt_concurrency_support import (
     session as session,
 )
-from test_prompt_workspaces_api import ORCHESTRATOR, _view
+from test_prompt_workspaces_api import ORCHESTRATOR, PLUGIN_FILES, _view
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_sources import read_selected
@@ -64,6 +66,102 @@ async def approval_candidate(client, session, saved_prompt_view, request):
     assert response.status_code == 200, response.text
     await session.commit()
     return benchmark, row, task_id, principal, UUID(response.json()["proposal_id"])
+
+
+async def test_approval_refuses_github_blob_with_mismatched_git_sha(
+    isolated_engine, bundle_storage, api_app, approval_candidate, monkeypatch
+):
+    """Reject fetched bytes that do not match their advertised Git object id."""
+    benchmark, row, _, principal, proposal_id = approval_candidate
+    session_id = UUID(row["session_id"])
+    content = PLUGIN_FILES[ORCHESTRATOR]
+    expected_sha = hashlib.sha1(
+        b"blob %d\0" % len(content) + content, usedforsecurity=False
+    ).hexdigest()
+    wrong = b"# altered GitHub blob bytes\n"
+    wrong_sha = hashlib.sha1(
+        b"blob %d\0" % len(wrong) + wrong, usedforsecurity=False
+    ).hexdigest()
+    assert wrong_sha != expected_sha
+    transport = api_app.state.github_app._client._transport
+    original, observed = transport.handler, []
+
+    def wrong_blob(request):
+        """Return mismatched bytes only for the selected skill's Git blob request."""
+        if request.url.path.endswith(f"/git/blobs/{expected_sha}"):
+            observed.append(request.url.path)
+            return httpx.Response(200, content=wrong)
+        return original(request)
+
+    monkeypatch.setattr(transport, "handler", wrong_blob)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+
+    async def snapshot():
+        """Read proposal, workspace and event state on an independent connection."""
+        async with factory() as db:
+            proposal = await db.get_one(TaskQaProposal, proposal_id)
+            root = await db.scalar(
+                sa.select(PromptWorkspace).where(
+                    PromptWorkspace.benchmark_id == benchmark
+                )
+            )
+            root_state = (
+                None
+                if root is None
+                else (
+                    root.import_id,
+                    root.committed_overlay_id,
+                    root.committed_commit,
+                    root.picked_skills,
+                    root.picked_files,
+                    root.pr_number,
+                    root.pr_url,
+                    root.pr_branch,
+                    root.pr_base_commit,
+                    root.pr_paths,
+                    root.content_revision,
+                )
+            )
+            files = await db.execute(
+                sa.select(
+                    PromptWorkspaceFile.path,
+                    PromptWorkspaceFile.digest,
+                    PromptWorkspaceFile.size_bytes,
+                    PromptWorkspaceFile.base_blob_sha,
+                )
+                .join(PromptWorkspace)
+                .where(PromptWorkspace.benchmark_id == benchmark)
+                .order_by(PromptWorkspaceFile.path)
+            )
+            events = await db.execute(
+                sa.select(TaskQaEvent.sequence, TaskQaEvent.kind, TaskQaEvent.payload)
+                .where(TaskQaEvent.session_id == session_id)
+                .order_by(TaskQaEvent.sequence)
+            )
+            return (
+                (proposal.status, proposal.result, proposal.changes),
+                root_state,
+                tuple(files.all()),
+                tuple(events.all()),
+            )
+
+    before = await snapshot()
+    async with factory() as db:
+        with pytest.raises(workspace.WorkspaceRefused) as error:
+            await routes.approve(
+                session_id,
+                proposal_id,
+                principal,
+                db,
+                bundle_storage,
+                api_app.state.github_app,
+            )
+        assert str(error.value) == f"Prepared prompt base changed: {ORCHESTRATOR}"
+        await db.rollback()
+
+    assert len(observed) == 1
+    assert observed[0].endswith(expected_sha)
+    assert await snapshot() == before
 
 
 @pytest.mark.parametrize("legacy", [False, True])

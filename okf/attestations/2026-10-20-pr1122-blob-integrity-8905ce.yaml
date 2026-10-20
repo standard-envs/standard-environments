@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122"
+  at: "2026-10-20T16:06:45Z"
+  kind: reread
+  status: pass
+  method: "Read approval integrity contract against task_qa_approval.py and the new transport regression; reviewed unchanged-state assertions and guard-removal failure evidence. Other Task QA sections were not reread."
+  details: "Document the mismatched Git blob regression and mutation proof; production behavior is unchanged."
