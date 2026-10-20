@@ -51,8 +51,8 @@ function RefinementComposer({ session = row }: { session?: QaSession }) {
 }
 
 /** Keep query ownership scoped to one rendered conversation. */
-function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(queryDefaults: { staleTime?: number; refetchOnWindowFocus?: boolean } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, ...queryDefaults } } });
   const view = render(
     <QueryClientProvider client={client}>
       <RefinementComposer />
@@ -534,6 +534,29 @@ it("restores the newest proposal as the current card after remount", async () =>
   expect(screen.getAllByRole("heading", { name: "Newest saved proposal" })).toHaveLength(1);
   expect(screen.getByText("Refine a skill").closest("details")).not.toHaveAttribute("open");
   expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/decision"))).toBe(false);
+});
+
+/** Explicitly opening history refreshes a stable shared page even while its cache is fresh. */
+it("refreshes the shared first page when saved history opens", async () => {
+  const revision = preparedRevision({ objective: "First saved proposal", editable_paths: [], prompt_workspace: true });
+  let history = [revision];
+  vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : history);
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh")).length;
+  const user = userEvent.setup();
+  const { client } = mount({ staleTime: 30_000, refetchOnWindowFocus: false });
+  await screen.findByRole("heading", { name: revision.objective });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(reads()).toBe(1);
+  history = [{ ...revision, refinement_id: "remote", objective: "Newer proposal from another tab" }, revision];
+  await user.click(screen.getByText("Refine a skill"));
+  await user.click(screen.getByText("Refinement history · newest first"));
+  await waitFor(() => expect(reads()).toBe(2));
+  expect(within(screen.getByRole("region", { name: "Current proposal" })).getByRole("heading", { name: history[0].objective })).toBeInTheDocument();
+  await user.click(screen.getByText("Refinement history · newest first"));
+  history = [{ ...revision, refinement_id: "newest", objective: "Newest proposal after reopening history" }, ...history];
+  await user.click(screen.getByText("Refinement history · newest first"));
+  await waitFor(() => expect(reads()).toBe(3));
+  expect(within(screen.getByRole("region", { name: "Current proposal" })).getByRole("heading", { name: history[0].objective })).toBeInTheDocument();
 });
 
 /** A local proposal survives history lag, then yields to newer revisions from another tab. */

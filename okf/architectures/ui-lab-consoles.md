@@ -496,7 +496,9 @@ Successful Prompts view saves refresh the mounted Task QA prompt permissions and
 refinement file defaults after the server accepts the selection.
 Refine skills uses the same chat for discussion, with separate Prepare proposal,
 Launch and reviewed draft application actions. Prepare asks for an objective of
-at most 16,000 characters without shortening the saved discussion. Each proposal
+at most 16,000 characters without shortening the saved discussion. The latest saved
+refinement message can supply that objective; ordinary questions stay in the
+discussion without becoming the automatic objective. Each proposal
 has one revise control before and after draft application. Closing the panel leaves an active
 turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages

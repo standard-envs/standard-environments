@@ -194,8 +194,10 @@ dark, and links, errors, placeholders and keyboard focus use contrasting paper c
 The single composer selects Ask a question or Refine skills without clearing its text.
 Refine skills opens the selector rail and skill-file controls. Send continues the
 conversation with a refinement intent; Prepare proposal separately freezes the draft
-objective and saved discussion. Completed, failed and interrupted turns can supply
-the latest user objective after Send clears the composer. Objectives over 16,000
+objective and saved discussion. Completed, failed and interrupted refinement turns
+can supply the latest objective after Send clears the composer. Ordinary questions
+remain background discussion and do not replace that objective; without a saved
+refinement message, preparation requires an explicit objective. Objectives over 16,000
 characters disable Prepare with guidance to enter a concise objective; the saved
 discussion remains unchanged. Launch and reviewed
 application remain separate
@@ -206,7 +208,8 @@ The summary reads the saved context, independently of staged selector changes.
 If the pane is shorter than its summary and composer, the conversation column keeps
 a vertical scroll fallback so Send and Stop remain reachable; the transcript retains
 its independent scrollbar at normal heights. `web/qa/task-qa-short-pane.check.js` checks
-the rendered fallback and action reachability after scrolling the column to the bottom.
+actual column overflow, bottom scroll position and action reachability after
+scrolling the column to the bottom; a non-overflowing setup cannot pass the short-pane check.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. The skill-file list shows six
 rows before it scrolls; each folder's header stays pinned with its ticked count, and its
@@ -682,7 +685,9 @@ Current-proposal refresh failures stay visible outside collapsed controls with R
 current proposal, including when no candidate was cached. The same refresh failure is
 not repeated inside the history controls.
 The current proposal and unfiltered first history page share one five-second refresh
-schedule; filtered history and later pages keep their own execution refresh.
+schedule; filtered history and later pages keep their own execution refresh. Opening
+the default saved history explicitly refreshes that shared page even while its cache
+is fresh, so newer cross-tab proposals are discoverable without focus polling.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for

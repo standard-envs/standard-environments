@@ -448,7 +448,11 @@ export function Refinement({
               {error || historyError?.message}
             </p>
           ) : null}
-          <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+          <details open={historyOpen} onToggle={(event) => {
+            const opening = event.currentTarget.open;
+            setHistoryOpen(opening);
+            if (opening && !historyOpen && !separateHistory) void currentRevisions.refetch();
+          }}>
           <summary className="cursor-pointer font-semibold">Refinement history · newest first</summary>
           <div className="space-y-3 py-3">
           <div className="flex flex-wrap items-center gap-2">
