@@ -21,7 +21,7 @@ from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.prompt_workspace_schemas import PromptViewWrite
-from ge_api.routers import task_qa as routes
+from ge_api.routers import task_qa_sessions as routes
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import repo_imports, task_qa_proposals
 from ge_api.task_qa_schemas import QaContext, QaContextUpdate, QaCreate, QaMessage

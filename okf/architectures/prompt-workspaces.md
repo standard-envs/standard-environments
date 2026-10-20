@@ -113,7 +113,10 @@ would each enforce their own limits.
 Listing refuses with 409 above 1,000 member tasks, including members that share a
 manifest, or 128 MiB plus eight probe bytes of aggregate manifest transfer. The
 member query reads at most 1,001 rows to detect excess before authorizing or reading
-manifest objects. Unique digests are fetched once, at most eight at a time, and each
+manifest objects. The prompt listing service owns these limits and always passes its
+byte allowance to the generic task-manifest reader. By default, the generic reader
+has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
+Unique digests are fetched once, at most eight at a time, and each
 batch reserves its maximum transfer before starting; later batches shrink to fit
 the remaining allowance. Over-budget bytes are refused before manifest decoding.
 These limits return no partial instruction selection and apply equally to Prompts,

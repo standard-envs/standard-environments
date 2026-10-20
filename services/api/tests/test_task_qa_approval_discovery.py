@@ -29,7 +29,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaProposal, TaskQaSession
 from ge_api.prompt_workspace_schemas import PromptViewWrite
-from ge_api.routers import task_qa as routes
+from ge_api.routers import task_qa_sessions as routes
 from ge_api.services import prompt_workspaces as workspace
 
 

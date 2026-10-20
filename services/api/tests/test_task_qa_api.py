@@ -847,7 +847,7 @@ async def test_idle_stream_rechecks_on_interval_and_before_delivery(
 
     from fastapi import HTTPException
 
-    from ge_api.routers import task_qa
+    from ge_api.routers import task_qa_sessions as task_qa
     from ge_api.services.identity import DatabasePrincipalRepository
 
     row, _ = qa

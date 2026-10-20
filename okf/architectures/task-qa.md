@@ -78,6 +78,7 @@ covers:
   - "services/api/src/ge_api/routers/run_groups.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/src/ge_api/routers/task_qa_sessions.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -137,6 +138,10 @@ covers:
   - "web/src/data/run-groups-client.ts"
   - "web/src/data/task-qa-client.ts"
 ---
+
+The `/task-qa` router includes conversation lifecycle, history and prompt proposal
+routes from `task_qa_sessions.py`. Runtime callbacks, artifacts and refinements
+stay in `task_qa.py`; both modules use the same workspace-error route class.
 
 Task QA appears in private benchmark pages for admins as a tab after Prompts,
 with the chat inline and retained when switching tabs. My Tasks has no floating

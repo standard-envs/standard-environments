@@ -39,8 +39,7 @@ export function EvidencePicker({
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
   const [promptTouched, setPromptTouched] = useState(false);
-  // Explicit [] is truthy; the empty-selection regression covers same-revision clears.
-  // Successful Apply advances context_revision and remounts this picker in Conversation.
+  // Explicit [] is truthy; same-revision clears are tested. Successful Apply remounts this picker.
   // Until then, touched prompt baselines stay frozen so the API can refuse conflicts.
   if (row.context.prompt_selection &&
       JSON.stringify(row.context.prompt_selection) !== JSON.stringify(draft.prompt_selection) &&

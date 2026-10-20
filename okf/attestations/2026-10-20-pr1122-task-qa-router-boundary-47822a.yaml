@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-router-boundary"
+  at: "2026-10-20T16:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the added routing paragraph against task_qa.py router composition and the complete extracted task_qa_sessions.py lifecycle, history and proposal routes; compared all 36 preexisting function and class ASTs across both modules and byte-compared complete app OpenAPI before and after. Other architecture paragraphs were not reverified."
+  details: "Session lifecycle and prompt proposals now have a focused owning router module, included in the original registration order; endpoint code and the complete OpenAPI document are unchanged."

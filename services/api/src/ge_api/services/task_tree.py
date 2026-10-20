@@ -27,7 +27,6 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import prompt_listing_limits as listing_limits
 from ge_api.db.tables import Task
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -151,12 +150,9 @@ def _decode_entries(
 
 
 def _manifest_capacity_error() -> TaskTreeUnavailable:
-    """Explain aggregate refusal without returning an incomplete task selection."""
+    """Refuse an aggregate transfer without returning partial manifests."""
     return TaskTreeUnavailable(
-        "Task manifest listing exceeds synchronous capacity "
-        f"({listing_limits.MAX_TASK_MANIFESTS} tasks or "
-        f"{listing_limits.MAX_MANIFEST_READ_BYTES} manifest bytes); "
-        "use a smaller benchmark"
+        "Task manifest reads exceed synchronous transfer capacity"
     )
 
 
@@ -222,11 +218,9 @@ async def read_visible_task_manifest(
 
 @dataclass
 class ManifestReadBudget:
-    """Share verified immutable manifests and transfer allowance across one listing."""
+    """Cache verified manifests with an optional aggregate transfer allowance."""
 
-    remaining: int = field(
-        default_factory=lambda: listing_limits.MAX_MANIFEST_READ_BYTES
-    )
+    remaining: int | None = None
     manifests: dict[str, tuple[LayerEntry, ...]] = field(default_factory=dict)
 
     async def read(
@@ -238,20 +232,22 @@ class ManifestReadBudget:
         ]
         start = 0
         while start < len(unique):
-            if self.remaining <= 1:
-                raise _manifest_capacity_error()
-            count = min(
-                MAX_CONCURRENT_MANIFEST_READS,
-                max(1, self.remaining // (MAX_MANIFEST_BYTES + 1)),
-            )
+            count = MAX_CONCURRENT_MANIFEST_READS
+            if self.remaining is not None:
+                if self.remaining <= 1:
+                    raise _manifest_capacity_error()
+                count = min(count, max(1, self.remaining // (MAX_MANIFEST_BYTES + 1)))
             batch = unique[start : start + count]
-            allowance = min(MAX_MANIFEST_BYTES, self.remaining // len(batch) - 1)
+            allowance = MAX_MANIFEST_BYTES
+            if self.remaining is not None:
+                allowance = min(allowance, self.remaining // len(batch) - 1)
             results = await _read_manifest_batch(storage, batch, allowance)
             for digest, result in zip(batch, results, strict=True):
                 if isinstance(result, BaseException):
                     raise result
                 entries, size = result
-                self.remaining -= size
+                if self.remaining is not None:
+                    self.remaining -= size
                 self.manifests[digest] = entries
             start += len(batch)
         return {digest: self.manifests[digest] for digest in digests}
@@ -266,8 +262,6 @@ async def read_visible_task_manifests(
     budget: ManifestReadBudget | None = None,
 ) -> dict[UUID, tuple[LayerEntry, ...]]:
     """Authorize tasks in one query, then read unique manifests in bounded batches."""
-    if len(task_ids) > listing_limits.MAX_TASK_MANIFESTS:
-        raise _manifest_capacity_error()
     if not task_ids:
         return {}
     rows = await session.execute(

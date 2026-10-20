@@ -203,6 +203,94 @@ async def test_listing_manifest_bytes_are_bounded_before_decoding(
     assert limits._listings_in_flight == {}
 
 
+async def test_generic_manifest_reader_ignores_prompt_listing_policy(
+    client, session, users, repo, bundle_storage, monkeypatch
+) -> None:
+    """Task browsing keeps visibility checks without inheriting prompt listing caps."""
+    from ge_api import prompt_listing_limits as limits
+    from ge_api.services.task_tree import read_visible_task_manifests
+    from ge_core.ports.identity import Principal, Role
+
+    await _linked(client, repo)
+    task_ids = list(await session.scalars(sa.select(Task.task_id)))
+    monkeypatch.setattr(limits, "MAX_TASK_MANIFESTS", 1)
+    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", 1)
+    manifests = await read_visible_task_manifests(
+        session,
+        bundle_storage,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        task_ids,
+    )
+    assert set(manifests) == set(task_ids)
+    assert all(
+        any(entry.path == "instruction.md" for entry in entries)
+        for entries in manifests.values()
+    )
+
+
+@pytest.mark.parametrize("fits", [False, True])
+async def test_listing_manifest_budget_spans_multiple_batches(
+    client, session, users, repo, tmp_path, bundle_storage, monkeypatch, fits
+) -> None:
+    """Later batches spend the remaining bytes and refuse excess before decoding."""
+    from ge_api import prompt_listing_limits as limits
+    from ge_api.services import task_tree
+
+    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=10)
+    digests = list(await session.scalars(sa.select(Task.archive_digest)))
+    assert len(set(digests)) == 10
+    original = bundle_storage.get_prefix
+    sizes = {
+        key: len(await original(key, task_tree.MAX_MANIFEST_BYTES + 1))
+        for key in digests
+    }
+    cap = max(sizes.values())
+    total = sum(sizes.values())
+    budget = total + 1 if fits else total - cap
+    assert budget >= 8 * (cap + 1)
+    monkeypatch.setattr(task_tree, "MAX_MANIFEST_BYTES", cap)
+    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", budget)
+    reads, decoded, batches = [], [], []
+    decode = task_tree._decode_entries
+    read_batch = task_tree._read_manifest_batch
+
+    async def record_read(key, max_bytes):
+        """Record actual transfers and their reserved limits across all batches."""
+        raw = await original(key, max_bytes)
+        reads.append((key, len(raw), max_bytes))
+        return raw
+
+    async def record_batch(storage, batch, max_bytes):
+        """Retain batch boundaries while running the real bounded reader."""
+        batches.append(tuple(batch))
+        return await read_batch(storage, batch, max_bytes)
+
+    def record_decode(raw, digest, subject):
+        """Record only manifests admitted to the authoritative decoder."""
+        decoded.append(digest)
+        return decode(raw, digest, subject)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
+    monkeypatch.setattr(task_tree, "_read_manifest_batch", record_batch)
+    monkeypatch.setattr(task_tree, "_decode_entries", record_decode)
+    response = await _listing(client, benchmark_id)
+    assert len(batches[0]) == 8
+    assert len(batches) >= 2
+    assert sum(size for _, size, _ in reads) <= budget
+    assert all(size <= reserved for _, size, reserved in reads)
+    if fits:
+        assert response.status_code == 200, response.text
+        assert len(response.json()["tasks"]) == len(decoded) == len(reads) == 10
+    else:
+        assert response.status_code == 409, response.text
+        assert "capacity" in response.json()["detail"]
+        assert set(batches[0]) <= set(decoded)
+        refused = {key for key, size, reserved in reads if size == reserved}
+        assert refused
+        assert refused.isdisjoint(decoded)
+    assert limits._listings_in_flight == {}
+
+
 @pytest.mark.parametrize("scope", ["user", "process"])
 async def test_listing_admission_refuses_before_source_or_manifest_reads(
     client, users, repo, bundle_storage, monkeypatch, scope

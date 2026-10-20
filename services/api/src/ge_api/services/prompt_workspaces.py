@@ -87,7 +87,11 @@ from ge_api.services.prompt_discovery import (
 )
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_api.services.task_tree import ManifestReadBudget, read_visible_task_manifests
+from ge_api.services.task_tree import (
+    ManifestReadBudget,
+    TaskTreeUnavailable,
+    read_visible_task_manifests,
+)
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -585,7 +589,12 @@ async def _list_prompts(
     task_rows = await _task_rows(
         session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
     )
-    budget = ManifestReadBudget()
+    if len(task_rows) > listing_limits.MAX_TASK_MANIFESTS:
+        raise TaskTreeUnavailable(
+            "Task manifest listing exceeds synchronous capacity "
+            f"({listing_limits.MAX_TASK_MANIFESTS} tasks); use a smaller benchmark"
+        )
+    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
     manifests = await read_visible_task_manifests(
         session, storage, principal, [row[1] for row in task_rows], budget=budget
     )

@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-manifest-boundary"
+  at: "2026-10-20T16:22:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the prompt listing capacity and manifest paragraphs against _list_prompts member counting and explicit byte allowance, task_tree ManifestReadBudget defaults, per-manifest bounds, visibility query, batching and cache, and inspect_task_draft shared budget. Other sections and UI behavior were not reverified. Reviewed red.log (generic reader regression failed before policy extraction), green.log (106 owning API tests passed), mutation.log (removing cumulative byte charging failed the new multibatch overflow test), restored.log (3 new cases passed after restoration), and clean focused Ruff and mypy output in /Users/djb/.cache/pr1122-manifest-boundary."
+  details: "Prompt listings retain member and aggregate transfer policy in their caller; the generic reader defaults to no aggregate cap and keeps visibility and per-manifest bounds. Ten distinct real bundles cover constrained successful and refused later batches, actual transferred bytes, and refusal before decoder entry."

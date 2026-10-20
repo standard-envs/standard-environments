@@ -20,7 +20,7 @@ from test_task_qa_prompt_sources import read_selected
 from ge_api.db.tables import RepoBenchmark
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptPicks, PromptViewWrite
-from ge_api.routers import task_qa as routes
+from ge_api.routers import task_qa_sessions as routes
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import task_qa_proposals
 from ge_api.task_qa_schemas import QaContext, QaContextUpdate, QaCreate, QaMessage
