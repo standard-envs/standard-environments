@@ -53,6 +53,8 @@ from ge_core.run_plugins import Plugin, copy_skill, plugin, plugins_root
 FIXED_MTIME = 946684800
 #: Where the skill runs its fetch and plan on a case's inputs; throwaway, outside the repository.
 PLAN_WORK = Path.home() / ".cache" / "run-analysis-evals" / "plans"
+#: Beside a case's local inputs/: the pointer they were fetched by, so a changed pointer refetches.
+FETCHED = "inputs.pointer"
 #: The plan's agent counts and groups a case records; the rest of ra_plan's output is per run.
 PLAN_FIELDS = ("groups", "capability_group_agents", "master_agents", "total_agents")
 
@@ -224,16 +226,21 @@ async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str
     first; (files, bytes)."""
     entries = decode_layer_manifest(await read_layer_manifest(storage, manifest_digest))
     files = [e for e in entries if e.path.startswith(prefix) and not e.directory]
-    shutil.rmtree(out, ignore_errors=True)
+    # Written beside *out* and moved in whole, so a fetch that fails partway leaves no folder to reuse.
+    partial = out.with_name(out.name + ".partial")
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
     total = 0
     for entry in files:
         assert entry.digest is not None and entry.size is not None
-        target = destination(out, prefix, entry.path)
+        target = destination(partial, prefix, entry.path)
         target.parent.mkdir(parents=True, exist_ok=True)
         reader = await asyncio.to_thread(storage.open_reader, entry.digest, expected_size=entry.size)
         with reader, target.open("wb") as written:
             await asyncio.to_thread(shutil.copyfileobj, reader, written)
         total += entry.size
+    shutil.rmtree(out, ignore_errors=True)
+    partial.rename(out)
     return len(files), total
 
 
@@ -291,6 +298,7 @@ async def snapshot(
     (out / generate.POINTER).write_text(f'manifest = "{parts[0]}"\nprefix = "{prefix}"\n', encoding="utf-8")
     local = out / generate.LOCAL_INPUTS
     count, size = await _write_files(services.storage, parts[0], prefix, local)
+    mark_fetched(out)
     files = sorted(p for p in local.rglob("*") if p.is_file())
     generate.write_scan(out, *generate.scan_files(
         (f.relative_to(local).as_posix(), f.stat().st_size, _reader(f)) for f in files),
@@ -316,12 +324,26 @@ async def snapshot(
     await dispose_engine()
 
 
+def mark_fetched(folder: Path) -> None:
+    """Record that the case's local inputs/ hold the files its committed pointer names."""
+    (folder / FETCHED).write_text((folder / generate.POINTER).read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def inputs_current(folder: Path) -> bool:
+    """Whether the case's local inputs/ were fetched by the pointer it commits now."""
+    fetched, pointer = folder / FETCHED, folder / generate.POINTER
+    return (
+        (folder / generate.LOCAL_INPUTS).is_dir() and fetched.is_file() and fetched.read_text() == pointer.read_text()
+    )
+
+
 async def fetch_inputs(folder: Path) -> None:
     """Write a snapshotted case's staged files to its local inputs/ by its pointer, changing
     nothing the snapshot committed."""
     pointer = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))
     storage = build_services().storage
     await _write_files(storage, pointer["manifest"], pointer["prefix"], folder / generate.LOCAL_INPUTS)
+    mark_fetched(folder)
 
 
 async def replan(folder: Path) -> None:
@@ -331,7 +353,7 @@ async def replan(folder: Path) -> None:
     if root is None:
         raise SystemExit("no plugins root: run from the repository with its .env")
     found = plugin("run-analysis", root)
-    if not (folder / generate.LOCAL_INPUTS).is_dir():
+    if not inputs_current(folder):
         await fetch_inputs(folder)
     plan = write_plan(found, folder)
     print(f"{folder.name}: {plan['total_agents']} agents, groups {plan['groups']}")

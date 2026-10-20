@@ -7,6 +7,7 @@ report folder the plugin's `[report]` table, and `run.json` `ra_fetch`'s index.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import shutil
@@ -557,6 +558,56 @@ def test_a_baseline_that_was_not_scored_fails_the_command(tmp_path: Path, monkey
     argv = ["--analysis", "c974dceb", "--work", str(tmp_path / "w"), "--judge", "claude-code", "--case", str(case)]
     assert score.main(argv) == 1
     assert not (case / generate.BASELINE).exists()
+
+
+@pytest.mark.parametrize(("fetched", "refetch"), [(None, True), ("an older pointer\n", True), ("current", False)])
+def test_local_inputs_are_reused_only_when_fetched_by_the_committed_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fetched: str | None, refetch: bool
+) -> None:
+    """Review (Codex and Actions, PR 1125): inputs/ left from another pointer, or from a fetch that
+    stopped partway with no record, is fetched again before scoring instead of graded as is."""
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+    (case / generate.LOCAL_INPUTS).mkdir()
+    if fetched is not None:
+        pointer = (case / generate.POINTER).read_text()
+        (case / score.snapshot.FETCHED).write_text(pointer if fetched == "current" else fetched)
+    calls: list[Path] = []
+
+    async def fetch_inputs(folder: Path) -> None:
+        """Stand in for the content-store fetch."""
+        calls.append(folder)
+
+    monkeypatch.setattr(score.snapshot, "fetch_inputs", fetch_inputs)
+    score.stage("c974dceb", case)
+    assert calls == ([case] if refetch else [])
+
+
+def test_a_fetch_that_fails_partway_leaves_no_inputs_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review (Actions, PR 1125): staged files are written beside inputs/ and moved in whole, so a
+    content-store failure partway leaves nothing a later run could take for complete inputs."""
+    import io
+    from types import SimpleNamespace
+
+    snapshot = _snapshot_module()
+    entries = [SimpleNamespace(path=f"s/inputs/{n}", directory=False, digest=n, size=1) for n in ("a", "b")]
+
+    async def read_layer_manifest(_storage, _digest):
+        """The manifest, already read."""
+        return b""
+
+    def open_reader(digest: str, *, expected_size: int):
+        """The first file reads; the second fails as a dropped connection would."""
+        if digest == "b":
+            raise OSError("connection reset")
+        return io.BytesIO(b"x")
+
+    monkeypatch.setattr(snapshot, "read_layer_manifest", read_layer_manifest)
+    monkeypatch.setattr(snapshot, "decode_layer_manifest", lambda _raw: entries)
+    out = tmp_path / "inputs"
+    with pytest.raises(OSError):
+        asyncio.run(snapshot._write_files(SimpleNamespace(open_reader=open_reader), "d", "s/inputs/", out))
+    assert not out.exists()
 
 
 def test_the_baseline_records_the_cases_own_report_and_its_judge(tmp_path: Path) -> None:
