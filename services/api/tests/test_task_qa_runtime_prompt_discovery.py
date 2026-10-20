@@ -650,3 +650,108 @@ async def test_prompt_read_and_proposal_keep_one_lock_order(
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    "change", ["none", "payload", "owner", "lease", "source", "missing"]
+)
+async def test_saved_proposal_retry_needs_no_blob_but_rechecks_current_fences(
+    isolated_engine, bundle_storage, api_app, active_prompt_turn, monkeypatch, change
+):
+    """Saved retries tolerate blob loss and retain current request fences."""
+    import httpx
+
+    benchmark, session_id, turn_id, _ = active_prompt_turn
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    github = api_app.state.github_app
+    body = tool_call(turn_id, "prepare_proposal")
+
+    async def invoke(db):
+        """Use the same runtime route and capability for both calls."""
+        return await routes.runtime_tool(
+            session_id,
+            1,
+            body,
+            db,
+            api_app.state.services,
+            get_api_settings(),
+            github,
+            "private-capability",
+        )
+
+    async with factory() as db:
+        first = await invoke(db)
+        await db.commit()
+    transport = github._client._transport
+    original, blob_calls = transport.handler, []
+
+    def unavailable_blob(request):
+        """Allow repository discovery while its saved base cannot be fetched."""
+        if "/git/blobs/" in request.url.path:
+            blob_calls.append(request.url.path)
+            return httpx.Response(503, json={"message": "Blob temporarily unavailable"})
+        return original(request)
+
+    monkeypatch.setattr(transport, "handler", unavailable_blob)
+    prepare = task_qa_prompt_reads.prepare_prompt_inputs
+
+    async def change_after_detached_reads(*args, **kwargs):
+        """Commit a mutation after preflight and before runtime revalidation."""
+        inputs = await prepare(*args, **kwargs)
+        async with factory() as writer:
+            if change == "owner":
+                row = await writer.get_one(TaskQaSession, session_id)
+                row.owner_id = "dev-lab"
+            elif change == "lease":
+                row = await writer.get_one(TaskQaSession, session_id)
+                row.generation += 1
+            elif change == "source":
+                link = await writer.get_one(RepoBenchmark, benchmark)
+                source = await writer.get_one(RepoSource, link.source_id)
+                source.github_repo_id += 1
+            elif change == "missing":
+                await writer.execute(
+                    sa.delete(TaskQaProposal).where(
+                        TaskQaProposal.proposal_id == UUID(first["proposal_id"])
+                    )
+                )
+            await writer.commit()
+        return inputs
+
+    monkeypatch.setattr(
+        task_qa_prompt_reads, "prepare_prompt_inputs", change_after_detached_reads
+    )
+    if change == "payload":
+        body.arguments["rationale"] = "A different rationale under the same request ID"
+    async with factory() as db:
+        if change == "none":
+            retried = await invoke(db)
+            assert retried == {
+                "proposal_id": first["proposal_id"],
+                "status": first["status"],
+            }
+            await db.commit()
+        else:
+            with pytest.raises((HTTPException, workspace.WorkspaceRefused)) as error:
+                await invoke(db)
+            if change == "payload":
+                assert isinstance(error.value, HTTPException)
+                assert error.value.status_code == 409
+            elif change == "source":
+                assert isinstance(error.value, workspace.WorkspaceRefused)
+                assert "source or import changed" in str(error.value)
+            elif change == "owner":
+                assert error.value.status_code == 403
+            elif change == "lease":
+                assert error.value.status_code == 401
+            else:
+                assert isinstance(error.value, workspace.WorkspaceRefused)
+                assert "Prepared prompt base is unavailable" in str(error.value)
+            await db.rollback()
+    assert blob_calls == []
+    async with factory() as check:
+        assert await check.scalar(
+            sa.select(sa.func.count()).select_from(TaskQaProposal)
+        ) == (0 if change == "missing" else 1)

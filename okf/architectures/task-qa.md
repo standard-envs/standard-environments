@@ -605,7 +605,10 @@ blobs before taking conversation write locks, with no database transaction durin
 GitHub reads. Committed blobs must match their Git object IDs and fit the existing
 2 MiB prompt limit before CAS retention. Each GitHub blob iterator closes on normal
 completion, size refusal and cancellation, releasing its HTTP response immediately.
-Discovery-side writes are rolled back.
+Discovery-side writes are rolled back. A saved proposal request skips committed blob
+fetches on retry; the runtime still discovers and revalidates its current authorized
+source, lease, active turn and exact saved payload. If that saved proposal disappears
+during preflight, missing prepared bytes refuse creation instead of fetching under locks.
 After detached reads, runtime tools recheck the principal, lease, active turn and
 frozen context; approval refreshes and locks the session and displayed proposal.
 Both bind fetched data to the current import and picked roots before reading drafts
