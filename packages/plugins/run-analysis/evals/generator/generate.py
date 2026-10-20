@@ -383,11 +383,14 @@ def group_check_sh(b: dict, found: Plugin, capability: str) -> str:
     """A group step's diagnostic check: 1.0 when the skill's re-plan of the group, run on a copy of
     the report folder, finds no task left."""
     s, out, py = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"]
+    copy = f"{b['agent']['home']}/.group-check"
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
 set -uo pipefail
 mkdir -p /logs/verifier
-copy=$(mktemp -d)
+copy={copy}
+rm -rf "$copy" && mkdir -p "$copy"
+trap 'rm -rf "$copy"' EXIT
 for entry in {out}/* {out}/.[!.]*; do
   [ -e "$entry" ] || continue
   # The downloaded run files are only read, so the copy links them rather than copying them.
