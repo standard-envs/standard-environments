@@ -315,7 +315,9 @@ export function CompletedRunsTable({
             const { id: bestId, reward: bestReward } = bestByGroup.get(groupKey) ?? { id: null, reward: null };
             const bestOwner = bestId ? members.find((member) => member.trialIds.includes(bestId)) : undefined;
             const evidence = bestId ? bestOwner?.trialSummaries?.[bestId] ?? details.summaries[bestId] : null;
-            const bestLoading = bestId !== null && !evidence && !(bestId in details.summaries);
+            // Only a best trial still being read is loading; a loaded run's missing entry is not recorded.
+            const bestLoading = bestId !== null && !evidence && !(bestId in details.summaries)
+              && (!bestOwner || Boolean(bestOwner.trialSummariesDeferred));
             const bestUsage = {
               retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,
               inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,

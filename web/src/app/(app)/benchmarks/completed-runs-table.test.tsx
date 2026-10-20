@@ -914,3 +914,10 @@ it("shows a regraded run's grade count", () => {
   expect(screen.getByText("· 2 grades")).toBeInTheDocument();
 });
 
+
+/** A best trial whose run has its summaries loaded, and none for that trial, is not recorded. */
+it("does not wait on usage a loaded run never recorded", () => {
+  renderTable(<CompletedRunsTable ariaLabel="No summary" runs={[run({ trialIds: ["best"], trialRewards: { best: 1 }, trialSummaries: {} })]} />);
+  expect(screen.queryByText("Loading usage…")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Token usage not recorded")).toBeInTheDocument();
+});

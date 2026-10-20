@@ -194,6 +194,8 @@ async def task_run_totals(
 ) -> dict[UUID, TaskRunTotals]:
     """Totals, grade counts and projection state for each requested task's page."""
     rows = [row for page in pages.values() for row in page]
+    # Review (gitar, PR 1137): no rows means the live run list found no completed run,
+    # so there is no number an "updating" hint could qualify; empty pages read nothing.
     if not rows:
         return {task_id: TaskRunTotals([], {}, False, False) for task_id in pages}
     versions = list({row.task.task_id for row in rows if row.task is not None})
