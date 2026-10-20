@@ -1910,3 +1910,223 @@ def test_effective_prompt_paths_preserves_saved_views_and_initial_defaults(
     assert (
         effective_prompt_paths(view, skills, ["tasks/alpha/instruction.md"]) == expected
     )
+
+
+async def test_listing_releases_database_transaction_during_github_reads(
+    client, session, users, repo, api_app, monkeypatch
+) -> None:
+    """Remote source discovery runs after the route releases its transaction."""
+    benchmark_id, _ = await _linked(client, repo)
+    transport = api_app.state.github_app._client._transport
+    original = transport.handler
+    reads = []
+
+    def observe(request):
+        """Record transaction state at every real GitHub transport request."""
+        reads.append((request.url.path, session.in_transaction()))
+        return original(request)
+
+    monkeypatch.setattr(transport, "handler", observe)
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 200, response.text
+    assert reads
+    assert not any(held for _, held in reads), reads
+
+
+async def test_listing_reuses_base_and_budgets_draft_revision_manifests(
+    client, session, users, repo, bundle_storage, monkeypatch
+) -> None:
+    """Edited tasks fetch each base and draft revision once under the same budget."""
+    benchmark_id, _ = await _linked(client, repo)
+    saved = await _put(
+        client, benchmark_id, "evals/tasks/alpha/instruction.md", b"Edited prompt.\n"
+    )
+    assert saved.status_code == 200, saved.text
+    digests = list(await session.scalars(sa.select(Task.archive_digest)))
+    draft = await session.get_one(TaskDraft, UUID(saved.json()["draft_id"]))
+    revision = await session.get_one(DraftRevision, draft.current_revision_id)
+    expected = set(digests + [revision.manifest_digest])
+    original = bundle_storage.get_prefix
+    reads = []
+
+    async def observe(key, max_bytes):
+        """Count every manifest prefix and payload read through the real store."""
+        reads.append(key)
+        return await original(key, max_bytes)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 200, response.text
+    assert set(reads) == expected
+    assert len(reads) == len(expected)
+    edited = next(task for task in response.json()["tasks"] if task["edited"])
+    assert edited["revision_id"] == str(revision.revision_id)
+    assert edited["other_changes"] == []
+
+
+async def test_listing_draft_revision_cannot_bypass_aggregate_manifest_budget(
+    client, session, users, repo, bundle_storage, monkeypatch
+) -> None:
+    """Draft revisions consume the remaining aggregate allowance before decoding."""
+    from ge_api import prompt_listing_limits as limits
+
+    benchmark_id, _ = await _linked(client, repo)
+    saved = await _put(
+        client, benchmark_id, "evals/tasks/alpha/instruction.md", b"Edited prompt.\n"
+    )
+    assert saved.status_code == 200, saved.text
+    digests = list(await session.scalars(sa.select(Task.archive_digest)))
+    draft = await session.get_one(TaskDraft, UUID(saved.json()["draft_id"]))
+    revision = await session.get_one(DraftRevision, draft.current_revision_id)
+    original = bundle_storage.get_prefix
+    total = sum(
+        [
+            len(await original(key, 16 * 1024 * 1024 + 1))
+            for key in digests + [revision.manifest_digest]
+        ]
+    )
+    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", total - 1)
+    transferred = []
+
+    async def observe(key, max_bytes):
+        """Retain actual transfer sizes for base and draft manifests together."""
+        raw = await original(key, max_bytes)
+        transferred.append(len(raw))
+        return raw
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 409, response.text
+    assert "capacity" in response.json()["detail"]
+    assert sum(transferred) <= limits.MAX_MANIFEST_READ_BYTES
+
+
+@pytest.mark.parametrize("legacy_files", [[ORCHESTRATOR, ORCHESTRATOR], None])
+async def test_listing_source_identity_matches_normalized_legacy_picks(
+    client, session, users, repo, api_app, legacy_files
+) -> None:
+    """Legacy skill-file picks and absent file arrays share the applied identity."""
+    from ge_api.services import prompt_workspaces as workspace
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark_id, _ = await _linked(client, repo)
+    link = await session.get_one(RepoBenchmark, UUID(benchmark_id))
+    session.add(
+        PromptWorkspace(
+            benchmark_id=UUID(benchmark_id),
+            import_id=link.import_id,
+            picked_skills=[],
+            picked_files=legacy_files,
+        )
+    )
+    await session.commit()
+    listing, identity = await workspace.discover_prompts(
+        session,
+        api_app.state.services.storage,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        UUID(benchmark_id),
+        api_app.state.github_app,
+    )
+    assert identity == await workspace.read_prompt_source_identity(
+        session, UUID(benchmark_id)
+    )
+    assert identity.picked_skills == tuple(listing.roots.skills)
+    assert identity.picked_files == tuple(listing.roots.files)
+
+
+async def test_open_repo_flushes_authorized_rename_without_committing_caller(
+    client, session, users, repo, api_app
+) -> None:
+    """Authorized renames become visible without committing the caller writes."""
+    from ge_api.db.tables import RepoSource
+    from ge_api.services import prompt_workspaces as workspace
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark_id, source_id = await _linked(client, repo)
+    source = await session.get_one(RepoSource, UUID(source_id))
+    source.full_name = "acme/previous-name"
+    await session.commit()
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    base = await workspace.load_base(session, principal, UUID(benchmark_id))
+    commits = []
+
+    def record_commit(sync_session):
+        """Record commits attempted while opening the caller's repository."""
+        commits.append(True)
+
+    sa.event.listen(session.sync_session, "after_commit", record_commit)
+    try:
+        await workspace.open_repo(session, base, api_app.state.github_app)
+        name = await session.scalar(
+            sa.select(RepoSource.full_name).where(
+                RepoSource.source_id == UUID(source_id)
+            )
+        )
+    finally:
+        sa.event.remove(session.sync_session, "after_commit", record_commit)
+    assert name == "davidbzyk/Ollama"
+    assert commits == []
+
+
+async def test_listing_unsaved_defaults_include_step_only_task_instructions(
+    client, session, users, repo, bundle_storage
+) -> None:
+    """A task without root instructions defaults to its real executable step prompt."""
+    benchmark_id, _ = await _linked(client, repo, manifest=None)
+    folder = repo.folders["evals/tasks/alpha"]
+    (folder / "instruction.md").unlink()
+    step = folder / "steps/review/instruction.md"
+    step.parent.mkdir(parents=True)
+    step.write_text("Review this step.\n")
+    task = await session.scalar(sa.select(Task).where(Task.name == "alpha"))
+    task.archive_digest = (await bundle_storage.put_dir_layered(folder)).digest
+    await session.commit()
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 200, response.text
+    assert response.json()["view"]["open_paths"] == [
+        "evals/tasks/alpha/steps/review/instruction.md",
+        "evals/tasks/beta/instruction.md",
+    ]
+
+
+async def test_phased_listing_revalidates_source_and_preserves_caller_transaction(
+    client, session, users, repo, api_app, bundle_storage
+) -> None:
+    """A changed source refuses prefetched data without committing caller writes."""
+    from ge_api.db.tables import RepoSource
+    from ge_api.services import prompt_workspaces as workspace
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark_id, source_id = await _linked(client, repo)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    prepared = await workspace.prepare_repo_read(session, principal, UUID(benchmark_id))
+    assert session.in_transaction()
+    await session.commit()
+    fetched = await workspace.fetch_repo_read(prepared, api_app.state.github_app)
+    assert not session.in_transaction()
+    await session.execute(
+        sa.update(RepoSource)
+        .where(RepoSource.source_id == UUID(source_id))
+        .values(github_user_id=1)
+    )
+    commits = []
+
+    def record_commit(sync_session):
+        """Record any unintended commit during stale-source refusal."""
+        commits.append(True)
+
+    sa.event.listen(session.sync_session, "after_commit", record_commit)
+    try:
+        with pytest.raises(WorkspaceRefused, match="source or import changed"):
+            await workspace.discover_prompts(
+                session,
+                bundle_storage,
+                principal,
+                UUID(benchmark_id),
+                api_app.state.github_app,
+                prepared=fetched,
+            )
+    finally:
+        sa.event.remove(session.sync_session, "after_commit", record_commit)
+    assert commits == []
+    assert session.in_transaction()

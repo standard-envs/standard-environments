@@ -332,7 +332,7 @@ so Clear followed by Apply cannot erase them while recovering from rejected stag
 Repository benchmark proposal access uses the owner's saved Prompts file selection
 on session creation, restoration and every new message, including older conversations
 whose stored editable paths were empty. Without a saved view it starts with enabled
-skill entrypoints, or task instructions when none exist. Explicitly saved empty
+skill entrypoints, or the tasks' actual root and step instruction paths when none exist. Explicitly saved empty
 selections stay empty. QA Apply updates the same per-user benchmark view, retaining
 templates and bulk task selection. The optional `prompt_selection` baseline distinguishes
 unchanged prompt scope from checkbox edits: evidence-only Apply retains newer Prompts
@@ -345,10 +345,20 @@ creation, context updates and new sends; busy listing admission returns 429 with
 Retry-After. These failures leave conversations, context revisions and turns unchanged.
 Read, update and snapshot modes declare whether prompt projection only reads,
 saves changed choices or serializes a selection through admission or approval.
-Session creation discovers eligible files before inserting the conversation.
+QA prompt permissions retain the existing 200-file limit for requested and projected
+selections. An oversized effective view returns 409 with an instruction to narrow
+the selection in Prompts; it never truncates, unchecks or overwrites that full view.
+History remains readable with the selection error. Creation validates the projected
+selection before adding the conversation; source and scope failures admit no session
+or turn and do not advance the context revision.
+Creation, restoration, context updates and new sends capture authorized repository
+inputs, commit that read transaction, then fetch GitHub authorization, manifests and
+trees without an open database transaction.
+Discovery binds those remote results to freshly checked source/import rows before
+reading local prompt metadata, and finishes before inserting the conversation.
 Context updates discover files before locking the session, then recheck ownership,
-revision and active-turn state before saving. Discovery can use a read transaction
-and synchronize the workspace; it does not hold the session write lock.
+revision and active-turn state before saving. Local discovery can use a read transaction
+and synchronize the workspace; GitHub fetching does not hold it or a session write lock.
 Accepted message retries return their original turn without rereading prompt sources;
 reusing a request ID with changed content still returns 409. New sends resolve
 prompt sources and commit workspace synchronization before locking the session,
@@ -356,8 +366,11 @@ then refresh ownership, context revision
 and active-turn state before admission. Under the session lock, send takes the
 shared prompt-view lock and reads the latest saved selection using the discovered
 file list; concurrent Prompts saves cannot replace it before the turn is frozen.
-Creation, context updates and send recheck the discovered import identity, including
-empty file lists, and return 409 if the benchmark import changed during discovery.
+Creation, context updates and send carry discovered files and their source identity
+as one snapshot, including empty file lists. The source lock precedes workspace and
+per-user view locks; final mutations recheck the import and configured picked roots
+under that lock and return 409 if either changed after discovery. Pick saves and clears
+share the source lock, so they cannot overtake an admitted mutation.
 Creation and selection updates validate
 editable paths against that same eligible-file listing once in both repository
 benchmarks and My Tasks; a client-supplied baseline grants no file permissions.
@@ -586,6 +599,8 @@ scope and target validation; a newly selected file can be approved
 without saving evidence again, while a removed permission still blocks approval.
 It holds the shared prompt-view lock from that permission read through draft apply
 and commit, serializing approval with concurrent Prompts revocations.
+Approval takes the source lock before its workspace lock and keeps its existing
+atomic transaction through discovery and apply; its helpers do not commit.
 An empty eligible-file listing rejects approval without a second listing or a draft write.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.

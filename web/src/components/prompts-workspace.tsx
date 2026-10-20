@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
 import {
@@ -12,7 +12,6 @@ import {
   PromptFileNotText,
   savePromptFile,
   savePromptPicks,
-  savePromptView,
   startPullRequest,
   type InstructionOutcome,
   type PromptFile,
@@ -29,86 +28,10 @@ import {
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
+import { usePromptViewReconciliation, useViewSaver, viewKey } from "./prompts-workspace-view-hooks";
 
 const PANEL = "border-b border-border-soft p-4 text-[13px]";
 
-/** A view as one comparable string, to tell a change from the saved state. */
-const viewKey = (view: PromptView) => JSON.stringify([view.openPaths, view.selectedTaskIds]);
-
-/** Saves the caller's ticks in order: one PUT in flight, then only the latest state, so
- * quick clicks cannot land out of order. Reports the last failure until a save succeeds. */
-function useViewSaver(benchmarkId: string, devUserId: string) {
-  const queryClient = useQueryClient();
-  const pending = useRef<PromptView | null>(null);
-  const inFlight = useRef(false);
-  const mounted = useRef(true);
-  const saved = useRef<PromptView | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [acknowledged, setAcknowledged] = useState<string | null>(null);
-  /** Retain the last reconciled view when the workspace later unmounts. */
-  const rebase = useCallback((view: PromptView) => {
-    if (!inFlight.current) saved.current = view;
-  }, []);
-  /** Puts *view* in the cached listing, which the next visit seeds from before its fetch. */
-  const cache = useCallback(
-    (view: PromptView) =>
-      queryClient.setQueryData<PromptListing>(
-        promptWorkspaceKeys.listing(devUserId, benchmarkId),
-        (listing) => listing && { ...listing, view: { ...view, saved: true } },
-      ),
-    [benchmarkId, devUserId, queryClient],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    // Written on leaving, not per save: a cache write mid-visit counts as this visit's
-    // fetch and would prune against the cached listing.
-    return () => {
-      mounted.current = false;
-      if (saved.current) cache(saved.current);
-    };
-  }, [cache]);
-  const save = useCallback(
-    (view: PromptView) => {
-      pending.current = view;
-      if (inFlight.current) return;
-      inFlight.current = true;
-      setSaving(true);
-      void (async () => {
-        try {
-          for (let next = pending.current; next !== null; next = pending.current) {
-            pending.current = null;
-            try {
-              await savePromptView(benchmarkId, next);
-              setFailure(null);
-              saved.current = next;
-              setAcknowledged(viewKey(next));
-              if (!mounted.current) cache(next);
-              void queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
-              void queryClient.invalidateQueries({ queryKey: ["task-qa", devUserId] });
-            } catch (error) {
-              setFailure(error instanceof Error ? error.message : String(error));
-            }
-          }
-        } finally {
-          inFlight.current = false;
-          setSaving(false);
-        }
-      })();
-    },
-    [benchmarkId, cache, devUserId, queryClient],
-  );
-  return { save, failure, saving, acknowledged, rebase };
-}
-
-/** Every path the listing lets an editor open: skill files, templates and instructions. */
-function openablePaths(listing: PromptListing): Set<string> {
-  return new Set([
-    ...listing.skills.flatMap((skill) => skill.files.map((file) => file.path)),
-    ...listing.files.map((file) => file.path),
-    ...listing.tasks.flatMap((task) => task.instructionPaths),
-  ]);
-}
 const BUTTON =
   "rounded border border-border-soft px-2 py-1 text-[12px] text-muted hover:bg-elev disabled:opacity-50";
 /** A card's one primary action while it can act: the accent fill. */
@@ -144,10 +67,6 @@ function BenchmarkPromptsWorkspace({
   // browser or port. Seeded from the first listing on screen (cached or fresh).
   const [open, setOpen] = useState<readonly string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  /** The server's copy as last seen, so seeding alone never sends a save. */
-  const [baseline, setBaseline] = useState<string | null>(null);
-  /** The user ticked something this visit, so a later listing must not replace it. */
-  const [touched, setTouched] = useState(false);
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
   const markDirty = useCallback((path: string, unsaved: boolean) => {
@@ -164,42 +83,13 @@ function BenchmarkPromptsWorkspace({
   const saveView = viewSaver.save;
   const rebaseView = viewSaver.rebase;
   const currentKey = viewKey({ openPaths: open, selectedTaskIds: [...selected] });
-  const locallySaved = currentKey === baseline || currentKey === viewSaver.acknowledged;
-  const [fetching, setFetching] = useState(listing.isFetching);
-  const [protectFetch, setProtectFetch] = useState(false);
-  if (listing.isFetching !== fetching) {
-    setFetching(listing.isFetching);
-    // Protection ends with this response, since a later fast fetch can finish before
-    // React renders its fetching state and would otherwise inherit the old protection.
-    if (listing.isFetching) setProtectFetch(!locallySaved || viewSaver.saving);
-    else setProtectFetch(false);
-  }
-  if (baseline !== null && currentKey === viewSaver.acknowledged && baseline !== currentKey) setBaseline(currentKey);
-  if (listing.data && baseline === null) {
-    setBaseline(viewKey(listing.data.view));
-    setOpen(listing.data.view.openPaths);
-    setSelected(new Set(listing.data.view.selectedTaskIds));
-  }
-  // Each fetched listing reconciles saved ticks; local changes made during its fetch win.
-  const [reconciled, setReconciled] = useState<PromptListing | null>(null);
-  // Not while fetching: the last visit's saver can write the cache first, which already
-  // counts as fetched after mount.
-  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && reconciled !== listing.data) {
-    const fresh = listing.data;
-    const listed = openablePaths(fresh);
-    const tasks = new Set(fresh.tasks.map((task) => task.taskId));
-    const reseed = !protectFetch && !viewSaver.saving && locallySaved && (reconciled !== null || !touched) ? fresh.view : null;
-    setReconciled(fresh);
-    if (reseed) setBaseline(viewKey(fresh.view));
-    setOpen(
-      /** Keep only listed permission ticks; dirty editors remain mounted independently. */
-      (paths) => {
-        const base = reseed ? reseed.openPaths : paths;
-        return base.filter((path) => listed.has(path));
-      },
-    );
-    setSelected((ids) => new Set([...(reseed ? reseed.selectedTaskIds : ids)].filter((id) => tasks.has(id))));
-  }
+  const { baseline, touch: touchView } = usePromptViewReconciliation({
+    listing,
+    currentKey,
+    viewSaver,
+    setOpen,
+    setSelected,
+  });
   const lastSent = useRef<string | null>(null);
   useEffect(() => {
     if (currentKey === baseline) rebaseView({ openPaths: open, selectedTaskIds: [...selected] });
@@ -228,11 +118,6 @@ function BenchmarkPromptsWorkspace({
   if (!listing.data) return failed;
   const data = listing.data;
   const editorPaths = [...new Set([...open, ...dirty])];
-  /** Protect checkbox intent from a listing request already in flight. */
-  function touchView() {
-    setTouched(true);
-    if (listing.isFetching) setProtectFetch(true);
-  }
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
@@ -414,7 +299,7 @@ function PromptTree({
           <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
         </div>
         {listing.tasks.map((task) => (
-          <div key={task.taskId}>
+          <Fragment key={task.taskId}>
             <div className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
               <input
                 type="checkbox"
@@ -453,7 +338,7 @@ function PromptTree({
                 </button>
               </div>
             ))}
-          </div>
+          </Fragment>
         ))}
       </section>
     </nav>

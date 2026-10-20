@@ -49,6 +49,7 @@ covers:
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
   - "web/src/data/prompt-workspaces-selection.ts"
+  - "web/src/components/prompts-workspace-view-hooks.ts"
   - "web/src/data/prompt-workspaces.test-support.ts"
 ---
 
@@ -83,6 +84,8 @@ saves settle; checkbox intent made during a fetch is retained. Fetch protection 
 when that response completes, so a later batched fast fetch can adopt remote ticks. Dirty editors stay
 mounted independently of the ticks, so keeping unsaved text does not add a path
 back to the proposal permissions removed in Task QA.
+`BenchmarkPromptsWorkspace` delegates saved-view fetch reconciliation and serialized
+view saving to `prompts-workspace-view-hooks.ts`.
 
 ## What is listed
 
@@ -112,6 +115,19 @@ These limits return no partial instruction selection and apply equally to Prompt
 Task QA projection/submission and proposal approval through the shared listing
 service. A cancelled listing retains admission until its active storage reads and
 manifest decoder threads finish, including repeated cancellation.
+Base and draft-revision manifests share the same request budget and digest cache;
+draft inspection reuses the verified base entries instead of reading them again.
+The normal draft-inspection API retains its own fetch when no listing entries are supplied.
+Prompts GET and Task QA discovery prepare detached source/import inputs, end their
+read transaction explicitly, then authorize and fetch GitHub reports and trees
+without a DB session. Database synchronization re-reads and validates those inputs,
+then applies authorized renames and legacy import naming in the caller's transaction.
+Shared helpers never commit approvals or other caller-owned writes. Discovery
+returns its files with the exact import and normalized configured roots it applied.
+A benchmark source lock serializes picked-root changes before workspace and view
+locks; final QA admission compares the same identity under that lock. Without skills
+or a saved view, default selection includes every executable instruction discovered
+from the task manifest, including tasks that contain only step instructions.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.

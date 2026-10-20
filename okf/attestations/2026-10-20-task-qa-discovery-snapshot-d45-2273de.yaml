@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T14:19:22Z"
+  kind: reread
+  status: pass
+  method: "Read changed prompt defaults, projected capacity, explicit GitHub read phases, source identity fencing and approval transaction paragraphs against QA router/proposals/schema and the workspace phase/source helpers; unchanged architecture sections were not reverified."
+  details: "QA validates full effective selections against its existing200file contract without truncating Prompts views; cohesive discovery fences import and pickedroots under source-before-view locks; GitHub requests run between explicit commits; actual root and step instructions form defaults; approval retains its atomic transaction."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T14:20:10Z"
+  kind: reread
+  status: pass
+  method: "Read changed prompt defaults, projected capacity, explicit GitHub read phases, source identity fencing and approval transaction paragraphs against QA router/proposals/schema and the workspace phase/source helpers; unchanged architecture sections were not reverified."
+  details: "QA validates full effective selections against its existing 200-file contract without truncating Prompts views; cohesive discovery fences import and picked roots under source-before-view locks; GitHub requests run between explicit commits; actual root and step instructions form defaults; approval retains its atomic transaction."

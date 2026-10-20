@@ -38,8 +38,10 @@ from ge_api.services.prompt_workspaces import (
     clear_picks,
     discard_prompt_file,
     edit_instructions,
+    fetch_repo_read,
     list_prompts,
     load_base,
+    prepare_repo_read,
     prompt_tree,
     push_pull_request,
     read_prompt_file,
@@ -96,7 +98,12 @@ async def read_prompts(
     """Skill folders and template files at the imported commit, and each task's
     instruction, with the workspace's edits marked."""
     try:
-        listing = await list_prompts(session, storage, principal, benchmark_id, github)
+        prepared = await prepare_repo_read(session, principal, benchmark_id)
+        await session.commit()
+        fetched = await fetch_repo_read(prepared, github)
+        listing = await list_prompts(
+            session, storage, principal, benchmark_id, github, prepared=fetched
+        )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()

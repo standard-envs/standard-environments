@@ -232,7 +232,12 @@ async def start_session(
     storage: Storage,
 ) -> dict[str, Any]:
     """Start a conversation without launching compute until its first message."""
-    from ge_api.services.task_qa_proposals import prompt_context, prompt_context_files
+    from ge_api.services.task_qa_proposals import (
+        fetch_prompt_sources,
+        prepare_prompt_sources,
+        prompt_context,
+        prompt_context_files,
+    )
 
     await validate_execution_capacity(
         db, body.context.model_dump(mode="json"), principal
@@ -240,28 +245,37 @@ async def start_session(
     context = await authorize_context(
         db, principal, body.benchmark_id, body.context.model_dump(mode="json")
     )
-    available, import_id = await prompt_context_files(
+    candidate = TaskQaSession(benchmark_id=body.benchmark_id)
+    source = await prepare_prompt_sources(db, principal, candidate)
+    await db.commit()
+    prepared = await fetch_prompt_sources(source, github)
+    discovery = await prompt_context_files(
         db,
         storage,
         principal,
         github,
-        TaskQaSession(benchmark_id=body.benchmark_id),
+        candidate,
         context,
-        mode="update" if context.get("editable_paths") else "read",
+        mode="update" if context.get("editable_paths") else "snapshot",
+        prepared=prepared,
     )
     await db.commit()
-    row = await create_session(db, principal, body)
-    row.context = await prompt_context(
+    projected = await prompt_context(
         db,
         storage,
         principal,
         github,
-        row,
-        row.context,
-        mode="update" if row.context.get("editable_paths") else "read",
-        available=available,
-        expected_import_id=import_id,
+        candidate,
+        context,
+        mode="update" if context.get("editable_paths") else "snapshot",
+        discovery=discovery,
     )
+    row = await create_session(db, principal, body)
+    row.context = {
+        **row.context,
+        "editable_paths": projected["editable_paths"],
+        "prompt_selection": projected.get("prompt_selection"),
+    }
     await db.commit()
     return _session(row)
 
@@ -275,16 +289,41 @@ async def read_session(
     storage: Storage,
 ) -> dict[str, Any]:
     """Restore a conversation after navigation, reconnect or runtime shutdown."""
-    from ge_api.services.task_qa_proposals import prompt_context
+    from ge_api.services.task_qa_proposals import (
+        fetch_prompt_sources,
+        prepare_prompt_sources,
+        prompt_context,
+        prompt_context_files,
+    )
 
     row = await owned_session(db, principal, session_id)
     projected_revision = row.context_revision
     prompt_selection_error = None
     projected = None
     try:
+        source = await prepare_prompt_sources(db, principal, row)
+        await db.commit()
+        prepared = await fetch_prompt_sources(source, github)
         async with db.begin_nested():
+            discovery = await prompt_context_files(
+                db,
+                storage,
+                principal,
+                github,
+                row,
+                row.context,
+                mode="read",
+                prepared=prepared,
+            )
             projected = await prompt_context(
-                db, storage, principal, github, row, row.context, mode="read"
+                db,
+                storage,
+                principal,
+                github,
+                row,
+                row.context,
+                mode="read",
+                discovery=discovery,
             )
     except WORKSPACE_FAILURES as exc:
         prompt_selection_error = str(workspace_error(exc).detail)
@@ -351,7 +390,12 @@ async def update_context(
         freeze_analyze_context,
         retain_analyze_snapshot,
     )
-    from ge_api.services.task_qa_proposals import prompt_context, prompt_context_files
+    from ge_api.services.task_qa_proposals import (
+        fetch_prompt_sources,
+        prepare_prompt_sources,
+        prompt_context,
+        prompt_context_files,
+    )
 
     row = await owned_session(db, principal, session_id)
     await validate_execution_capacity(
@@ -364,8 +408,11 @@ async def update_context(
     )
     requested = await freeze_analyze_context(db, principal, row.benchmark_id, requested)
     requested = await authorize_context(db, principal, row.benchmark_id, requested)
-    available, import_id = await prompt_context_files(
-        db, storage, principal, github, row, requested, mode="update"
+    source = await prepare_prompt_sources(db, principal, row)
+    await db.commit()
+    prepared = await fetch_prompt_sources(source, github)
+    discovery = await prompt_context_files(
+        db, storage, principal, github, row, requested, mode="update", prepared=prepared
     )
     await db.commit()
     # Refresh under the lock so an intervening update replaces the identity-map row.
@@ -389,8 +436,7 @@ async def update_context(
         row,
         context,
         mode="update",
-        available=available,
-        expected_import_id=import_id,
+        discovery=discovery,
     )
     row.context, row.context_revision = context, row.context_revision + 1
     await append_event(
@@ -409,14 +455,29 @@ async def send_message(
     storage: Storage,
 ) -> dict[str, Any]:
     """Queue an idempotent turn for the deployment's durable dispatcher."""
-    from ge_api.services.task_qa_proposals import prompt_context, prompt_context_files
+    from ge_api.services.task_qa_proposals import (
+        fetch_prompt_sources,
+        prepare_prompt_sources,
+        prompt_context,
+        prompt_context_files,
+    )
 
     row = await session_for(db, principal, session_id)
     existing = await existing_message(db, row, body)
     if existing is not None:
         return _turn(existing)
-    available, import_id = await prompt_context_files(
-        db, storage, principal, github, row, row.context, mode="snapshot"
+    source = await prepare_prompt_sources(db, principal, row)
+    await db.commit()
+    prepared = await fetch_prompt_sources(source, github)
+    discovery = await prompt_context_files(
+        db,
+        storage,
+        principal,
+        github,
+        row,
+        row.context,
+        mode="snapshot",
+        prepared=prepared,
     )
     # Workspace synchronization must release its locks before admission locks chat.
     await db.commit()
@@ -437,8 +498,7 @@ async def send_message(
         row,
         row.context,
         mode="snapshot",
-        available=available,
-        expected_import_id=import_id,
+        discovery=discovery,
     )
     return _turn(await submit_message(db, principal, row, body, context=context))
 

@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/prompt-manifest-batch"
+  at: "2026-10-20T14:12:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the What is listed and unsaved-default selection paragraphs against prepare_repo_read/fetch_repo_read/open_repo/discover_prompts, source identity and lock helpers, inspect_task_draft, ManifestReadBudget and cancellation draining, listing admission constants, and Prompts GET phase ownership. Read QA prepare/fetch and final identity call sites only to verify the stated affected lanes. Other note sections and UI behavior were not reverified. Reviewed retained discovery-red.log, discovery-green.log (132 owning tests passed), discovery-final.log (8 focused checks passed), and clean changed-source Ruff/mypy logs; no tests rerun for this attestation."
+  details: "Complete listing bounds, shared base/revision manifest budget and cache, transaction-free remote discovery, source/import revalidation, normalized pick identity, source-to-workspace-to-view locking, explicit overflow refusal, and step-only default instruction selection match the scoped implementation and retained evidence."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/prompt-manifest-batch"
+  at: "2026-10-20T14:13:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Tokens and the manifest access/rename paragraphs and the added authorization-phase paragraph against authorize_source_access, authorize_source, and the prompt workspace remote-fetch/bind callers. Verified owner access precedes repository content reads and metadata persistence, and authorized renames still flush inside the caller transaction. App configuration, connecting, source CRUD/UI, and harness paragraphs were not reverified. Reviewed discovery-green.log covering test_repo_sources_api.py within 132 passing owning tests and the retained rename/no-hidden-commit regression; no tests rerun."
+  details: "Repository access authorization now has a DB-free helper for detached prompt discovery; the existing transactional wrapper retains conditional rename flushes without committing caller writes."

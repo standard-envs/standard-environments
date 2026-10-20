@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from difflib import unified_diff
 from typing import Any, Literal
@@ -29,7 +30,7 @@ from ge_api.services.task_qa import (
     record_evidence,
 )
 from ge_api.services.task_tree import read_manifest_file, read_visible_task_manifest
-from ge_api.task_qa_schemas import QaPropose
+from ge_api.task_qa_schemas import MAX_EDITABLE_PROMPT_PATHS, QaPropose
 from ge_core.bundle import bundle_entries
 from ge_core.conversation_tools import PROMPT_TOOLS
 from ge_core.github_app import GithubApp
@@ -40,6 +41,14 @@ PROMPT_SUFFIXES = (".md", ".txt")
 PromptContextMode = Literal["read", "update", "snapshot"]
 
 
+@dataclass(frozen=True)
+class PromptDiscovery:
+    """Eligible files and the source identity observed in the same discovery."""
+
+    files: list[dict[str, Any]]
+    source: workspace.PromptSourceIdentity | None = None
+
+
 async def repository_benchmark(db: AsyncSession, row: TaskQaSession) -> UUID | None:
     """Only repository imports have GitHub prompt workspaces; collections use drafts."""
     if row.benchmark_id is None:
@@ -48,22 +57,24 @@ async def repository_benchmark(db: AsyncSession, row: TaskQaSession) -> UUID | N
     return row.benchmark_id if repository is not None else None
 
 
-async def editable_prompts(
+async def discover_prompt_files(
     db: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
     github: GithubApp | None,
     row: TaskQaSession,
     context: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """Expose executable instruction and skill prose, excluding templates and code."""
+    *,
+    prepared: workspace.RepoRead | None = None,
+) -> PromptDiscovery:
+    """Keep executable prompt files paired with their exact configured source."""
     benchmark_id = await repository_benchmark(db, row)
     items: list[dict[str, Any]] = []
     if benchmark_id:
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
-        listing = await workspace.list_prompts(
-            db, storage, principal, benchmark_id, github
+        listing, source = await workspace.discover_prompts(
+            db, storage, principal, benchmark_id, github, prepared=prepared
         )
         for skill in listing.skills:
             for file in skill.files:
@@ -82,7 +93,7 @@ async def editable_prompts(
                         "commit": listing.commit,
                     }
                 )
-        return items
+        return PromptDiscovery(items, source)
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
     for task_id, folder in tasks:
@@ -97,7 +108,42 @@ async def editable_prompts(
                         "kind": "instruction",
                     }
                 )
-    return items
+    return PromptDiscovery(items)
+
+
+async def editable_prompts(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Expose executable instruction and skill prose, excluding templates and code."""
+    return (
+        await discover_prompt_files(db, storage, principal, github, row, context)
+    ).files
+
+
+async def prepare_prompt_sources(
+    db: AsyncSession, principal: Principal, row: TaskQaSession
+) -> workspace.RepoReadInput | None:
+    """Capture authorized repository inputs before the route commits its reads."""
+    benchmark_id = await repository_benchmark(db, row)
+    if benchmark_id is None:
+        return None
+    return await workspace.prepare_repo_read(db, principal, benchmark_id)
+
+
+async def fetch_prompt_sources(
+    prepared: workspace.RepoReadInput | None, github: GithubApp | None
+) -> workspace.RepoRead | None:
+    """Fetch remote prompt sources without a database session or transaction."""
+    if prepared is None:
+        return None
+    if github is None:
+        raise HTTPException(503, "GitHub repositories are not configured")
+    return await workspace.fetch_repo_read(prepared, github)
 
 
 def _require_prompt_paths(paths: list[str], eligible: set[str]) -> None:
@@ -117,7 +163,8 @@ async def prompt_context_files(
     context: dict[str, Any],
     *,
     mode: PromptContextMode,
-) -> tuple[list[dict[str, Any]], UUID | None]:
+    prepared: workspace.RepoRead | None = None,
+) -> PromptDiscovery:
     """Discover eligible files and their import before conversation or view locks."""
     repository = (
         await db.get(RepoBenchmark, row.benchmark_id)
@@ -125,9 +172,10 @@ async def prompt_context_files(
         else None
     )
     if repository is None and (mode != "update" or not context.get("editable_paths")):
-        return [], None
-    available = await editable_prompts(db, storage, principal, github, row, context)
-    return available, repository.import_id if repository is not None else None
+        return PromptDiscovery([])
+    return await discover_prompt_files(
+        db, storage, principal, github, row, context, prepared=prepared
+    )
 
 
 async def prompt_context(
@@ -139,8 +187,7 @@ async def prompt_context(
     context: dict[str, Any],
     *,
     mode: PromptContextMode,
-    available: list[dict[str, Any]] | None = None,
-    expected_import_id: UUID | None = None,
+    discovery: PromptDiscovery | None = None,
 ) -> dict[str, Any]:
     """Apply shared Prompts choices and reject edits based on an older selection."""
     benchmark_id = await repository_benchmark(db, row)
@@ -148,20 +195,31 @@ async def prompt_context(
     if (
         benchmark_id is None
         and (mode != "update" or not paths)
-        and expected_import_id is None
+        and (discovery is None or discovery.source is None)
     ):
         return context
-    if available is None:
-        available = await editable_prompts(db, storage, principal, github, row, context)
+    if discovery is None:
+        discovery = await discover_prompt_files(
+            db, storage, principal, github, row, context
+        )
+    available = discovery.files
     eligible = {item["path"] for item in available}
     if benchmark_id is not None and mode != "read":
+        await workspace.lock_source(db, benchmark_id)
         await workspace.lock_view(db, principal, benchmark_id)
-    if expected_import_id is not None and expected_import_id != await db.scalar(
-        sa.select(RepoBenchmark.import_id).where(
-            RepoBenchmark.benchmark_id == row.benchmark_id
+    if discovery.source is not None:
+        current = (
+            await workspace.read_prompt_source_identity(db, row.benchmark_id)
+            if row.benchmark_id is not None
+            else None
         )
-    ):
-        raise HTTPException(409, "Repository import changed; reload before continuing")
+        if current != discovery.source:
+            detail = (
+                "Repository import changed; reload before continuing"
+                if current is None or current.import_id != discovery.source.import_id
+                else "Repository picked prompts changed; reload before continuing"
+            )
+            raise HTTPException(409, detail)
     if benchmark_id is None:
         _require_prompt_paths(paths, eligible)
         return context
@@ -171,11 +229,7 @@ async def prompt_context(
         for path in workspace.effective_prompt_paths(
             view,
             [item["path"] for item in available if item["kind"] == "skill"],
-            [
-                item["path"]
-                for item in available
-                if item.get("relative_path") == workspace.INSTRUCTION_FILE
-            ],
+            [item["path"] for item in available if item["kind"] == "instruction"],
         )
         if path in eligible
     ]
@@ -186,6 +240,7 @@ async def prompt_context(
                 409, "Prompt selection changed in Prompts; reload before editing"
             )
         _require_prompt_paths(paths, eligible)
+        _require_prompt_capacity(paths)
         await workspace.save_view(
             db,
             principal,
@@ -197,7 +252,18 @@ async def prompt_context(
             ),
         )
         selected = list(paths)
+    _require_prompt_capacity(selected)
     return {**context, "editable_paths": selected, "prompt_selection": selected}
+
+
+def _require_prompt_capacity(paths: list[str]) -> None:
+    """Refuse oversized QA scope while preserving the caller's full Prompts view."""
+    if len(paths) > MAX_EDITABLE_PROMPT_PATHS:
+        raise HTTPException(
+            409,
+            f"Task QA supports at most {MAX_EDITABLE_PROMPT_PATHS} prompt files; "
+            "narrow the selection in Prompts and retry",
+        )
 
 
 async def prompt_bytes(
@@ -376,9 +442,12 @@ async def approve_proposal(
     if proposal.status != "proposed":
         raise HTTPException(409, "This proposal is no longer awaiting approval")
     if benchmark_id is not None:
+        await workspace.lock_source(db, benchmark_id)
         base = await workspace.load_base(db, principal, benchmark_id, writable=True)
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
-    listing = await editable_prompts(db, storage, principal, github, row, row.context)
+    discovery = await discover_prompt_files(
+        db, storage, principal, github, row, row.context
+    )
     context = await prompt_context(
         db,
         storage,
@@ -387,9 +456,9 @@ async def approve_proposal(
         row,
         row.context,
         mode="snapshot",
-        available=listing,
+        discovery=discovery,
     )
-    available = {item["path"]: item for item in listing}
+    available = {item["path"]: item for item in discovery.files}
     for change in proposal.changes:
         item = available.get(change["path"])
         if item != change["target"] or change["path"] not in context.get(

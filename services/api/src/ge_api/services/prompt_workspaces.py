@@ -15,7 +15,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import aclosing, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from functools import partial
 from uuid import UUID
@@ -79,14 +79,15 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.repo_imports import name_import
 from ge_api.services.repo_sources import (
+    ManifestReport,
     SourceUnavailable,
-    authorize_source,
+    authorize_source_access,
     commit_tree,
     eval_sets,
     manifest_at,
 )
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_api.services.task_tree import read_visible_task_manifests
+from ge_api.services.task_tree import ManifestReadBudget, read_visible_task_manifests
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -180,6 +181,7 @@ async def load_base(
     benchmark_id: UUID,
     *,
     writable: bool = False,
+    refresh: bool = False,
 ) -> WorkspaceBase:
     """The caller's benchmark with its repository and imported commit; not found for
     anyone else's, and refused until imported (or archived, when *writable*)."""
@@ -191,59 +193,232 @@ async def load_base(
         raise WorkspaceNotFound(str(exc)) from exc
     except CustomBenchmarkConflict as exc:
         raise WorkspaceRefused(str(exc)) from exc
-    link = await session.get(RepoBenchmark, benchmark_id)
+    link = await session.get(RepoBenchmark, benchmark_id, populate_existing=refresh)
     if link is None:
         raise WorkspaceNotFound(f"benchmark {benchmark_id} is not kept on a repository")
     if link.import_id is None:
         raise WorkspaceRefused("import the repository before opening its prompts")
-    imported = await session.get_one(RepoImport, link.import_id)
-    source = await session.get_one(RepoSource, link.source_id)
+    imported = await session.get_one(
+        RepoImport, link.import_id, populate_existing=refresh
+    )
+    source = await session.get_one(
+        RepoSource, link.source_id, populate_existing=refresh
+    )
     return WorkspaceBase(benchmark, link, source, imported)
 
 
-async def open_repo(
-    session: AsyncSession, base: WorkspaceBase, github: GithubApp
-) -> RepoPrompts:
-    """The base commit's tree and declared prompts, after GitHub confirms the owner
-    may still read the repository."""
+@dataclass(frozen=True, slots=True)
+class RepoReadInput:
+    """Detached source and import inputs safe across a transaction boundary."""
+
+    benchmark_id: UUID
+    principal_id: str
+    source: RepoSource
+    import_id: UUID
+    commit: str
+    manifest_path: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RepoRead:
+    """Authorized remote reports and trees, pending database revalidation."""
+
+    prepared: RepoReadInput
+    token: str
+    full_name: str
+    default_branch: str
+    reports: tuple[ManifestReport, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PromptSourceIdentity:
+    """The exact import and configured roots used for prompt discovery."""
+
+    source_id: UUID
+    import_id: UUID | None
+    picked_skills: tuple[str, ...] | None
+    picked_files: tuple[str, ...] | None
+
+
+_SOURCE_FIELDS = (
+    "source_id",
+    "owner_id",
+    "installation_id",
+    "github_repo_id",
+    "full_name",
+    "default_branch",
+    "github_user_id",
+    "manifest_path",
+)
+
+
+def _repo_read_input(base: WorkspaceBase, principal_id: str) -> RepoReadInput:
+    """Copy source values into an unattached row with no lazy database reads."""
+    source = RepoSource(**{key: getattr(base.source, key) for key in _SOURCE_FIELDS})
+    return RepoReadInput(
+        base.benchmark.benchmark_id,
+        principal_id,
+        source,
+        base.imported.import_id,
+        base.imported.commit_sha,
+        base.imported.manifest_path,
+    )
+
+
+async def prepare_repo_read(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> RepoReadInput:
+    """Freeze authorized source inputs before the caller ends its read transaction."""
+    return _repo_read_input(
+        await load_base(session, principal, benchmark_id, refresh=True),
+        principal.user_id,
+    )
+
+
+async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
+    """Fetch authorized GitHub reports under admission without opening a DB session."""
+    with listing_limits.listing_slot(prepared.principal_id):
+        return await _fetch_repo_read(prepared, github)
+
+
+async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
+    """Read source metadata and every needed tree without transaction ownership."""
+    source = RepoSource(
+        **{key: getattr(prepared.source, key) for key in _SOURCE_FIELDS}
+    )
     try:
-        token = await authorize_source(session, base.source, github)
+        token, repository = await authorize_source_access(source, github)
     except SourceUnavailable as exc:
         raise WorkspaceRefused(str(exc)) from exc
-    commit = base.imported.commit_sha
-    path = base.imported.manifest_path
-    if path is not None:
-        report = await manifest_at(base.source, github, token, commit, path)
-    else:
-        # An import from before eval sets: name its set from the folders it read, and
-        # only it, since its commit's sets may differ from the default branch's.
-        reports = await eval_sets(base.source, github, token, commit)
-        await name_import(session, base.imported, reports)
-        named = [r for r in reports if r.path == base.imported.manifest_path]
-        if not named:
-            raise WorkspaceRefused(
-                "this import's eval set cannot be told from its folders; import again"
+    source.full_name, source.default_branch = (
+        repository.full_name,
+        repository.default_branch,
+    )
+    reports = (
+        [
+            await manifest_at(
+                source, github, token, prepared.commit, prepared.manifest_path
             )
-        report = named[0]
+        ]
+        if prepared.manifest_path is not None
+        else await eval_sets(source, github, token, prepared.commit)
+    )
+    loaded = []
+    for report in reports:
+        if report.commit is not None and report.status != "invalid":
+            try:
+                tree = await commit_tree(report, github, token, source.full_name)
+            except (GithubFileMissing, ValueError) as exc:
+                raise WorkspaceRefused(str(exc)) from exc
+            report = replace(report, tree=tree)
+        loaded.append(report)
+    return RepoRead(
+        prepared, token, source.full_name, source.default_branch, tuple(loaded)
+    )
+
+
+async def lock_source(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Serialize source choices before workspace and per-user view locks."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"prompt-source:{benchmark_id}"},
+    )
+
+
+async def read_prompt_source_identity(
+    session: AsyncSession, benchmark_id: UUID
+) -> PromptSourceIdentity | None:
+    """Read current configured source values without ORM identity-map caching."""
+    row = (
+        await session.execute(
+            sa.select(
+                RepoBenchmark.source_id,
+                RepoBenchmark.import_id,
+                PromptWorkspace.picked_skills,
+                PromptWorkspace.picked_files,
+            )
+            .outerjoin(
+                PromptWorkspace,
+                PromptWorkspace.benchmark_id == RepoBenchmark.benchmark_id,
+            )
+            .where(RepoBenchmark.benchmark_id == benchmark_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    chosen = _picked_prompts(row[2] or [], row[3] or []) if row[2] is not None else None
+    return PromptSourceIdentity(
+        row[0],
+        row[1],
+        tuple(chosen.skills) if chosen is not None else None,
+        tuple(chosen.files) if chosen is not None else None,
+    )
+
+
+async def open_repo(
+    session: AsyncSession,
+    base: WorkspaceBase,
+    github: GithubApp,
+    *,
+    prepared: RepoRead | None = None,
+) -> RepoPrompts:
+    """Bind authorized remote data to revalidated rows in the caller transaction."""
+    read = prepared or await _fetch_repo_read(
+        _repo_read_input(base, base.source.owner_id), github
+    )
+    expected = read.prepared
+    if (
+        expected.benchmark_id != base.benchmark.benchmark_id
+        or expected.import_id != base.imported.import_id
+        or expected.commit != base.imported.commit_sha
+        or expected.manifest_path != base.imported.manifest_path
+        or any(
+            getattr(expected.source, key) != getattr(base.source, key)
+            for key in _SOURCE_FIELDS
+        )
+    ):
+        raise WorkspaceRefused(
+            "Repository source or import changed; reload before continuing"
+        )
+    if (base.source.full_name, base.source.default_branch) != (
+        read.full_name,
+        read.default_branch,
+    ):
+        base.source.full_name, base.source.default_branch = (
+            read.full_name,
+            read.default_branch,
+        )
+        await session.flush()
+    path = base.imported.manifest_path
+    if path is None:
+        await name_import(session, base.imported, read.reports)
+        path = base.imported.manifest_path
+    named = [report for report in read.reports if report.path == path]
+    if not named:
+        raise WorkspaceRefused(
+            "this import's eval set cannot be told from its folders; import again"
+        )
+    report = named[0]
     if report.status == "invalid":
-        raise WorkspaceRefused(f"ge.toml at {commit[:7]}: {report.reason}")
-    try:
-        tree = await commit_tree(report, github, token, base.source.full_name)
-    except (GithubFileMissing, ValueError) as exc:
-        raise WorkspaceRefused(str(exc)) from exc
+        raise WorkspaceRefused(
+            f"ge.toml at {base.imported.commit_sha[:7]}: {report.reason}"
+        )
+    if report.tree is None:
+        raise WorkspaceRefused("The imported repository commit is unavailable")
     picks = await session.scalar(
-        sa.select(PromptWorkspace).where(
+        sa.select(PromptWorkspace)
+        .where(
             PromptWorkspace.benchmark_id == base.benchmark.benchmark_id,
             PromptWorkspace.picked_skills.is_not(None),
         )
+        .execution_options(populate_existing=True)
     )
     prompts = report.manifest.prompts if report.manifest else Prompts()
     if picks is not None:
         chosen = _picked_prompts(picks.picked_skills or [], picks.picked_files or [])
-        # Mirrors say where the repository bakes its skills, not which prompts to edit.
         chosen = chosen.model_copy(update={"mirrors": prompts.mirrors})
-        return RepoPrompts(token, tree, chosen, picked=True)
-    return RepoPrompts(token, tree, prompts)
+        return RepoPrompts(read.token, report.tree, chosen, picked=True)
+    return RepoPrompts(read.token, report.tree, prompts)
 
 
 def _regular(tree: list[TreeEntry]) -> list[TreeEntry]:
@@ -496,7 +671,13 @@ async def _task_rows(
 
 
 async def inspect_task_draft(
-    session: AsyncSession, storage: ObjectStorage, task_id: UUID, draft_id: UUID
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task_id: UUID,
+    draft_id: UUID,
+    *,
+    base_entries: tuple[LayerEntry, ...] | None = None,
+    budget: ManifestReadBudget | None = None,
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision, and the files besides the instruction where its
     bundle differs from its task's."""
@@ -505,8 +686,17 @@ async def inspect_task_draft(
     assert draft is not None and task is not None and task.archive_digest is not None
     revision = await session.get(DraftRevision, draft.current_revision_id)
     assert revision is not None
-    before = {e.path: e for e in await bundle_entries(storage, task.archive_digest)}
-    after = {e.path: e for e in await bundle_entries(storage, revision.manifest_digest)}
+    if base_entries is None:
+        base_entries = await bundle_entries(storage, task.archive_digest)
+    revised = (
+        (await budget.read(storage, [revision.manifest_digest]))[
+            revision.manifest_digest
+        ]
+        if budget is not None
+        else await bundle_entries(storage, revision.manifest_digest)
+    )
+    before = {entry.path: entry for entry in base_entries}
+    after = {entry.path: entry for entry in revised}
     # other_changes remains the public non-root file list; step prompts stay here.
     # QA applies is_instruction_path rather than changing that existing contract.
     changed = sorted(
@@ -525,11 +715,31 @@ async def list_prompts(
     principal: Principal,
     benchmark_id: UUID,
     github: GithubApp,
+    *,
+    prepared: RepoRead | None = None,
 ) -> PromptListingRead:
     """The prompts the benchmark's repository declares at its imported commit, grouped
     by skill folder and by task, each marked when the workspace edited it."""
+    listing, _ = await discover_prompts(
+        session, storage, principal, benchmark_id, github, prepared=prepared
+    )
+    return listing
+
+
+async def discover_prompts(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    benchmark_id: UUID,
+    github: GithubApp,
+    *,
+    prepared: RepoRead | None = None,
+) -> tuple[PromptListingRead, PromptSourceIdentity]:
+    """Keep discovered files and their locked source identity in one result."""
     with listing_limits.listing_slot(principal.user_id):
-        return await _list_prompts(session, storage, principal, benchmark_id, github)
+        return await _list_prompts(
+            session, storage, principal, benchmark_id, github, prepared=prepared
+        )
 
 
 async def _list_prompts(
@@ -538,10 +748,21 @@ async def _list_prompts(
     principal: Principal,
     benchmark_id: UUID,
     github: GithubApp,
-) -> PromptListingRead:
+    *,
+    prepared: RepoRead | None = None,
+) -> tuple[PromptListingRead, PromptSourceIdentity]:
     """Collect a complete prompt selection under the caller's listing admission."""
-    base = await load_base(session, principal, benchmark_id)
-    repo = await open_repo(session, base, github)
+    await lock_source(session, benchmark_id)
+    base = await load_base(
+        session, principal, benchmark_id, refresh=prepared is not None
+    )
+    repo = await open_repo(session, base, github, prepared=prepared)
+    identity = PromptSourceIdentity(
+        base.source.source_id,
+        base.imported.import_id,
+        tuple(repo.prompts.skills) if repo.picked else None,
+        tuple(repo.prompts.files) if repo.picked else None,
+    )
     workspace = await synchronize_workspace(session, storage, principal, base)
     edits = await _edited_files(session, workspace)
     drafts = {row.path: row for row in await _draft_rows(session, workspace)}
@@ -559,8 +780,9 @@ async def _list_prompts(
     task_rows = await _task_rows(
         session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
     )
+    budget = ManifestReadBudget()
     manifests = await read_visible_task_manifests(
-        session, storage, principal, [row[1] for row in task_rows]
+        session, storage, principal, [row[1] for row in task_rows], budget=budget
     )
     tasks = [
         await _task_read(
@@ -571,6 +793,7 @@ async def _list_prompts(
             f"{org}/{name}",
             drafts,
             manifests[task_id],
+            budget,
         )
         for folder, task_id, org, name in task_rows
     ]
@@ -583,9 +806,9 @@ async def _list_prompts(
             for file in skill.files
             if not file.changed_upstream
         ],
-        [task.path for task in tasks],
+        [path for task in tasks for path in task.instruction_paths],
     )
-    return PromptListingRead(
+    listing = PromptListingRead(
         picked=repo.picked,
         pull_request=_pull_link(workspace),
         benchmark_id=benchmark_id,
@@ -605,6 +828,8 @@ async def _list_prompts(
         tasks=tasks,
         view=view,
     )
+
+    return listing, identity
 
 
 def initial_prompt_paths(
@@ -691,11 +916,14 @@ async def _task_read(
     name: str,
     drafts: dict[str, PromptWorkspaceDraft],
     entries: tuple[LayerEntry, ...],
+    budget: ManifestReadBudget,
 ) -> PromptTaskRead:
     """One member's listing row, with its draft's revision and other changes."""
     row = drafts.get(folder)
     revision_id, other_changes = (
-        await inspect_task_draft(session, storage, task_id, row.draft_id)
+        await inspect_task_draft(
+            session, storage, task_id, row.draft_id, base_entries=entries, budget=budget
+        )
         if row is not None
         else (None, [])
     )
@@ -1372,6 +1600,7 @@ async def set_picks(
     picks: PromptPicks,
 ) -> None:
     """Store the owner's picked prompts in place of the manifest's `[prompts]`."""
+    await lock_source(session, benchmark_id)
     base = await load_base(session, principal, benchmark_id, writable=True)
     repo = await open_repo(session, base, github)
     chosen = _checked_picks(repo.tree, picks)
@@ -1388,6 +1617,7 @@ async def clear_picks(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> None:
     """Forget the owner's picks, so the manifest's `[prompts]` applies again."""
+    await lock_source(session, benchmark_id)
     base = await load_base(session, principal, benchmark_id, writable=True)
     workspace = await _workspace(session, base, create=False)
     if workspace is not None:

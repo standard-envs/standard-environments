@@ -53,6 +53,7 @@ it("maps the listing, keeping each draft's revision and other changes", async ()
   });
 });
 
+/** Keeps step paths when present and falls back to the root path for older listings. */
 it("maps executable instruction paths and supports older root-only listings", async () => {
   const wire = listingWire();
   const root = wire.tasks[0]!.path;

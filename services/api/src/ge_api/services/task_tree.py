@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from uuid import UUID
 
@@ -220,11 +220,50 @@ async def read_visible_task_manifest(
     return await read_manifest(storage, task.archive_digest)
 
 
+@dataclass
+class ManifestReadBudget:
+    """Share verified immutable manifests and transfer allowance across one listing."""
+
+    remaining: int = field(
+        default_factory=lambda: listing_limits.MAX_MANIFEST_READ_BYTES
+    )
+    manifests: dict[str, tuple[LayerEntry, ...]] = field(default_factory=dict)
+
+    async def read(
+        self, storage: ObjectStorage, digests: Sequence[str]
+    ) -> dict[str, tuple[LayerEntry, ...]]:
+        """Read uncached digests within the remaining aggregate transfer allowance."""
+        unique = [
+            digest for digest in dict.fromkeys(digests) if digest not in self.manifests
+        ]
+        start = 0
+        while start < len(unique):
+            if self.remaining <= 1:
+                raise _manifest_capacity_error()
+            count = min(
+                MAX_CONCURRENT_MANIFEST_READS,
+                max(1, self.remaining // (MAX_MANIFEST_BYTES + 1)),
+            )
+            batch = unique[start : start + count]
+            allowance = min(MAX_MANIFEST_BYTES, self.remaining // len(batch) - 1)
+            results = await _read_manifest_batch(storage, batch, allowance)
+            for digest, result in zip(batch, results, strict=True):
+                if isinstance(result, BaseException):
+                    raise result
+                entries, size = result
+                self.remaining -= size
+                self.manifests[digest] = entries
+            start += len(batch)
+        return {digest: self.manifests[digest] for digest in digests}
+
+
 async def read_visible_task_manifests(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
     task_ids: Sequence[UUID],
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> dict[UUID, tuple[LayerEntry, ...]]:
     """Authorize tasks in one query, then read unique manifests in bounded batches."""
     if len(task_ids) > listing_limits.MAX_TASK_MANIFESTS:
@@ -245,27 +284,9 @@ async def read_visible_task_manifests(
     valid_digests = {
         task_id: digest for task_id, digest in digests.items() if digest is not None
     }
-    unique = list(dict.fromkeys(valid_digests.values()))
-    manifests = {}
-    remaining = listing_limits.MAX_MANIFEST_READ_BYTES
-    start = 0
-    while start < len(unique):
-        if remaining <= 1:
-            raise _manifest_capacity_error()
-        count = min(
-            MAX_CONCURRENT_MANIFEST_READS,
-            max(1, remaining // (MAX_MANIFEST_BYTES + 1)),
-        )
-        batch = unique[start : start + count]
-        allowance = min(MAX_MANIFEST_BYTES, remaining // len(batch) - 1)
-        results = await _read_manifest_batch(storage, batch, allowance)
-        for digest, result in zip(batch, results, strict=True):
-            if isinstance(result, BaseException):
-                raise result
-            entries, size = result
-            remaining -= size
-            manifests[digest] = entries
-        start += len(batch)
+    manifests = await (budget or ManifestReadBudget()).read(
+        storage, list(valid_digests.values())
+    )
     return {task_id: manifests[digest] for task_id, digest in valid_digests.items()}
 
 

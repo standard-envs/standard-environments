@@ -1,5 +1,6 @@
 """Prompts ticks are the per-user benchmark scope for future QA proposals."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -213,7 +214,7 @@ async def test_approval_uses_current_prompt_ticks_after_send_projection(
         saved = await _view(client, benchmark, {"open_paths": []}, ADMIN)
         assert saved.status_code == 200, saved.text
 
-    from ge_api.services.task_qa_proposals import editable_prompts
+    from ge_api.services.task_qa_proposals import discover_prompt_files
 
     listing_calls = 0
 
@@ -221,12 +222,11 @@ async def test_approval_uses_current_prompt_ticks_after_send_projection(
         """Count authoritative prompt listings during approval."""
         nonlocal listing_calls
         listing_calls += 1
-        if empty_listing:
-            return []
-        return await editable_prompts(*args, **kwargs)
+        discovery = await discover_prompt_files(*args, **kwargs)
+        return replace(discovery, files=[]) if empty_listing else discovery
 
     monkeypatch.setattr(
-        "ge_api.services.task_qa_proposals.editable_prompts", counted_listing
+        "ge_api.services.task_qa_proposals.discover_prompt_files", counted_listing
     )
     target_before = await session.scalar(
         sa.select(PromptWorkspaceFile.digest)
@@ -291,7 +291,7 @@ async def test_prompt_context_uses_explicit_empty_listing(
     )
     monkeypatch.setattr("ge_api.services.prompt_workspaces.read_view", read_view)
     monkeypatch.setattr(
-        "ge_api.services.task_qa_proposals.editable_prompts", unexpected_listing
+        "ge_api.services.task_qa_proposals.discover_prompt_files", unexpected_listing
     )
     row = await session.get_one(TaskQaSession, UUID(qa[0]["session_id"]))
     context = await task_qa_proposals.prompt_context(
@@ -302,7 +302,7 @@ async def test_prompt_context_uses_explicit_empty_listing(
         row,
         {"editable_paths": []},
         mode="read",
-        available=[],
+        discovery=task_qa_proposals.PromptDiscovery([]),
     )
     assert context["editable_paths"] == []
     assert context["prompt_selection"] == []
@@ -428,7 +428,7 @@ async def test_prompt_source_failure_preserves_history_and_refuses_new_scope(
         raise HTTPException(503, "GitHub repositories are not configured")
 
     monkeypatch.setattr(
-        "ge_api.services.task_qa_proposals.editable_prompts", unavailable
+        "ge_api.services.task_qa_proposals.discover_prompt_files", unavailable
     )
     read = await client.get(route, headers=as_user(ADMIN))
     assert read.status_code == 200, read.text
@@ -476,7 +476,9 @@ async def test_read_resolves_prompt_io_before_lock_and_preserves_racing_context(
                 )
             )
 
-    async def resolve(db, storage, principal, github, stored, context, *, mode):
+    async def resolve(
+        db, storage, principal, github, stored, context, *, mode, discovery
+    ):
         """A context update lands while prompt sources are being resolved."""
         order.append("resolve")
         assert mode == "read"

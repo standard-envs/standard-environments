@@ -230,7 +230,9 @@ async def test_send_resolves_before_lock_and_rechecks_racing_session_state(
         if "task_qa_sessions" in statement and "FOR UPDATE" in statement:
             order.append("lock")
 
-    async def resolve(db, storage, principal, github, stored, context, *, mode):
+    async def resolve(
+        db, storage, principal, github, stored, context, *, mode, prepared
+    ):
         """Interleave a production-shaped update while the remote source is read."""
         order.append("resolve")
         assert mode == "snapshot"
@@ -266,7 +268,7 @@ async def test_send_resolves_before_lock_and_rechecks_racing_session_state(
             )
             turn = await submit_message(db, principal, stored, request)
             accepted.append(str(turn.turn_id))
-        return [], None
+        return task_qa_proposals.PromptDiscovery([])
 
     monkeypatch.setattr(task_qa_proposals, "prompt_context_files", resolve)
     sa.event.listen(engine.sync_engine, "before_cursor_execute", record_lock)
@@ -303,7 +305,7 @@ async def test_repository_prompt_selection_enumerates_eligible_files_once(
     """The authoritative projection also validates repository selection paths."""
     benchmark, _ = await _linked(client, repo)
     row = await conversation(client, benchmark) if operation == "update" else None
-    original = task_qa_proposals.editable_prompts
+    original = task_qa_proposals.discover_prompt_files
     calls = []
 
     async def enumerate_once(*args, **kwargs):
@@ -311,7 +313,7 @@ async def test_repository_prompt_selection_enumerates_eligible_files_once(
         calls.append("eligible")
         return await original(*args, **kwargs)
 
-    monkeypatch.setattr(task_qa_proposals, "editable_prompts", enumerate_once)
+    monkeypatch.setattr(task_qa_proposals, "discover_prompt_files", enumerate_once)
     if row is None:
         await conversation(client, benchmark)
     else:
