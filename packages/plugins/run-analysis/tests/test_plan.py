@@ -166,11 +166,22 @@ def test_share_cuts_tasks_in_order_into_even_runs_and_never_an_empty_one():
     tasks = [f"t{n:02d}" for n in range(12)]
     assert ra_plan.share(tasks, dict.fromkeys(tasks, 7), 6) == [tasks[i : i + 2] for i in range(0, 12, 2)]
     heavy = {"a": 10, "b": 1, "c": 1}
-    assert ra_plan.share(list(heavy), heavy, 3) == [["a"], ["b", "c"]]
+    assert ra_plan.share(list(heavy), heavy, 3) == [["a"], ["b"], ["c"]]
+
+
+def test_share_cuts_nearest_each_helpers_target_and_spreads_a_tail_after_a_heavy_task():
+    """Review (Codex and Actions, PR 1129): cutting before each task's weight gave [16, 4] for
+    [8, 8, 1, 1, 1, 1], and one heavy first task left the rest in one helper; each cut now lands
+    nearest the remaining weight's even share."""
+    uneven = dict(zip("abcdef", (8, 8, 1, 1, 1, 1), strict=True))
+    assert ra_plan.share(list(uneven), uneven, 2) == [["a"], ["b", "c", "d", "e", "f"]]
+    tail = {f"t{n:02d}": 100 if n == 0 else 1 for n in range(12)}
+    runs = ra_plan.share(list(tail), tail, 4)
+    assert len(runs) == 4 and runs[0] == ["t00"] and max(len(r) for r in runs[1:]) <= 4
 
 
 def test_a_small_run_gets_few_helpers_and_a_large_one_at_most_six():
-    """Principal, 2026-10-20: "say 3 or 4" helpers for a 10-task group, never more than 6."""
+    """One helper per MIN_TASKS_PER_HELPER pending tasks, at least one and at most MAX_HELPERS."""
     assert [ra_plan.helper_count(n) for n in (1, 2, 6, 10, 18, 240)] == [1, 1, 2, 3, 6, 6]
 
 

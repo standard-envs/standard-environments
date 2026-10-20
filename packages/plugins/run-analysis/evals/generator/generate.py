@@ -779,7 +779,7 @@ allowed_hosts = {_list(build_hosts)}
 timeout_sec = {found.manifest.agent_timeout_sec}.0
 user = "{a["user"]}"
 
-# A group step's check runs in the agent's container and reads no key; there is no task-level
+# A helper step's check runs in the agent's container and reads no key; there is no task-level
 # tests/ folder. Its reward is a diagnostic, since the trial reward is the last step's.
 [verifier]
 timeout_sec = 600.0
@@ -870,8 +870,9 @@ from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
 
 - **Steps**: {len(layout)}, one per agent the skill's plan names (`cases/{case["slug"]}/{PLAN}`):
   {agents}. The first step's `setup.sh` runs the app's fetch from the staged inputs and the
-  skill's plan; each agent gets the brief the skill's orchestrator would send it. A group step's
-  check reruns the skill's plan for its group on a copy of the report folder: a diagnostic only.
+  skill's plan; each agent gets the brief the skill's orchestrator would send it. A helper step's
+  check reruns the skill's whole plan on a copy of the report folder and passes when none of its
+  own brief's tasks is still pending: a diagnostic only.
 - **Collect** (`{last}`): the report files the plugin records, then its own `prepare_check` and
   `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
 - **Grader** (`steps/{last}/tests/`, separate): a weighted sum of {weights}, from

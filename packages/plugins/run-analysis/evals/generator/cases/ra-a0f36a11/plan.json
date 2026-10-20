@@ -5,22 +5,22 @@
  "helper_agents": 3,
  "helpers": [
   {
-   "attempts": 4,
+   "attempts": 3,
    "brief": "helper-1.md",
    "capabilities": [
     "unclassified"
    ],
    "reports": [],
-   "tasks": 4
+   "tasks": 3
   },
   {
-   "attempts": 3,
+   "attempts": 4,
    "brief": "helper-2.md",
    "capabilities": [
     "unclassified"
    ],
    "reports": [],
-   "tasks": 3
+   "tasks": 4
   },
   {
    "attempts": 3,

@@ -354,7 +354,8 @@ Argon analysis said anything about cost or speed.
 
 Run-analysis 0.8.0 shares each analysis among at most 6 helper agents (`ra_plan.MAX_HELPERS`,
 the principal's number, 2026-10-20). `ra_plan.py` orders the pending tasks by capability group,
-then name, and cuts them into even shares by attempt count (`share`), one helper per 3 tasks
+then name, and cuts them into even shares by attempt count (`share`, each cut nearest the even
+share of the weight still left, so one heavy task cannot leave the rest in one helper), one helper per 3 tasks
 (`MIN_TASKS_PER_HELPER`, so a 10-task row gets 3) up to 6, one brief each
 (`helper-<n>.md`); the helper holding a group's last task writes that group's reports, and the
 plan's `helpers` lists each brief with its `reports`. A larger run gives each helper more tasks,

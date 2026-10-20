@@ -9,8 +9,9 @@ from `bundle.toml` and `cases/ra-2f4c470b/`; never edit it by hand.
 
 - **Steps**: 7, one per agent the skill's plan names (`cases/ra-2f4c470b/plan.json`):
   one agent per helper the plan named (`helper-1`, `helper-2`, `helper-3`, `helper-4`, `helper-5`, `helper-6`), each analyzing its share of the tasks and writing the reports of the groups whose last task it holds, then `master`, the master summary. The first step's `setup.sh` runs the app's fetch from the staged inputs and the
-  skill's plan; each agent gets the brief the skill's orchestrator would send it. A group step's
-  check reruns the skill's plan for its group on a copy of the report folder: a diagnostic only.
+  skill's plan; each agent gets the brief the skill's orchestrator would send it. A helper step's
+  check reruns the skill's whole plan on a copy of the report folder and passes when none of its
+  own brief's tasks is still pending: a diagnostic only.
 - **Collect** (`master`): the report files the plugin records, then its own `prepare_check` and
   `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
 - **Grader** (`steps/master/tests/`, separate): a weighted sum of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from

@@ -187,14 +187,23 @@ def helper_count(tasks: int) -> int:
 
 
 def share(task_ids: list[str], weights: dict[str, int], helpers: int) -> list[list[str]]:
-    """*task_ids*, in order, cut into at most *helpers* runs of about equal weight; none is empty."""
-    total = sum(weights[t] for t in task_ids)
-    runs: list[list[str]] = [[] for _ in range(helpers)]
-    done = 0
-    for task_id in task_ids:
-        runs[min(helpers - 1, done * helpers // total)].append(task_id)
-        done += weights[task_id]
-    return [r for r in runs if r]
+    """*task_ids*, in order, cut into at most *helpers* runs of about equal weight; none is empty.
+    Each cut lands nearest the even share of the weight still left, so one heavy task cannot
+    leave the rest in a single run."""
+    rest = list(task_ids)
+    runs: list[list[str]] = []
+    for left in range(helpers, 0, -1):
+        if not rest:
+            break
+        target = sum(weights[t] for t in rest) / left
+        run: list[str] = []
+        done = 0.0
+        # Keep a task for each later run; take the next one while it lands nearer the target.
+        while len(rest) > left - 1 and (not run or left == 1 or done + weights[rest[0]] / 2 <= target):
+            done += weights[rest[0]]
+            run.append(rest.pop(0))
+        runs.append(run)
+    return runs
 
 
 def task_section(run: ra_report.Run, task_id: str) -> str:
