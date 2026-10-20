@@ -423,6 +423,7 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
         (_row("cited", "analysis", 1.0, source="n"), "already a shared row"),
         (_row("own", "analysis", -1.0, source="n"), "negative"),
         (_row("own", "analysis", 1.0, source="n").replace('type = "binary"', 'type = "rubirc"'), "rubirc"),
+        (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = "low"\n', "list of level"),
     ],
 )
 def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: str, message: str) -> None:
@@ -444,6 +445,21 @@ def test_case_toml_keeps_uploaded_report_metadata_as_plain_values() -> None:
     report = SimpleNamespace(analysis_id="a1", agent="codex\nsplit = 'x'", model='m"', producer=hostile)
     facts = tomllib.loads(snapshot.case_toml(target, report))
     assert facts == {"target": "run_group", "target_ids": ["g1"], "report": "a1", "report_producer": hostile}
+
+
+@pytest.mark.parametrize(
+    ("prefix", "path"),
+    [("s/inputs", "s/inputs/home/me/.ssh/authorized_keys"), ("s/inputs/", "s/inputs/../../outside")],
+    ids=["prefix-without-slash", "dot-dot"],
+)
+def test_a_staged_file_is_never_written_outside_the_inputs_folder(tmp_path: Path, prefix: str, path: str) -> None:
+    """A staged file lands under the inputs folder whatever the pointer's prefix and the file's path
+    say, so an edited inputs.cas.toml cannot write elsewhere on the machine that fetches it."""
+    snapshot = _snapshot_module()
+    out = tmp_path / "inputs"
+    assert snapshot.destination(out, "s/inputs/", "s/inputs/runs/a.json") == out / "runs" / "a.json"
+    with pytest.raises(SystemExit, match="outside"):
+        snapshot.destination(out, prefix, path)
 
 
 def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:

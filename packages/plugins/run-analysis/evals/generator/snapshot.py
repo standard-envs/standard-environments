@@ -210,6 +210,15 @@ def clear_oracle(out: Path) -> None:
     (out / generate.REPORT).unlink(missing_ok=True)
 
 
+def destination(out: Path, prefix: str, path: str) -> Path:
+    """Where a staged file under *prefix* is written inside *out*; stops on a path that would land
+    outside it, since the pointer and the manifest's paths come from a committed, editable file."""
+    target = (out / PurePosixPath(path[len(prefix) :])).resolve()
+    if not target.is_relative_to(out.resolve()):
+        raise SystemExit(f"staged file {path!r} would be written outside {out}")
+    return target
+
+
 async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
     """Stream every file under *prefix* of a layer manifest into the folder *out*, emptied
     first; (files, bytes)."""
@@ -219,7 +228,7 @@ async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str
     total = 0
     for entry in files:
         assert entry.digest is not None and entry.size is not None
-        target = out / PurePosixPath(entry.path[len(prefix) :])
+        target = destination(out, prefix, entry.path)
         target.parent.mkdir(parents=True, exist_ok=True)
         reader = await asyncio.to_thread(storage.open_reader, entry.digest, expected_size=entry.size)
         with reader, target.open("wb") as written:

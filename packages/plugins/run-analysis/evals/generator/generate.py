@@ -136,7 +136,10 @@ def check_row(name: str, row: dict, dimensions: set[str]) -> None:
         raise GenerationError(f"criterion {name}: applies {row['applies']!r} is not one of {APPLIES}")
     if row["type"] not in TYPES:
         raise GenerationError(f"criterion {name}: type {row['type']!r} is not one of {TYPES}")
-    if (row["type"] == "rubric") != bool(row.get("levels")):
+    levels = row.get("levels")
+    if levels is not None and not (isinstance(levels, list) and all(isinstance(x, str) for x in levels)):
+        raise GenerationError(f"criterion {name}: levels must be a list of level descriptions")
+    if (row["type"] == "rubric") != bool(levels):
         raise GenerationError(f"criterion {name}: a rubric row needs levels, a binary row none")
 
 
