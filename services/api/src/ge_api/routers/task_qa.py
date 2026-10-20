@@ -11,6 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.deps import (
@@ -51,6 +52,7 @@ from ge_api.services.task_qa import (
     session_for,
     validate_execution_capacity,
 )
+from ge_api.services.task_qa_prompt_types import PromptInputs
 from ge_api.services.task_qa_tools import QaTools
 from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
@@ -62,7 +64,9 @@ from ge_api.task_qa_schemas import (
 )
 from ge_api.workspace_errors import WORKSPACE_FAILURES
 from ge_core.conversation_tools import PROMPT_TOOLS
+from ge_core.github_app import GithubApp
 from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal
 from ge_core.scrubber import scrub
 
 router = APIRouter(prefix="/task-qa", tags=["task-qa"], route_class=QaRoute)
@@ -188,19 +192,7 @@ async def runtime_tool(
 
         state = _runtime_prompt_state(row, turn)
         await authorize_context(db, principal, row.benchmark_id, turn.context)
-        try:
-            paths = (
-                {body.arguments["path"]}
-                if body.name == "read_prompt"
-                else {
-                    change.path
-                    for change in QaPropose.model_validate(body.arguments).changes
-                }
-                if writes_proposal
-                else set()
-            )
-        except (KeyError, ValueError, TypeError) as exc:
-            raise HTTPException(422, "Invalid evidence tool arguments") from exc
+        paths = _runtime_prompt_paths(body)
         source_identity = (
             await workspace.read_prompt_source_identity(db, row.benchmark_id)
             if row.benchmark_id is not None
@@ -276,25 +268,53 @@ async def runtime_tool(
         assert current is not None
         if prompt_call and _runtime_prompt_state(row, current) != state:
             raise HTTPException(409, "Conversation changed; retry the prompt tool")
-        if prompt_call and inputs is not None and inputs.prepared is not None:
-            assert row.benchmark_id is not None and github is not None
-            await workspace.lock_source(db, row.benchmark_id)
-            await workspace.lock_source_import(db, row.benchmark_id)
-            base = await workspace.load_base(
-                db, principal, row.benchmark_id, refresh=True
-            )
-            await workspace.open_repo(db, base, github, prepared=inputs.prepared)
-            if (
-                await workspace.read_prompt_source_identity(db, row.benchmark_id)
-                != inputs.discovery.source
-            ):
-                raise HTTPException(
-                    409, "Repository prompt source changed; retry the prompt tool"
-                )
+        if prompt_call and inputs is not None:
+            await _revalidate_runtime_prompt_source(db, principal, row, github, inputs)
         current.evidence = current.evidence + [
             source for source in turn.evidence if source not in current.evidence
         ]
     return result
+
+
+def _runtime_prompt_paths(body: QaToolCall) -> set[str]:
+    """Select prompt bases while keeping invalid tool arguments at the API boundary."""
+    try:
+        if body.name == "read_prompt":
+            return {body.arguments["path"]}
+        if body.name == "prepare_proposal":
+            return {
+                change.path
+                for change in QaPropose.model_validate(body.arguments).changes
+            }
+        return set()
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid evidence tool arguments") from exc
+
+
+async def _revalidate_runtime_prompt_source(
+    db: AsyncSession,
+    principal: Principal,
+    row: TaskQaSession,
+    github: GithubApp | None,
+    inputs: PromptInputs,
+) -> None:
+    """Bind a detached prompt result to the current locked repository source."""
+    from ge_api.services import prompt_workspaces as workspace
+
+    if inputs.prepared is None:
+        return
+    assert row.benchmark_id is not None and github is not None
+    await workspace.lock_source(db, row.benchmark_id)
+    await workspace.lock_source_import(db, row.benchmark_id)
+    base = await workspace.load_base(db, principal, row.benchmark_id, refresh=True)
+    await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+    if (
+        await workspace.read_prompt_source_identity(db, row.benchmark_id)
+        != inputs.discovery.source
+    ):
+        raise HTTPException(
+            409, "Repository prompt source changed; retry the prompt tool"
+        )
 
 
 def _runtime_prompt_state(row: TaskQaSession, turn: TaskQaTurn) -> str:

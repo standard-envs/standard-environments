@@ -94,6 +94,8 @@ unsaved text mounted independently of proposal permissions.
 Task QA runtime tools and approval can reuse a repository authorized before their
 write transaction. They revalidate its source and import, and committed prompt
 reads use CAS blobs whose Git object IDs were checked during detached preparation.
+Detached preparation closes each streamed GitHub blob on size refusal, cancellation
+and completion before releasing its listing slot.
 Edited prompts still read their current workspace CAS references, while approval
 compares every proposed base before atomically saving the selected changes.
 

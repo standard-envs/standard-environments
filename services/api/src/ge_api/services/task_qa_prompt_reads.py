@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from contextlib import nullcontext
+from contextlib import aclosing, nullcontext
 from typing import Any
 
 from fastapi import HTTPException
@@ -77,10 +77,13 @@ async def prepare_prompt_inputs(
                 if sha in blobs:
                     continue
                 data = bytearray()
-                async for chunk in github.blob(prepared.token, prepared.full_name, sha):
-                    if len(data) + len(chunk) > MAX_FILE_BYTES:
-                        raise HTTPException(413, "Prompt exceeds 2 MiB")
-                    data.extend(chunk)
+                async with aclosing(
+                    github.blob(prepared.token, prepared.full_name, sha)
+                ) as chunks:
+                    async for chunk in chunks:
+                        if len(data) + len(chunk) > MAX_FILE_BYTES:
+                            raise HTTPException(413, "Prompt exceeds 2 MiB")
+                        data.extend(chunk)
                 actual = hashlib.sha1(b"blob %d\0" % len(data), usedforsecurity=False)
                 actual.update(data)
                 if actual.hexdigest() != sha:

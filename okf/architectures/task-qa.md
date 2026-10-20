@@ -582,7 +582,9 @@ creation and repeated approvals cannot silently rewrite a manual edit.
 Prompt tools and approval fetch authorized repository trees and selected committed
 blobs before taking conversation write locks, with no database transaction during
 GitHub reads. Committed blobs must match their Git object IDs and fit the existing
-2 MiB prompt limit before CAS retention. Discovery-side writes are rolled back.
+2 MiB prompt limit before CAS retention. Each GitHub blob iterator closes on normal
+completion, size refusal and cancellation, releasing its HTTP response immediately.
+Discovery-side writes are rolled back.
 After detached reads, runtime tools recheck the principal, lease, active turn and
 frozen context; approval refreshes and locks the session and displayed proposal.
 Both bind fetched data to the current import and picked roots before reading drafts

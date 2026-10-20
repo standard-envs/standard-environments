@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-04-stream-review"
+  at: "2026-10-20T21:33:01Z"
+  kind: reread
+  status: pass
+  method: "Read actual GithubApp.blob httpx streaming, detached prompt preflight, aclosing on size/cancel/success, retained-generator response regressions, and extracted path/source checks against both changed prompt-read sections. Route rollback/commit, lease/principal/turn fences remain inline and were checked by the owning runtime/approval tests."
+  details: "Close selected GitHub blob iterators before releasing listing admission; extract argument/source details without moving transaction ownership."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-04-stream-review"
+  at: "2026-10-20T21:33:01Z"
+  kind: reread
+  status: pass
+  method: "Read actual GithubApp.blob httpx streaming, detached prompt preflight, aclosing on size/cancel/success, retained-generator response regressions, and extracted path/source checks against both changed prompt-read sections. Route rollback/commit, lease/principal/turn fences remain inline and were checked by the owning runtime/approval tests."
+  details: "Close selected GitHub blob iterators before releasing listing admission; extract argument/source details without moving transaction ownership."
