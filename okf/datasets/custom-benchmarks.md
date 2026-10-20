@@ -864,7 +864,8 @@ is refused instead of shrinking its required task set or disclosing private IDs.
 Group edits never change task membership, launches, grades, trials or retained files.
 
 
-The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
+The Leaderboard tab, second after Tasks since 2026-10-20 (then Runs, Analyze, Run scores,
+Prompts and Task QA), reads `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
 for the selected tasks under an identical evaluation configuration. Exact-version
 matching is the default; Any version combines published versions with the same

@@ -15,7 +15,7 @@ import {
   CompletedRunsTable,
   runContinuationLabel,
   runSkillOverlayLabel,
-  runSamplingLabel,
+  runSamplingValues,
   runModelLabel,
   runReasoningLabel,
 } from "./completed-runs-table";
@@ -129,7 +129,10 @@ describe("runReasoningLabel", () => {
   });
 });
 
-describe("runSamplingLabel", () => {
+/** The cell's settings as one line, or null when the run froze none. */
+const runSamplingLabel = (run: Run) => runSamplingValues(run).join(" · ") || null;
+
+describe("runSamplingValues", () => {
   it("names the sampling a run froze and stays silent for the server default", () => {
     expect(runSamplingLabel(run())).toBeNull();
     expect(runSamplingLabel(run({ modelSampling: {} }))).toBeNull();
