@@ -106,6 +106,7 @@ async def prompt_context(
     context: dict[str, Any],
     *,
     save: bool = False,
+    available: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Apply shared Prompts choices and reject edits based on an older selection."""
     benchmark_id = await repository_benchmark(db, row)
@@ -114,7 +115,8 @@ async def prompt_context(
         return context
     if save and benchmark_id is not None:
         await workspace.lock_view(db, principal, benchmark_id)
-    available = await editable_prompts(db, storage, principal, github, row, context)
+    if available is None:
+        available = await editable_prompts(db, storage, principal, github, row, context)
     eligible = {item["path"] for item in available}
     if benchmark_id is None:
         _require_prompt_paths(paths, eligible)
@@ -331,13 +333,11 @@ async def approve_proposal(
     if benchmark_id is not None:
         base = await workspace.load_base(db, principal, benchmark_id, writable=True)
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
-    context = await prompt_context(db, storage, principal, github, row, row.context)
-    available = {
-        item["path"]: item
-        for item in await editable_prompts(
-            db, storage, principal, github, row, row.context
-        )
-    }
+    listing = await editable_prompts(db, storage, principal, github, row, row.context)
+    context = await prompt_context(
+        db, storage, principal, github, row, row.context, available=listing
+    )
+    available = {item["path"]: item for item in listing}
     for change in proposal.changes:
         item = available.get(change["path"])
         if item != change["target"] or change["path"] not in context.get(

@@ -560,7 +560,8 @@ bytes and exact diff. Approval compares every base before writing the existing
 draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
-Approval rechecks current Prompts permissions; a newly selected file can be approved
+Approval rechecks current Prompts permissions using one eligible-file listing for
+scope and target validation; a newly selected file can be approved
 without saving evidence again, while a removed permission still blocks approval.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T11:00:34Z"
+  kind: reread
+  status: pass
+  method: "Read approval scope paragraph against approve_proposal and prompt_context; checked the listing-count and explicit-empty regressions. Other sections were not reread."
+  details: "Approval shares one eligible-file listing between current scope projection and target validation."

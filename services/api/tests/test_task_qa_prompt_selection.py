@@ -1,5 +1,6 @@
 """Prompts ticks are the per-user benchmark scope for future QA proposals."""
 
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -142,7 +143,7 @@ async def test_send_snapshots_latest_prompt_ticks_without_rewriting_old_turns(
 
 @pytest.mark.parametrize("revoked", [False, True])
 async def test_approval_uses_current_prompt_ticks_after_send_projection(
-    client, session, qa, repo, revoked
+    client, session, qa, repo, monkeypatch, revoked
 ):
     """Newly selected prompts can be approved only while permission remains current."""
     benchmark, _ = await _linked(client, repo)
@@ -173,13 +174,70 @@ async def test_approval_uses_current_prompt_ticks_after_send_projection(
     if revoked:
         saved = await _view(client, benchmark, {"open_paths": []}, ADMIN)
         assert saved.status_code == 200, saved.text
+
+    from ge_api.services.task_qa_proposals import editable_prompts
+
+    listing_calls = 0
+
+    async def counted_listing(*args, **kwargs):
+        """Count authoritative prompt listings during approval."""
+        nonlocal listing_calls
+        listing_calls += 1
+        return await editable_prompts(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_api.services.task_qa_proposals.editable_prompts", counted_listing
+    )
     approved = await client.post(
         f"/task-qa/sessions/{row['session_id']}/proposals/{prepared.json()['proposal_id']}/approve",
         headers=as_user(ADMIN),
     )
+    assert listing_calls == 1
     assert approved.status_code == (409 if revoked else 200), approved.text
     if not revoked:
         assert approved.json()["status"] == "approved"
+
+
+async def test_prompt_context_uses_explicit_empty_listing(
+    session, bundle_storage, qa, monkeypatch
+):
+    """An explicit empty listing stays authoritative without a source reload."""
+    from ge_api.services import task_qa_proposals
+
+    async def repository_benchmark(db, row):
+        """Model this session as repository-backed."""
+        del db, row
+        return uuid4()
+
+    async def read_view(db, principal, benchmark_id):
+        """Return an unsaved view with no open prompt paths."""
+        del db, principal, benchmark_id
+        return SimpleNamespace(open_paths=[], saved=False)
+
+    async def unexpected_listing(*args, **kwargs):
+        """The explicit empty listing must prevent a source reload."""
+        del args, kwargs
+        raise AssertionError("editable prompts were reloaded")
+
+    monkeypatch.setattr(
+        "ge_api.services.task_qa_proposals.repository_benchmark", repository_benchmark
+    )
+    monkeypatch.setattr("ge_api.services.prompt_workspaces.read_view", read_view)
+    monkeypatch.setattr(
+        "ge_api.services.task_qa_proposals.editable_prompts", unexpected_listing
+    )
+    row = await session.get_one(TaskQaSession, UUID(qa[0]["session_id"]))
+    context = await task_qa_proposals.prompt_context(
+        session,
+        bundle_storage,
+        ADMIN,
+        None,
+        row,
+        {"editable_paths": []},
+        available=[],
+    )
+    assert context["editable_paths"] == []
+    assert context["prompt_selection"] == []
 
 
 @pytest.mark.parametrize(
