@@ -502,6 +502,41 @@ it("restores the newest proposal as the current card after remount", async () =>
   expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/decision"))).toBe(false);
 });
 
+/** A local proposal survives history lag, then yields to newer revisions from another tab. */
+it("reconciles a prepared proposal after server history contains it", async () => {
+  const local = preparedRevision({ objective: "Local proposal", editable_paths: ["review/SKILL.md"], prompt_workspace: true });
+  const remote = { ...local, refinement_id: "remote", objective: "Newer proposal from another tab" };
+  let history: typeof local[] = [];
+  vi.mocked(qaRequest).mockImplementation(async (path, _method, body) => {
+    if (path.endsWith("refinement-targets")) return [{ key: "prompts", label: "Prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], default_paths: ["review/SKILL.md"] }];
+    if (path.split("?")[0].endsWith("/refresh")) return history;
+    if (path.endsWith("/refinements")) return preparedRevision(body);
+    return [];
+  });
+  const user = userEvent.setup();
+  const { client } = mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByLabelText("review/SKILL.md");
+  await user.type(screen.getByLabelText("What should improve?"), local.objective);
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  const current = await screen.findByRole("region", { name: "Current proposal" });
+  await waitFor(() => expect(client.isFetching({ queryKey: ["refinements", row.session_id] })).toBe(0));
+  expect(within(current).getByRole("heading", { name: local.objective })).toBeInTheDocument();
+
+  history = [local];
+  await act(async () => { await client.invalidateQueries({ queryKey: ["refinements", row.session_id] }); });
+  history = [remote, local];
+  await act(async () => { await client.invalidateQueries({ queryKey: ["refinements", row.session_id] }); });
+
+  expect(within(current).getByRole("heading", { name: remote.objective })).toBeInTheDocument();
+  expect(within(current).queryByRole("heading", { name: local.objective })).not.toBeInTheDocument();
+  history = [remote];
+  await act(async () => { await client.invalidateQueries({ queryKey: ["refinements", row.session_id] }); });
+  expect(within(current).getByRole("heading", { name: remote.objective })).toBeInTheDocument();
+  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/decision"))).toBe(false);
+});
+
 /** Failed proposal reads stay visible outside collapsed controls and can be retried. */
 it("shows and retries restored proposal failures with collapsed controls", async () => {
   const proposal = preparedRevision({ objective: "Restored proposal", editable_paths: [], prompt_workspace: true });

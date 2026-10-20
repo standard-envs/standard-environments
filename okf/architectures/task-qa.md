@@ -631,7 +631,9 @@ the selected revision, both the selector and details fall back to the first resu
 history for explicit launch; unreviewed proposals are never activated automatically.
 The current proposal appears in the transcript outside the collapsed controls, stays
 available when history pages or filters change, and scrolls into keyboard focus after
-preparation. Revising restores its objective and files into the same composer after
+preparation. A locally prepared proposal stays current until an unfiltered first-page
+server refresh includes it; the newest server revision then becomes current, including
+proposals prepared in another tab. Revising restores its objective and files into the same composer after
 loading current target choices; stale targets show an error beside the action.
 Current-proposal refresh failures stay visible outside collapsed controls with Retry
 current proposal, including when no candidate was cached. The same refresh failure is

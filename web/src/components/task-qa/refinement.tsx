@@ -122,6 +122,15 @@ export function Refinement({
   const attempt = useRef({ signature: "", id: "" });
   const [error, setError] = useState("");
   const base = `/sessions/${row.session_id}`;
+  /** Release optimistic state only after the server's first page includes that revision. */
+  async function refreshRevisions(offset: number, onlyActive: boolean, signal: AbortSignal) {
+    const saved = await qaRequest<Revision[]>(`${base}/refinements/refresh?offset=${offset}&limit=${historyPageSize}&active_only=${onlyActive}`, "POST", undefined, signal);
+    if (offset === 0 && !onlyActive) {
+      setPrepared((current) => current && saved.some((item) => item.refinement_id === current.refinement_id) ? null : current);
+    }
+    return saved;
+  }
+
   const targets = useQuery({
     queryKey: ["refinement-targets", benchmarkId ?? null, row.session_id],
     enabled: open,
@@ -136,8 +145,7 @@ export function Refinement({
   const revisions = useQuery({
     queryKey: ["refinements", row.session_id, historyOffset, activeOnly],
     enabled: open,
-    queryFn: ({ signal }) =>
-      qaRequest<Revision[]>(`${base}/refinements/refresh?offset=${historyOffset}&limit=${historyPageSize}&active_only=${activeOnly}`, "POST", undefined, signal),
+    queryFn: ({ signal }) => refreshRevisions(historyOffset, activeOnly, signal),
     refetchInterval: (query) =>
       open &&
       query.state.data?.some(needsExecutionRefresh)
@@ -147,7 +155,7 @@ export function Refinement({
   const currentRevisions = useQuery({
     queryKey: ["refinements", row.session_id, 0, false],
     enabled: Boolean(row.session_id),
-    queryFn: ({ signal }) => qaRequest<Revision[]>(`${base}/refinements/refresh?offset=0&limit=${historyPageSize}&active_only=false`, "POST", undefined, signal),
+    queryFn: ({ signal }) => refreshRevisions(0, false, signal),
     refetchInterval: (query) => {
       const current = (prepared ? query.state.data?.find((item) => item.refinement_id === prepared.refinement_id) : query.state.data?.[0]) ?? prepared;
       return current && (current.status === "queued" || needsExecutionRefresh(current)) ? 5000 : false;
