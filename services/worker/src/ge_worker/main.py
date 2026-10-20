@@ -212,6 +212,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.comparison_reads import run_comparison_preparation
     from ge_api.services.display_preparation import run_display_preparation
+    from ge_api.services.score_projection import run_score_projection
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -250,6 +251,11 @@ async def serve(settings: WorkerSettings) -> None:
                 and getattr(get_api_settings(), "zero_enabled", False)
                 else None
             )
+            score_projection = (
+                asyncio.create_task(run_score_projection(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
             consumers = {
@@ -257,6 +263,7 @@ async def serve(settings: WorkerSettings) -> None:
                 for name, task in (
                     ("comparison", comparison_preparation),
                     ("display", preparation),
+                    ("score", score_projection),
                 )
                 if task is not None
             }

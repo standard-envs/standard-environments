@@ -236,6 +236,7 @@ def eligible_round_trials(
     ungraded: bool = False,
     rank_samples: bool = False,
     include_run_metrics: bool = True,
+    include_sample_order: bool = False,
 ) -> sa.CTE:
     """Number eligible trials into rounds, optionally projecting cross-launch ranks.
     Score-only readers omit run metrics; `ungraded` selects unpositioned errors."""
@@ -438,6 +439,15 @@ def eligible_round_trials(
                     if rank_samples
                     else []
                 ),
+                *(
+                    [
+                        sample_order[0].label("order_started_at"),
+                        root_agent_job.job_id.label("root_agent_job_id"),
+                        root_trial.finished_at.label("root_finished_at"),
+                    ]
+                    if include_sample_order
+                    else []
+                ),
                 Trial.evaluation_config_digest.label("config_digest"),
                 # The model half is the same for every trial of a digest; the judge may
                 # differ per task, so it travels beside it.
@@ -506,6 +516,15 @@ def eligible_round_trials(
             numbered.c.trial_id,
             numbered.c.root_trial_id,
             *([numbered.c.sample_rank] if rank_samples else []),
+            *(
+                [
+                    numbered.c.order_started_at,
+                    numbered.c.root_agent_job_id,
+                    numbered.c.root_finished_at,
+                ]
+                if include_sample_order
+                else []
+            ),
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.judge,

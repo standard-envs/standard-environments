@@ -65,7 +65,7 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.runs import pick_reward
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.trial_policy import authoritative_trial
+from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import (
@@ -221,7 +221,7 @@ async def load_trial_detail(
                 detail.grading_retry_reason = GRADING_ACTIVE_REPLACEMENT
         if root is trial:
             # Only the original names a regrade: the one the leaderboards count, so a
-            # pending, failed, purged or outranked regrade is never shown.
+            # pending, failed, errored, purged or outranked regrade is never shown.
             detail.grading_retry_trial_id = await session.scalar(
                 sa.select(Trial.trial_id)
                 .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
@@ -230,6 +230,7 @@ async def load_trial_detail(
                     JobSubmission.status == RunStatus.SUCCEEDED,
                     JobSubmission.purged_at.is_(None),
                     authoritative_trial(Trial),
+                    complete_grade(),
                 )
                 .order_by(Trial.trial_id.desc())
                 .limit(1)
