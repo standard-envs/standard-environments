@@ -1009,6 +1009,43 @@ it("opens Tasks for a non-admin following a Task QA link", async () => {
   expect(screen.getByRole("tab", { name: /Tasks/ })).toHaveAttribute("aria-selected", "true");
 });
 
+/** First-open task discovery must finish before a no-run conversation captures its scope. */
+it("waits for delayed benchmark members before starting Task QA", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  localStorage.clear();
+  serve([member(1)]);
+  const page = { items: [member(1)], total: 1, limit: 500, offset: 0 };
+  let release!: (value: typeof page) => void;
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+  vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockResolvedValue({ archived: false, groups: [] });
+  let session: taskQaApi.QaSession = { session_id: "qa-session", title: "Task QA",
+    context: { task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: [] },
+    context_revision: 1, status: "idle", model: "codex", error: null, turns: [], proposals: [], cursor: 0, artifacts: [] };
+  vi.spyOn(taskQaApi, "qaRequest").mockImplementation(async (path, method, body) => {
+    if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
+    if (path === "/sessions" && method === "POST") session = { ...session, context: (body as { context: taskQaApi.QaContext }).context };
+    if (path.endsWith("/prompts") || path.includes("/refinements/refresh") || path.endsWith("/refinement-targets")) return [];
+    return session;
+  });
+  vi.spyOn(taskQaApi, "qaStream").mockImplementation((_id, _cursor, _event, connected) => { connected(true); return vi.fn(); });
+  const user = userEvent.setup();
+  renderDetail("qa");
+  const start = await screen.findByRole("button", { name: "Start conversation" });
+  try {
+    expect(start).toBeDisabled();
+    expect(screen.getByText("Loading benchmark tasks…")).toBeInTheDocument();
+    await user.click(start);
+    expect(vi.mocked(taskQaApi.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+  } finally {
+    await act(async () => { release(page); });
+  }
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
+  await waitFor(() => expect(taskQaApi.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ task_ids: [member(1).task.id] }),
+  })));
+});
+
 it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s deep link", async (view) => {
   identityStore.setIdentity(identityStore.PRESETS.admin);
   localStorage.clear();
@@ -1017,6 +1054,7 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
     configurable: true,
   });
   serve([member(1)]);
+  vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockResolvedValue({ archived: false, groups: [] });
   let session: taskQaApi.QaSession = {
     session_id: "qa-session",
     title: "Task QA",
@@ -1035,8 +1073,11 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path.endsWith("/prompts"))
       return session.context.task_ids.length ? [{ path: "instruction.md" }] : [];
+    if (path === "/sessions" && method === "POST") {
+      session = { ...session, context: (body as { context: taskQaApi.QaContext }).context };
+    }
     if (path.endsWith("/context") && method === "PUT") {
-      session = { ...session, context: (body as { context: taskQaApi.QaContext }).context, context_revision: 2 };
+      session = { ...session, context: (body as { context: taskQaApi.QaContext }).context, context_revision: session.context_revision + 1 };
     }
     return session;
   });
@@ -1054,15 +1095,20 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
   expect(screen.queryByRole("button", { name: "Task QA" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Close Task QA" })).not.toBeInTheDocument();
   expect(routerReplace).toHaveBeenCalledWith("/?view=qa", { scroll: false });
-  await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+  const start = await screen.findByRole("button", { name: "Start conversation" });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
   await user.click(await screen.findByRole("button", { name: "Hide selectors" }));
   await user.click(screen.getByRole("button", { name: "Edit selection" }));
   const selectors = screen.getByRole("complementary", { name: "Task QA controls" });
-  await user.click(within(selectors).getByText("Tasks (0 selected)"));
+  await user.click(within(selectors).getByText("Tasks (1 selected)"));
   await user.click(await within(selectors).findByRole("checkbox", { name: "Task 1" }));
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
   await user.click(within(selectors).getByRole("button", { name: "Apply selection" }));
   const summary = screen.getByRole("region", { name: "Attached evidence" });
+  await within(summary).findByText("0 runs · 0 tasks · 0 reports");
+  await user.click(within(selectors).getByRole("checkbox", { name: "Task 1" }));
+  await user.click(within(selectors).getByRole("button", { name: "Apply selection" }));
   await within(summary).findByText("0 runs · 1 task · 0 reports");
   await user.click(screen.getByRole("button", { name: "Hide selectors" }));
   expect(within(summary).getByText("0 runs · 1 task · 0 reports")).toBeVisible();

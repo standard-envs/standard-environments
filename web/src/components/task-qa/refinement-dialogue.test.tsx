@@ -172,3 +172,28 @@ it("prepares the latest discussed correction after a two-turn refinement convers
   expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/messages"))).toHaveLength(2);
   expect(await screen.findByRole("region", { name: "Current proposal" })).toBeVisible();
 });
+
+/** Terminal turns keep their user requirement available after the composer clears. */
+it.each(["failed", "interrupted"])("prepares the user's correction after a %s assistant turn", async (status) => {
+  const objective = "Correction: preserve the existing examples.";
+  row = { ...row, turns: [{ ...row.turns[0], turn_id: "terminal-correction", message: objective,
+    answer: "Partial assistant answer", status }] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  expect(screen.getByRole("textbox", { name: "Message Task QA" })).toHaveValue("");
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+  await user.click(prepare);
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective })));
+});

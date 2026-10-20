@@ -142,25 +142,25 @@ export function Refinement({
         signal,
       ),
   });
-  const revisions = useQuery({
-    queryKey: ["refinements", row.session_id, historyOffset, activeOnly],
-    enabled: open,
-    queryFn: ({ signal }) => refreshRevisions(historyOffset, activeOnly, signal),
-    refetchInterval: (query) =>
-      open &&
-      query.state.data?.some(needsExecutionRefresh)
-        ? 5000
-        : false,
-  });
+  const separateHistory = historyOffset !== 0 || activeOnly;
   const currentRevisions = useQuery({
     queryKey: ["refinements", row.session_id, 0, false],
     enabled: Boolean(row.session_id),
     queryFn: ({ signal }) => refreshRevisions(0, false, signal),
     refetchInterval: (query) => {
       const current = (prepared ? query.state.data?.find((item) => item.refinement_id === prepared.refinement_id) : query.state.data?.[0]) ?? prepared;
-      return current && (current.status === "queued" || needsExecutionRefresh(current)) ? 5000 : false;
+      const historyPending = open && !separateHistory && query.state.data?.some(needsExecutionRefresh);
+      return historyPending || (current && (current.status === "queued" || needsExecutionRefresh(current))) ? 5000 : false;
     },
   });
+  const pagedRevisions = useQuery({
+    queryKey: ["refinements", row.session_id, historyOffset, activeOnly],
+    enabled: open && separateHistory,
+    queryFn: ({ signal }) => refreshRevisions(historyOffset, activeOnly, signal),
+    refetchInterval: (query) =>
+      open && separateHistory && query.state.data?.some(needsExecutionRefresh) ? 5000 : false,
+  });
+  const revisions = separateHistory ? pagedRevisions : currentRevisions;
   const currentRevision = (prepared ? currentRevisions.data?.find((item) => item.refinement_id === prepared.refinement_id)
     : currentRevisions.data?.[0]) ?? prepared;
   const preparedId = prepared?.refinement_id;

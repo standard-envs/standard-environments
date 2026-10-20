@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import TypeAdapter
 from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +42,33 @@ from ge_core.task_tree import ManifestTree
 
 #: The root instruction used when a task declares no steps.
 INSTRUCTION_FILE = "instruction.md"
+_PATH_JSON = TypeAdapter(str)
+
+
+@dataclass
+class _InstructionPathBudget:
+    """Bound instruction-path JSON arrays separately from manifest input bytes."""
+
+    remaining: int
+
+    def _reserve(self, size: int) -> None:
+        """Refuse whole listings before retaining bytes beyond the output allowance."""
+        if size > self.remaining:
+            raise TaskTreeUnavailable(
+                "Prompt instruction paths exceed synchronous output capacity; "
+                "use a smaller benchmark"
+            )
+        self.remaining -= size
+
+    def project(self, folder: str, relative_paths: list[str]) -> list[str]:
+        """Reserve JSON array and string bytes before retaining each expanded path."""
+        self._reserve(2)
+        paths: list[str] = []
+        for relative in relative_paths:
+            path = f"{folder}/{relative}"
+            self._reserve(len(_PATH_JSON.dump_json(path)) + bool(paths))
+            paths.append(path)
+        return paths
 
 
 async def instruction_paths(
@@ -166,6 +195,8 @@ async def _task_read(
     entries: tuple[LayerEntry, ...],
     budget: ManifestReadBudget,
     revisions: dict[UUID, tuple[UUID, str]],
+    *,
+    output: _InstructionPathBudget,
 ) -> PromptTaskRead:
     """One member's listing row, with its draft's revision and other changes."""
     row = drafts.get(folder)
@@ -184,7 +215,7 @@ async def _task_read(
         name=name,
         folder=folder,
         path=f"{folder}/{INSTRUCTION_FILE}",
-        instruction_paths=[f"{folder}/{path}" for path in paths],
+        instruction_paths=output.project(folder, paths),
         edited=row is not None,
         draft_id=row.draft_id if row is not None else None,
         revision_id=revision_id,
@@ -277,6 +308,7 @@ async def list_prompt_tasks(
         ],
         max_bytes=MAX_TASK_TOML_BYTES,
     )
+    output = _InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
     return [
         await _task_read(
             storage,
@@ -287,6 +319,7 @@ async def list_prompt_tasks(
             manifests[task_id],
             budget,
             revisions,
+            output=output,
         )
         for folder, task_id, org, name in members
     ]

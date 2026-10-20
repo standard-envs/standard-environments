@@ -83,6 +83,8 @@ the old revision, so later ORM defaults cannot prevent the backfill assertion.
 Without a saved view, Prompts opens enabled skill roots' `SKILL.md` entrypoints, or
 current task instructions when no eligible root entrypoint exists. Support files,
 including nested `SKILL.md` files, start unchecked and remain available to select.
+Refinement targets use these same actual skill roots for their default paths; saved
+selections still permit explicitly selected support files.
 An explicitly saved empty view remains empty. Task QA proposal access shares these
 per-user benchmark ticks. Its Apply selection changes only eligible prompt paths,
 preserving open templates and bulk task selection. Both save routes serialize on
@@ -94,6 +96,8 @@ unsaved text mounted independently of proposal permissions.
 Task QA runtime tools and approval can reuse a repository authorized before their
 write transaction. They revalidate its source and import, and committed prompt
 reads use CAS blobs whose Git object IDs were checked during detached preparation.
+Detached preparation closes each streamed GitHub blob on size refusal, cancellation
+and completion before releasing its listing slot.
 Edited prompts still read their current workspace CAS references, while approval
 compares every proposed base before atomically saving the selected changes.
 
@@ -124,7 +128,13 @@ would each enforce their own limits. Busy admission refuses before GitHub or man
 Listing refuses with 409 above 1,000 member tasks, including members that share a
 manifest, or 128 MiB plus eight probe bytes of aggregate manifest/config transfer. The
 member query reads at most 1,001 rows to detect excess before authorizing or reading
-manifest objects. The `prompt_task_listing.py` service owns member enumeration,
+manifest objects. A separate per-request allowance bounds the UTF-8 JSON
+instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
+It counts escaped strings, commas and array brackets before retaining each expanded
+path; overflow returns 409 for the whole listing without truncating selection.
+This component allowance does not cap other response fields or process memory,
+and does not change the independent manifest/config transfer budget. The earlier
+65 MiB instruction-array case remains allowed. The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader
 has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
@@ -168,6 +178,10 @@ locks. Shared helpers never commit caller-owned writes.
 Reads, saves and discards reject instruction paths absent from the imported task's
 declarations. Rebasing preserves only instructions declared by the replacement
 task; retaining a retired step file does not carry its old edit onto the new import.
+Before replacing a draft link, rebase checks every changed instruction-shaped path
+against the original task's declarations. A saved legacy root or undeclared step
+returns 409 naming its path and recoverable draft; the old link and workspace import
+stay unchanged, preserving all saved edits for review.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.

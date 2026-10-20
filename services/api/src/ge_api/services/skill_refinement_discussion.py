@@ -19,17 +19,25 @@ MAX_DISCUSSION_ANSWER_BYTES = 16 * 1024
 async def discussion_snapshot(
     db: AsyncSession, conversation: TaskQaSession
 ) -> dict[str, Any]:
-    """Freeze recent completed dialogue, preserving newest human corrections first."""
+    """Freeze terminal user messages and completed answers within the packet budget."""
     selection = (
         TaskQaTurn.session_id == conversation.session_id,
-        TaskQaTurn.status == "completed",
+        TaskQaTurn.status.in_(["completed", "failed", "interrupted"]),
     )
-    count = (
-        await db.scalar(
-            sa.select(sa.func.count()).select_from(TaskQaTurn).where(*selection)
+    payload_bytes = sa.func.octet_length(TaskQaTurn.message) + sa.case(
+        (
+            TaskQaTurn.status == "completed",
+            sa.func.octet_length(sa.func.coalesce(TaskQaTurn.answer, "")),
+        ),
+        else_=0,
+    )
+    count, total_bytes = (
+        await db.execute(
+            sa.select(sa.func.count(), sa.func.coalesce(sa.func.sum(payload_bytes), 0))
+            .select_from(TaskQaTurn)
+            .where(*selection)
         )
-        or 0
-    )
+    ).one()
     turns = list(
         await db.scalars(
             sa.select(TaskQaTurn)
@@ -45,6 +53,8 @@ async def discussion_snapshot(
     omitted_by_turn = dict.fromkeys(sources_by_turn, 0)
     for role in ("user", "assistant"):
         for turn in turns:
+            if role == "assistant" and turn.status != "completed":
+                continue
             turn_id = str(turn.turn_id)
             text = turn.message if role == "user" else turn.answer or ""
             source, omitted_bytes, remaining = _discussion_source(
@@ -58,7 +68,12 @@ async def discussion_snapshot(
         for turn_id, sources in sources_by_turn.items()
     ]
 
-    coverage, sources = _discussion_coverage(count, blocks)
+    capped_bytes = total_bytes - sum(
+        len(turn.message.encode())
+        + (len((turn.answer or "").encode()) if turn.status == "completed" else 0)
+        for turn in turns
+    )
+    coverage, sources = _discussion_coverage(count, blocks, capped_bytes)
     return {**coverage, "sources": sources}
 
 
@@ -101,14 +116,14 @@ def _discussion_source(
 
 
 def _discussion_coverage(
-    count: int, blocks: list[tuple[str, list[dict[str, Any]], int]]
+    count: int, blocks: list[tuple[str, list[dict[str, Any]], int]], capped_bytes: int
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Assemble chronological dialogue sources with their coverage record."""
     turn_ids = [block[0] for block in reversed(blocks) if block[1]]
     coverage = {
         "turn_ids": turn_ids,
         "omitted_turns": count - len(turn_ids),
-        "omitted_bytes": sum(block[2] for block in blocks),
+        "omitted_bytes": capped_bytes + sum(block[2] for block in blocks),
     }
     sources = [source for block in reversed(blocks) for source in block[1]]
     if coverage["omitted_turns"] or coverage["omitted_bytes"]:
