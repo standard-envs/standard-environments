@@ -106,3 +106,14 @@ it("counts a table's caption with its header so the fourth row is not clipped", 
   </table></FourRowScroll>);
   expect(screen.getByRole("region", { name: "Grades" })).toHaveStyle({ maxHeight: "290px" });
 });
+
+/** A list that wants more context than four rows names its own row count. */
+it("fits the header and the given number of rows", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
+  });
+  render(<FourRowScroll label="Files" rows={6}><table><thead><tr><th>Path</th></tr></thead>
+    <tbody>{Array.from({ length: 8 }, (_, index) => <tr key={index}><td>{index + 1}</td></tr>)}</tbody>
+  </table></FourRowScroll>);
+  expect(screen.getByRole("region", { name: "Files" })).toHaveStyle({ maxHeight: "390px" });
+});

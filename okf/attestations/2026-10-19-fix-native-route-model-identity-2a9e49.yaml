@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/native-route-identity"
+  at: "2026-10-19T23:14:46Z"
+  kind: reread
+  status: pass
+  method: "Read the new model-identity paragraph against evaluation_config._model_identity (routed flag, gateway prefix) and _native_identity, and test_a_native_run_on_a_harness_with_a_gateway_channel_keeps_its_provider (red before, green after, on the recorded 2026-10-19 grok-build trial fa4f0f9c) and test_a_gateway_routed_run_still_needs_the_channel_prefix. The rest of the note was not re-read."
+  details: "Grok runs on the owner's xAI sign-in had no evaluation configuration, so groups and leaderboards could not see them."

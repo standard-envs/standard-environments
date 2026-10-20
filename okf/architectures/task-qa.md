@@ -202,7 +202,9 @@ with the available benchmark tasks; when neither tasks nor runs are available, a
 notice explains that the selected Prompts files can still be discussed. Existing
 conversations retain their saved evidence until the user applies a changed selection.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
-editable refinement skill files are labeled separately. Narrow workspaces collapse
+editable refinement skill files are labeled separately. The skill-file list shows six
+rows before it scrolls; each folder's header stays pinned with its ticked count, and its
+files are named below the folder they share, wrapping at slashes. Narrow workspaces collapse
 the rail by default; opening it reveals a bounded drawer over the upper transcript
 without reducing chat height. The desktop width divider is hidden in compact drawers.
 Edit selection moves focus to Hide selectors; hiding the rail returns it to Edit selection.

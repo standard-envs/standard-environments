@@ -228,7 +228,11 @@ than a growing if-chain: Codex reads its rollout JSONL tree with
 `agent/codex.txt` (exec JSONL) as the declared fallback; goose, claude-code
 (stream-json) and grok-build fold their own `agent/<name>.txt` in place, since
 Harbor's goose ATIF otherwise collapses a whole run into one oversize step
-(tickets 181, 414). The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
+(tickets 181, 414). grok-build's projector (2026-10-19) folds `thought` deltas into the next
+step's reasoning and reads `usage`, `end` and `error` as Harbor does: the latest terminal total
+and Grok's reported cost replace the calls' sum and estimate, and a restored tail adds new calls to
+its published total, so the live tokens and cost equal the trial's. The raw tailer now passes the
+live cost estimator to every structured projector, as the codex tailer does. The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
 only as a single-link regular file that group and others cannot write (`live/native_tail.py`). It
 does not require the tailer to own the file or its directories, and neither does the live read of
 `verifier/reward-details.json` (`live/publisher.py`): Harbor runs the agent as a task's

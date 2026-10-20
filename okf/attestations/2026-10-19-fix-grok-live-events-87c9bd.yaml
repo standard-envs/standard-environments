@@ -1,0 +1,14 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-grok-live-events"
+  at: "2026-10-19T22:12:41Z"
+  kind: reread
+  status: pass
+  method: "Read the HarnessLiveProfile paragraph against grok_build_projection.py (thought, usage, end handling; snapshot totals via GrokUsage) and native_projection_registry's grok-build row; replayed all eight real grok 1.0.62 step logs of job 15979071 in 25-line batches: 0 unrecognized events, live totals equal Harbor's trajectory final_metrics on every step. The rest of the note was not re-read."
+  details: "Grok live events (2026-10-19): one sentence says grok-build's live projector turns thought into reasoning and counts usage and end as Harbor does."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-grok-live-events"
+  at: "2026-10-19T22:28:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the HarnessLiveProfile paragraph against grok_build_projection.py (terminal end/error usage and reported cost per Harbor's _parse_usage_report, restored total_usage carried until end) and native_tail.py/publisher.py (RawTextNativeTailer estimate_cost passed to incremental_projector_for on start and restore); replayed all eight real grok 1.0.62 step logs of job 15979071: live tokens and cost equal Harbor's trajectory final_metrics on every step. The rest of the note was not re-read."
+  details: "Grok live usage (2026-10-19, review round): Harbor's terminal and reported-cost rules, restore carry-over, and the raw tailer's cost estimator."

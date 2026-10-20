@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { Fragment, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import {
   fetchCustomBenchmarks,
@@ -13,6 +13,7 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { fetchPluginSettings } from "@/data/plugin-settings-client";
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { Experiment } from "./experiment";
 import { PromptsDraftReview } from "./prompts-draft-review";
 
@@ -336,48 +337,54 @@ export function Refinement({
           ) : null}
           <details>
             <summary className="cursor-pointer font-medium">Skill files · {folders.length} skills · {selectedPaths.length} files selected</summary>
-            <div className="max-h-48 space-y-3 overflow-y-auto py-3">
-          {folders.map((folder) => {
-            const files = target?.paths.filter((path) => path.startsWith(`${folder}/`)) ?? [];
-            const allSelected = files.every((path) => selectedPaths.includes(path));
-            return (
-              <fieldset key={folder}>
-                <legend className="font-medium">
-                  <label className="flex gap-2">
-                    <input type="checkbox" checked={allSelected}
-                      ref={(element) => { if (element) element.indeterminate = !allSelected && files.some((path) => selectedPaths.includes(path)); }}
-                      onChange={() => setPathSelection({
-                        targetKey: selectedKey,
-                        promptSelection: promptSelectionKey,
-                        paths: allSelected
-                          ? selectedPaths.filter((path) => !files.includes(path))
-                          : [...new Set([...selectedPaths, ...files])],
-                      })} />
-                    {folder}
-                  </label>
-                </legend>
-                <details>
-                  <summary className="cursor-pointer text-xs">Choose files ({files.filter((path) => selectedPaths.includes(path)).length}/{files.length})</summary>
-                  {files.map((path) => (
-                    <label key={path} className="flex gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={selectedPaths.includes(path)}
-                        onChange={() => setPathSelection({
-                          targetKey: selectedKey,
-                          promptSelection: promptSelectionKey,
-                          paths: selectedPaths.includes(path)
-                            ? selectedPaths.filter((value) => value !== path)
-                            : [...selectedPaths, path],
-                        })}
-                      />
-                      {path}
-                    </label>
-                  ))}
-                </details>
-              </fieldset>
-            );
-          })}
+            <div className="mt-2 overflow-hidden rounded-[10px] border border-border-soft">
+              {/* Rows span several fieldsets, but the viewport is observed and every render
+                  re-measures, so a rail resize or new rows still recompute the six-row height. */}
+              <FourRowScroll label="Skill files" rows={6} rowSelector="[data-file-row]">
+                {folders.map((folder) => {
+                  const files = target?.paths.filter((path) => path.startsWith(`${folder}/`)) ?? [];
+                  const ticked = files.filter((path) => selectedPaths.includes(path));
+                  const allSelected = ticked.length === files.length;
+                  const shared = sharedFolder(files);
+                  /** Keep *paths* as this target's file choice. */
+                  const choose = (paths: string[]) => setPathSelection({
+                    targetKey: selectedKey,
+                    promptSelection: promptSelectionKey,
+                    paths,
+                  });
+                  return (
+                    <fieldset key={folder} className="m-0 min-w-0 border-0 p-0">
+                      <legend className="sr-only">{folder}</legend>
+                      <label data-file-row className="sticky top-0 z-[1] flex cursor-pointer items-start gap-2 border-b border-border-soft bg-elev px-2.5 py-1.5 font-medium">
+                        <input type="checkbox" aria-label={folder} checked={allSelected}
+                          ref={(element) => { if (element) element.indeterminate = ticked.length > 0 && !allSelected; }}
+                          onChange={() => choose(allSelected
+                            ? selectedPaths.filter((path) => !files.includes(path))
+                            : [...new Set([...selectedPaths, ...files])])} />
+                        <PathText path={shared} />
+                        <span className="shrink-0 font-mono tabular-nums text-faint">{ticked.length}/{files.length}</span>
+                      </label>
+                      <ul>
+                        {files.map((path) => (
+                          <li key={path} data-file-row className="border-b border-border-soft">
+                            <label title={path} className="flex cursor-pointer items-start gap-2 py-1.5 pl-6 pr-2.5 hover:bg-elev">
+                              <input
+                                type="checkbox"
+                                aria-label={path}
+                                checked={selectedPaths.includes(path)}
+                                onChange={() => choose(selectedPaths.includes(path)
+                                  ? selectedPaths.filter((value) => value !== path)
+                                  : [...selectedPaths, path])}
+                              />
+                              <PathText path={path.slice(shared.length)} />
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </fieldset>
+                  );
+                })}
+              </FourRowScroll>
             </div>
           </details>
           {selectedParentId ? (
@@ -858,5 +865,26 @@ function RevisionCard({
         </button>
       ) : null}
     </section>
+  );
+}
+
+/** The folder every one of *paths* sits in, with its trailing slash; "" when they share none. */
+function sharedFolder(paths: readonly string[]): string {
+  const folders = paths.map((path) => path.split("/").slice(0, -1));
+  const first = folders[0] ?? [];
+  let depth = 0;
+  while (depth < first.length && folders.every((folder) => folder[depth] === first[depth])) depth += 1;
+  return depth ? `${first.slice(0, depth).join("/")}/` : "";
+}
+
+/** *path* with a line-break chance after each slash, so a long path wraps between folders. */
+function PathText({ path }: { readonly path: string }) {
+  const parts = path.split("/");
+  return (
+    <span className="min-w-0 flex-1 break-words">
+      {parts.map((part, index) => (
+        <Fragment key={index}>{part}{index < parts.length - 1 ? <>/<wbr /></> : null}</Fragment>
+      ))}
+    </span>
   );
 }

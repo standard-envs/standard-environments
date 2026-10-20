@@ -788,12 +788,44 @@ def _self_hosted_identity(self_hosted_model: str | None) -> tuple[str, str] | No
     return provider, name
 
 
+def _native_identity(
+    harness: str,
+    requested: str,
+    observed_provider: str | None,
+    observed_name: str | None,
+    resolved_model_name: str | None,
+) -> tuple[str, str] | None:
+    """A run on the harness's own provider (no gateway): that provider row's model."""
+    provider = provider_row_for_harness(harness)
+    if provider is None:
+        return None
+    # A run launched under an earlier prefix is the same provider's model.
+    prefix = next(
+        (
+            name
+            for name in (provider.harbor_model_prefix, *provider.earlier_prefixes)
+            if requested.startswith(f"{name}/") and observed_provider == name
+        ),
+        None,
+    )
+    if prefix is None:
+        return None
+    model_name = requested.removeprefix(f"{prefix}/")
+    if not provider.admits_model(model_name) or observed_name != model_name:
+        return None
+    resolved = _provider_model_name(prefix, resolved_model_name, model_name)
+    if resolved is None:
+        return None
+    return provider.harbor_model_prefix, resolved
+
+
 def _model_identity(
     harness: str,
     config: Mapping[str, Any],
     model_info: Mapping[str, Any],
     resolved_model_name: str | None,
     self_hosted_model: str | None = None,
+    routed: bool = False,
 ) -> tuple[str, str] | None:
     """Return the requested route identity after validating observed evidence."""
     observed_name = _text(model_info.get("name"))
@@ -825,36 +857,18 @@ def _model_identity(
             )
             return (provider_name, stable_name) if stable_name is not None else None
 
+    native = (harness, requested, observed_provider, observed_name, resolved_model_name)
     try:
         channel = gateway_channel_for(harness)
     except ValueError:
-        provider = provider_row_for_harness(harness)
-        if provider is None:
-            return None
-        # A run launched under an earlier prefix is the same provider's model.
-        prefix = next(
-            (
-                name
-                for name in (provider.harbor_model_prefix, *provider.earlier_prefixes)
-                if requested.startswith(f"{name}/") and observed_provider == name
-            ),
-            None,
-        )
-        if prefix is None:
-            return None
-        model_name = requested.removeprefix(f"{prefix}/")
-        if not provider.admits_model(model_name) or observed_name != model_name:
-            return None
-        resolved = _provider_model_name(prefix, resolved_model_name, model_name)
-        if resolved is None:
-            return None
-        return provider.harbor_model_prefix, resolved
+        return _native_identity(*native)
     gateway_model = requested
     prefix = channel.harbor_model_prefix
     if prefix is not None:
         expected_prefix = f"{prefix}/"
         if not requested.startswith(expected_prefix):
-            return None
+            # A run off the gateway names its own provider (grok-build's `xai/`).
+            return None if routed else _native_identity(*native)
         gateway_model = requested.removeprefix(expected_prefix)
     provider_name, separator, requested_model = gateway_model.partition("/")
     if (
@@ -985,7 +999,14 @@ def evaluation_config(
         # Runs before the job kept its judge rows name the judge in the grader's env.
         judge_env = {**(judge_env or {}), **recorded_judge}
     identity = _model_identity(
-        harness, config, model_info, resolved_model_name, self_hosted_model
+        harness,
+        config,
+        model_info,
+        resolved_model_name,
+        self_hosted_model,
+        routed=uses_gateway_route
+        if agent_uses_gateway_route is None
+        else agent_uses_gateway_route,
     )
     if identity is None:
         return None

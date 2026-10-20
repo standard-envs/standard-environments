@@ -12,14 +12,16 @@ export function listedHeight(row: HTMLElement, index: number): number {
   return row.getBoundingClientRect().height + rowGapBefore(row, index);
 }
 
-/** Bound a table or list viewport to its header and first four rows, including wrapped content. */
-export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelector, rowHeight }: {
+/** Bound a table or list viewport to its header and first *rows* rows (four unless named),
+ * including wrapped content. */
+export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelector, rowHeight, rows: shown = 4 }: {
   children: ReactNode;
   label: string;
   viewportRef?: RefObject<HTMLDivElement | null>;
   onScroll?: UIEventHandler<HTMLDivElement>;
   rowSelector?: string;
   rowHeight?: (row: HTMLElement, index: number) => number;
+  rows?: number;
 }) {
   const ownRef = useRef<HTMLDivElement>(null);
   const ref = viewportRef ?? ownRef;
@@ -37,7 +39,7 @@ export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelec
       // A visible caption scrolls with the table, so it counts as part of the header.
       const header = (table?.caption?.getBoundingClientRect().height ?? 0) + (table?.tHead?.getBoundingClientRect().height ?? 0);
       const scrollbar = element.offsetHeight - element.clientHeight;
-      setHeight(header + rows.slice(0, 4).reduce((sum, row, index) => sum + (rowHeight?.(row, index) ?? listedHeight(row, index)), 0) + scrollbar);
+      setHeight(header + rows.slice(0, shown).reduce((sum, row, index) => sum + (rowHeight?.(row, index) ?? listedHeight(row, index)), 0) + scrollbar);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -48,7 +50,7 @@ export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelec
     if (content) observer.observe(content);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [children, ref, rowHeight, rowSelector]);
+  }, [children, ref, rowHeight, rowSelector, shown]);
   return <div ref={ref} role="region" aria-label={label} tabIndex={0}
     onScroll={onScroll} className="min-w-0 overflow-auto" style={{ maxHeight: height }}>{children}</div>;
 }
