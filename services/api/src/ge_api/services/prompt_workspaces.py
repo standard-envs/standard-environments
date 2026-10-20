@@ -475,6 +475,23 @@ async def inspect_task_draft(
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision, and the files besides the instruction where its
     bundle differs from its task's."""
+    revision_id, changed = await _task_draft_changes(
+        session, storage, task_id, draft_id, base_entries=base_entries, budget=budget
+    )
+    # Keep the public non-root file list; QA recognizes step instructions itself.
+    return revision_id, [path for path in changed if path != INSTRUCTION_FILE]
+
+
+async def _task_draft_changes(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task_id: UUID,
+    draft_id: UUID,
+    *,
+    base_entries: tuple[LayerEntry, ...] | None = None,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[UUID, list[str]]:
+    """A draft's current revision and every changed file in its task bundle."""
     draft = await session.get(TaskDraft, draft_id)
     task = await session.get(Task, task_id)
     assert draft is not None and task is not None and task.archive_digest is not None
@@ -491,13 +508,10 @@ async def inspect_task_draft(
     )
     before = {entry.path: entry for entry in base_entries}
     after = {entry.path: entry for entry in revised}
-    # other_changes remains the public non-root file list; step prompts stay here.
-    # QA applies is_instruction_path rather than changing that existing contract.
     changed = sorted(
         path
         for path in before.keys() | after.keys()
-        if path != INSTRUCTION_FILE
-        and before.get(path) != after.get(path)
+        if before.get(path) != after.get(path)
         and not (before.get(path) or after[path]).directory
     )
     return revision.revision_id, changed
@@ -813,18 +827,8 @@ async def _set_instruction(
             text,
             expected_revision=current.revision_id,
         )
-    revision_id, other_changes = await inspect_task_draft(
-        session, storage, task_id, draft.draft_id
-    )
-    root_text = await read_draft_file(
-        session, storage, principal, draft.draft_id, INSTRUCTION_FILE
-    )
-    unchanged = (
-        root_text.content
-        == await _base_text(storage, await session.get_one(Task, task_id))
-        and not other_changes
-    )
-    if unchanged:
+    _, changes = await _task_draft_changes(session, storage, task_id, draft.draft_id)
+    if not changes:
         if row is not None:
             await session.delete(row)
             await session.flush()

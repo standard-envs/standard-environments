@@ -1,0 +1,203 @@
+"""Executable instruction edits work with and without a task root instruction."""
+
+from uuid import uuid4
+
+import pytest
+from prompt_workspace_helpers import _files, _linked, _listing, _put, committed
+from test_plugin_runs_api import ADMIN
+from test_repo_imports_api import _import
+from test_repo_imports_api import repo as repo  # noqa: F401
+from test_task_qa_api import qa as qa  # noqa: F401
+from test_task_qa_prompt_selection import conversation
+from test_task_qa_prompt_sources import read_selected
+
+from ge_api.testing import as_user
+
+FOLDER = "evals/tasks/alpha"
+STEPS = ("steps/review/instruction.md", "steps/report/instruction.md")
+
+
+def _step_instructions(repo, with_root: bool) -> None:
+    """Declare two executable steps before the production importer builds bundles."""
+    for folder in repo.folders.values():
+        if not with_root:
+            (folder / "instruction.md").unlink()
+        config = folder / "task.toml"
+        config.write_text(
+            config.read_text()
+            + '\n[[steps]]\nname = "review"\n[[steps]]\nname = "report"\n'
+        )
+        for path in STEPS:
+            instruction = folder / path
+            instruction.parent.mkdir(parents=True)
+            instruction.write_text(f"Original {path}.\n")
+    repo.install()
+
+
+async def _alpha(client, benchmark):
+    """Read alpha's persisted workspace state through the production listing API."""
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    return next(task for task in listing.json()["tasks"] if task["folder"] == FOLDER)
+
+
+@pytest.mark.parametrize("with_root", [False, True])
+@pytest.mark.parametrize("reset", ["discard", "save"])
+async def test_instruction_saves_and_resets_preserve_other_step_edits(
+    client, session, users, repo, with_root, reset
+) -> None:
+    """Saving and resetting real step-only or root-plus-step bundles preserves peers."""
+    _step_instructions(repo, with_root)
+    benchmark, _ = await _linked(client, repo, manifest=None)
+    alpha = await _alpha(client, benchmark)
+    assert alpha["instruction_paths"] == sorted(
+        f"{FOLDER}/{path}"
+        for path in ((*STEPS, "instruction.md") if with_root else STEPS)
+    )
+    unchanged = await _put(
+        client, benchmark, f"{FOLDER}/{STEPS[0]}", f"Original {STEPS[0]}.\n".encode()
+    )
+    assert unchanged.status_code == 200, unchanged.text
+    assert unchanged.json()["edited"] is False
+    assert unchanged.json()["draft_id"] is None
+    for path in STEPS:
+        saved = await _put(client, benchmark, f"{FOLDER}/{path}", b"Edited step.\n")
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["edited"] is True
+    draft_id = saved.json()["draft_id"]
+    if with_root:
+        root = f"{FOLDER}/instruction.md"
+        assert (
+            await _put(client, benchmark, root, b"Edited root.\n")
+        ).status_code == 200
+        assert (
+            await client.delete(_files(benchmark, root), headers=as_user(ADMIN))
+        ).status_code == 204
+    for index, path in enumerate(STEPS):
+        if reset == "discard":
+            reverted = await client.delete(
+                _files(benchmark, f"{FOLDER}/{path}"), headers=as_user(ADMIN)
+            )
+            assert reverted.status_code == 204, reverted.text
+        else:
+            reverted = await _put(
+                client, benchmark, f"{FOLDER}/{path}", f"Original {path}.\n".encode()
+            )
+            assert reverted.status_code == 200, reverted.text
+            assert reverted.json()["edited"] is (index == 0)
+        alpha = await _alpha(client, benchmark)
+        assert alpha["edited"] is (index == 0)
+        assert alpha["other_changes"] == list(STEPS[index + 1 :])
+        for remaining in STEPS[index + 1 :]:
+            opened = await client.get(
+                _files(benchmark, f"{FOLDER}/{remaining}"), headers=as_user(ADMIN)
+            )
+            assert opened.status_code == 200, opened.text
+            assert opened.text == "Edited step.\n"
+        draft_file = await client.get(
+            f"/drafts/{draft_id}/files/{path}", headers=as_user(ADMIN)
+        )
+        assert draft_file.status_code == 200, draft_file.text
+        assert draft_file.json()["content"] == f"Original {path}.\n"
+
+
+async def test_reset_step_prompt_preserves_noninstruction_draft_changes(
+    client, session, users, repo
+) -> None:
+    """Resetting a rootless prompt never hides an independently edited grader."""
+    _step_instructions(repo, with_root=False)
+    benchmark, _ = await _linked(client, repo, manifest=None)
+    path = f"{FOLDER}/{STEPS[0]}"
+    saved = await _put(client, benchmark, path, b"Edited step.\n")
+    assert saved.status_code == 200, saved.text
+    draft_id = saved.json()["draft_id"]
+    draft = await client.get(f"/drafts/{draft_id}", headers=as_user(ADMIN))
+    assert draft.status_code == 200, draft.text
+    grader = await client.put(
+        f"/drafts/{draft_id}/files/tests/test.sh",
+        headers=as_user(ADMIN),
+        json={
+            "content": "exit 1\n",
+            "expected_revision_id": draft.json()["current"]["revision_id"],
+        },
+    )
+    assert grader.status_code == 200, grader.text
+    reset = await client.delete(_files(benchmark, path), headers=as_user(ADMIN))
+    assert reset.status_code == 204, reset.text
+    alpha = await _alpha(client, benchmark)
+    assert alpha["edited"] is True
+    assert alpha["draft_id"] == draft_id
+    assert alpha["other_changes"] == ["tests/test.sh"]
+
+
+@pytest.mark.parametrize("with_root", [False, True])
+async def test_qa_approves_executable_step_instruction_without_requiring_root(
+    client, session, qa, repo, with_root
+) -> None:
+    """The runtime prepares and approves a real step prompt into the executed draft."""
+    _step_instructions(repo, with_root)
+    benchmark, _ = await _linked(client, repo, manifest=None)
+    path = f"{FOLDER}/{STEPS[0]}"
+    row = await conversation(client, benchmark)
+    turn, route, headers, value = await read_selected(client, session, row, path)
+    prepared = await client.post(
+        route + "/tools",
+        headers=headers,
+        json={
+            "turn_id": turn["turn_id"],
+            "name": "prepare_proposal",
+            "arguments": {
+                "request_id": str(uuid4()),
+                "rationale": "Clarify the executed review step",
+                "changes": [
+                    {
+                        "path": path,
+                        "base_digest": value["digest"],
+                        "content": "Approved step instruction.\n",
+                    }
+                ],
+            },
+        },
+    )
+    assert prepared.status_code == 200, prepared.text
+    approved = await client.post(
+        f"/task-qa/sessions/{row['session_id']}/proposals/"
+        f"{prepared.json()['proposal_id']}/approve",
+        headers=as_user(ADMIN),
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    alpha = await _alpha(client, benchmark)
+    assert alpha["edited"] is True
+    assert alpha["other_changes"] == [STEPS[0]]
+    draft_file = await client.get(
+        f"/drafts/{alpha['draft_id']}/files/{STEPS[0]}", headers=as_user(ADMIN)
+    )
+    assert draft_file.status_code == 200, draft_file.text
+    assert draft_file.json()["content"] == "Approved step instruction.\n"
+    reset = await client.delete(_files(benchmark, path), headers=as_user(ADMIN))
+    assert reset.status_code == 204, reset.text
+    assert (await _alpha(client, benchmark))["edited"] is False
+
+
+async def test_step_only_instruction_edits_rebase_to_new_import(
+    client, session, users, repo
+) -> None:
+    """A new rootless task version receives its existing executable step edit."""
+    _step_instructions(repo, with_root=False)
+    benchmark, source = await _linked(client, repo, manifest=None)
+    path = f"{FOLDER}/{STEPS[0]}"
+    saved = await _put(client, benchmark, path, b"Keep this step edit.\n")
+    assert saved.status_code == 200, saved.text
+    (repo.folders[FOLDER] / STEPS[1]).write_text("New committed report step.\n")
+    repo.install(committed(repo))
+    imported = await _import(client, source)
+    assert imported.status_code == 202, imported.text
+    alpha = await _alpha(client, benchmark)
+    assert alpha["draft_id"] != saved.json()["draft_id"]
+    opened = await client.get(_files(benchmark, path), headers=as_user(ADMIN))
+    assert opened.status_code == 200, opened.text
+    assert opened.text == "Keep this step edit.\n"
+    reset = await client.delete(_files(benchmark, path), headers=as_user(ADMIN))
+    assert reset.status_code == 204, reset.text
+    assert (await _alpha(client, benchmark))["edited"] is False

@@ -45,6 +45,7 @@ covers:
   - "services/api/tests/test_prompt_pull_requests_api.py"
   - "web/src/app/(app)/github/callback/page.tsx"
   - "services/api/tests/test_prompt_workspaces_api.py"
+  - "services/api/tests/test_prompt_instruction_saves_api.py"
   - "services/api/tests/test_prompt_discovery.py"
   - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
@@ -279,6 +280,10 @@ read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` 
 well as the root instruction. The task rail offers root Open only when that root
 is listed; step-only tasks retain their individual step Open actions.
 Resetting one path preserves the other step edits.
+Instruction saves and QA approvals compare every draft file with the committed
+bundle to detect a complete reset, including tasks with no root instruction.
+The listing's `other_changes` keeps its existing non-root file contract, so edited
+step instructions remain visible there until they are reset.
 Rebasing onto a newer import carries edits only to instruction paths still present;
 removed step instructions are dropped instead of blocking workspace synchronization.
 Approved QA comparisons freeze the exact draft revisions and show every prompt

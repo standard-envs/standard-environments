@@ -230,8 +230,8 @@ async def test_discussion_limits_are_explicit_and_keep_the_latest_correction(
     await session.commit()
     prepared = await prepare(client, base, body)
     packet = await packet_for(session, api_app, bundle_storage, prepared)
-    assert len(prepared["discussion"]["turn_ids"]) <= 24
-    assert prepared["discussion"]["omitted_turns"] > 0
+    assert len(prepared["discussion"]["turn_ids"]) == 24
+    assert prepared["discussion"]["omitted_turns"] == 2
     assert prepared["discussion"]["omitted_bytes"] > 0
     discussion = [
         source for source in packet.sources if source.id.startswith("discussion:")
@@ -239,6 +239,81 @@ async def test_discussion_limits_are_explicit_and_keep_the_latest_correction(
     assert sum(len(source.text.encode()) for source in discussion) <= 128 * 1024
     assert any(source.text == "Human correction 25" for source in discussion)
     assert any(source.omitted_bytes > 0 for source in discussion)
+    coverage = next(
+        source for source in packet.sources if source.id == "discussion-coverage"
+    )
+    assert json.loads(coverage.text) == prepared["discussion"]
+
+
+async def test_long_assistant_answers_preserve_older_human_corrections(
+    client, session, api_app, bundle_storage, refinement
+):
+    """Assistant excerpts consume only the budget left after selected human input."""
+    base, record, body = refinement
+    stored = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, stored.session_id)
+    started = datetime.now(UTC)
+    turns = []
+    for index in range(12):
+        turn = TaskQaTurn(
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            message=f"Correction {index}: preserve the original examples.",
+            answer=f"Assistant suggestion {index}: " + "é" * 20000,
+            context=conversation.context,
+            context_revision=conversation.context_revision,
+            status="completed",
+            created_at=started + timedelta(seconds=index),
+        )
+        session.add(turn)
+        turns.append(turn)
+    await session.commit()
+
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    dialogue = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    assert [
+        source.text for source in dialogue if source.kind == "human_requirement"
+    ] == [turn.message for turn in turns]
+    assert prepared["discussion"]["turn_ids"] == [str(turn.turn_id) for turn in turns]
+    assert prepared["discussion"]["omitted_turns"] == 0
+    positions = {
+        f"discussion:{turn.turn_id}:{role}": (index, role == "assistant")
+        for index, turn in enumerate(turns)
+        for role in ("user", "assistant")
+    }
+    assert [positions[source.id] for source in dialogue] == sorted(
+        positions[source.id] for source in dialogue
+    )
+    assert all(
+        len(source.text.encode()) <= 16 * 1024
+        for source in dialogue
+        if source.kind == "assistant_discussion"
+    )
+    assert any(
+        not any(
+            source.id == f"discussion:{turn.turn_id}:assistant" for source in dialogue
+        )
+        for turn in turns
+    )
+    retained_bytes = sum(len(source.text.encode()) for source in dialogue)
+    assert retained_bytes <= 128 * 1024
+    original_bytes = sum(
+        len(turn.message.encode()) + len(turn.answer.encode()) for turn in turns
+    )
+    originals = {
+        f"discussion:{turn.turn_id}:{role}": text
+        for turn in turns
+        for role, text in (("user", turn.message), ("assistant", turn.answer))
+    }
+    assert all(
+        source.omitted_bytes
+        == len(originals[source.id].encode()) - len(source.text.encode())
+        for source in dialogue
+    )
+    assert prepared["discussion"]["omitted_bytes"] == original_bytes - retained_bytes
     coverage = next(
         source for source in packet.sources if source.id == "discussion-coverage"
     )

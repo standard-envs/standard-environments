@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-human-discussion-budget"
+  at: "2026-10-20T15:17:58Z"
+  kind: reread
+  status: pass
+  method: "Read discussion snapshot packing, the dialogue regression tests, and the Task QA discussion paragraphs; unrelated note sections were not reread."
+  details: "Selected human messages now consume the discussion byte budget newest first before assistant excerpts, with chronological sources, retained-turn omission accounting, UTF-8 tails, and existing caps preserved; regression failed before the fix and all 14 dialogue/execution-display cases pass."

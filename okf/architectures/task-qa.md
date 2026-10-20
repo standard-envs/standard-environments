@@ -719,8 +719,9 @@ duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
 New preparations freeze the conversation's latest 24 completed discussion turns,
 up to 128 KiB of message text with each assistant response limited to 16 KiB. The
-newest human input receives space first. Excerpts report omitted bytes; the prepared
-record and packet coverage source report omissions when discussion is truncated.
+selected human messages receive space newest first, before any assistant excerpt.
+Excerpts report omitted bytes; the prepared record and packet coverage source
+report omissions when discussion is truncated.
 `skill_refinement_discussion.py` owns snapshot packing and its limits.
 Packing separates per-message UTF-8 excerpts from chronological source
 and coverage assembly, retaining user-before-assistant order within each turn.

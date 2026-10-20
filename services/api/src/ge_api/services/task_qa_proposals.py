@@ -228,6 +228,7 @@ async def prompt_context(
     eligible = {item["path"] for item in available}
     if benchmark_id is not None and mode != "read":
         await workspace.lock_source(db, benchmark_id)
+        # The row lock blocks finish_import and make_current until admission commits.
         await workspace.lock_source_import(db, benchmark_id)
         await workspace.lock_view(db, principal, benchmark_id)
     if discovery.source is not None:

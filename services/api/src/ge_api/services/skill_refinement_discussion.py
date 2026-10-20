@@ -39,22 +39,25 @@ async def discussion_snapshot(
         )
     )
     remaining = MAX_DISCUSSION_BYTES
-    blocks = []
-    for turn in turns:
-        if remaining <= 0:
-            break
-        sources = []
-        omitted = 0
-        for role, text in (("user", turn.message), ("assistant", turn.answer or "")):
+    sources_by_turn: dict[str, list[dict[str, Any]]] = {
+        str(turn.turn_id): [] for turn in turns
+    }
+    omitted_by_turn = dict.fromkeys(sources_by_turn, 0)
+    for role in ("user", "assistant"):
+        for turn in turns:
+            turn_id = str(turn.turn_id)
+            text = turn.message if role == "user" else turn.answer or ""
             source, omitted_bytes, remaining = _discussion_source(
                 turn, role, text, remaining
             )
-            omitted += omitted_bytes
+            omitted_by_turn[turn_id] += omitted_bytes
             if source is not None:
-                sources.append(source)
-        if not sources:
-            break
-        blocks.append((str(turn.turn_id), sources, omitted))
+                sources_by_turn[turn_id].append(source)
+    blocks = [
+        (turn_id, sources, omitted_by_turn[turn_id])
+        for turn_id, sources in sources_by_turn.items()
+        if sources
+    ]
 
     coverage, sources = _discussion_coverage(count, blocks)
     return {**coverage, "sources": sources}

@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-step-only-save"
+  at: "2026-10-20T15:13:34Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA and step instructions section against _set_instruction, _task_draft_changes and inspect_task_draft plus the production API regression module test_prompt_instruction_saves_api.py; other sections were not re-read."
+  details: "Complete bundle comparison recognizes reset state for rootless instruction saves, QA approvals and rebase while preserving public non-root other_changes."
