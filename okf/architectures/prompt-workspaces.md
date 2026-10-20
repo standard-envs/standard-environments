@@ -226,7 +226,8 @@ repository keeps the workspace; its `import_id` is set null with the source's im
 `POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
 the selected tasks' instructions, all or none. It takes at least one task id and at
 most the benchmark member limit (`CUSTOM_BENCHMARK_MEMBER_LIMIT`, 100,000), so a
-select-all over any benchmark fits one request. A task the edit leaves alone (no match,
+select-all's identifier list fits one request; synchronous preflight can still refuse
+its aggregate transfer size. A task the edit leaves alone (no match,
 already ending with the text, a replace whose new text equals the old, or an append
 or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
@@ -236,8 +237,18 @@ heading ticks each task with a declared root instruction or clears the selection
 half-ticked when only some eligible tasks are ticked. The edit form starts folded
 behind an "Edit selected instructions · N" toggle
 and opens on a paper card; text typed there survives closing it.
+The bulk route authorizes all selected tasks in one UUID-array query before storage
+reads, including full-size requests without PostgreSQL's per-argument limit. Verified
+manifests and unique task configurations share the existing 128 MiB plus eight-byte
+transfer budget; exceeding it returns 409 before synchronization or edits. This applies
+the transfer allowance without the listing's 1,000-task count cap. Repeated digests
+transfer once. Root eligibility is cached only within that preflight, keyed by the full
+`task.toml` entry and the root's existence, directory flag and mode. Root content bytes
+and other step files do not affect Harbor's root eligibility; the unchanged Harbor
+helper decides each key, and verified layer manifests cannot contain symlinks.
 The bulk route validates every selected task's declared root before synchronizing
-the workspace or editing any task; an absent or undeclared root returns 422 for the whole batch.
+the workspace or editing any task; an absent or undeclared root returns 422 for the whole
+batch. Subsequent draft reads and writes retain their existing authoring limits.
 The checkbox and saved selection include only
 tasks whose declared instruction paths contain the root path; step-only instructions stay
 available through their individual Open controls. Listings without `instruction_paths`

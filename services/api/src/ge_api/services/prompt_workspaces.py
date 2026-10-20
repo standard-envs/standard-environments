@@ -92,7 +92,7 @@ from ge_api.services.prompt_task_listing import (
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_api.services.task_tree import ManifestReadBudget, read_visible_task_manifest
+from ge_api.services.task_tree import ManifestReadBudget, read_visible_task_manifests
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -101,6 +101,7 @@ from ge_core.github_app import (
     GithubWriteRefused,
     TreeEntry,
 )
+from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_manifest import Prompts
@@ -1131,6 +1132,30 @@ async def _edit_one(
     )
 
 
+async def _declared_bulk_roots(
+    storage: ObjectStorage,
+    manifests: dict[UUID, tuple[LayerEntry, ...]],
+    budget: ManifestReadBudget,
+) -> dict[UUID, bool]:
+    """Reuse root eligibility for identical configs and root file kinds."""
+    decisions: dict[tuple[LayerEntry | None, bool | None, int | None], bool] = {}
+    roots = {}
+    for task_id, entries in manifests.items():
+        config = next((entry for entry in entries if entry.path == "task.toml"), None)
+        root = next(
+            (entry for entry in entries if entry.path == INSTRUCTION_FILE), None
+        )
+        # Harbor root eligibility reads task.toml and the root file kind, not its bytes.
+        # Verified manifests reject symlinks; Harbor decides each key.
+        key = (config, root.directory if root else None, root.mode if root else None)
+        if key not in decisions:
+            decisions[key] = INSTRUCTION_FILE in await instruction_paths(
+                storage, entries, budget=budget
+            )
+        roots[task_id] = decisions[key]
+    return roots
+
+
 async def edit_instructions(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -1147,9 +1172,14 @@ async def edit_instructions(
     unknown = [str(t) for t in dict.fromkeys(edit.task_ids) if t not in members]
     if unknown:
         raise WorkspaceInvalid("not tasks of this benchmark: " + ", ".join(unknown))
-    for task_id in dict.fromkeys(edit.task_ids):
-        entries = await read_visible_task_manifest(session, storage, principal, task_id)
-        if INSTRUCTION_FILE not in await instruction_paths(storage, entries):
+    selected = list(dict.fromkeys(edit.task_ids))
+    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
+    manifests = await read_visible_task_manifests(
+        session, storage, principal, selected, budget=budget
+    )
+    roots = await _declared_bulk_roots(storage, manifests, budget)
+    for task_id in selected:
+        if not roots[task_id]:
             raise WorkspaceInvalid(
                 f"{members[task_id]}/{INSTRUCTION_FILE} "
                 "is not an instruction this task declares"
@@ -1163,7 +1193,7 @@ async def edit_instructions(
             await _edit_one(
                 session, storage, principal, workspace, edit, members[task_id], task_id
             )
-            for task_id in dict.fromkeys(edit.task_ids)
+            for task_id in selected
         ]
     return InstructionsEditRead(items=items)
 

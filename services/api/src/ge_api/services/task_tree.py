@@ -333,7 +333,8 @@ async def read_visible_task_manifests(
         return {}
     rows = await session.execute(
         sa.select(Task.task_id, Task.archive_digest).where(
-            Task.task_id.in_(task_ids), visible_to(principal)
+            Task.task_id == sa.any_(sa.literal(list(task_ids), sa.ARRAY(sa.Uuid))),
+            visible_to(principal),
         )
     )
     digests = {task_id: digest for task_id, digest in rows}
