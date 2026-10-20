@@ -118,6 +118,14 @@ async def lifecycle(monkeypatch, tmp_path):
             events.append("comparison consumer stopped")
 
     state.comparison_consumer = AsyncMock(side_effect=prepare_comparison)
+    state.score_started = asyncio.Event()
+
+    async def project_scores(_factory, stop):
+        """Hold the score projector until shutdown, as the real loop does."""
+        state.score_started.set()
+        await stop.wait()
+
+    state.score_consumer = AsyncMock(side_effect=project_scores)
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
@@ -169,6 +177,9 @@ async def lifecycle(monkeypatch, tmp_path):
         state.comparison_consumer,
     )
     monkeypatch.setattr(
+        "ge_api.services.score_projection.run_score_projection", state.score_consumer
+    )
+    monkeypatch.setattr(
         "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
         lambda *_: state.private_storage,
     )
@@ -202,6 +213,28 @@ async def test_comparison_consumer_requires_enabled_control_queue(
             )
         else:
             lifecycle.comparison_consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_score_projector_runs_on_the_control_queue_only(lifecycle, scope, starts):
+    """Exactly one worker kind drains the score refresh queue."""
+    lifecycle.settings.serves = [scope]
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        if starts:
+            await asyncio.wait_for(lifecycle.score_started.wait(), 2)
+            lifecycle.score_consumer.assert_awaited_once_with(
+                lifecycle.sessionmaker, lifecycle.stop
+            )
+        else:
+            lifecycle.score_consumer.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

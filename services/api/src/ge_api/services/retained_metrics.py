@@ -426,22 +426,26 @@ def _cost_sum(expression: Any) -> Any:
     )
 
 
+#: Every retained-usage total a round carries; stored outcomes keep one column each.
+RETAINED_METRIC_FIELDS = (
+    "total_trajectories",
+    "observed_trajectories",
+    "estimated_trajectories",
+    "estimated_cost_usd",
+    "known_prompt_tokens",
+    "prompt_tokens_covered_trajectories",
+    "known_cached_tokens",
+    "cached_tokens_covered_trajectories",
+    "known_completion_tokens",
+    "completion_tokens_covered_trajectories",
+    "known_cost_usd",
+    "cost_usd_covered_trajectories",
+)
+
+
 def retained_metric_columns(eligible: Any) -> list[Any]:
     """Aggregate coverage from the agent trials supplying the round totals."""
-    fields = (
-        "total_trajectories",
-        "observed_trajectories",
-        "estimated_trajectories",
-        "estimated_cost_usd",
-        "known_prompt_tokens",
-        "prompt_tokens_covered_trajectories",
-        "known_cached_tokens",
-        "cached_tokens_covered_trajectories",
-        "known_completion_tokens",
-        "completion_tokens_covered_trajectories",
-        "known_cost_usd",
-        "cost_usd_covered_trajectories",
-    )
+    fields = RETAINED_METRIC_FIELDS
     estimates = _retained_cost(eligible.c.retained_metrics["estimated_cost_usd"].astext)
     known_cost = _retained_cost(eligible.c.retained_metrics["known_cost_usd"].astext)
     fallback_cost = _retained_cost(sa.cast(eligible.c.cost_usd, sa.Text))

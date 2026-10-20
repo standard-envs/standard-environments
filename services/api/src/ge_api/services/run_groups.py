@@ -97,7 +97,11 @@ from ge_api.services.sandbox_stage import (
     run_group_phase_stage,
 )
 from ge_api.services.task_storage import task_storage_reachable
-from ge_api.services.trial_policy import complete_grade, counted_evidence
+from ge_api.services.trial_policy import (
+    complete_grade,
+    counted_evidence,
+    outcome_class,
+)
 from ge_api.services.visibility import runnable_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
@@ -114,7 +118,6 @@ from ge_core.comparison_fingerprint import (
 )
 from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
-    ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
@@ -2071,31 +2074,18 @@ async def _run_group_reads(
     trial_outcomes = (
         sa.select(
             metric_jobs.c.group_id,
-            sa.case(
-                (
-                    Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
-                    "failed",
+            outcome_class(
+                Trial,
+                errored=Trial.trial_id.in_(
+                    sa.select(reward_statuses.c.trial_id).where(
+                        reward_statuses.c.has_errored
+                    )
                 ),
-                (
-                    sa.or_(
-                        Trial.exception_type.is_not(None),
-                        Trial.trial_id.in_(
-                            sa.select(reward_statuses.c.trial_id).where(
-                                reward_statuses.c.has_errored
-                            )
-                        ),
-                    ),
-                    "void",
+                scored=Trial.trial_id.in_(
+                    sa.select(reward_statuses.c.trial_id).where(
+                        reward_statuses.c.has_scored
+                    )
                 ),
-                (
-                    Trial.trial_id.in_(
-                        sa.select(reward_statuses.c.trial_id).where(
-                            reward_statuses.c.has_scored
-                        )
-                    ),
-                    "scored",
-                ),
-                else_="unscored",
             ).label("outcome"),
             (Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER).label(
                 "no_answer"
