@@ -11,7 +11,7 @@ import ra_common
 import ra_metrics
 import ra_plan
 import ra_report
-from ra_test_support import TASK_PASSED_ONCE
+from ra_test_support import TASK_PASSED_ONCE, summary_of
 from test_habits import _finish, _reports
 
 # The platform fields one production execution carries (run.json, run group fe60e4ee, 2026-10-13).
@@ -70,7 +70,7 @@ def test_metrics_exist_before_the_briefs_and_the_master_may_open_every_report_fi
 
     assert (out / "metrics.json").is_file()
     assert str(out / "metrics.json") in master and str(out / ra_common.INDEX_NAME) in master
-    assert str(out / ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)) in master
+    assert str(out / summary_of(analyzed, TASK_PASSED_ONCE)) in master
     assert "analysis.md" in master and str(out / "facts") in master
 
 

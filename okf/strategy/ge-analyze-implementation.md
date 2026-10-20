@@ -370,6 +370,22 @@ forbade re-briefing, leaving 142 tasks unwritten; across 69 plugin runs no sessi
 came near its window. Argon's analyses were flagged for answer-leak in 3 of 3 trials, which the
 reframing targets.
 
+Run-analysis 0.9.0 analyzes each task per configuration (harness, model and reasoning setting,
+`ra_common.units`) and never joins two configurations: each attempt gets its own file
+(`sections/<group>/tasks/<task>/<configuration>/attempt-<n>.md`, the execution's error type,
+failure mode, strengths, weaknesses and observations) and each task and configuration a
+`summary.md` comparing its attempts, whose block lists the `attempts` it compares and carries the
+misses, suggestions and verdicts. Facts are written per configuration
+(`facts/<task>/<configuration>.json`), the ledger has one row per task and configuration, helpers
+share task-and-configuration entries by attempt count, and the group brief reads the summaries.
+`results.csv` keeps `analysis_path` on the summary (the file the analysis page opens per task) and
+adds `attempt_path`; a suggestion id and record name the configuration, and an earlier suggestion
+without one is judged by every configuration of its task. `run.json`'s task `report` points at the
+summary when the task ran on one configuration and is left out otherwise, so the job page falls
+back to `SUMMARY.md`. Cause: rounds were keyed by task, harness and model without the reasoning
+setting, and every model's attempts of a task shared one file, so a leaderboard row's analysis
+(one model at one reasoning setting) could mix in another row's attempts.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and

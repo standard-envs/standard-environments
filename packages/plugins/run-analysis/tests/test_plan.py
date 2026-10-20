@@ -23,6 +23,8 @@ from ra_test_support import (
     WORLD,
     block_for,
     fetch,
+    summary_of,
+    task_units,
     write_analysis,
 )
 
@@ -37,8 +39,9 @@ def plan(out, capsys, *extra):
 
 
 def facts(out, index, task_id):
-    """A task's facts digest."""
-    return json.loads((out / "facts" / f"{index['tasks'][task_id]['slug']}.json").read_text())
+    """A task's facts digest, for its first configuration."""
+    unit = task_units(index, task_id)[0]
+    return json.loads((out / "facts" / index["tasks"][task_id]["slug"] / f"{unit['slug']}.json").read_text())
 
 
 def job_key(prefix):
@@ -70,7 +73,7 @@ def test_task_whose_only_job_was_cancelled_never_ran_and_gets_no_brief(api, out,
     printed = plan(out, capsys)
     assert ra_common.rounds(index)[TASK_NEVER_PASSED] == []
     assert (printed["tasks_never_ran"], printed["tasks_to_analyze"], printed["executions"]) == (1, 1, 1)
-    assert not (out / "facts" / f"{index['tasks'][TASK_NEVER_PASSED]['slug']}.json").exists()
+    assert not (out / "facts" / index["tasks"][TASK_NEVER_PASSED]["slug"]).exists()
     assert TASK_NEVER_PASSED not in "".join(brief.read_text() for brief in (out / "briefs").glob("helper-*.md"))
 
 
@@ -126,7 +129,9 @@ def test_capability_group_sizes_match_the_recorded_task_labels(api, out, capsys)
 
 def written(brief):
     """The analysis paths a helper brief names, in order."""
-    return [line.split("`")[1] for line in Path(brief).read_text().splitlines() if line.startswith("- write: `")]
+    return [
+        line.split("`")[1] for line in Path(brief).read_text().splitlines() if line.strip().startswith("- write: `")
+    ]
 
 
 def test_a_groups_tasks_stay_together_in_name_order_in_one_helpers_brief(api, out, capsys):
@@ -154,7 +159,12 @@ def test_pending_tasks_are_shared_evenly_by_attempts_among_at_most_max_helpers(a
     rounds = ra_common.rounds(index)
     pending = [t for t, executions in rounds.items() if executions]
     paths = [path for brief in printed["briefs"] for path in written(brief)]
-    expected = [str(ra_common.draft(out / ra_common.analysis_path(index, t))) for t in pending]
+    expected = [
+        str(ra_common.draft(out / path))
+        for t in pending
+        for unit in task_units(index, t)
+        for path in ra_common.unit_files(index, unit)
+    ]
     assert sorted(paths) == sorted(expected) and len(paths) == len(set(paths))
     attempts = [h["attempts"] for h in printed["helpers"]]
     assert sum(attempts) == sum(len(rounds[t]) for t in pending)
@@ -186,6 +196,26 @@ def test_share_cuts_at_a_tie_so_later_helpers_keep_their_share():
     weights = dict(zip("abcdefghi", (1, 1, 1, 1, 1, 4, 4, 4, 4), strict=True))
     runs = ra_plan.share(list(weights), weights, 3)
     assert [sum(weights[t] for t in run) for run in runs] == [5, 8, 8]
+
+
+def test_one_model_at_two_reasoning_settings_is_two_analyses_never_joined(api, out, capsys):
+    """Principal, 2026-10-20: each task for each model is its own analysis; the same model at two
+    reasoning settings gets its own facts, attempt files and summary, numbered from attempt 1."""
+    index = fetch(out, EARLY, RERUN)
+    for execution, effort in zip(
+        (e for e in index["executions"] if e["task_id"] == TASK_FAILED_THEN_PASSED), ("low", "max"), strict=True
+    ):
+        execution["configuration"]["reasoning_effort"] = effort
+    (out / "run.json").write_text(json.dumps(index))
+    text = "".join(Path(b).read_text() for b in plan(out, capsys)["briefs"])
+    units = task_units(index, TASK_FAILED_THEN_PASSED)
+    assert sorted(u["configuration"].rsplit(" · ", 1)[1] for u in units) == ["low", "max"]
+    slug = index["tasks"][TASK_FAILED_THEN_PASSED]["slug"]
+    for unit in units:
+        (only,) = unit["executions"]
+        assert only["round"] == 1 and (out / "facts" / slug / f"{unit['slug']}.json").is_file()
+        assert f"### {index['tasks'][TASK_FAILED_THEN_PASSED]['name']} · {unit['configuration']}" in text
+    assert len({ra_common.summary_path(index, u) for u in units}) == 2
 
 
 def test_a_small_run_gets_few_helpers_and_a_large_one_at_most_six():
@@ -229,7 +259,7 @@ def test_rerun_plans_only_tasks_without_a_valid_analysis_and_one_that_gained_an_
     assert sorted(helper["reports"]) == sorted(ra_report.Run(out).capabilities())
     (brief,) = printed["briefs"]
     text = Path(brief).read_text()
-    assert TASK_THREE_FAILURES in text and TASK_PASSED_ONCE not in text and text.count("round 3") == 1
+    assert TASK_THREE_FAILURES in text and TASK_PASSED_ONCE not in text and text.count("- attempt 3:") == 1
 
 
 def test_a_refused_task_is_rebriefed_with_the_checks_reason(api, out, capsys):
@@ -245,7 +275,7 @@ def test_a_refused_task_is_rebriefed_with_the_checks_reason(api, out, capsys):
 
     text = "".join(Path(b).read_text() for b in printed["briefs"])
     section = text[text.index(f"`{TASK_PASSED_ONCE}`") :]
-    assert "your previous analysis of this task was refused; fix:" in section
+    assert "your previous analysis was refused; fix:" in section
     assert "passed, so its error_type must be empty" in section
 
 
@@ -319,12 +349,14 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
     fetch(out, EARLY, RERUN)
     text = Path(plan(out, capsys)["briefs"][0]).read_text()
     for heading in (
-        "What the task asks",
-        "What the agent did in each round",
+        "What the agent did",
         "Strengths",
         "Weaknesses",
-        "Errors and failure modes",
-        "What changed between rounds",
+        "Error and failure mode",
+        "What the task asks",
+        "The attempts",
+        "What differed between attempts",
+        "Common failure modes",
         "Where and how it could improve",
     ):
         assert f"## {heading}" in text
@@ -362,7 +394,7 @@ def test_task_briefs_name_draft_files_and_a_draft_analysis_is_moved_to_its_final
     """Task briefs name draft files and a draft analysis is moved to its final name."""
     index = fetch(out, EARLY, LATE, RERUN)
     text = "".join(Path(path).read_text() for path in plan(out, capsys)["briefs"])
-    final = out / ra_common.analysis_path(index, TASK_PASSED_ONCE)
+    final = out / summary_of(index, TASK_PASSED_ONCE)
     draft = final.with_name("draft-" + final.name)
     assert f"- write: `{draft}`" in text and f"- write: `{final}`" not in text
     written = write_analysis(out, index, TASK_PASSED_ONCE)
@@ -372,8 +404,9 @@ def test_task_briefs_name_draft_files_and_a_draft_analysis_is_moved_to_its_final
 
 
 def ra_check_states(out, index):
-    """What ra_check makes of each task's analysis."""
-    return {task_id: state for task_id, (state, _) in ra_check.check_all(out, index).items()}
+    """What ra_check makes of each task's analysis, by task id (one configuration each here)."""
+    units = ra_common.units(index)
+    return {units[u]["task_id"]: state for u, (state, _) in ra_check.check_all(out, index).items()}
 
 
 def test_digest_of_a_trial_with_nothing_to_download_lists_what_was_left_out(api, out, capsys):

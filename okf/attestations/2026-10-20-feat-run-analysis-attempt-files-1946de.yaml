@@ -1,0 +1,7 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-20T23:56:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 0.9.0 paragraph against ra_common.units/attempt_path/summary_path, ra_check.check_attempt/check_summary, ra_plan.unit_section, ra_report.csv_text/task_recommendations and ra_fetch.file_tasks on this branch; did not re-read paragraphs about other releases."
+  details: "0.9.0: one file per attempt and one summary per task and configuration (reasoning setting included); attempts list in the summary; CSV attempt_path; configuration in suggestion ids; run.json report only for one configuration."

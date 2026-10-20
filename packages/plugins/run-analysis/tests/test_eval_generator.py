@@ -350,11 +350,16 @@ def test_a_helper_writes_the_reports_of_every_group_whose_last_task_it_holds(tmp
     assert "briefs/helper-1.md" in (steps / "helper-1/tests/test.sh").read_text()
 
 
-@pytest.mark.parametrize(("brief_one", "reward"), [("- write: `/o/tasks/draft-t1.md`", 1.0), ("(no tasks)", 0.0)])
+@pytest.mark.parametrize(
+    ("brief_one", "reward"),
+    [("  - write: `/o/sections/g/tasks/t1/h-m/draft-attempt-1.md`", 1.0), ("(no tasks)", 0.0)],
+    ids=["same-file-name-in-another-task", "unreadable-brief"],
+)
 def test_a_brief_check_scores_only_its_own_tasks_and_never_an_empty_brief(tmp_path: Path, brief_one: str,
                                                                            reward: float) -> None:  # fmt: skip
     """Review (Sonnet, PR branch): step 1 passes while brief 2's task is still pending, and a brief
-    whose tasks cannot be read scores 0.0 instead of passing by default."""
+    whose tasks cannot be read scores 0.0 instead of passing by default. Attempt files share names
+    across tasks, so a pending file is matched by its path under sections/, not its name."""
     from ge_core.run_plugins import plugin
 
     found = plugin("run-analysis", GENERATOR.parents[2])
@@ -369,7 +374,7 @@ def test_a_brief_check_scores_only_its_own_tasks_and_never_an_empty_brief(tmp_pa
     # Stands in for the re-plan: only helper 2's task is still pending, renumbered as helper 1.
     (scripts / "ra_plan.py").write_text(
         "import pathlib, sys\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
-        "(out / 'briefs' / 'helper-1.md').write_text('- write: `/x/tasks/draft-t2.md`\\n')\n"
+        "(out / 'briefs' / 'helper-1.md').write_text('  - write: `/x/sections/g/tasks/t2/h-m/draft-attempt-1.md`\\n')\n"
         "print('{\"tasks_to_analyze\": 1}')\n"
     )
     logs = tmp_path / "logs"
@@ -1111,6 +1116,28 @@ def test_a_plan_from_other_inputs_stops_generation(tmp_path: Path, capsys: pytes
 
 
 @pytest.mark.skipif(not (GENERATOR / "cases/ra-a0f36a11" / generate.LOCAL_INPUTS).is_dir(), reason="no local inputs")
+def upgrade_recorded_analyses(out: Path) -> None:
+    """Split each recorded one-file-per-task analysis (before 0.9.0) into the attempt files and the
+    summary its task and configuration now has, keeping each attempt's own block and evidence."""
+    sys.path.insert(0, str(GENERATOR.parents[1] / "src" / "scripts"))
+    import ra_check
+    import ra_common
+
+    index = ra_common.load_index(out)
+    for unit in ra_common.units(index).values():
+        task = index["tasks"][unit["task_id"]]
+        old = out / f"sections/{task['capability_key']}/tasks/{task['slug']}.md"
+        block = ra_check.parse_block(old.read_text())
+        entries = {e["execution_id"]: e for e in block.pop("executions")}
+        for e in unit["executions"]:
+            path = out / ra_common.attempt_path(index, unit, e)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("```json\n" + json.dumps(entries[e["execution_id"]]) + "\n```\n")
+        held = [e["execution_id"] for e in unit["executions"]]
+        summary = {**block, "configuration": unit["configuration"], "attempts": held}
+        (out / ra_common.summary_path(index, unit)).write_text("```json\n" + json.dumps(summary) + "\n```\n")
+
+
 def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path) -> None:
     """Trials on beast (2026-10-20): with `raw` linked into the copy, every cited run file resolved
     outside it, so valid analyses read as invalid and the group check scored 0.0."""
@@ -1136,6 +1163,7 @@ def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path)
     subprocess.run([sys.executable, scripts / "ra_plan.py", "--out", out, "--json"], check=True, capture_output=True)
     with tarfile.open(case / generate.REPORT) as tar:
         tar.extractall(out, filter="data")
+    upgrade_recorded_analyses(out)
     logs = tmp_path / "logs"
     script = generate.helper_check_sh(bundle, found, "helper-1.md").replace("/logs/verifier", str(logs))
     script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine

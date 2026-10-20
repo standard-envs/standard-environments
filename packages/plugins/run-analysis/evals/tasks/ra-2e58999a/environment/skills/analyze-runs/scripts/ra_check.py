@@ -18,7 +18,7 @@ from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 #: Facts a script owns; an analysis that states one could disagree with the index.
 SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
-LEDGER_COLUMNS = ("task_id", "task", "capability", "state", "problems", "analysis_path")
+LEDGER_COLUMNS = ("task_id", "task", "configuration", "capability", "state", "problems", "analysis_path")
 
 
 def parse_block(text: str) -> dict[str, Any]:
@@ -186,112 +186,144 @@ def check_observations(entry: dict[str, Any], out: Path) -> list[str]:
     return problems
 
 
-def check_analysis(
+def check_summary(
     text: str,
-    task_id: str,
-    executions: list[dict[str, Any]],
-    registry: dict[str, Any],
-    prior: list[dict[str, Any]] | None = None,
+    unit: dict[str, Any],
+    prior: list[dict[str, Any]],
     *,
-    out: Path,
     causes: dict[str, Any],
     wheres: tuple[str, ...] = ra_common.TASK_SUGGESTION_WHERE,
 ) -> list[str]:
-    """Every problem in one task's analysis; an empty list means it is valid."""
+    """Every problem in one task x configuration's summary; an empty list means it is valid."""
     try:
         block = parse_block(text)
     except ValueError as exc:
         return [str(exc)]
     problems = [f"states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in block]
-    if block.get("task_id") != task_id:
-        problems.append(f"task_id must be {task_id}")
+    if block.get("task_id") != unit["task_id"]:
+        problems.append(f"task_id must be {unit['task_id']}")
+    if block.get("configuration") != unit["configuration"]:
+        problems.append(f"configuration must be {unit['configuration']}")
+    if "executions" in block:
+        problems.append("executions belong in the attempt files, not the summary: remove it")
+    held = [e["execution_id"] for e in unit["executions"]]
+    named = block.get("attempts")
+    if not isinstance(named, list) or not _strings(named):
+        problems.append("attempts must list the execution id of each attempt this summary compares")
+    else:
+        problems += [f"attempts is missing {execution_id}" for execution_id in held if execution_id not in named]
+        problems += [
+            f"attempts names {execution_id}, which is not an attempt of this task and configuration"
+            for execution_id in dict.fromkeys(named)
+            if execution_id not in held
+        ]
+        problems += [f"attempt {i} appears more than once" for i, n in Counter(named).items() if n > 1]
     for name in ("what_changed", "improvement"):
         if not isinstance(block.get(name), str):
             problems.append(f"{name} must be a string")
-    problems += check_loop(block, prior or [], wheres)
+    problems += check_loop(block, prior, wheres)
     problems += check_misses(block, causes)
-    entries = block.get("executions")
-    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
-        return [*problems, "executions must be a list of objects, one per execution"]
-    held = {e["execution_id"]: e for e in executions}
-    ids = [entry.get("execution_id") for entry in entries]
-    named = {execution_id for execution_id in ids if isinstance(execution_id, str)}
-    problems += [f"missing execution {execution_id}" for execution_id in held if execution_id not in named]
-    counts = Counter(execution_id for execution_id in ids if isinstance(execution_id, str))
-    problems += [
-        f"execution {execution_id} appears more than once" for execution_id in sorted(named) if counts[execution_id] > 1
-    ]
-    for entry in entries:
-        execution_id = entry.get("execution_id")
-        if not isinstance(execution_id, str):
-            problems.append(f"execution_id must be a string, got {json.dumps(execution_id)}")
-            continue
-        if execution_id not in held:
-            problems.append(f"names execution {execution_id}, which the index does not hold for this task")
-            continue
-        where = f"execution {execution_id}"
-        problems += [f"{where}: {message}" for message in check_observations(entry, out)]
-        problems += [
-            f"{where} states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry
-        ]
-        error_type = entry.get("error_type") or None
-        if error_type is not None and not isinstance(error_type, str):
-            problems.append(f"{where}: error_type must be a string naming one cause, one of: {', '.join(registry)}")
-        elif held[execution_id]["passed"]:
-            if error_type:
-                problems.append(f"{where} passed, so its error_type must be empty")
-        elif error_type is None:
-            problems.append(
-                f"{where} has no recorded pass and needs an error_type "
-                f"(unknown with an error_reason for missing grading evidence), one of: {', '.join(registry)}"
-            )
-        elif error_type not in registry:
-            problems.append(f"{where} has error_type `{error_type}`, which is not one of: {', '.join(registry)}")
-        elif error_type == "unknown" and not str(entry.get("error_reason") or "").strip():
-            problems.append(f"{where} uses `unknown`, which needs an error_reason saying what was checked")
-        for name in ("strengths", "weaknesses"):
-            if not _strings(entry.get(name)):
-                problems.append(f"{where}: {name} must be a list of strings")
-        if not isinstance(entry.get("failure_mode", ""), str):
-            problems.append(f"{where}: failure_mode must be a string")
     return problems
 
 
+def check_attempt(text: str, execution: dict[str, Any], registry: dict[str, Any], *, out: Path) -> list[str]:
+    """Every problem in one attempt's analysis; an empty list means it is valid."""
+    try:
+        entry = parse_block(text)
+    except ValueError as exc:
+        return [str(exc)]
+    problems = [f"states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry]
+    if entry.get("execution_id") != execution["execution_id"]:
+        problems.append(f"execution_id must be {execution['execution_id']}")
+    problems += check_observations(entry, out)
+    error_type = entry.get("error_type") or None
+    if error_type is not None and not isinstance(error_type, str):
+        problems.append(f"error_type must be a string naming one cause, one of: {', '.join(registry)}")
+    elif execution["passed"]:
+        if error_type:
+            problems.append("this execution passed, so its error_type must be empty")
+    elif error_type is None:
+        problems.append(
+            "this execution has no recorded pass and needs an error_type "
+            f"(unknown with an error_reason for missing grading evidence), one of: {', '.join(registry)}"
+        )
+    elif error_type not in registry:
+        problems.append(f"error_type `{error_type}` is not one of: {', '.join(registry)}")
+    elif error_type == "unknown" and not str(entry.get("error_reason") or "").strip():
+        problems.append("`unknown` needs an error_reason saying what was checked")
+    for name in ("strengths", "weaknesses"):
+        if not _strings(entry.get(name)):
+            problems.append(f"{name} must be a list of strings")
+    if not isinstance(entry.get("failure_mode", ""), str):
+        problems.append("failure_mode must be a string")
+    return problems
+
+
+def check_unit(
+    out: Path,
+    index: dict[str, Any],
+    unit: dict[str, Any],
+    registry: dict[str, Any],
+    prior: list[dict[str, Any]],
+    *,
+    causes: dict[str, Any],
+    wheres: tuple[str, ...],
+) -> tuple[str, list[str]]:
+    """A unit's state (pending, valid or invalid) and its problems, each prefixed by its file;
+    pending while any of its files is missing."""
+    missing = [path for path in ra_common.unit_files(index, unit) if not (out / path).is_file()]
+    if missing:
+        return "pending", [f"{path}: no analysis file yet" for path in missing]
+    problems = [
+        f"{ra_common.attempt_path(index, unit, e)}: {message}"
+        for e in unit["executions"]
+        for message in check_attempt(
+            (out / ra_common.attempt_path(index, unit, e)).read_text(encoding="utf-8"), e, registry, out=out
+        )
+    ]
+    summary = ra_common.summary_path(index, unit)
+    text = (out / summary).read_text(encoding="utf-8")
+    problems += [f"{summary}: {message}" for message in check_summary(text, unit, prior, causes=causes, wheres=wheres)]
+    return ("invalid" if problems else "valid"), problems
+
+
 def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str]]]:
-    """Each task that ran mapped to its state (pending, valid or invalid) and its problems;
-    drafts are promoted first, since every reader passes through here."""
+    """Each task x configuration that ran, by unit id, mapped to its state (pending, valid or
+    invalid) and its problems; drafts are promoted first, since every reader passes through here."""
     ra_common.promote_drafts(out, index)
     registry = ra_common.load_config("error-types.toml")
     causes = ra_common.load_config("miss-causes.toml")
     wheres = ra_common.task_suggestion_where(index)
     prior = ra_common.prior_suggestions(out)
-    results: dict[str, tuple[str, list[str]]] = {}
-    for task_id, executions in ra_common.rounds(index).items():
-        if not executions:
-            continue
-        path = out / ra_common.analysis_path(index, task_id)
-        if not path.is_file():
-            results[task_id] = ("pending", ["no analysis file yet"])
-            continue
-        earlier = prior.get(index["tasks"][task_id]["name"], [])
-        text = path.read_text(encoding="utf-8")
-        problems = check_analysis(text, task_id, executions, registry, earlier, out=out, causes=causes, wheres=wheres)
-        results[task_id] = ("invalid" if problems else "valid", problems)
-    return results
+    return {
+        unit_id: check_unit(
+            out,
+            index,
+            unit,
+            registry,
+            ra_common.prior_for(prior, index["tasks"][unit["task_id"]]["name"], unit["configuration"]),
+            causes=causes,
+            wheres=wheres,
+        )
+        for unit_id, unit in ra_common.units(index).items()
+    }
 
 
 def write_ledger(out: Path, index: dict[str, Any], results: dict[str, tuple[str, list[str]]]) -> None:
-    """Record each task's state as of this check."""
+    """Record each unit's state as of this check."""
     lines = ["\t".join(LEDGER_COLUMNS)]
-    for task_id, (state, problems) in results.items():
-        task = index["tasks"][task_id]
+    units = ra_common.units(index)
+    for unit_id, (state, problems) in results.items():
+        unit = units[unit_id]
+        task = index["tasks"][unit["task_id"]]
         row = (
-            task_id,
+            unit["task_id"],
             task["name"],
+            unit["configuration"],
             task["capability_key"],
             state,
             str(len(problems) if state == "invalid" else 0),
-            ra_common.analysis_path(index, task_id),
+            ra_common.summary_path(index, unit),
         )
         lines.append("\t".join(row))
     ra_common.write_text(out / "ledger.tsv", "\n".join(lines) + "\n")
@@ -308,14 +340,20 @@ def main(argv: list[str] | None = None) -> int:
     index = ra_common.load_index(args.out)
     results = check_all(args.out, index)
     write_ledger(args.out, index, results)
+    units = ra_common.units(index)
     problems = [
-        {"task_id": task_id, "analysis_path": ra_common.analysis_path(index, task_id), "message": message}
-        for task_id, (_, messages) in results.items()
+        {
+            "task_id": units[unit_id]["task_id"],
+            "configuration": units[unit_id]["configuration"],
+            "analysis_path": ra_common.summary_path(index, units[unit_id]),
+            "message": message,
+        }
+        for unit_id, (_, messages) in results.items()
         for message in messages
     ]
     states = [state for state, _ in results.values()]
     payload = {state: states.count(state) for state in ("valid", "invalid", "pending")} | {"problems": problems}
-    lines = [f"{number}. {p['analysis_path']}: {p['message']}" for number, p in enumerate(problems, start=1)]
+    lines = [f"{number}. {p['message']}" for number, p in enumerate(problems, start=1)]
     emit(payload, args.json, lines or [f"{len(states)} task analyses are valid"])
     return EXIT_FINDINGS if problems else EXIT_OK
 

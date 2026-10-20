@@ -5,13 +5,24 @@ from __future__ import annotations
 
 import json
 
-import ra_check
 import ra_common
 import ra_fetch
 import ra_plan
 import ra_previous
 import ra_report
-from ra_test_support import EARLY, RERUN, TASK_PASSED_ONCE, WORLD, block_for, fetch, request_key, write_analysis
+from ra_test_support import (
+    EARLY,
+    RERUN,
+    TASK_PASSED_ONCE,
+    WORLD,
+    block_for,
+    fetch,
+    problems_by_task,
+    request_key,
+    summary_of,
+    task_units,
+    write_analysis,
+)
 
 TASK_NAME_KEY = "name"
 
@@ -47,8 +58,7 @@ def _previous(out, index, tmp_path, capsys) -> str:
 
 def _problems(out) -> dict:
     """ra_check's problems by task id."""
-    index = ra_common.load_index(out)
-    return {task_id: problems for task_id, (_, problems) in ra_check.check_all(out, index).items()}
+    return problems_by_task(out)
 
 
 def test_a_suggestion_outside_the_known_kinds_is_named(api, out):
@@ -119,11 +129,13 @@ def test_finish_writes_each_suggestion_and_verdict_to_recommendations(api, out, 
     name = index["tasks"][TASK_PASSED_ONCE]["name"]
     assert code == 0, capsys.readouterr().out
     version = index["tasks"][TASK_PASSED_ONCE]["version"]
+    (unit,) = task_units(index, TASK_PASSED_ONCE)
     assert found["suggestions"] == [
         {
-            "id": f"{name}@v{version}:1",
+            "id": f"{name}@v{version}/{unit['slug']}:1",
             "task_id": TASK_PASSED_ONCE,
             "task": name,
+            "configuration": unit["configuration"],
             "task_version": version,
             "draft_revisions": [],
             "where": "grader",
@@ -135,7 +147,7 @@ def test_finish_writes_each_suggestion_and_verdict_to_recommendations(api, out, 
     summary = (out / "SUMMARY.md").read_text()
     assert summary.startswith(f"# Run analysis: {name}")
     assert "1 earlier suggestions: improved 0, no change 1, worse 0, cant tell 0." in summary
-    assert ra_common.analysis_path(index, TASK_PASSED_ONCE) in summary
+    assert summary_of(index, TASK_PASSED_ONCE) in summary
 
 
 def test_several_jobs_get_group_and_master_reports(api, out, capsys):
@@ -172,7 +184,7 @@ def test_previous_reads_a_published_analysis_with_one_get(api, out, capsys):
 
 def test_two_versions_of_one_task_get_distinct_suggestion_ids(api, out):
     """Codex (PR 827): two versions of one task in a run each number suggestions from 1;
-    the version in the id keeps them apart, and both keep the task name for grouping."""
+    the version and configuration in the id keep them apart, and both keep the task name."""
     index = fetch(out, EARLY, RERUN)
     first, second = sorted(index["tasks"])[:2]
     for version, task_id in enumerate((first, second), start=1):
@@ -186,4 +198,5 @@ def test_two_versions_of_one_task_get_distinct_suggestion_ids(api, out):
     found = ra_report.Run(out).recommendations()["suggestions"]
 
     ids = sorted(item["id"] for item in found if item["task"] == "acme/shared")
-    assert ids == ["acme/shared@v1:1", "acme/shared@v2:1"]
+    slugs = [task_units(index, t)[0]["slug"] for t in (first, second)]
+    assert ids == [f"acme/shared@v1/{slugs[0]}:1", f"acme/shared@v2/{slugs[1]}:1"]
