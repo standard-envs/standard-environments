@@ -409,6 +409,8 @@ def test_a_host_without_resume_replaces_a_helper_at_most_once():
     skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
     fallback = next(line for line in skill.splitlines() if "cannot resume" in line)
     assert "at most once per helper" in fallback and "name" in fallback
+    # Review (Codex, PR 1129): the reports still need a session after the replacement is used.
+    assert "one more fresh agent for its reports, with all of its report briefs" in fallback
 
 
 def test_a_trajectory_that_is_not_an_object_is_read_as_no_outline(api, out, capsys):
