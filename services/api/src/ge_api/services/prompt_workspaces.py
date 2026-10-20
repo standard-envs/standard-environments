@@ -63,7 +63,6 @@ from ge_api.services.authoring import (
 )
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.prompt_discovery import (
-    PromptSourceIdentity,
     RepoRead,
     RepoReadInput,
     WorkspaceBase,
@@ -76,7 +75,6 @@ from ge_api.services.prompt_discovery import (
     lock_source_import,
     prepare_repo_read,
     prompts_from_picks,
-    read_prompt_source_identity,
     read_repo,
     revalidate_repo_read,
 )
@@ -115,7 +113,6 @@ from ge_core.storage_stream import TooLarge, stored_chunks
 
 __all__ = [
     "is_instruction_path",
-    "PromptSourceIdentity",
     "RepoRead",
     "RepoReadInput",
     "WorkspaceBase",
@@ -124,7 +121,6 @@ __all__ = [
     "lock_source",
     "lock_source_import",
     "prepare_repo_read",
-    "read_prompt_source_identity",
     "ArchiveMember",
     "WorkspaceInvalid",
     "WorkspaceNotFound",
@@ -486,31 +482,6 @@ async def list_prompts(
 ) -> PromptListingRead:
     """The prompts the benchmark's repository declares at its imported commit, grouped
     by skill folder and by task, each marked when the workspace edited it."""
-    listing, _ = await discover_prompts(
-        session,
-        storage,
-        principal,
-        benchmark_id,
-        github,
-        prepared=prepared,
-        admitted=admitted,
-        budget=budget,
-    )
-    return listing
-
-
-async def discover_prompts(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    benchmark_id: UUID,
-    github: GithubApp,
-    *,
-    prepared: RepoRead | None = None,
-    admitted: bool = False,
-    budget: ManifestReadBudget | None = None,
-) -> tuple[PromptListingRead, PromptSourceIdentity]:
-    """Keep discovered files and their locked source identity in one result."""
     with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
         return await _list_prompts(
             session,
@@ -532,7 +503,7 @@ async def _list_prompts(
     *,
     prepared: RepoRead | None = None,
     budget: ManifestReadBudget | None = None,
-) -> tuple[PromptListingRead, PromptSourceIdentity]:
+) -> PromptListingRead:
     """Collect a complete prompt selection under the caller's listing admission."""
     if prepared is None:
         prepared = await read_repo(
@@ -543,12 +514,6 @@ async def _list_prompts(
         session, principal, benchmark_id, refresh=prepared is not None
     )
     repo = await open_repo(session, base, github, prepared=prepared)
-    identity = PromptSourceIdentity(
-        base.source.source_id,
-        base.imported.import_id,
-        tuple(repo.prompts.skills) if repo.picked else None,
-        tuple(repo.prompts.files) if repo.picked else None,
-    )
     members = await listed_task_rows(session, base)
     budget = budget or ManifestReadBudget(
         remaining=listing_limits.MAX_MANIFEST_READ_BYTES
@@ -599,7 +564,7 @@ async def _list_prompts(
         view=await read_view(session, principal, benchmark_id),
     )
 
-    return listing, identity
+    return listing
 
 
 async def read_view(

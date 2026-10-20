@@ -149,7 +149,7 @@ verification remain outside that input allowance; it is not a total CAS transfer
 Listing migration visits at most 1,000 drafts and 256 declared instructions per draft;
 its authoring reads retain the 16 MiB manifest and 2 MiB file limits. A later input
 overflow returns 409 and rolls back workspace import links and draft revision pointers.
-The `prompt_discovery.py` service owns detached source reads and source identity.
+The `prompt_discovery.py` service owns detached source reads and revalidation.
 It also exposes workspace-facing repository reads and converts saved picks to
 executable prompts. `prompt_workspaces.py` retains compatible imports for existing
 callers.
@@ -165,8 +165,9 @@ picks; detached inputs do not retain a benchmark ORM row across that boundary.
 `PUT picks` uses the same process and per-user admission as remote prompt discovery.
 It takes a slot before reading the GitHub tree or blobs. If no slot is available, it
 returns 429 with `Retry-After: 30` and leaves saved picks unchanged.
-Discovery returns its files with the exact import and normalized configured roots
-it applied. A benchmark source lock serializes picked-root changes before workspace
+The listing returns files with their imported commit and normalized configured roots.
+It returns no separate unused identity tuple or query API.
+A benchmark source lock serializes picked-root changes before workspace
 locks. QA approval and comparison preparation acquire it before reading workspace
 prompt bytes. Refinement snapshots acquire that advisory lock, then source and
 benchmark-link row locks in the same order as picked-root updates, before workspace

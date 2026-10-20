@@ -784,10 +784,10 @@ async def test_listing_draft_revision_cannot_bypass_aggregate_manifest_budget(
 
 
 @pytest.mark.parametrize("legacy_files", [[ORCHESTRATOR, ORCHESTRATOR], None])
-async def test_listing_source_identity_matches_normalized_legacy_picks(
+async def test_listing_normalizes_legacy_picks(
     client, session, users, repo, api_app, legacy_files
 ) -> None:
-    """Legacy skill-file picks and absent file arrays share the applied identity."""
+    """Legacy skill-file picks and absent file arrays retain normalized roots."""
     from ge_api.services import prompt_workspaces as workspace
     from ge_core.ports.identity import Principal, Role
 
@@ -802,18 +802,17 @@ async def test_listing_source_identity_matches_normalized_legacy_picks(
         )
     )
     await session.commit()
-    listing, identity = await workspace.discover_prompts(
+    listing = await workspace.list_prompts(
         session,
         api_app.state.services.storage,
         Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
         UUID(benchmark_id),
         api_app.state.github_app,
     )
-    assert identity == await workspace.read_prompt_source_identity(
-        session, UUID(benchmark_id)
+    assert listing.roots.skills == (
+        [ORCHESTRATOR.rpartition("/")[0]] if legacy_files else []
     )
-    assert identity.picked_skills == tuple(listing.roots.skills)
-    assert identity.picked_files == tuple(listing.roots.files)
+    assert listing.roots.files == []
 
 
 async def test_open_repo_flushes_authorized_rename_without_committing_caller(
@@ -879,7 +878,7 @@ async def test_phased_listing_revalidates_source_and_preserves_caller_transactio
     sa.event.listen(session.sync_session, "after_commit", record_commit)
     try:
         with pytest.raises(WorkspaceRefused, match="source or import changed"):
-            await workspace.discover_prompts(
+            await workspace.list_prompts(
                 session,
                 bundle_storage,
                 principal,
