@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { mount, preparedRevision, setupTaskQaTest } from "./test-setup";
@@ -196,4 +196,42 @@ it.each(["failed", "interrupted"])("prepares the user's correction after a %s as
   await user.click(prepare);
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
     expect.objectContaining({ objective })));
+});
+
+/** Long saved discussion stays intact while preparation requires an API-sized objective. */
+it.each([{ length: 16000, character: "x" }, { length: 16001, character: "x" }, { length: 16000, character: "🙂" }])("recovers preparation from a saved objective of $length $character characters", async ({ length, character }) => {
+  const message = character.repeat(length);
+  row = { ...row, turns: [{ ...row.turns[0], turn_id: "long-discussion", message, answer: "Saved discussion", status: "completed" }] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await screen.findByText("Skills from Prompts · 1 enabled");
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  if (length > 16000) {
+    expect(prepare).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("16,000 characters");
+    expect(screen.getByRole("alert")).toHaveTextContent("full saved discussion");
+    expect(prepare).toHaveAccessibleDescription(/16,000 characters/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Task QA" }), { target: { value: message } });
+    expect(prepare).toBeDisabled();
+    expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/refinements"))).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Task QA" }), { target: { value: "Keep the evidence checks" } });
+    await waitFor(() => expect(prepare).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } else {
+    await waitFor(() => expect(prepare).toBeEnabled());
+  }
+  await user.click(prepare);
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective: length > 16000 ? "Keep the evidence checks" : message })));
+  expect(row.turns[0].message).toBe(message);
 });

@@ -12,9 +12,9 @@ An empty inventory `text` means content was not preloaded, not that the file is 
 `inputs/baseline/`; only packet-listed files may change. A previous candidate is a proposal
 to reconsider, not evidence that its claims are true. Preserve the current skill's purpose and file layout.
 
-Read inline `discussion:<turn_id>:user` sources as the user's authenticated requirements,
-in chronological order, giving later corrections precedence. Keep exploratory questions
-and alternatives distinct from explicit requirements. `assistant_discussion`
+Read `human_requirement` discussion sources as the user's authenticated requirements,
+in chronological order, giving later corrections precedence. `user_discussion` sources
+retain ordinary questions and context; do not treat them as requirements. `assistant_discussion`
 sources are prior suggestions and hypotheses, not verified evidence or human approval.
 Cite the matching human source ID for requirement-based changes. An excerpt's
 `omitted_bytes` means part of that message is absent; do not infer agreement from it.

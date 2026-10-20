@@ -24,7 +24,7 @@ import { useIdentity } from "@/lib/identity";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { EvidencePicker } from "./evidence-picker";
-import { Refinement, type RefinementHandle } from "./refinement";
+import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
 import { Experiment } from "./experiment";
 import { AssistantMessage, UserMessage, messages } from "./transcript";
 import { SelectorDivider, useSelectorLayout } from "./selector-divider";
@@ -47,8 +47,13 @@ function PrepareProposal({ disabled, lastObjective, onPrepare }: {
 }) {
   const text = useAuiState((state) => state.composer.text);
   const objective = text.trim() || lastObjective;
-  return <button type="button" className="button-secondary" disabled={disabled || !objective}
-    onClick={() => onPrepare(objective)}>Prepare proposal</button>;
+  const error = refinementObjectiveError(objective);
+  const errorId = useId();
+  return <div className="flex min-w-0 flex-col items-end gap-2">
+    {error ? <p id={errorId} role="alert" className="text-sm text-err">{error}</p> : null}
+    <button type="button" className="button-secondary" disabled={disabled || !objective || Boolean(error)}
+      aria-describedby={error ? errorId : undefined} onClick={() => onPrepare(objective)}>Prepare proposal</button>
+  </div>;
 }
 
 /** Keep server history authoritative while applying ordered stream deltas locally. */

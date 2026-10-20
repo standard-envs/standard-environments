@@ -39,12 +39,12 @@ function preparedRevision(body: unknown) {
 }
 
 /** Supply the shared composer contract without the conversation runtime. */
-function RefinementComposer() {
+function RefinementComposer({ session = row }: { session?: QaSession }) {
   const ref = useRef<RefinementHandle>(null);
   const [objective, setObjective] = useState("");
   const [available, setAvailable] = useState(false);
   return <>
-    <Refinement ref={ref} row={row} benchmarkId="benchmark" onObjectiveChange={setObjective} onAvailabilityChange={setAvailable} />
+    <Refinement ref={ref} row={session} benchmarkId="benchmark" onObjectiveChange={setObjective} onAvailabilityChange={setAvailable} />
     <label>What should improve?<textarea value={objective} onChange={(event) => setObjective(event.target.value)} /></label>
     <button disabled={!available || !objective.trim()} onClick={() => void ref.current?.prepare(objective)}>Prepare refinement</button>
   </>;
@@ -265,16 +265,47 @@ it("reuses the prepare request after response loss", async () => {
   expect(requests[0].request_id).toBe(requests[1].request_id);
 });
 
-/** A proposed candidate can become the explicit parent of a correction before draft application. */
-it("revises a proposed candidate with its feedback and file scope before applying it", async () => {
+/** A terminal user correction changes a lost-response retry's frozen discussion identity. */
+it.each(["completed", "failed", "interrupted"])("starts a new preparation after a %s correction", async (status) => {
+  const requests: { request_id: string }[] = [];
   vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
-    if (path.endsWith("refinement-targets")) return [{ key: "benchmark:benchmark", label: "Prompts", prompt_workspace: true,
-      paths: ["review/SKILL.md"], default_paths: ["review/SKILL.md"] }];
+    if (path.endsWith("refinement-targets")) return [{ key: "prompts", label: "Prompts", prompt_workspace: true, paths: ["review/SKILL.md"] }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (method === "POST" && path.endsWith("/refinements")) {
+      requests.push(body as { request_id: string });
+      if (requests.length === 1) throw new Error("Response lost");
+      return preparedRevision(body);
+    }
+    return [];
+  });
+  const user = userEvent.setup();
+  const { client, rerender } = mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.type(screen.getByLabelText("What should improve?"), "Check evidence");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await screen.findByText("Error: Response lost");
+  const changed = { ...row, turns: [{ turn_id: "correction", message: "Preserve the examples", answer: "",
+    status, context_revision: row.context_revision, usage: {}, evidence: [], feedback: null }] };
+  rerender(<QueryClientProvider client={client}><RefinementComposer session={changed} /></QueryClientProvider>);
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1].request_id).not.toBe(requests[0].request_id);
+});
+
+/** Each target has one revise action retaining its explicit parent and editable scope. */
+it.each(["unapplied", "applied", "plugin"])("offers one revise action retaining file scope for %s", async (state) => {
+  const promptWorkspace = state !== "plugin";
+  const path = promptWorkspace ? "review/SKILL.md" : "analyze-runs/SKILL.md";
+  const target = promptWorkspace
+    ? { key: "benchmark:benchmark", label: "Prompts", prompt_workspace: true, paths: [path], default_paths: [path] }
+    : { key: "plugin:run-analysis", label: "Analysis", plugin: "run-analysis", paths: [path] };
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
+    if (path.endsWith("refinement-targets")) return [target];
     if (path.split("?")[0].endsWith("/refresh")) return [{
       refinement_id: "candidate", objective: "Narrow the claims", status: "proposed", execution_status: "completed",
-      target: { key: "benchmark:benchmark", benchmark_id: "benchmark", request: { prompt_workspace: true }, paths: ["review/SKILL.md"] },
-      candidate: { rationale: "Review before applying" }, candidate_overlay_id: "overlay", diffs: [{ path: "review/SKILL.md", diff: "+candidate" }],
-      feedback: [], proposal_id: null, experiment: null, evaluation: {},
+      target: { ...target, benchmark_id: promptWorkspace ? "benchmark" : undefined, request: promptWorkspace ? { prompt_workspace: true } : { plugin: "run-analysis" } },
+      candidate: { rationale: "Review before applying" }, candidate_overlay_id: "overlay", diffs: [{ path, diff: "+candidate" }],
+      feedback: state === "applied" ? [{ decision: "apply_draft", refinement_id: "candidate" }] : [], proposal_id: null, experiment: null, evaluation: {},
     }];
     if (method === "POST" && path.endsWith("/refinements")) return preparedRevision(body);
     return [];
@@ -283,14 +314,17 @@ it("revises a proposed candidate with its feedback and file scope before applyin
   mount();
   await user.click(screen.getByText("Refine a skill"));
   await screen.findByRole("heading", { name: "Narrow the claims" });
-  await user.click(screen.getByRole("button", { name: "Revise proposal" }));
+  if (!promptWorkspace) await user.selectOptions(screen.getByLabelText("Skill"), target.key);
+  const revise = screen.getAllByRole("button", { name: /Revise proposal|Refine these drafts with feedback/ });
+  expect(revise).toHaveLength(1);
+  await user.click(revise[0]);
   const input = screen.getByRole("textbox", { name: "What should improve?" });
   expect(input).toHaveValue("Narrow the claims");
   await user.clear(input);
   await user.type(input, "Keep the evidence check and only change the wording");
   await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
   await waitFor(() => expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST", expect.objectContaining({
-    objective: "Keep the evidence check and only change the wording", parent_id: "candidate", editable_paths: ["review/SKILL.md"],
+    objective: "Keep the evidence check and only change the wording", parent_id: "candidate", editable_paths: [path],
   })));
   expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/decision") || path.endsWith("/launch"))).toBe(false);
 });

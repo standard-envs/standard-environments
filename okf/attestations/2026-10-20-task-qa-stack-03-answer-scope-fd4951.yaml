@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-03-answer-scope"
+  at: "2026-10-20T22:16:43Z"
+  kind: reread
+  status: pass
+  method: "Read bounded discussion snapshot selection and byte coverage, immutable answer contexts and bounded same-session legacy resolution, authorized refinement reads and model restaging, mixed-intent packet source kinds and the trace-to-skill discussion instructions against the focused API contracts. Other refinement lifecycle and UI flows were not reread."
+  details: "Reauthorize retained assistant answer evidence scopes and distinguish saved refine requirements from ordinary user discussion without dropping transcript bytes."

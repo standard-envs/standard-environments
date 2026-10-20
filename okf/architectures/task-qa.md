@@ -199,7 +199,9 @@ The single composer selects Ask a question or Refine skills without clearing its
 Refine skills opens the selector rail and skill-file controls. Send continues the
 conversation with a refinement intent; Prepare proposal separately freezes the draft
 objective and saved discussion. Completed, failed and interrupted turns can supply
-the latest user objective after Send clears the composer. Launch and reviewed
+the latest user objective after Send clears the composer. Objectives over 16,000
+characters disable Prepare with guidance to enter a concise objective; the saved
+discussion remains unchanged. Launch and reviewed
 application remain separate
 actions. Preparation waits for the active discussion to finish or be stopped. Evidence selectors and skill
 files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
@@ -649,8 +651,9 @@ usage head `b955d610a015`; runtime expects this single head with all histories r
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. Version `0.2.1` includes frozen authenticated discussion beside the objective
-and existing evidence. Human messages are requirements, with later corrections taking
-precedence; prior assistant messages remain hypotheses. Discussion grants no permission
+and existing evidence. User messages with saved refine intent are requirements, with later
+corrections taking precedence; ordinary questions remain discussion and prior assistant
+messages remain hypotheses. Discussion grants no permission
 to edit outside the selected files, launch, or apply a candidate.
 The snapshot includes at most 24 recent terminal turns and 128 KiB of dialogue.
 Completed, failed and interrupted turns retain their authenticated user messages;
@@ -663,8 +666,14 @@ omitted turns/bytes; byte totals include eligible messages outside the 24-turn w
 using a database byte aggregate without loading those older messages. Incomplete
 assistant answers are outside that eligible byte total. The UI reports this coverage
 beside the proposal. Later conversation
-changes do not change an existing packet; a new explicit preparation gets a new snapshot. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
-there is no separate standalone service or database. The initial scope is private
+changes do not change an existing packet; a new explicit preparation gets a new snapshot.
+Retained assistant answer excerpts carry their original frozen evidence contexts; every
+refinement read or restaging reauthorizes those contexts as well as the current proposal
+scope. Legacy packets resolve their retained answer turn IDs within the same conversation
+and refuse missing or foreign references. Human-only requirements remain recoverable
+when unrelated historical evidence becomes unavailable. Refinement uses the shared plugin
+settings, harness runner, Cloud SQL and CAS; there is no separate standalone service or
+database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
 `ge.toml` or saved Pick prompts selection. All eligible prose remains available,
@@ -689,7 +698,11 @@ available when history pages or filters change, and scrolls into keyboard focus 
 preparation. A locally prepared proposal stays current until an unfiltered first-page
 server refresh includes it; the newest server revision then becomes current, including
 proposals prepared in another tab. Revising restores its objective and files into the same composer after
-loading current target choices; stale targets show an error beside the action.
+loading current target choices; stale targets show an error beside the action. Each ready
+proposal exposes one revise control, including Prompts candidates before and after draft application.
+A lost-response preparation retry reuses its request ID only while the objective,
+selection and terminal discussion turn IDs are unchanged; completed, failed and
+interrupted user corrections all start a new preparation identity.
 Current-proposal refresh failures stay visible outside collapsed controls with Retry
 current proposal, including when no candidate was cached. The same refresh failure is
 not repeated inside the history controls.

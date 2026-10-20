@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
@@ -74,7 +77,55 @@ async def discussion_snapshot(
         for turn in turns
     )
     coverage, sources = _discussion_coverage(count, blocks, capped_bytes)
-    return {**coverage, "sources": sources}
+    answer_contexts = {
+        str(turn.turn_id): deepcopy(turn.context)
+        for turn in turns
+        if any(
+            source["kind"] == "assistant_discussion"
+            for source in sources_by_turn[str(turn.turn_id)]
+        )
+    }
+    return {**coverage, "sources": sources, "answer_contexts": answer_contexts}
+
+
+async def discussion_answer_contexts(
+    db: AsyncSession, conversation: TaskQaSession, snapshot: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Resolve retained answer scopes from frozen contexts or legacy turn references."""
+    try:
+        identities = [
+            source["id"].split(":")
+            for source in snapshot.get("sources", [])
+            if source.get("kind") == "assistant_discussion" and source.get("text")
+        ]
+        if any(
+            len(parts) != 3 or parts[0] != "discussion" or parts[2] != "assistant"
+            for parts in identities
+        ):
+            raise ValueError("Invalid discussion answer identity")
+        turn_ids = {UUID(parts[1]) for parts in identities}
+        if len(turn_ids) > MAX_DISCUSSION_TURNS:
+            raise ValueError("Too many discussion answers")
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(404, "A discussion answer source is unavailable") from exc
+    if not turn_ids:
+        return []
+    contexts = snapshot.get("answer_contexts")
+    if contexts is None:
+        contexts = {
+            str(turn_id): context
+            for turn_id, context in await db.execute(
+                sa.select(TaskQaTurn.turn_id, TaskQaTurn.context).where(
+                    TaskQaTurn.session_id == conversation.session_id,
+                    TaskQaTurn.turn_id.in_(turn_ids),
+                )
+            )
+        }
+    if not isinstance(contexts, dict) or any(
+        not isinstance(contexts.get(str(turn_id)), dict) for turn_id in turn_ids
+    ):
+        raise HTTPException(404, "A discussion answer source is unavailable")
+    return [contexts[str(turn_id)] for turn_id in sorted(turn_ids)]
 
 
 def _discussion_source(
@@ -100,7 +151,13 @@ def _discussion_source(
     return (
         Source(
             id=f"discussion:{turn.turn_id}:{role}",
-            kind="human_requirement" if role == "user" else "assistant_discussion",
+            kind=(
+                "assistant_discussion"
+                if role == "assistant"
+                else "human_requirement"
+                if turn.context.get("intent") == "refine"
+                else "user_discussion"
+            ),
             digest=content_digest(data),
             path=f"discussion/{turn.turn_id}/{role}.md",
             locator=(

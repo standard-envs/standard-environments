@@ -19,7 +19,9 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.skill_refinement import Packet
 
 
-async def discuss(client, session, base, body, message, answer, *, complete=True):
+async def discuss(
+    client, session, base, body, message, answer, *, complete=True, intent="refine"
+):
     """Submit a QA message and retain its completed answer."""
     response = await client.post(
         base.removesuffix("/refinements") + "/messages",
@@ -27,7 +29,7 @@ async def discuss(client, session, base, body, message, answer, *, complete=True
         json={
             "request_id": str(uuid4()),
             "message": message,
-            "intent": "refine",
+            "intent": intent,
             "context_revision": body["expected_context_revision"],
         },
     )
@@ -267,7 +269,7 @@ async def test_long_assistant_answers_preserve_older_human_corrections(
             request_id=uuid4(),
             message=f"Correction {index}: preserve the original examples.",
             answer=f"Assistant suggestion {index}: " + "é" * 20000,
-            context=conversation.context,
+            context={**conversation.context, "intent": "refine"},
             context_revision=conversation.context_revision,
             status="completed",
             created_at=started + timedelta(seconds=index),
@@ -517,3 +519,201 @@ async def test_discussion_coverage_counts_bytes_beyond_the_turn_cap(
         source for source in packet.sources if source.id == "discussion-coverage"
     )
     assert json.loads(coverage.text) == prepared["discussion"]
+
+
+async def scoped_discussion_candidate(client, session, refinement):
+    """Prepare a packet with an older answer after switching to a healthy job scope."""
+    from test_analyses_api import _job
+
+    from ge_api.db.tables import JobSubmission
+    from ge_api.task_qa_schemas import QaContext
+
+    base, record, body = refinement
+    original = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, original.session_id)
+    old_job = await session.get(JobSubmission, UUID(original.context["job_ids"][0]))
+    turn, _ = await discuss(
+        client,
+        session,
+        base,
+        body,
+        "Keep the earlier source evidence.",
+        "Restricted answer derived from the earlier source.",
+    )
+    healthy = await _job(session, ADMIN)
+    healthy.task_id = UUID(original.context["task_ids"][0])
+    await session.commit()
+    context = {
+        key: value
+        for key, value in conversation.context.items()
+        if key in QaContext.model_fields
+    }
+    changed = await client.put(
+        base.removesuffix("/refinements") + "/context",
+        headers=as_user(ADMIN),
+        json={
+            "expected_revision": conversation.context_revision,
+            "context": {**context, "job_ids": [str(healthy.job_id)]},
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    body = {**body, "expected_context_revision": changed.json()["context_revision"]}
+    prepared = await prepare(client, base, body)
+    row = await session.get(
+        SkillRefinement, UUID(prepared["refinement_id"]), populate_existing=True
+    )
+    return base, row, turn, old_job
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_frozen_discussion_answer_reauthorizes_its_original_source_context(
+    client, session, api_app, bundle_storage, refinement, legacy
+):
+    """Refuse reading or restaging derived answers after their source is revoked."""
+    from fastapi import HTTPException
+
+    base, row, turn, old_job = await scoped_discussion_candidate(
+        client, session, refinement
+    )
+    packet = await packet_for(
+        session, api_app, bundle_storage, {"refinement_id": str(row.refinement_id)}
+    )
+    assert any(
+        source.id == f"discussion:{turn.turn_id}:assistant" for source in packet.sources
+    )
+    if legacy:
+        discussion = dict(row.context["refinement_discussion"])
+        discussion.pop("answer_contexts", None)
+        row.context = {**row.context, "refinement_discussion": discussion}
+    else:
+        # A retained packet must not follow later mutation of its source turn's scope.
+        conversation = await session.get(TaskQaSession, row.session_id)
+        turn.context = conversation.context
+    old_job.task_id = None
+    await session.commit()
+    history = await client.get(base, headers=as_user(ADMIN))
+    assert history.status_code == 200, history.text
+    hidden = next(
+        item
+        for item in history.json()
+        if item["refinement_id"] == str(row.refinement_id)
+    )
+    assert hidden.get("evidence_unavailable") is True
+    assert hidden["candidate"] == {} and hidden["target"] == {}
+    excerpt = await client.get(
+        base + f"/{row.refinement_id}/evidence",
+        headers=as_user(ADMIN),
+        params={"source_id": f"discussion:{turn.turn_id}:assistant"},
+    )
+    assert excerpt.status_code == 404, excerpt.text
+    with pytest.raises(HTTPException) as error:
+        await packet_for(
+            session, api_app, bundle_storage, {"refinement_id": str(row.refinement_id)}
+        )
+    assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize("source_turn", ["missing", "foreign"])
+async def test_legacy_discussion_answer_refuses_missing_or_foreign_turn_context(
+    client, session, refinement, source_turn
+):
+    """Refuse legacy answer scopes from absent or foreign conversation turns."""
+    base, row, _, _ = await scoped_discussion_candidate(client, session, refinement)
+    turn_id = uuid4()
+    if source_turn == "foreign":
+        response = await client.post(
+            "/task-qa/sessions", headers=as_user(ADMIN), json={"context": {}}
+        )
+        assert response.status_code == 201, response.text
+        other = await session.get(TaskQaSession, UUID(response.json()["session_id"]))
+        session.add(
+            TaskQaTurn(
+                turn_id=turn_id,
+                session_id=other.session_id,
+                request_id=uuid4(),
+                message="Other conversation",
+                answer="Foreign answer",
+                context={},
+                context_revision=1,
+                status="completed",
+            )
+        )
+    discussion = dict(row.context["refinement_discussion"])
+    discussion.pop("answer_contexts", None)
+    discussion["sources"] = [
+        {**source, "id": f"discussion:{turn_id}:assistant"}
+        if source["kind"] == "assistant_discussion"
+        else source
+        for source in discussion["sources"]
+    ]
+    row.context = {**row.context, "refinement_discussion": discussion}
+    await session.commit()
+    response = await client.get(base, headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    hidden = next(
+        item
+        for item in response.json()
+        if item["refinement_id"] == str(row.refinement_id)
+    )
+    assert hidden.get("evidence_unavailable") is True
+    assert hidden["candidate"] == {} and hidden["target"] == {}
+
+
+async def test_discussion_intent_labels_requirements_without_dropping_questions(
+    client, session, api_app, bundle_storage, refinement
+):
+    """Saved intent labels requirements while preserving discussion bytes."""
+    base, _, body = refinement
+    turns = []
+    for intent, message, answer in [
+        ("question", "Could simpler rules help? 🧭", "That is one possible approach."),
+        (
+            "refine",
+            "Keep the examples and clarify validation. é",
+            "I will preserve them.",
+        ),
+        (
+            "question",
+            "What does the current check prove?",
+            "It checks the recorded output.",
+        ),
+    ]:
+        turn, _ = await discuss(
+            client, session, base, body, message, answer, intent=intent
+        )
+        turn.created_at = datetime(2026, 1, 2, tzinfo=UTC) + timedelta(
+            seconds=len(turns)
+        )
+        turns.append(turn)
+    await session.commit()
+    record = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, record)
+    sources = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    originals = [text for turn in turns for text in (turn.message, turn.answer)]
+    assert [source.id for source in sources] == [
+        f"discussion:{turn.turn_id}:{role}"
+        for turn in turns
+        for role in ("user", "assistant")
+    ]
+    assert [source.kind for source in sources] == [
+        "user_discussion",
+        "assistant_discussion",
+        "human_requirement",
+        "assistant_discussion",
+        "user_discussion",
+        "assistant_discussion",
+    ]
+    assert [source.text for source in sources] == originals
+    assert [source.digest for source in sources] == [
+        "sha256:" + sha256(text.encode()).hexdigest() for text in originals
+    ]
+    assert sum(len(source.text.encode()) for source in sources) == sum(
+        len(text.encode()) for text in originals
+    )
+    assert record["discussion"] == {
+        "turn_ids": [str(turn.turn_id) for turn in turns],
+        "omitted_turns": 0,
+        "omitted_bytes": 0,
+    }
