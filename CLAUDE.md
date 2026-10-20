@@ -28,6 +28,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 1. Never claim done without the real command output.
 2. Use `set -o pipefail` whenever output is piped through `tail`, `head` or `grep`.
 3. Never fake a result: a step you cannot run is reported as skipped.
+4. Before implementing a performance fix, reproduce the reported flow and record repeated baseline timings, dataset, environment and cold/warm cache state, trace the measured delay to its owning layer, and define a measurable acceptance target.
+5. Before expanding an optimization across pages or infrastructure, use the smallest isolated experiment to demonstrate that the proposed mechanism improves the measured bottleneck while preserving results and authorization.
+6. Before declaring a performance fix verified, compare the same flow under equivalent conditions against the baseline, check data parity and live-update behavior where applicable, and report missing evidence as unverified rather than substituting passing tests or review approval.
 
 ## Dependencies and migrations
 

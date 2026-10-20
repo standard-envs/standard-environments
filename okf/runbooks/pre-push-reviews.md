@@ -85,6 +85,13 @@ that scope separately from test selection. Run tests serially and do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
 surface. Repository-wide test runs remain disabled.
 
+For performance work, apply the Evidence rules in `CLAUDE.md` before implementation
+and retain the baseline, trace, acceptance target and isolated experiment results
+in the PR evidence.
+Verification requires a comparable before/after run of the reported flow, including
+data parity and live updates where applicable; unavailable runtime evidence remains
+unverified even when focused tests and reviews pass.
+
 ## Quiet Codex PR watcher
 
 `scripts/watch_pr.py` polls GitHub through `gh api` without model calls and writes
