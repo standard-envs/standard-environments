@@ -156,8 +156,12 @@ function RunTokens({ metrics, counters = [] }: { metrics?: RetainedMetrics | nul
   const total = input.value !== null && output.value !== null ? input.value + output.value : null;
   const partial = input.partial || output.partial;
   return (
-    <details className="min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output.">
-      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${partial ? " · partial" : ""}`}</summary>
+    <details className="group min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output.">
+      <summary className="inline-flex cursor-pointer list-none items-start gap-1 [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={12} className="mt-1 shrink-0 group-open:hidden" aria-hidden />
+        <ChevronDown size={12} className="mt-1 hidden shrink-0 group-open:block" aria-hidden />
+        {total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${partial ? " · partial" : ""}`}
+      </summary>
       {counts.map(({ label, text }) => <div key={label} className="text-muted">{label}: {text}</div>)}
     </details>
   );
