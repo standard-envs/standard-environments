@@ -128,7 +128,7 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
       if ([401, 403, 404].includes(response.status)) {
         if (zero) invalidateZero(zero);
         setDenial((previous) => previous?.key === key && previous.zero === zero ? previous : { key, zero });
-        setSnapshot((previous) => previous?.key === key ? { ...previous, row: undefined, removedAt: previous.removedAt || Date.now() } : previous);
+        setSnapshot((previous) => previous?.key === key ? { ...previous, row: undefined, removedAt: Math.max(Date.now(), previous.removedAt + 1) } : previous);
       } else if (!response.ok) throw new Error("Renewal unavailable");
       delay = 1000;
     }).catch(() => {

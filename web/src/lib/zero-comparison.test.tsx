@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
-import { useCustomBenchmark } from "@/data/custom-benchmarks-hooks";
+import { customBenchmarkKeys, useCustomBenchmark } from "@/data/custom-benchmarks-hooks";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { comparisonReplica, comparisonRow, COMPARISON_BENCHMARK } from "./zero-comparison.test-support";
@@ -118,6 +118,52 @@ it.each(["removed", "offline replacement"])("enables fresh authorized REST after
   expect(Number.isFinite(state.freshAfter)).toBe(true);
   expect(state.freshAfter).toBeGreaterThan(0);
   expect(detail).toHaveBeenCalledTimes(2);
+});
+
+/** Repeated denials cannot reuse an authorized response cached before the new refusal. */
+it("requires a new REST authorization boundary for every denial after ready data returns", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  const original = context.invalidate;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  try {
+    const replica = comparisonReplica(); context.zero = replica;
+    const detail = vi.spyOn(benchmarkApi, "fetchCustomBenchmark")
+      .mockResolvedValueOnce(customBenchmark({ name: "Initial REST", benchmarkId: COMPARISON_BENCHMARK }))
+      .mockResolvedValueOnce(customBenchmark({ name: "Pre-denial REST", benchmarkId: COMPARISON_BENCHMARK }))
+      .mockImplementation(() => new Promise(() => {}));
+    const view = render(<QueryClientProvider client={client}><RestFallbackProbe /></QueryClientProvider>);
+    // The provider removes its client before cleanup closes it and connection listeners have unsubscribed.
+    const invalidate = vi.fn(() => {
+      context.zero = undefined;
+      view.rerender(<QueryClientProvider client={client}><RestFallbackProbe /></QueryClientProvider>);
+    });
+    context.invalidate = invalidate;
+    await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+    act(() => replica.publish(() => undefined));
+    expect(await screen.findByText("Pre-denial REST")).toBeInTheDocument();
+    let boundary = JSON.parse(screen.getByRole("status").textContent ?? "{}").freshAfter;
+    expect(boundary).toBe(1000);
+    act(() => replica.publish(comparisonRow));
+    for (let denial = 1; denial <= 2; denial++) {
+      const current = context.zero;
+      const calls = detail.mock.calls.length;
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(invalidate).toHaveBeenLastCalledWith(current);
+      const next = JSON.parse(screen.getByRole("status").textContent ?? "{}").freshAfter;
+      expect(screen.queryByText("Pre-denial REST")).not.toBeInTheDocument();
+      expect(next).toBeGreaterThan(boundary);
+      await waitFor(() => expect(client.getQueryState(customBenchmarkKeys.detail(context.userId, COMPARISON_BENCHMARK, next))?.fetchStatus).toBe("fetching"));
+      expect(detail.mock.calls.length).toBeGreaterThan(calls);
+      boundary = next;
+      if (denial === 1) {
+        context.zero = comparisonReplica();
+        await act(async () => { view.rerender(<QueryClientProvider client={client}><RestFallbackProbe /></QueryClientProvider>); });
+        expect(screen.getByText("Synced private benchmark")).toBeInTheDocument();
+      }
+    }
+  } finally { client.clear(); context.invalidate = original; vi.useRealTimers(); }
 });
 
 it("renders canonical ready rows for uppercase benchmark and group UUID routes without REST fallback", () => {

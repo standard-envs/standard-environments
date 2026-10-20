@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -315,80 +316,99 @@ async def comparison_document(
     return document
 
 
-async def prepare_comparison_once(
-    sessions: async_sessionmaker[AsyncSession],
-    resolve: Callable[[str], Awaitable[Principal | None]],
-) -> bool:
-    """Lease one bounded request and atomically publish only its unchanged
-    generation."""
+@dataclass(frozen=True)
+class _ComparisonLease:
+    """Carry the captured request and publication guards across transactions."""
+
+    snapshot_id: UUID
+    lease_id: UUID
+    source_version: int
+    generation: int
+    epoch: int
+    user_id: str
+    selection: ComparisonSelection
+
+
+async def _lease_comparison(session: AsyncSession) -> _ComparisonLease | None:
+    """Lock one eligible request and capture its lease and publication guards."""
     now = datetime.now(UTC)
-    lease = uuid4()
-    async with sessions() as session, session.begin():
-        source_changed = (
-            ComparisonSourceVersion.version != ComparisonRead.source_version
+    lease_id = uuid4()
+    source_changed = ComparisonSourceVersion.version != ComparisonRead.source_version
+    eligible = sa.and_(
+        ComparisonRead.available_at <= now,
+        sa.or_(source_changed, ComparisonRead.attempts < MAX_ATTEMPTS),
+    )
+    selected = await session.execute(
+        sa.select(ComparisonRead, ComparisonSourceVersion.version)
+        .join(
+            ComparisonSourceVersion,
+            ComparisonSourceVersion.benchmark_id == ComparisonRead.benchmark_id,
         )
-        eligible = sa.and_(
-            ComparisonRead.available_at <= now,
-            sa.or_(source_changed, ComparisonRead.attempts < MAX_ATTEMPTS),
+        .where(
+            sa.or_(
+                ComparisonRead.generation > ComparisonRead.published_generation,
+                source_changed,
+            ),
+            ComparisonRead.renewed_at >= now - REQUEST_TTL,
+            eligible,
         )
-        selected = await session.execute(
-            sa.select(ComparisonRead, ComparisonSourceVersion.version)
-            .join(
-                ComparisonSourceVersion,
-                ComparisonSourceVersion.benchmark_id == ComparisonRead.benchmark_id,
-            )
-            .where(
-                sa.or_(
-                    ComparisonRead.generation > ComparisonRead.published_generation,
-                    source_changed,
-                ),
-                ComparisonRead.renewed_at >= now - REQUEST_TTL,
-                eligible,
-            )
-            # Attempts move behind older work; pending writes retain queue position.
-            # New source versions reset retry admission, never its backoff.
-            .order_by(ComparisonRead.available_at, ComparisonRead.snapshot_id)
-            .with_for_update(of=ComparisonRead, skip_locked=True)
-            .limit(1)
-        )
-        result = selected.first()
-        if result is None:
-            return False
-        row, source_version = result
-        if source_version != row.source_version:
-            row.attempts = 0
-            row.source_version = source_version
-            if row.generation == row.published_generation:
-                row.generation += 1
-                row.dirty_since = now
-        row.lease_id = lease
-        row.available_at = now + timedelta(seconds=LEASE_SECONDS)
-        row.attempts += 1
-        snapshot_id, generation, epoch, user_id = (
-            row.snapshot_id,
-            row.generation,
-            row.authorization_epoch,
-            row.user_id,
-        )
-        selection = ComparisonSelection(
+        # Attempts move behind older work; pending writes retain queue position.
+        # New source versions reset retry admission, never its backoff.
+        .order_by(ComparisonRead.available_at, ComparisonRead.snapshot_id)
+        .with_for_update(of=ComparisonRead, skip_locked=True)
+        .limit(1)
+    )
+    result = selected.first()
+    if result is None:
+        return None
+    row, source_version = result
+    if source_version != row.source_version:
+        row.attempts = 0
+        row.source_version = source_version
+        if row.generation == row.published_generation:
+            row.generation += 1
+            row.dirty_since = now
+    row.lease_id = lease_id
+    row.available_at = now + timedelta(seconds=LEASE_SECONDS)
+    row.attempts += 1
+    return _ComparisonLease(
+        snapshot_id=row.snapshot_id,
+        lease_id=lease_id,
+        source_version=source_version,
+        generation=row.generation,
+        epoch=row.authorization_epoch,
+        user_id=row.user_id,
+        selection=ComparisonSelection(
             benchmark_id=row.benchmark_id,
             group_id=row.group_id,
             partition_id=row.partition_id,
             revision=row.revision,
             offset=row.offset,
             candidate_ids=row.candidate_ids,
-        )
+        ),
+    )
+
+
+async def _build_leased_comparison(
+    sessions: async_sessionmaker[AsyncSession],
+    resolve: Callable[[str], Awaitable[Principal | None]],
+    lease: _ComparisonLease,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Build outside queue locks and classify refusal or computation failure."""
     document = None
     failure = None
     try:
         async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            principal = await resolve(user_id)
+            principal = await resolve(lease.user_id)
             if principal is None:
                 raise CustomBenchmarkNotFound("viewer unavailable")
             async with sessions() as session:
                 await session.execute(sa.text("SET LOCAL statement_timeout = '10s'"))
                 document = await comparison_document(
-                    session, principal, selection, source_version=source_version
+                    session,
+                    principal,
+                    lease.selection,
+                    source_version=lease.source_version,
                 )
     except (CustomBenchmarkNotFound, HTTPException, ValueError) as exc:
         failure = "unavailable"
@@ -396,54 +416,75 @@ async def prepare_comparison_once(
     except Exception as exc:
         failure = "failed"
         logger.warning("comparison preparation failed type=%s", type(exc).__name__)
+    return document, failure
+
+
+async def _publish_comparison(
+    session: AsyncSession,
+    lease: _ComparisonLease,
+    document: dict[str, Any] | None,
+    failure: str | None,
+) -> None:
+    """Lock publication dependencies in order and publish only unchanged authority."""
+    # Source writes lock counter then snapshot; parent deletion must finish
+    # before either publication lock, or wait until publication commits.
+    benchmark_id = await session.scalar(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(CustomBenchmark.benchmark_id == lease.selection.benchmark_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    if benchmark_id is None:
+        return
+    current_source_version = await session.scalar(
+        sa.select(ComparisonSourceVersion.version)
+        .where(ComparisonSourceVersion.benchmark_id == benchmark_id)
+        .with_for_update(read=True)
+    )
+    row = await session.scalar(
+        sa.select(ComparisonRead)
+        .where(
+            ComparisonRead.snapshot_id == lease.snapshot_id,
+            ComparisonRead.lease_id == lease.lease_id,
+        )
+        .with_for_update()
+    )
+    if row is None:
+        return
+    current_epoch = await session.scalar(
+        sa.select(SyncAuthorizationEpoch.version).where(
+            SyncAuthorizationEpoch.id == 1, SyncAuthorizationEpoch.enabled.is_(True)
+        )
+    )
+    if (
+        current_source_version == lease.source_version
+        and row.generation == lease.generation
+        and row.authorization_epoch == lease.epoch
+        and current_epoch == lease.epoch
+    ):
+        if document is not None:
+            row.document = document
+            row.state = "ready"
+            row.published_generation = lease.generation
+            row.updated_at = datetime.now(UTC)
+            row.dirty_since = None
+        elif row.document is None:
+            row.state = failure or "failed"
+    row.lease_id = None
+    row.available_at = datetime.now(UTC) + timedelta(seconds=min(60, 2**row.attempts))
+
+
+async def prepare_comparison_once(
+    sessions: async_sessionmaker[AsyncSession],
+    resolve: Callable[[str], Awaitable[Principal | None]],
+) -> bool:
+    """Lease one request and atomically publish only its unchanged generation."""
     async with sessions() as session, session.begin():
-        # Source writes lock counter then snapshot; parent deletion must finish
-        # before either publication lock, or wait until publication commits.
-        benchmark_id = await session.scalar(
-            sa.select(CustomBenchmark.benchmark_id)
-            .where(CustomBenchmark.benchmark_id == selection.benchmark_id)
-            .with_for_update(read=True, key_share=True)
-        )
-        if benchmark_id is None:
-            return True
-        current_source_version = await session.scalar(
-            sa.select(ComparisonSourceVersion.version)
-            .where(ComparisonSourceVersion.benchmark_id == benchmark_id)
-            .with_for_update(read=True)
-        )
-        row = await session.scalar(
-            sa.select(ComparisonRead)
-            .where(
-                ComparisonRead.snapshot_id == snapshot_id,
-                ComparisonRead.lease_id == lease,
-            )
-            .with_for_update()
-        )
-        if row is None:
-            return True
-        current_epoch = await session.scalar(
-            sa.select(SyncAuthorizationEpoch.version).where(
-                SyncAuthorizationEpoch.id == 1, SyncAuthorizationEpoch.enabled.is_(True)
-            )
-        )
-        if (
-            current_source_version == source_version
-            and row.generation == generation
-            and row.authorization_epoch == epoch
-            and current_epoch == epoch
-        ):
-            if document is not None:
-                row.document = document
-                row.state = "ready"
-                row.published_generation = generation
-                row.updated_at = datetime.now(UTC)
-                row.dirty_since = None
-            elif row.document is None:
-                row.state = failure or "failed"
-        row.lease_id = None
-        row.available_at = datetime.now(UTC) + timedelta(
-            seconds=min(60, 2**row.attempts)
-        )
+        lease = await _lease_comparison(session)
+        if lease is None:
+            return False
+    document, failure = await _build_leased_comparison(sessions, resolve, lease)
+    async with sessions() as session, session.begin():
+        await _publish_comparison(session, lease, document, failure)
     return True
 
 
