@@ -58,6 +58,12 @@ HAZARDS = "hazards"
 APPLIES = ("always", "previous", "keyed", "multi_step")
 #: A criterion's kinds: a yes/no judgment, or a rubric graded on its `levels`.
 TYPES = ("binary", "rubric")
+#: Each criterion field's TOML value types, as Reward Kit's judge config reads them; True if required.
+ROW_FIELDS: dict[str, tuple[tuple[type, ...], bool]] = {
+    "dimension": ((str,), True), "type": ((str,), True), "weight": ((int, float), True),
+    "applies": ((str,), True), "description": ((str,), True), "levels": ((list,), False),
+    "source": ((str,), False),
+}  # fmt: skip
 #: A case's machine facts: its target, staged earlier analysis and recorded report.
 CASE = "case.toml"
 #: A case's own criteria rows, in the shared rubric's schema, from the principal's notes on its report.
@@ -126,10 +132,17 @@ def load_case(folder: Path, found: Plugin) -> dict:
 
 def check_row(name: str, row: dict, dimensions: set[str]) -> None:
     """Refuse a criterion row that could not be graded as written."""
+    for field, (kinds, required) in ROW_FIELDS.items():
+        value = row.get(field)
+        if value is None:
+            if required:
+                raise GenerationError(f"criterion {name}: no {field}")
+        elif isinstance(value, bool) or not isinstance(value, kinds):
+            raise GenerationError(
+                f"criterion {name}: {field} {value!r} is not a {' or '.join(k.__name__ for k in kinds)}"
+            )
     if row["dimension"] not in dimensions:
         raise GenerationError(f"criterion {name}: dimension {row['dimension']!r} has no weight in the bundle")
-    if isinstance(row["weight"], bool) or not isinstance(row["weight"], int | float):
-        raise GenerationError(f"criterion {name}: weight {row['weight']!r} is not a number")
     if (row["weight"] < 0) != (row["dimension"] == HAZARDS):
         raise GenerationError(f"criterion {name}: only a {HAZARDS} row has a negative weight, and every one does")
     if row["applies"] not in APPLIES:
@@ -137,7 +150,7 @@ def check_row(name: str, row: dict, dimensions: set[str]) -> None:
     if row["type"] not in TYPES:
         raise GenerationError(f"criterion {name}: type {row['type']!r} is not one of {TYPES}")
     levels = row.get("levels")
-    if levels is not None and not (isinstance(levels, list) and all(isinstance(x, str) for x in levels)):
+    if levels is not None and not all(isinstance(x, str) for x in levels):
         raise GenerationError(f"criterion {name}: levels must be a list of level descriptions")
     if (row["type"] == "rubric") != bool(levels):
         raise GenerationError(f"criterion {name}: a rubric row needs levels, a binary row none")
@@ -339,6 +352,8 @@ def setup_sh(b: dict, found: Plugin, case: dict, plan: dict, *, master: bool = F
     """The first step's setup.sh: what the app's instruction has the analyst do before any agent
     (fetch, stage an earlier analysis's recommendations), the skill's plan and, when the master
     is the first step, its brief."""
+    # Review note (PR 1125): target ids reach this script from case.toml, which snapshot.py writes from
+    # database UUIDs and which is reviewed repo code like this file, so it adds no new way to run a command.
     app, inputs = app_commands(found, case, b), inputs_dir(b, found)
     lines = [app["ra_fetch"]]
     if plan["mode"] != "comparison":

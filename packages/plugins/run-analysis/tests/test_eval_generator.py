@@ -423,7 +423,8 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
         (_row("cited", "analysis", 1.0, source="n"), "already a shared row"),
         (_row("own", "analysis", -1.0, source="n"), "negative"),
         (_row("own", "analysis", 1.0, source="n").replace('type = "binary"', 'type = "rubirc"'), "rubirc"),
-        (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = "low"\n', "list of level"),
+        (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = "low"\n', "levels 'low' is not a list"),
+        (_row("own", "analysis", 1.0, source="n").replace('description = "x"', "description = 3"), "description"),
     ],
 )
 def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: str, message: str) -> None:
@@ -540,6 +541,22 @@ def test_scoring_a_committed_case_only_fetches_its_inputs(tmp_path: Path, monkey
     score.stage("c974dceb", case)
     assert fetched == [case]
     assert {p.name: p.read_bytes() for p in case.iterdir() if p.is_file()} == committed
+
+
+def test_a_baseline_that_was_not_scored_fails_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review (Codex, PR 1125): `score.py --case` exits nonzero when its analysis is not scored, so a
+    workflow step never proceeds as if baseline.json had been written."""
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+
+    def fails(*_args, **_kwargs):
+        """Stand in for a staging, Docker or judge failure."""
+        raise SystemExit("judge failed")
+
+    monkeypatch.setattr(score, "score", fails)
+    argv = ["--analysis", "c974dceb", "--work", str(tmp_path / "w"), "--judge", "claude-code", "--case", str(case)]
+    assert score.main(argv) == 1
+    assert not (case / generate.BASELINE).exists()
 
 
 def test_the_baseline_records_the_cases_own_report_and_its_judge(tmp_path: Path) -> None:

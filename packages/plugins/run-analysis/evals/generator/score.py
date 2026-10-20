@@ -200,17 +200,19 @@ def main(argv: list[str] | None = None) -> int:
     env = judge_env(shared) | {"REWARDKIT_JUDGE": args.judge}
     if args.model:
         env["REWARDKIT_MODEL"] = args.model
+    unscored = 0
     for analysis in args.analysis:
         try:
             reward = score(analysis, args.work.expanduser(), bundle, shared, rows, env, args.case)
         except (subprocess.CalledProcessError, FileNotFoundError, SystemExit, generate.GenerationError) as exc:
             print(analysis, f"not scored: {exc}", flush=True)
+            unscored += 1
             continue
         print(analysis, " ".join(f"{k}={v:.2f}" for k, v in reward.items()), flush=True)
         if args.case:
             write_baseline(args.case, analysis, reward, args.judge, args.model)
             print(f"baseline written to {args.case / generate.BASELINE}", flush=True)
-    return 0
+    return 1 if unscored else 0
 
 
 if __name__ == "__main__":
