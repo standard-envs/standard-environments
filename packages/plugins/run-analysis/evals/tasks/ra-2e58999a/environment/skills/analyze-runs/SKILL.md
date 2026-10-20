@@ -50,15 +50,15 @@ If either is missing, stop and point the user at the plugin README. An app job u
 
 3. **Ask before starting agents.** Show the user the plan's `downloaded_files` and `downloaded_bytes`, and `total_agents` with its breakdown (`capability_group_agents`, `master_agents`). Continue only on a yes (or with `--yes`). If `total_agents` is 0, skip to step 7.
 
-4. **One agent per brief.** The plan's `agents` lists every task brief in order with its capability: a group's pending tasks are cut into briefs of at most 12, so a large group has several (`tasks-<capability>-<n>.md`). Each agent, on the chosen model, works through its brief's tasks one at a time. Start exactly the agents the plan lists, never more, and run at most three at once. For each capability in the plan's `groups`:
+4. **One agent per brief.** The plan's `agents` lists every task brief in order with its capability: a group's pending tasks are cut into briefs of at most 12, so a large group has several (`tasks-<capability>-<n>.md`). Each agent, on the chosen model, works through its brief's tasks one at a time. Start exactly the agents the plan lists for task work, never more, and run at most three at once; the only other agents are those named below for reports. For each capability in the plan's `groups`:
 
    - For each entry of `agents` with this capability, in order, start an agent with only this prompt: `Read <brief path> and do exactly what it says.` When it returns, run `python3 S/ra_check.py --out <out> --json` and report any problem for that brief's tasks.
-   - Then, unless this is one job, run `python3 S/ra_report.py groups --out <out> --capability <capability> --json`. If it returns a brief, send it to the group's last agent, or start a new one if it has closed, with `Read <brief path> and do exactly what it says.` A group with no task work but stale reports starts its agent on this brief directly.
+   - Then, unless this is one job, run `python3 S/ra_report.py groups --out <out> --capability <capability> --json`. If it returns a brief, send it to the group's last agent with `Read <brief path> and do exactly what it says.` Only when the host cannot resume that agent, start one fresh agent for this brief alone, at most one per group. A group with no task work but stale reports starts its agent on this brief directly (the plan counts it).
    - When the group's last agent has finished its reports, the group is done. A task left without a valid analysis is named in your final report; it is never handed to another agent.
    - When an agent has finished its briefs, it is done. Do not message it again.
    - Agents write every file under a `draft-` name, because Claude Code refuses subagent writes to names like `summary.md`; the next `ra_check.py` or `ra_report.py` step moves each draft to its final name. If a write is still refused, have the agent return the file as text and save it at its draft path; never let it write through Bash instead.
 
-   Do not fix an analysis yourself. Without `--yes`, do not re-brief automatically: tell the user which tasks are invalid and that running this skill again re-briefs only those.
+   Do not fix an analysis yourself, and never re-brief automatically, with or without `--yes`: tell the user which tasks are invalid and that running this skill again re-briefs only those.
 
 5. (Folded into step 4: the group's own agent writes its reports.)
 

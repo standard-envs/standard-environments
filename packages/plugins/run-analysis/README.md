@@ -40,7 +40,8 @@ The skill runs the scripts below in order, shows how much was downloaded and how
 it would start, and waits for a yes before starting any.
 The plan cuts each capability group's pending tasks into briefs of at most 12 and starts one
 agent per brief, each analyzing its tasks one at a time; the group's last agent writes the
-group's reports, and one more agent writes the master summary. The plan's agent count is final:
+group's reports, and, except for one job, one more agent writes the master summary. The plan's
+agent count is final:
 a task left without a valid analysis is named in the report, never handed to another agent.
 
 | Script | What it does | Exit codes |

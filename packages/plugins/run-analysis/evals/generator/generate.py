@@ -29,6 +29,7 @@ from functools import partial
 from pathlib import Path
 from typing import IO
 
+from ge_core.harbor.task_instruction import MAX_DECLARED_STEPS
 from ge_core.plugin_exec import MAX_REPORT_BYTES, MAX_REPORT_FILE_BYTES, MAX_REPORT_FILES, REPORT_FILE_LIMITS
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 
@@ -261,6 +262,8 @@ def steps(plan: dict) -> list[dict]:
         if not briefs:
             raise GenerationError(f"capability group {capability!r} has no task brief in the plan")
         for number, brief in enumerate(briefs, 1):
+            if not re.fullmatch(rf"tasks-{re.escape(capability)}(-[0-9]+)?\.md", brief):
+                raise GenerationError(f"brief {brief!r} is not one of group {capability!r}'s")
             name = "group-" + brief.removeprefix("tasks-").removesuffix(".md")
             found.append({"name": name, "kind": "group", "capability": capability, "brief": brief,
                           "reports": number == len(briefs)})  # fmt: skip
@@ -268,6 +271,8 @@ def steps(plan: dict) -> list[dict]:
         found.append({"name": "master", "kind": "master"})
     if not found:
         raise GenerationError("the plan names no agent, so the task would have no step")
+    if len(found) > MAX_DECLARED_STEPS:
+        raise GenerationError(f"the plan names {len(found)} agents; Harbor admits at most {MAX_DECLARED_STEPS} steps")
     return found
 
 

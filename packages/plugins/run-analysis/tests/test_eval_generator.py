@@ -379,6 +379,25 @@ def test_a_brief_check_scores_only_its_own_tasks_and_never_an_empty_brief(tmp_pa
     assert json.loads((logs / "reward.json").read_text()) == {"reward": reward}
 
 
+def test_a_brief_name_that_is_not_its_groups_is_refused() -> None:
+    """Review (Actions, PR 1129): a brief name becomes a step folder, so one that is not
+    `tasks-<group>.md` or `tasks-<group>-<n>.md` (a path, another group's) stops generation."""
+    for brief in ("tasks-../../x.md", "tasks-b-1.md", "notes.md"):
+        with pytest.raises(generate.GenerationError, match="brief"):
+            generate.steps(_plan(["a"]) | {"agents": [{"capability": "a", "brief": brief}]})
+
+
+def test_a_plan_with_more_agents_than_harbor_admits_steps_is_refused() -> None:
+    """Review (Codex, PR 1129): Harbor admits at most MAX_DECLARED_STEPS steps, so a plan whose
+    briefs and master exceed it stops generation instead of writing a task Harbor refuses."""
+    from ge_core.harbor.task_instruction import MAX_DECLARED_STEPS
+
+    agents = [{"capability": "a", "brief": f"tasks-a-{n}.md"} for n in range(1, MAX_DECLARED_STEPS + 1)]
+    with pytest.raises(generate.GenerationError, match="steps"):
+        generate.steps(_plan(["a"]) | {"agents": agents})
+    assert len(generate.steps(_plan(["a"]) | {"agents": agents[:-1]})) == MAX_DECLARED_STEPS
+
+
 def test_a_capability_that_cannot_name_a_step_folder_is_refused() -> None:
     """A group key becomes a folder under steps/, so one with a path character stops generation."""
     with pytest.raises(generate.GenerationError, match="step folder"):
