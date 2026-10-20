@@ -234,7 +234,7 @@ async def target_options(
             raise HTTPException(
                 503, "GitHub repositories are not configured on this deployment"
             )
-        sources = await prompt_sources(db, principal, benchmark_id, github)
+        sources, skill_roots = await prompt_sources(db, principal, benchmark_id, github)
         return (
             [
                 {
@@ -244,7 +244,7 @@ async def target_options(
                     "paths": list(sources),
                     "source_paths": sources,
                     "default_paths": await prompt_default_paths(
-                        db, principal, benchmark_id, sources
+                        db, principal, benchmark_id, sources, skill_roots=skill_roots
                     ),
                 }
             ]

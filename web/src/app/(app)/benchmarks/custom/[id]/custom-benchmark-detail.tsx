@@ -404,6 +404,9 @@ function CustomBenchmarkDetailView({
                 inline
                 benchmarkId={benchmarkId}
                 availableTasks={(members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
+                availableTasksPending={!members.data && members.isPending}
+                availableTasksError={!members.data ? members.error?.message : undefined}
+                onRetryAvailableTasks={() => void members.refetch()}
               />
             </div>
           ) : null}

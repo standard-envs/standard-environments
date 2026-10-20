@@ -12,7 +12,7 @@ import {
 import * as qa from "@/data/task-qa-client";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { PromptsWorkspace } from "./prompts-workspace";
-import { createPromptWorkspaceTestFixture, SKILL } from "./prompts-workspace.test-support";
+import { createPromptWorkspaceTestFixture, SKILL, twoTasks } from "./prompts-workspace.test-support";
 
 let row: qa.QaSession;
 let notify: Parameters<typeof qa.qaStream>[2];
@@ -59,6 +59,68 @@ it("refreshes mounted Task QA selections after a successful Prompts view save", 
     await waitFor(() => expect(fixture.savedOpen("benchmark")).toEqual([]));
     await waitFor(() => expect(within(controls).getAllByLabelText(SKILL).every((input) => !(input as HTMLInputElement).checked)).toBe(true));
     expect(screen.getByText("Saved sources for future messages · 0 files allow prompt proposals")).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+/** QA Apply refreshes saved Prompts ticks and the mounted refinement defaults in the same cache. */
+it("refreshes mounted Prompts and refinement defaults after applying a QA prompt selection", async () => {
+  const support = "src/plugin/skills/review-orchestrator/references/checklist.md";
+  const fixture = createPromptWorkspaceTestFixture();
+  fixture.reset();
+  const listing = twoTasks();
+  fixture.state.listing = { ...listing, skills: [{ ...listing.skills[0]!, files: [
+    ...listing.skills[0]!.files, { ...listing.skills[0]!.files[0]!, path: support },
+  ] }] };
+  fixture.remember([SKILL, support], "benchmark");
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], context: { ...context, editable_paths: [SKILL, support], prompt_selection: [SKILL, support] } };
+  let targetReads = 0;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [row] };
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path === "/sessions/session") return row;
+    if (path.endsWith("/prompts")) return [{ path: SKILL }, { path: support }];
+    if (path.endsWith("/refinement-targets")) {
+      targetReads += 1;
+      return [{ key: "prompts", prompt_workspace: true, paths: [SKILL, support],
+        default_paths: fixture.savedOpen("benchmark"), label: "Prompts" }];
+    }
+    if (path === "/sessions/session/context" && method === "PUT") {
+      const selected = (body as { context: qa.QaContext }).context;
+      fixture.remember(selected.editable_paths, "benchmark");
+      row = { ...row, context: { ...selected, prompt_selection: selected.editable_paths }, context_revision: row.context_revision + 1 };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  try {
+    mount("benchmark");
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+    const controls = screen.getByRole("complementary", { name: "Task QA controls" });
+    await waitFor(() => expect(within(controls).getAllByLabelText(support)).toHaveLength(2));
+    const workspace = render(<QueryClientProvider client={queryClient}>
+      <PromptsWorkspace benchmarkId="benchmark" devUserId="admin" onLaunched={vi.fn()} />
+    </QueryClientProvider>);
+    const prompts = within(workspace.container);
+    expect(await prompts.findByRole("checkbox", { name: support })).toBeChecked();
+    const listingReads = fixture.state.calls.filter((call) => call.url.endsWith("/prompts")).length;
+    const previousTargetReads = targetReads;
+    await user.click(within(controls).getByText("Prompt proposal access (2 files)"));
+    const access = within(controls).getByText("Prompt proposal access (2 files)").closest("details")!;
+    await user.click(within(access).getByLabelText(support));
+    await user.click(within(controls).getByRole("button", { name: "Apply selection" }));
+
+    await waitFor(() => expect(prompts.getByRole("checkbox", { name: support })).not.toBeChecked());
+    await waitFor(() => expect(within(controls).getAllByLabelText(support).every((input) => !(input as HTMLInputElement).checked)).toBe(true));
+    expect(prompts.getByRole("checkbox", { name: SKILL })).toBeChecked();
+    expect(targetReads).toBeGreaterThan(previousTargetReads);
+    expect(fixture.state.calls.filter((call) => call.url.endsWith("/prompts")).length).toBeGreaterThan(listingReads);
+    expect(row.context.prompt_selection).toEqual([SKILL]);
   } finally {
     vi.unstubAllGlobals();
   }

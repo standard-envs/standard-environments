@@ -1,0 +1,50 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:29Z"
+  kind: reread
+  status: pass
+  method: "Read target_options, prompt_sources and prompt_default_paths, the shared root helper, QaContext schema and OpenAPI field, real target GETs and nonrepository create/update boundary cases against both changed selection sections. The known baseline candidateIds metadata drift remains outside this fix."
+  details: "Forward actual skill roots to refinement targets, bound prompt_selection at200paths and retain saved support-file choices."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:29Z"
+  kind: reread
+  status: pass
+  method: "Read target_options, prompt_sources and prompt_default_paths, the shared root helper, QaContext schema and OpenAPI field, real target GETs and nonrepository create/update boundary cases against both changed selection sections. The known baseline candidateIds metadata drift remains outside this fix."
+  details: "Forward actual skill roots to refinement targets, bound prompt_selection at200paths and retain saved support-file choices."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the generated OpenAPI diff: the only committed schema change is QaContext.prompt_selection.maxItems200. These dependent notes were not reread; no run, authoring, publication, auth or agent roster behavior changes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the generated OpenAPI diff: the only committed schema change is QaContext.prompt_selection.maxItems200. These dependent notes were not reread; no run, authoring, publication, auth or agent roster behavior changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the generated OpenAPI diff: the only committed schema change is QaContext.prompt_selection.maxItems200. These dependent notes were not reread; no run, authoring, publication, auth or agent roster behavior changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the generated OpenAPI diff: the only committed schema change is QaContext.prompt_selection.maxItems200. These dependent notes were not reread; no run, authoring, publication, auth or agent roster behavior changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the generated OpenAPI diff: the only committed schema change is QaContext.prompt_selection.maxItems200. These dependent notes were not reread; no run, authoring, publication, auth or agent roster behavior changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-stack-02-api-review"
+  at: "2026-10-20T21:22:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the generated OpenAPI diff: the only committed schema change is QaContext.prompt_selection.maxItems200. These dependent notes were not reread; no run, authoring, publication, auth or agent roster behavior changes."

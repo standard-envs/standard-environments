@@ -722,7 +722,10 @@ run, so it has no caller.
 
 Admins can discuss selected tasks, terminal runs and ready analyses in the private
 benchmark's Task QA tab, after Prompts. Opening it loads member choices and shows
-the chat inline. The workspace stays mounted when switching tabs, preserving the
+the chat inline with their loading or retry state; task-based conversation creation waits for that read
+instead of freezing an unresolved empty member list. Oversized run evidence stays
+staged in a pre-create picker until an explicit selection fits the published limits.
+The workspace stays mounted when switching tabs, preserving the
 conversation; `?view=qa` opens it directly for admins and falls back to Tasks for other users. Selected prompt proposals require
 exact-diff approval; comparisons use the existing launcher with fixed model and
 judge settings. Public benchmark pages are unchanged. See

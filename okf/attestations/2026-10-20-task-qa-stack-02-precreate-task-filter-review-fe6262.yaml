@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-02-precreate-task-filter-review"
+  at: "2026-10-20T21:27:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read pre-create task-scope semantics against workspace initial task snapshot and GroupPicker task filters. Model-only narrowing retains initial tasks; explicit task selection narrows task_ids and All tasks restores initial scope. The explicit-task test failed before correction and both narrowing cases pass; scoped ESLint and project tsc pass. Other architecture sections and browser behavior were not re-verified."
+  details: "Explicit task filters control the new session scope while model-only narrowing preserves current tasks and prompt fields."

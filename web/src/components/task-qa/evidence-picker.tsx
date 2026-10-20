@@ -9,7 +9,8 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
-import { GroupPicker, MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, executionIdentityCount, taskScope, clearRunEvidence } from "./group-picker";
+import { GroupPicker } from "./group-picker";
+import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, executionIdentityCount, taskScope, clearRunEvidence } from "./evidence-selection";
 import type { TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 import { AnalyzeSelection } from "./analyze-selection";
