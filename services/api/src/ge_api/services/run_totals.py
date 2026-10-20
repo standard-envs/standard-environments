@@ -138,14 +138,21 @@ async def _configuration_totals(
 
 
 async def _grade_counts(
-    session: AsyncSession, trial_ids: Sequence[UUID]
+    session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
 ) -> dict[UUID, int]:
-    """How many grades each listed trial's run has, where it has more than one."""
+    """How many grades the viewer may see on each listed trial's run, where more
+    than one; a grade from a job the viewer cannot read is not counted."""
     count = sa.func.count(TrialGrade.grade_trial_id)
     rows = await session.execute(
         sa.select(TrialOutcome.trial_id, count)
         .join(TrialGrade, TrialGrade.run_trial_id == TrialOutcome.root_trial_id)
-        .where(TrialOutcome.trial_id == sa.any_(_uuids(trial_ids)))
+        .join(Trial, Trial.trial_id == TrialGrade.grade_trial_id)
+        .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
+        .where(
+            TrialOutcome.trial_id == sa.any_(_uuids(trial_ids)),
+            job_visible_to(principal),
+            trial_visible_to(principal),
+        )
         .group_by(TrialOutcome.trial_id)
         .having(count > 1)
     )
@@ -187,7 +194,7 @@ async def task_run_totals(
     versions = list({row.task.task_id for row in rows if row.task is not None})
     trial_ids = [trial_id for row in rows for trial_id in row.trial_ids]
     totals = await _configuration_totals(session, principal, versions)
-    grades = await _grade_counts(session, trial_ids) if trial_ids else {}
+    grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     states = await _family_states(
         session, [task_id for task_id in pages if pages[task_id]]
     )

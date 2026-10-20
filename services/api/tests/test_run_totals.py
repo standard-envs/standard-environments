@@ -159,3 +159,32 @@ async def test_queued_and_failed_families_are_flagged(client, session, users):
     )
     await session.flush()
     assert (await _page(client, task, OWNER, 20))["scores_stale"] is True
+
+
+async def test_a_regrade_the_viewer_cannot_see_is_not_counted(client, session, users):
+    """A stranger's owner-only regrade between two visible grades adds nothing."""
+    task, group = await _public_family(session)
+    _job, original = await _trial(session, group, task, reward=0.2)
+    now = datetime.now(UTC)
+    hidden_job, hidden = await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=0.5,
+        status=RunStatus.SUCCEEDED,
+        at=now - timedelta(hours=1),
+    )
+    hidden_job.submitted_by = STRANGER
+    hidden_job.harbor_job_config = {"owner_only": True}
+    hidden.submitted_by = STRANGER
+    hidden.owner_only = True
+    _latest_job, latest = await _regrade(
+        session, group, task, original, reward=0.9, status=RunStatus.SUCCEEDED, at=now
+    )
+    await session.flush()
+    await _project(session, task)
+
+    page = await _page(client, task, OWNER, 20)
+
+    assert page["grade_counts"] == {str(latest.trial_id): 2}

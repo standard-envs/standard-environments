@@ -1617,7 +1617,9 @@ details and validity; collecting agent usage does not make the grader complete.
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
 `job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
 families through its trials), and every grade a row in `trial_grades`, rebuilt per task family by the
-score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The rows are
+score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The first reader is
+`POST /runs/by-tasks`, whose per-configuration totals and grade counts are summed from these rows
+(`run-submission.md`, Read-only bulk task results). The rows are
 derived and never edited: `eligible` is the same expression the community leaderboard
 uses (`eligible_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
