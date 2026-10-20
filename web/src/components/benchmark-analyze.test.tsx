@@ -1400,7 +1400,7 @@ it("renders bare Analyze from a ready synced page and streams numeric updates wi
   act(() => replica.publish((args) => ({ ...comparisonRow(args, 120, 81, 1, "dev-contributor"), generation: 2 })));
   expect(screen.getByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
   act(() => replica.publish((args) => comparisonRow(args, 240, 82, 2, "dev-contributor")));
-  expect(screen.queryByText("Input tokens (includes cache): 120 (1/1 complete)")).not.toBeInTheDocument();
+  expect(screen.getByText("Input tokens (includes cache): 120 (1/1 complete)")).toBeInTheDocument();
   expect(await screen.findByText("Input tokens (includes cache): 240 (1/1 complete)")).toBeInTheDocument();
   expect(screen.getByText(/of 82/)).toBeInTheDocument();
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
@@ -1477,4 +1477,48 @@ it.each(["mounted", "first-seen"])("discards accumulated live pages when a new g
   expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
   await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
+});
+
+/** Source publications keep an unchanged viewed report and its existing authorized query state. */
+it("keeps an open GE Analyze report through an unchanged-evidence live publication without extra REST", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const replica = comparisonReplica((args) => comparisonRow(args, 120, groupPage.total, 1, "dev-contributor"));
+  synced.zero = replica;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const user = userEvent.setup();
+  mount("custom", client);
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click((await screen.findAllByRole("button", { name: "View analysis" }))[0]);
+  const heading = await screen.findByRole("heading", { name: "gpt-6-luna · codex@0.162.1 · xhigh" });
+  await screen.findByRole("button", { name: "Use recommendations" });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const reads = [vi.mocked(fetchAnalyses).mock.calls.length, vi.mocked(fetchAnalysis).mock.calls.length, vi.mocked(fetchAnalysisFile).mock.calls.length];
+  const reportKeys = client.getQueriesData({ queryKey: ["analyze-metrics"] }).map(([key]) => key);
+  await act(async () => replica.publish((args) => comparisonRow(args, 240, groupPage.total, 2, "dev-contributor")));
+  expect(heading).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use recommendations" })).toBeInTheDocument();
+  expect(client.getQueriesData({ queryKey: ["analyze-metrics"] }).map(([key]) => key)).toEqual(reportKeys);
+  expect([vi.mocked(fetchAnalyses).mock.calls.length, vi.mocked(fetchAnalysis).mock.calls.length, vi.mocked(fetchAnalysisFile).mock.calls.length]).toEqual(reads);
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+});
+
+/** A changed trial set cannot retain the previous row's Metrics while its replacement projects. */
+it("hides old synced Metrics when a source publication changes the row trial evidence", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  synced.zero = replica;
+  mount("custom");
+  await screen.findByText("Input tokens (includes cache): 120 (1/1 complete)");
+  act(() => replica.publish((args) => {
+    const row = comparisonRow(args, 240, 81, 2, "dev-contributor");
+    return { ...row, document: { ...row.document, page: { ...row.document.page, items: row.document.page.items.map((item, index) => index === 0
+      ? { ...item, evidence: item.evidence.map((evidence, offset) => offset === 0 ? { ...evidence, trial_id: "66666666-6666-4666-8666-666666666666" } : evidence) } : item) } } };
+  }));
+  expect(screen.queryByText("Input tokens (includes cache): 120 (1/1 complete)")).not.toBeInTheDocument();
+  expect(await screen.findByText("Input tokens (includes cache): 240 (1/1 complete)")).toBeInTheDocument();
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });

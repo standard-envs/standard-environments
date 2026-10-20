@@ -639,19 +639,20 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and an edited group or a Refresh starts over, so a row the leaderboard dropped is not kept.
   const [refreshes, setRefreshes] = useState(0);
-  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, group.live.document?.source_version, refreshes]);
+  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
+  const pagesKey = JSON.stringify([comparisonKey, group.live.document?.source_version]);
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
   // its box keeps at least a screen's height while a row is viewed, so that scroll can reach it.
   useEffect(() => { if (viewed) viewedReport.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [viewed]);
   const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; pages: ReadonlyMap<number, Candidate[]> }>({ key: "", shown: [], pages: new Map() });
-  if (custom && groupRows && group.query.data && (paged.key !== comparisonKey || paged.shown !== shown)) {
-    const pages = new Map(paged.key === comparisonKey ? paged.pages : []);
+  if (custom && groupRows && group.query.data && (paged.key !== pagesKey || paged.shown !== shown)) {
+    const pages = new Map(paged.key === pagesKey ? paged.pages : []);
     pages.set(group.query.data.offset, shown);
-    setPaged({ key: comparisonKey, shown, pages });
+    setPaged({ key: pagesKey, shown, pages });
   }
-  const flat = custom ? [...new Map([...(paged.key === comparisonKey ? paged.pages.values() : []), shown].flat().map((c) => [c.id, c] as const)).values()] : shown;
+  const flat = custom ? [...new Map([...(paged.key === pagesKey ? paged.pages.values() : []), shown].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
