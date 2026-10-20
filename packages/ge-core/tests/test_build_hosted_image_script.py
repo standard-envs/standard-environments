@@ -852,37 +852,8 @@ def test_web_build_forwards_only_declared_public_build_arguments(
     )
 
 
-def test_web_stages_zero_sources_required_by_client_and_route_tests(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """The web build context includes client and route-test Zero imports."""
-    mod = _load()
-    paths: list[str] = []
-
-    def archive(context: Path, *selected: str) -> None:
-        """Record the source paths selected for the real git archive."""
-        assert context == tmp_path
-        paths.extend(selected)
-
-    monkeypatch.setattr(mod, "_archive", archive)
-    mod._stage_web(tmp_path)
-    assert [path for path in paths if path.startswith("services/zero")] == [
-        "services/zero/src/schema.ts",
-        "services/zero/src/queries.ts",
-        "services/zero/src/comparison.ts",
-        "services/zero/src/handler.ts",
-        "services/zero/src/body.ts",
-    ]
-    build = (WEB_IMAGE / "Dockerfile").read_text()
-    assert (
-        "COPY services/zero/src/schema.ts services/zero/src/queries.ts "
-        "services/zero/src/comparison.ts services/zero/src/handler.ts "
-        "services/zero/src/body.ts /repo/services/zero/src/" in build
-    )
-    assert "ln -s /repo/web/node_modules /repo/services/zero/node_modules" in build
-    assert build.index("COPY services/zero/") < build.index("RUN pnpm build")
-
-    repo = mod.REPO_ROOT
+def _zero_route_dependencies(repo: Path) -> set[str]:
+    """Collect Zero sources reached by the authorization route test imports."""
     zero_src = repo / "services/zero/src"
     route_test = repo / "web/src/app/api/zero/authorize/route.test.ts"
     authorize_dir = route_test.parent
@@ -925,11 +896,44 @@ def test_web_stages_zero_sources_required_by_client_and_route_tests(
             ):
                 pending.append(resolved)
 
-    required = {
+    return {
         path.relative_to(repo).as_posix()
         for path in reachable
         if path.is_relative_to(zero_src)
     }
+
+
+def test_web_stages_zero_sources_required_by_client_and_route_tests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The web build context includes client and route-test Zero imports."""
+    mod = _load()
+    paths: list[str] = []
+
+    def archive(context: Path, *selected: str) -> None:
+        """Record the source paths selected for the real git archive."""
+        assert context == tmp_path
+        paths.extend(selected)
+
+    monkeypatch.setattr(mod, "_archive", archive)
+    mod._stage_web(tmp_path)
+    assert [path for path in paths if path.startswith("services/zero")] == [
+        "services/zero/src/schema.ts",
+        "services/zero/src/queries.ts",
+        "services/zero/src/comparison.ts",
+        "services/zero/src/handler.ts",
+        "services/zero/src/body.ts",
+    ]
+    build = (WEB_IMAGE / "Dockerfile").read_text()
+    assert (
+        "COPY services/zero/src/schema.ts services/zero/src/queries.ts "
+        "services/zero/src/comparison.ts services/zero/src/handler.ts "
+        "services/zero/src/body.ts /repo/services/zero/src/" in build
+    )
+    assert "ln -s /repo/web/node_modules /repo/services/zero/node_modules" in build
+    assert build.index("COPY services/zero/") < build.index("RUN pnpm build")
+
+    required = _zero_route_dependencies(mod.REPO_ROOT)
     assert {"services/zero/src/handler.ts", "services/zero/src/body.ts"} <= required
     staged = {path for path in paths if path.startswith("services/zero/src/")}
     copied = set(
