@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from uuid import UUID
 
@@ -59,6 +60,46 @@ def test_prompts_from_picks_runs_picked_skill_files_as_skill_folders() -> None:
         skills=[SKILLS, "src/plugin/skills/review-orchestrator"],
         files=[TEMPLATE],
     )
+
+
+@pytest.mark.parametrize("escaped", [False, True])
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_instruction_output_budget_counts_json_bytes_without_truncation(
+    client, session, users, repo, monkeypatch, escaped, overflow
+) -> None:
+    """Count escaped UTF-8 arrays separately and refuse whole over-budget lists."""
+    from ge_api import prompt_listing_limits as limits
+
+    if escaped:
+        repo.folders = {
+            path.replace("alpha", 'álpha"quoted'): folder
+            for path, folder in repo.folders.items()
+        }
+        repo.install()
+    benchmark, _ = await _linked(client, repo)
+    original = await _listing(client, benchmark)
+    assert original.status_code == 200, original.text
+    tasks = original.json()["tasks"]
+    size = sum(
+        len(
+            json.dumps(
+                task["instruction_paths"], ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        )
+        for task in tasks
+    )
+    monkeypatch.setattr(
+        limits, "MAX_INSTRUCTION_PATH_JSON_BYTES", size - int(overflow), raising=False
+    )
+    response = await _listing(client, benchmark)
+    if overflow:
+        assert response.status_code == 409, response.text
+        assert "output" in response.json()["detail"]
+        assert "tasks" not in response.json()
+        monkeypatch.setattr(limits, "MAX_INSTRUCTION_PATH_JSON_BYTES", size)
+        response = await _listing(client, benchmark)
+    assert response.status_code == 200, response.text
+    assert response.json()["tasks"] == tasks
 
 
 async def test_listing_batches_authorization_and_bounds_manifest_reads(
