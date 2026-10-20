@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from uuid import UUID
 
@@ -165,9 +166,15 @@ async def prepare_repo_read(
     )
 
 
-async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
+async def fetch_repo_read(
+    prepared: RepoReadInput, github: GithubApp, *, admitted: bool = False
+) -> RepoRead:
     """Fetch authorized GitHub reports under admission without opening a DB session."""
-    with listing_limits.listing_slot(prepared.principal_id):
+    with (
+        nullcontext()
+        if admitted
+        else listing_limits.listing_slot(prepared.principal_id)
+    ):
         return await _fetch_repo_read(prepared, github)
 
 

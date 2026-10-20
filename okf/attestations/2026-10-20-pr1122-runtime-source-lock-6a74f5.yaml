@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-runtime-source-lock"
+  at: "2026-10-20T19:10:19Z"
+  kind: reread
+  status: pass
+  method: "Read the prompt discovery and comparison sections against the runtime broker, shared detached prompt reads, approval wrapper, source/import locks and overlay commit boundaries; other sections were not reread."
+  details: "Document detached runtime metadata and verified bases, fresh runtime fences, read-result lock ordering, and comparison preflight/final revalidation while retaining commit-before-stream overlays."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-runtime-source-lock"
+  at: "2026-10-20T19:10:19Z"
+  kind: reread
+  status: pass
+  method: "Read the prompt discovery and comparison sections against the runtime broker, shared detached prompt reads, approval wrapper, source/import locks and overlay commit boundaries; other sections were not reread."
+  details: "Document detached runtime metadata and verified bases, fresh runtime fences, read-result lock ordering, and comparison preflight/final revalidation while retaining commit-before-stream overlays."

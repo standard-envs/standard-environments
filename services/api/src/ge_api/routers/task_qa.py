@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 from uuid import UUID
@@ -11,7 +12,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
-from ge_api.db.tables.task_qa import TaskQaTurn
+from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.deps import (
     Admin,
     ApiConfig,
@@ -55,6 +56,7 @@ from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaAnalyzeSelection,
     QaEvidenceChoices,
+    QaPropose,
     QaRuntimeEvent,
     QaToolCall,
 )
@@ -167,9 +169,8 @@ async def runtime_tool(
 ) -> Any:
     """A container capability grants only this active turn's registered tool set."""
     writes_proposal = body.name == "prepare_proposal"
-    row = await broker_session(
-        db, session_id, generation, x_qa_capability, lock=writes_proposal
-    )
+    prompt_call = body.name in PROMPT_TOOLS
+    row = await broker_session(db, session_id, generation, x_qa_capability, lock=False)
     principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
     if principal is None:
         raise HTTPException(403, "Conversation owner is inactive")
@@ -178,12 +179,63 @@ async def runtime_tool(
     turn = await db.get(TaskQaTurn, body.turn_id)
     _active_tool_turn(turn, session_id)
     assert turn is not None
+    inputs = None
+    state = None
+    if prompt_call:
+        from ge_api.services import prompt_workspaces as workspace
+        from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
+
+        state = _runtime_prompt_state(row, turn)
+        await authorize_context(db, principal, row.benchmark_id, turn.context)
+        try:
+            paths = (
+                {body.arguments["path"]}
+                if body.name == "read_prompt"
+                else {
+                    change.path
+                    for change in QaPropose.model_validate(body.arguments).changes
+                }
+                if writes_proposal
+                else set()
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            raise HTTPException(422, "Invalid evidence tool arguments") from exc
+        source_identity = (
+            await workspace.read_prompt_source_identity(db, row.benchmark_id)
+            if row.benchmark_id is not None
+            else None
+        )
+        inputs = await prepare_prompt_inputs(
+            db,
+            services.storage,
+            principal,
+            github,
+            row,
+            turn.context,
+            paths.intersection(turn.context.get("editable_paths", [])),
+            source_identity=source_identity,
+        )
+        db.expire_all()
+        row = await broker_session(
+            db, session_id, generation, x_qa_capability, lock=writes_proposal
+        )
+        principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
+        if principal is None:
+            raise HTTPException(403, "Conversation owner is inactive")
+        await runtime_allowed(db, row, principal)
+        await session_for(db, principal, session_id)
+        turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
+        _active_tool_turn(turn, session_id)
+        assert turn is not None
+        if _runtime_prompt_state(row, turn) != state:
+            raise HTTPException(409, "Conversation changed; retry the prompt tool")
     if not writes_proposal:
         db.expunge(turn)
     try:
         if body.name in PROMPT_TOOLS:
             from ge_api.services.task_qa_proposals import prompt_tool
 
+            assert inputs is not None
             result = await prompt_tool(
                 db,
                 services.storage,
@@ -193,6 +245,7 @@ async def runtime_tool(
                 turn,
                 body.name,
                 body.arguments,
+                inputs,
             )
         else:
             tools = QaTools(db, principal, row, turn, run_reads(services, config))
@@ -201,15 +254,42 @@ async def runtime_tool(
         raise HTTPException(422, "Invalid evidence tool arguments") from exc
     if not writes_proposal:
         # Reads hold no session lock during storage I/O; fence again before returning.
+        if prompt_call:
+            await db.commit()
+            db.expire_all()
         row = await broker_session(db, session_id, generation, x_qa_capability)
+        if prompt_call:
+            principal = await DatabasePrincipalRepository.read_principal(
+                db, row.owner_id
+            )
+            if principal is None:
+                raise HTTPException(403, "Conversation owner is inactive")
+            await session_for(db, principal, session_id)
         await runtime_allowed(db, row, principal)
         current = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
         _active_tool_turn(current, session_id)
         assert current is not None
+        if prompt_call and _runtime_prompt_state(row, current) != state:
+            raise HTTPException(409, "Conversation changed; retry the prompt tool")
         current.evidence = current.evidence + [
             source for source in turn.evidence if source not in current.evidence
         ]
     return result
+
+
+def _runtime_prompt_state(row: TaskQaSession, turn: TaskQaTurn) -> str:
+    """Bind detached prompt fetches to their original conversation and turn scope."""
+    return json.dumps(
+        [
+            row.owner_id,
+            row.benchmark_id,
+            row.context_revision,
+            row.context,
+            turn.context,
+        ],
+        sort_keys=True,
+        default=str,
+    )
 
 
 def _active_tool_turn(turn: TaskQaTurn | None, session_id: UUID) -> None:

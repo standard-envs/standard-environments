@@ -161,7 +161,14 @@ and saves, preserving canonical renames and legacy import naming within final ap
 Prepared reads still prefer current workspace edits and instruction draft revisions;
 a missing prepared committed blob refuses approval instead of making a remote call.
 Shared helpers never commit approvals or other caller-owned writes. Discovery
-returns its files with the exact import and normalized configured roots it applied.
+fetches a missing prepared repository read before taking its source lock. Runtime
+prompt tools and prompt comparison preparation supply detached reads; runtime tools
+also reuse SHA-verified committed bases while reading current edits under final locks.
+One admission covers the whole shared preflight, including its remote blob reads.
+Comparison overlay streaming retains its commit-before-stream protocol and final
+comparison publication refreshes conversation and source identity after those commits.
+Discovery returns its files with the exact import and normalized configured roots
+it applied.
 A benchmark source lock serializes picked-root changes before workspace and view
 locks; final QA admission compares the same identity under that lock. Without skills
 or a saved view, default selection includes every executable instruction discovered

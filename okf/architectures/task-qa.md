@@ -89,6 +89,10 @@ covers:
   - "services/api/src/ge_api/services/task_qa_analyze.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
   - "services/api/src/ge_api/services/task_qa_approval.py"
+  - "services/api/src/ge_api/services/task_qa_prompt_reads.py"
+  - "services/api/src/ge_api/services/task_qa_prompt_types.py"
+  - "services/api/tests/test_task_qa_runtime_prompt_discovery.py"
+  - "services/api/tests/test_task_qa_experiment_discovery.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_discovery_concurrency.py"
   - "services/api/tests/test_task_qa_prompt_session_concurrency.py"
@@ -376,6 +380,18 @@ It refreshes ownership and authorizes the current conversation scope before usin
 the prepared listing; a changed benchmark, context or revision returns 409 with a
 reload instruction, while unavailable ownership or source scope keeps its 404 refusal.
 It commits local discovery before returning the eligible files.
+Runtime `prompts`, `read_prompt` and `prepare_proposal` tools share detached discovery
+and verified committed skill bases with approval. One listing admission covers the
+whole preflight, including blob verification and CAS writes. GitHub requests hold no
+database transaction, conversation lock or source lock. After preflight the broker
+expires cached authorization rows, reloads the owner, plugin and credential, and
+rechecks capability, generation, conversation scope and active turn. Proposal writes
+retain the session lock through their atomic event and candidate write. Source/import
+locks recheck the captured import and picked roots; file reads prefer current edits
+and drafts over the prepared immutable bases.
+Read tools commit their completed local read phase before taking the final session
+lock, keeping the same session-before-source order as proposal writes. Only the
+freshly authorized final phase merges detached citation evidence into the turn.
 Discovery binds those remote results to freshly checked source/import rows before
 reading local prompt metadata, and finishes before inserting the conversation.
 Context updates discover files before locking the session, then recheck ownership,
@@ -642,6 +658,15 @@ stream accumulation rejects an oversized chunk before copying it. Unreferenced C
 objects may remain after refused approval, but no approval metadata is saved before
 final apply. Current workspace edits and instruction drafts are read again under
 the approval locks.
+Prompt comparison preparation uses the same detached discovery and target bases
+before locking the conversation. It passes the validated repository through listing
+and overlay construction, preserving canonical repository renames. The existing
+overlay protocol commits before streaming skill archives; later diff reads can hold
+an open read transaction, but no conversation or source lock spans GitHub requests.
+Before publishing comparison metadata it reacquires and refreshes the conversation,
+proposal and source/import locks, rejecting changed scope, candidate, import or picks.
+It commits completed overlay cache writes before reacquiring those locks; refused
+publication can retain cached overlays but saves no comparison metadata.
 An approval regression returns mismatched blob bytes and checks the exact refusal
 and unchanged proposal, workspace files and events; removing the hash check fails it.
 A changed conversation or displayed candidate returns 409, and a repeated approved

@@ -14,7 +14,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import aclosing, contextmanager, suppress
+from contextlib import aclosing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import partial
@@ -439,9 +439,10 @@ async def discover_prompts(
     github: GithubApp,
     *,
     prepared: RepoRead | None = None,
+    admitted: bool = False,
 ) -> tuple[PromptListingRead, PromptSourceIdentity]:
     """Keep discovered files and their locked source identity in one result."""
-    with listing_limits.listing_slot(principal.user_id):
+    with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
         return await _list_prompts(
             session, storage, principal, benchmark_id, github, prepared=prepared
         )
@@ -457,6 +458,10 @@ async def _list_prompts(
     prepared: RepoRead | None = None,
 ) -> tuple[PromptListingRead, PromptSourceIdentity]:
     """Collect a complete prompt selection under the caller's listing admission."""
+    if prepared is None:
+        prepared = await read_repo(
+            await load_base(session, principal, benchmark_id), github
+        )
     await lock_source(session, benchmark_id)
     base = await load_base(
         session, principal, benchmark_id, refresh=prepared is not None
@@ -1021,6 +1026,7 @@ async def build_overlays(
     *,
     key_prefix: str,
     preserve_transaction: bool = False,
+    prepared: RepoRead | None = None,
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
     when no skill file is edited, and a repository with no skills has neither."""
@@ -1030,7 +1036,7 @@ async def build_overlays(
         workspace = await synchronize_workspace(
             session, storage, principal, base, create=True
         )
-    repo = await open_repo(session, base, github)
+    repo = await open_repo(session, base, github, prepared=prepared)
     folders = skill_files(repo.tree, repo.prompts.skills)
     if not folders:
         return PromptOverlaysRead()

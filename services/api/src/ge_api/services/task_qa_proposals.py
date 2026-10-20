@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from difflib import unified_diff
 from typing import Any, Literal
@@ -29,7 +30,7 @@ from ge_api.services.task_qa import (
     digest,
     record_evidence,
 )
-from ge_api.services.task_qa_prompt_types import ApprovalInputs
+from ge_api.services.task_qa_prompt_types import ApprovalInputs, PromptInputs
 from ge_api.services.task_qa_prompt_types import PromptDiscovery as PromptDiscovery
 from ge_api.services.task_tree import read_manifest_file, read_visible_task_manifest
 from ge_api.task_qa_schemas import MAX_EDITABLE_PROMPT_PATHS, QaPropose
@@ -60,6 +61,7 @@ async def discover_prompt_files(
     context: dict[str, Any],
     *,
     prepared: workspace.RepoRead | None = None,
+    admitted: bool = False,
 ) -> PromptDiscovery:
     """Keep executable prompt files paired with their exact configured source."""
     benchmark_id = await repository_benchmark(db, row)
@@ -68,7 +70,13 @@ async def discover_prompt_files(
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
         listing, source = await workspace.discover_prompts(
-            db, storage, principal, benchmark_id, github, prepared=prepared
+            db,
+            storage,
+            principal,
+            benchmark_id,
+            github,
+            prepared=prepared,
+            admitted=admitted,
         )
         for skill in listing.skills:
             for file in skill.files:
@@ -129,14 +137,17 @@ async def prepare_prompt_sources(
 
 
 async def fetch_prompt_sources(
-    prepared: workspace.RepoReadInput | None, github: GithubApp | None
+    prepared: workspace.RepoReadInput | None,
+    github: GithubApp | None,
+    *,
+    admitted: bool = False,
 ) -> workspace.RepoRead | None:
     """Fetch remote prompt sources without a database session or transaction."""
     if prepared is None:
         return None
     if github is None:
         raise HTTPException(503, "GitHub repositories are not configured")
-    return await workspace.fetch_repo_read(prepared, github)
+    return await workspace.fetch_repo_read(prepared, github, admitted=admitted)
 
 
 def _require_prompt_paths(paths: list[str], eligible: set[str]) -> None:
@@ -323,17 +334,17 @@ async def _prompt_content(chunks: AsyncIterator[bytes]) -> bytes:
     return bytes(data)
 
 
-async def _approval_prompt_bytes(
+async def _prepared_prompt_bytes(
     db: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
     github: GithubApp | None,
     row: TaskQaSession,
     item: dict[str, Any],
-    inputs: ApprovalInputs,
+    inputs: PromptInputs,
     repo: workspace.RepoPrompts | None,
 ) -> bytes:
-    """Read current edits under approval locks using verified detached bases."""
+    """Read current edits under caller locks using verified detached bases."""
     benchmark_id = await repository_benchmark(db, row)
     if benchmark_id is None:
         return await prompt_bytes(db, storage, principal, github, row, item)
@@ -360,15 +371,31 @@ async def prompt_tool(
     turn: TaskQaTurn,
     name: str,
     args: dict[str, Any],
+    inputs: PromptInputs,
 ) -> Any:
     """Reading is scoped; a candidate remains separate until a user approves it."""
     if name not in PROMPT_TOOLS:
         raise HTTPException(422, "Unknown prompt tool")
     benchmark_id = await repository_benchmark(db, row)
     await authorize_context(db, principal, row.benchmark_id, turn.context)
-    available = await editable_prompts(
-        db, storage, principal, github, row, turn.context
-    )
+    repo = None
+    if benchmark_id is not None:
+        await workspace.lock_source(db, benchmark_id)
+        await workspace.lock_source_import(db, benchmark_id)
+        base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
+        if inputs.prepared is None:
+            raise HTTPException(409, "Repository source changed; retry the prompt tool")
+        assert github is not None
+        repo = await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+    if (
+        benchmark_id is not None
+        and await workspace.read_prompt_source_identity(db, benchmark_id)
+        != inputs.discovery.source
+    ):
+        raise HTTPException(
+            409, "Repository prompt source changed; retry the prompt tool"
+        )
+    available = inputs.discovery.files
     allowed = {
         item["path"]: item
         for item in available
@@ -380,7 +407,9 @@ async def prompt_tool(
         item = allowed.get(args["path"])
         if item is None:
             raise HTTPException(422, "This prompt was not selected for editing")
-        data = await prompt_bytes(db, storage, principal, github, row, item)
+        data = await _prepared_prompt_bytes(
+            db, storage, principal, github, row, item, inputs, repo
+        )
         retained = await storage.put_bytes(
             data, content_type="text/plain; charset=utf-8"
         )
@@ -435,7 +464,9 @@ async def prompt_tool(
         item = allowed.get(change.path)
         if item is None:
             raise HTTPException(422, "This prompt was not selected for editing")
-        before = await prompt_bytes(db, storage, principal, github, row, item)
+        before = await _prepared_prompt_bytes(
+            db, storage, principal, github, row, item, inputs, repo
+        )
         if digest(before) != change.base_digest:
             raise HTTPException(409, "Prompt changed; read it again before proposing")
         after = change.content.encode()
@@ -530,7 +561,7 @@ async def approve_proposal(
             "editable_paths", []
         ):
             raise HTTPException(409, "Prompt selection or imported revision changed")
-        current = await _approval_prompt_bytes(
+        current = await _prepared_prompt_bytes(
             db,
             storage,
             principal,
@@ -671,8 +702,13 @@ async def prepare_experiment(
     row: TaskQaSession,
     proposal: TaskQaProposal,
     key_prefix: str,
+    inputs: PromptInputs | None,
 ) -> dict[str, Any]:
     """Freeze executable prompt arms for the existing reviewed comparison launcher."""
+    from ge_api.services.task_qa import session_for
+    from ge_api.services.task_qa_approval import approval_state
+
+    state = approval_state(row, proposal)
     turn = await db.get(TaskQaTurn, proposal.turn_id)
     if (
         row.owner_id != principal.user_id
@@ -689,9 +725,34 @@ async def prepare_experiment(
         )
     if proposal.experiment:
         return proposal.experiment
+    assert inputs is not None
+    repo = None
+    prepared = inputs.prepared
+    if benchmark_id is not None:
+        await workspace.lock_source(db, benchmark_id)
+        await workspace.lock_source_import(db, benchmark_id)
+        base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
+        if inputs.prepared is None:
+            raise HTTPException(
+                409, "Repository source changed; reload before comparison"
+            )
+        assert github is not None
+        repo = await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+        if (
+            await workspace.read_prompt_source_identity(db, benchmark_id)
+            != inputs.discovery.source
+        ):
+            raise HTTPException(
+                409, "Repository prompt source changed; reload before comparison"
+            )
+        # The validated bind may have applied GitHub's canonical repository metadata.
+        prepared = replace(
+            inputs.prepared,
+            prepared=await workspace.prepare_repo_read(db, principal, benchmark_id),
+        )
     for change in proposal.changes:
-        current = await prompt_bytes(
-            db, storage, principal, github, row, change["target"]
+        current = await _prepared_prompt_bytes(
+            db, storage, principal, github, row, change["target"], inputs, repo
         )
         if digest(current) != change["digest"]:
             raise HTTPException(409, "Approved prompt changed; prepare a new proposal")
@@ -720,7 +781,9 @@ async def prepare_experiment(
         return proposal.experiment
     if github is None:
         raise HTTPException(503, "GitHub repositories are not configured")
-    listing = await workspace.list_prompts(db, storage, principal, benchmark_id, github)
+    listing = await workspace.list_prompts(
+        db, storage, principal, benchmark_id, github, prepared=prepared
+    )
     if (
         any(
             file.edited and not file.path.endswith(PROMPT_SUFFIXES)
@@ -744,11 +807,17 @@ async def prepare_experiment(
                 "expected_revision_id": str(revision),
             }
     overlays = await workspace.build_overlays(
-        db, storage, principal, github, benchmark_id, key_prefix=key_prefix
+        db,
+        storage,
+        principal,
+        github,
+        benchmark_id,
+        key_prefix=key_prefix,
+        prepared=prepared,
     )
     diffs = await comparison_diffs(db, storage, drafts)
     base = await workspace.load_base(db, principal, benchmark_id)
-    repo = await workspace.open_repo(db, base, github)
+    assert repo is not None
     entries = {entry.path: entry for entry in repo.tree}
     for skill in listing.skills:
         for file in skill.files:
@@ -761,9 +830,10 @@ async def prepare_experiment(
                 previous += chunk
                 if len(previous) > MAX_FILE_BYTES:
                     raise HTTPException(413, "Prompt exceeds 2 MiB")
-            current = await prompt_bytes(
-                db, storage, principal, github, row, {"path": file.path}
+            chunks = await workspace.read_prompt_file(
+                db, storage, principal, github, benchmark_id, file.path, prepared=repo
             )
+            current = await _prompt_content(chunks)
             diffs.append(
                 {
                     "path": file.path,
@@ -777,6 +847,27 @@ async def prepare_experiment(
                     ),
                 }
             )
+    # Finish overlay cache writes before reacquiring conversation and source locks.
+    await db.commit()
+    await db.refresh(row, with_for_update=True)
+    row = await session_for(db, principal, row.session_id)
+    await db.refresh(proposal, with_for_update=True)
+    if proposal.status != "approved" or approval_state(row, proposal) != state:
+        raise HTTPException(
+            409, "Conversation or proposal changed; reload before comparison"
+        )
+    await workspace.lock_source(db, benchmark_id)
+    await workspace.lock_source_import(db, benchmark_id)
+    base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
+    assert prepared is not None
+    workspace.revalidate_repo_read(base, prepared)
+    if (
+        await workspace.read_prompt_source_identity(db, benchmark_id)
+        != inputs.discovery.source
+    ):
+        raise HTTPException(
+            409, "Repository prompt source changed; reload before comparison"
+        )
     proposal.experiment = {
         "prompt_diffs": diffs,
         "task_ids": [str(task.task_id) for task in listing.tasks],

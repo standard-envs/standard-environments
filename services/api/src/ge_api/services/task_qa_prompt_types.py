@@ -19,10 +19,16 @@ class PromptDiscovery:
 
 
 @dataclass(frozen=True)
-class ApprovalInputs:
-    """Remote bases and the conversation/candidate state authorizing their fetch."""
+class PromptInputs:
+    """A source-bound listing and verified immutable bases for a final transaction."""
 
-    state: str
     discovery: PromptDiscovery
     prepared: RepoRead | None
     committed_blobs: dict[str, StoredObject]
+
+
+@dataclass(frozen=True)
+class ApprovalInputs(PromptInputs):
+    """Remote bases and the conversation/candidate state authorizing their fetch."""
+
+    state: str
