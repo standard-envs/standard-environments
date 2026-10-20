@@ -518,6 +518,7 @@ Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
 Repository and My Tasks pickers exclude undeclared step-shaped files. Repository
 discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
+its separate instruction-array JSON output allowance also applies to QA discovery.
 the generic task-manifest reader retains its per-object cap without that listing policy.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.

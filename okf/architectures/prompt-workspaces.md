@@ -103,7 +103,13 @@ would each enforce their own limits. Busy admission refuses before GitHub or man
 Listing refuses with 409 above 1,000 member tasks, including members that share a
 manifest, or 128 MiB plus eight probe bytes of aggregate manifest/config transfer. The
 member query reads at most 1,001 rows to detect excess before authorizing or reading
-manifest objects. The `prompt_task_listing.py` service owns member enumeration,
+manifest objects. A separate per-request allowance bounds the UTF-8 JSON
+instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
+It counts escaped strings, commas and array brackets before retaining each expanded
+path; overflow returns 409 for the whole listing without truncating selection.
+This component allowance does not cap other response fields or process memory,
+and does not change the independent manifest/config transfer budget. The earlier
+65 MiB instruction-array case remains allowed. The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader
 has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
