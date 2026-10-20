@@ -202,41 +202,54 @@ def _changed_files(
     )
 
 
-async def _task_read(
-    storage: ObjectStorage,
-    folder: str,
-    task_id: UUID,
-    name: str,
-    drafts: dict[str, PromptWorkspaceDraft],
-    entries: tuple[LayerEntry, ...],
-    budget: ManifestReadBudget,
-    revisions: dict[UUID, tuple[UUID, str]],
-    *,
-    output: _InstructionPathBudget,
-) -> PromptTaskRead:
-    """One member's listing row, with its draft's revision and other changes."""
-    row = drafts.get(folder)
-    revision_id = None
-    other_changes = []
-    paths = await instruction_paths(storage, entries, budget=budget)
-    if row is not None:
-        revision_id, digest = revisions[row.draft_id]
-        other_changes = [
-            path
-            for path in _changed_files(entries, budget.manifests[digest])
-            if path != INSTRUCTION_FILE or path not in paths
-        ]
-    return PromptTaskRead(
-        task_id=task_id,
-        name=name,
-        folder=folder,
-        path=f"{folder}/{INSTRUCTION_FILE}",
-        instruction_paths=output.project(folder, paths),
-        edited=row is not None,
-        draft_id=row.draft_id if row is not None else None,
-        revision_id=revision_id,
-        other_changes=other_changes,
-    )
+@dataclass(frozen=True, slots=True)
+class _TaskInput:
+    """One imported member and the verified entries its row projects."""
+
+    folder: str
+    task_id: UUID
+    name: str
+    entries: tuple[LayerEntry, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ListingProjection:
+    """Shared verified inputs and output allowance for one task listing."""
+
+    storage: ObjectStorage
+    drafts: dict[str, PromptWorkspaceDraft]
+    budget: ManifestReadBudget
+    revisions: dict[UUID, tuple[UUID, str]]
+    output: _InstructionPathBudget
+
+    async def task_read(self, member: _TaskInput) -> PromptTaskRead:
+        """Project one member without fetching its draft manifests again."""
+        row = self.drafts.get(member.folder)
+        revision_id = None
+        other_changes = []
+        paths = await instruction_paths(
+            self.storage, member.entries, budget=self.budget
+        )
+        if row is not None:
+            revision_id, digest = self.revisions[row.draft_id]
+            other_changes = [
+                path
+                for path in _changed_files(
+                    member.entries, self.budget.manifests[digest]
+                )
+                if path != INSTRUCTION_FILE or path not in paths
+            ]
+        return PromptTaskRead(
+            task_id=member.task_id,
+            name=member.name,
+            folder=member.folder,
+            path=f"{member.folder}/{INSTRUCTION_FILE}",
+            instruction_paths=self.output.project(member.folder, paths),
+            edited=row is not None,
+            draft_id=row.draft_id if row is not None else None,
+            revision_id=revision_id,
+            other_changes=other_changes,
+        )
 
 
 async def instruction_location(
@@ -349,18 +362,16 @@ async def list_prompt_tasks(
         ],
         max_bytes=MAX_TASK_TOML_BYTES,
     )
-    output = _InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
+    projection = _ListingProjection(
+        storage,
+        drafts,
+        budget,
+        revisions,
+        _InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES),
+    )
     tasks = [
-        await _task_read(
-            storage,
-            folder,
-            task_id,
-            f"{org}/{name}",
-            drafts,
-            manifests[task_id],
-            budget,
-            revisions,
-            output=output,
+        await projection.task_read(
+            _TaskInput(folder, task_id, f"{org}/{name}", manifests[task_id])
         )
         for folder, task_id, org, name in members
     ]

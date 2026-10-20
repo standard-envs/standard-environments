@@ -136,6 +136,8 @@ Listing fetches current draft revision metadata in one SQL query before storage
 reads, then prefetches revision manifests before task configurations.
 Listing rows use those cached objects, preserving folder order without concurrent
 operations on the SQLAlchemy session.
+One projection context holds shared draft metadata, storage and allowances; each
+named task input holds its folder, task identity, display name and verified entries.
 Draft inspection reads manifests through a supplied digest cache when available.
 Listing-driven import rebase shares discovery's input budget and digest cache for
 old and current task manifests, draft comparison manifests and declaration configs.
