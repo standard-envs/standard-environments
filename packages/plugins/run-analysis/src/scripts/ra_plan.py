@@ -259,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     briefs: list[str] = []
     agents: list[dict[str, str]] = []
     planned: set[str] = set()
-    # A group's pending tasks are cut into briefs of TASKS_PER_AGENT, one agent each (principal, 2026-10-20).
+    # A group's pending tasks are cut into briefs of TASKS_PER_AGENT, one agent each.
     for capability, task_ids in run.capabilities().items():
         if only not in (None, capability):
             continue

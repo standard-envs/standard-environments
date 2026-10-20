@@ -259,6 +259,8 @@ def steps(plan: dict) -> list[dict]:
         if not _CAPABILITY.fullmatch(capability):
             raise GenerationError(f"capability group {capability!r} cannot name a step folder")
         briefs = [a["brief"] for a in plan["agents"] if a["capability"] == capability]
+        # Review note (PR 1129): a group with stale reports but no pending task cannot reach here,
+        # since snapshot.plan_facts plans every case in a fresh folder that holds no reports.
         if not briefs:
             raise GenerationError(f"capability group {capability!r} has no task brief in the plan")
         for number, brief in enumerate(briefs, 1):
@@ -857,7 +859,7 @@ def readme(b: dict, case: dict, keyed: bool, layout: list[dict], own: list[str],
         solution = "none yet; snapshot a recorded analysis of this target with `snapshot.py --analysis`."
     last = layout[-1]["name"]
     groups = [step["name"] for step in layout if step["kind"] == "group"]
-    agents = (f"one agent per task brief of at most 12 tasks, across the groups {', '.join(f'`{g}`' for g in groups)};"
+    agents = (f"one agent per task brief the plan cut, across the groups {', '.join(f'`{g}`' for g in groups)};"
               " each writes its tasks' analyses and a group's last one its group report"
               f"{', then `master`, the master summary' if last == 'master' else ''}")  # fmt: skip
     if layout[0]["kind"] == "comparison":
