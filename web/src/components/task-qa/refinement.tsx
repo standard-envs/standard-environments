@@ -67,6 +67,13 @@ type Revision = {
 
 export type RefinementHandle = { prepare: (objective: string) => Promise<boolean> };
 
+/** Match the API's objective limit without shortening the saved discussion. */
+export function refinementObjectiveError(objective: string): string | null {
+  return [...objective].length > 16000
+    ? "Use an objective of 16,000 characters or fewer. Enter a concise objective above; your full saved discussion is unchanged."
+    : null;
+}
+
 /** Refresh executions and retained review artifacts until their results are available. */
 function needsExecutionRefresh(revision: Revision): boolean {
   return Boolean(revision.artifact_unavailable || ["queued", "launched", "running"].includes(revision.execution_status ?? ""));
@@ -239,6 +246,12 @@ export function Refinement({
 
   /** Freeze the request first; launching it is a separate, explicit action. */
   async function prepare(objective: string) {
+    const objectiveError = refinementObjectiveError(objective);
+    if (objectiveError) {
+      if (onPrepareError) onPrepareError(objectiveError);
+      else setError(objectiveError);
+      return false;
+    }
     if (!target || !canPrepare || !objective.trim()) return false;
     const signature = JSON.stringify([
       selectedKey,
@@ -247,7 +260,7 @@ export function Refinement({
       objective,
       selectedParentId,
       row.context_revision,
-      row.turns.filter((turn) => turn.status === "completed").map((turn) => turn.turn_id),
+      row.turns.filter((turn) => ["completed", "failed", "interrupted"].includes(turn.status)).map((turn) => turn.turn_id),
     ]);
     if (signature !== attempt.current.signature)
       attempt.current = { signature, id: crypto.randomUUID() };
@@ -707,6 +720,7 @@ function RevisionCard({
           diffPaths={revision.diffs?.map((file) => file.path) ?? []}
           ready={ready}
           busy={busy}
+          revising={revising}
           onBusyChange={setBusy}
           onClearError={() => setError("")}
           onRefresh={onRefresh}
@@ -714,7 +728,7 @@ function RevisionCard({
           renderEvidence={renderEvidence}
         />
       ) : renderEvidence(() => {})}
-      {ready ? <button className="button-secondary" disabled={busy} onClick={() => void requestRevision()}>{revising ? "Loading skills…" : "Revise proposal"}</button> : null}
+      {ready && !isPrompts ? <button className="button-secondary" disabled={busy} onClick={() => void requestRevision()}>{revising ? "Loading skills…" : "Revise proposal"}</button> : null}
       {ready && !revision.experiment ? (
         <>
           <label className="block">

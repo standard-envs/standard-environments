@@ -23,6 +23,7 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.skill_refinement_discussion import discussion_answer_contexts
 from ge_api.services.skill_refinement_discussion import (
     discussion_snapshot as discussion_snapshot,
 )
@@ -155,6 +156,10 @@ async def authorized_refinement(
     conversation = await db.get(TaskQaSession, row.session_id)
     assert conversation
     await authorize_context(db, principal, conversation.benchmark_id, row.context)
+    for context in await discussion_answer_contexts(
+        db, conversation, row.context.get("refinement_discussion", {})
+    ):
+        await authorize_context(db, principal, conversation.benchmark_id, context)
     return row
 
 
