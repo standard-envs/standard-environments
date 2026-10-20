@@ -4370,6 +4370,8 @@
             "anyOf": [
               {
                 "items": {
+                  "maxLength": 256,
+                  "minLength": 1,
                   "type": "string"
                 },
                 "maxItems": 8,
@@ -18316,6 +18318,74 @@
         "title": "RunAdmission",
         "type": "string"
       },
+      "RunConfigurationTotalRead": {
+        "description": "One task version's configuration totalled over every run the viewer may see,\nkeyed by the public digest the page's run rows carry.",
+        "properties": {
+          "best_reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Reward"
+          },
+          "best_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Trial Id"
+          },
+          "configuration_digest": {
+            "title": "Configuration Digest",
+            "type": "string"
+          },
+          "graded_count": {
+            "title": "Graded Count",
+            "type": "integer"
+          },
+          "pass_at_k": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pass At K",
+            "type": "object"
+          },
+          "success_count": {
+            "title": "Success Count",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "configuration_digest",
+          "trial_count",
+          "graded_count",
+          "success_count",
+          "best_reward",
+          "best_trial_id",
+          "pass_at_k"
+        ],
+        "title": "RunConfigurationTotalRead",
+        "type": "object"
+      },
       "RunContinuationRead": {
         "description": "A continue-until-budget run: harnesses given kwargs, and those without.",
         "properties": {
@@ -24183,6 +24253,23 @@
       "TaskRunPage": {
         "description": "A bounded look-ahead page, not the exact-count ``Page`` contract.",
         "properties": {
+          "configurations": {
+            "items": {
+              "$ref": "#/components/schemas/RunConfigurationTotalRead"
+            },
+            "title": "Configurations",
+            "type": "array"
+          },
+          "grade_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Grade Counts",
+            "type": "object"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -24204,6 +24291,16 @@
             "minimum": 0.0,
             "title": "Offset",
             "type": "integer"
+          },
+          "scores_stale": {
+            "default": false,
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "title": "Scores Updating",
+            "type": "boolean"
           },
           "task_id": {
             "format": "uuid",
