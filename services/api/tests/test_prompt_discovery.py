@@ -32,7 +32,20 @@ from ge_api.db.tables import (
     TaskDraft,
 )
 from ge_api.services.prompt_workspaces import WorkspaceRefused
+from ge_core.bundle import bundle_entries
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.storage import ObjectStorage
+
+
+async def _task_configs(storage: ObjectStorage, digests) -> dict[str, int]:
+    """The unique task configuration objects a real listing must read."""
+    configs = {}
+    for digest in digests:
+        for entry in await bundle_entries(storage, digest):
+            if entry.path == "task.toml":
+                assert entry.digest is not None and entry.size is not None
+                configs[entry.digest] = entry.size
+    return configs
 
 
 def test_prompts_from_picks_runs_picked_skill_files_as_skill_folders() -> None:
@@ -55,6 +68,7 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
     tasks[-1].archive_digest = tasks[-2].archive_digest
     await session.commit()
     digests = {task.archive_digest for task in tasks}
+    configs = await _task_configs(bundle_storage, digests)
     original = bundle_storage.get_prefix
     active = peak = queries = 0
     reads = []
@@ -63,7 +77,7 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
     async def read_manifest(key, max_bytes):
         """Hold the first reads until the bounded batch starts together."""
         nonlocal active, peak
-        assert key in digests
+        assert key in digests | configs.keys()
         reads.append(key)
         active += 1
         peak = max(peak, active)
@@ -93,7 +107,7 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
         sa.event.remove(engine.sync_engine, "before_cursor_execute", count_queries)
     assert response.status_code == 200, response.text
     assert queries == 1
-    assert len(reads) == len(set(reads)) == 16
+    assert len(reads) == len(set(reads)) == 16 + len(configs)
     assert peak == 8
     assert active == 0
     listed = response.json()["tasks"]
@@ -139,6 +153,7 @@ async def test_listing_member_budget_refuses_before_manifest_io(
     tasks = list(await session.scalars(sa.select(Task)))
     tasks[1].archive_digest = tasks[0].archive_digest
     await session.commit()
+    configs = await _task_configs(bundle_storage, [tasks[0].archive_digest])
     original = bundle_storage.get_prefix
     reads = []
 
@@ -157,7 +172,7 @@ async def test_listing_member_budget_refuses_before_manifest_io(
     response = await _listing(client, benchmark_id)
     assert response.status_code == 200, response.text
     assert len(response.json()["tasks"]) == 2
-    assert len(reads) == 1
+    assert len(reads) == 1 + len(configs)
 
 
 @pytest.mark.parametrize("extra_probe_byte", [0, 1])
@@ -172,7 +187,8 @@ async def test_listing_manifest_bytes_are_bounded_before_decoding(
     digests = list(await session.scalars(sa.select(Task.archive_digest)))
     original = bundle_storage.get_prefix
     total = sum([len(await original(key, 16 * 1024 * 1024 + 1)) for key in digests])
-    budget = total + extra_probe_byte
+    configs = await _task_configs(bundle_storage, digests)
+    budget = total + (sum(configs.values()) + 1 if extra_probe_byte else 0)
     monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", budget)
     decoded, transferred = [], []
     decode = task_tree._decode_entries
@@ -246,7 +262,8 @@ async def test_listing_manifest_budget_spans_multiple_batches(
     }
     cap = max(sizes.values())
     total = sum(sizes.values())
-    budget = total + 1 if fits else total - cap
+    configs = await _task_configs(bundle_storage, digests)
+    budget = total + sum(configs.values()) + 1 if fits else total - cap
     assert budget >= 8 * (cap + 1)
     monkeypatch.setattr(task_tree, "MAX_MANIFEST_BYTES", cap)
     monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", budget)
@@ -280,7 +297,8 @@ async def test_listing_manifest_budget_spans_multiple_batches(
     assert all(size <= reserved for _, size, reserved in reads)
     if fits:
         assert response.status_code == 200, response.text
-        assert len(response.json()["tasks"]) == len(decoded) == len(reads) == 10
+        assert len(response.json()["tasks"]) == len(decoded) == 10
+        assert len(reads) == 10 + len(configs)
     else:
         assert response.status_code == 409, response.text
         assert "capacity" in response.json()["detail"]
@@ -463,7 +481,10 @@ async def test_listing_reuses_base_and_budgets_draft_revision_manifests(
     digests = list(await session.scalars(sa.select(Task.archive_digest)))
     draft = await session.get_one(TaskDraft, UUID(saved.json()["draft_id"]))
     revision = await session.get_one(DraftRevision, draft.current_revision_id)
-    expected = set(digests + [revision.manifest_digest])
+    expected = (
+        set(digests + [revision.manifest_digest])
+        | (await _task_configs(bundle_storage, digests)).keys()
+    )
     original = bundle_storage.get_prefix
     reads = []
 
@@ -593,6 +614,8 @@ async def test_listing_unsaved_defaults_include_step_only_task_instructions(
     benchmark_id, _ = await _linked(client, repo, manifest=None)
     folder = repo.folders["evals/tasks/alpha"]
     (folder / "instruction.md").unlink()
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
     step = folder / "steps/review/instruction.md"
     step.parent.mkdir(parents=True)
     step.write_text("Review this step.\n")

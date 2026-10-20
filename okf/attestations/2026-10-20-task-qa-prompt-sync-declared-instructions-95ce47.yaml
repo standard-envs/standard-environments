@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T18:09:36Z"
+  kind: reread
+  status: pass
+  method: "Read the instruction listing, declaration admission, configuration transfer budget, rebase and pull-request paragraphs against prompt_task_listing.py, prompt_workspaces.py, ManifestReadBudget.read_file and Harbor task_instruction.py; did not re-read unrelated overlay or run comparison sections."
+  details: "Instruction prompts use Harbor declared steps or root fallback; verified task.toml reads share the listing byte allowance and cache; undeclared instruction reads and mutations are refused and retired declarations are dropped on rebase."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T18:16:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OKF Markdown for the exact services/api/src/ge_api/services/task_tree.py reference and found this note covers that generic reader; did not re-read the UI lab console note or its routes. The changed declaration policy and caller-supplied configuration byte cap are documented in prompt-workspaces.md."

@@ -20,19 +20,43 @@ from ge_api.db.tables import (
     TaskDraft,
 )
 from ge_api.prompt_workspace_schemas import PromptTaskRead
-from ge_api.services.prompt_discovery import WorkspaceBase
+from ge_api.services.prompt_discovery import WorkspaceBase, WorkspaceInvalid
 from ge_api.services.task_tree import (
     ManifestReadBudget,
     TaskTreeUnavailable,
     read_visible_task_manifests,
 )
 from ge_core.bundle import bundle_entries, is_instruction_path
+from ge_core.harbor.task_instruction import (
+    MAX_TASK_TOML_BYTES,
+    declared_instruction_paths,
+)
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import ManifestTree
 
-#: The file every task folder keeps its instruction in.
+#: The root instruction used when a task declares no steps.
 INSTRUCTION_FILE = "instruction.md"
+
+
+async def instruction_paths(
+    storage: ObjectStorage,
+    entries: tuple[LayerEntry, ...],
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> list[str]:
+    """The executable instructions declared by this verified task manifest."""
+    files = {}
+    config = next((entry for entry in entries if entry.path == "task.toml"), None)
+    if config is not None and not config.directory:
+        files[config.path] = await (budget or ManifestReadBudget()).read_file(
+            storage, config, max_bytes=MAX_TASK_TOML_BYTES
+        )
+    root = ManifestTree(entries, files).root
+    return sorted(
+        path.as_posix() for path in declared_instruction_paths(root) if path is not None
+    )
 
 
 async def workspace_drafts(
@@ -146,17 +170,13 @@ async def _task_read(
         if row is not None
         else (None, [])
     )
-    instruction_paths = sorted(
-        f"{folder}/{entry.path}"
-        for entry in entries
-        if not entry.directory and is_instruction_path(entry.path)
-    )
+    paths = await instruction_paths(storage, entries, budget=budget)
     return PromptTaskRead(
         task_id=task_id,
         name=name,
         folder=folder,
         path=f"{folder}/{INSTRUCTION_FILE}",
-        instruction_paths=instruction_paths,
+        instruction_paths=[f"{folder}/{path}" for path in paths],
         edited=row is not None,
         draft_id=row.draft_id if row is not None else None,
         revision_id=revision_id,
@@ -165,7 +185,11 @@ async def _task_read(
 
 
 async def instruction_location(
-    session: AsyncSession, base: WorkspaceBase, path: str
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    base: WorkspaceBase,
+    path: str,
 ) -> tuple[str, UUID, str] | None:
     """The folder and task id when *path* is an imported task's instruction file."""
     folder, _, name = path.rpartition("/")
@@ -174,6 +198,13 @@ async def instruction_location(
     for found, task_id, _, _ in await task_rows(session, base):
         relative = path.removeprefix(found + "/")
         if path.startswith(found + "/") and is_instruction_path(relative):
+            manifests = await read_visible_task_manifests(
+                session, storage, principal, [task_id]
+            )
+            if relative not in await instruction_paths(storage, manifests[task_id]):
+                raise WorkspaceInvalid(
+                    f"{path} is not an instruction this task declares"
+                )
             return found, task_id, relative
     return None
 

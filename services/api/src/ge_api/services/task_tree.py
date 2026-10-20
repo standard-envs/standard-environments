@@ -42,6 +42,7 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import read_entry
 
 MAX_CONCURRENT_MANIFEST_READS = 8
 
@@ -218,10 +219,39 @@ async def read_visible_task_manifest(
 
 @dataclass
 class ManifestReadBudget:
-    """Cache verified manifests with an optional aggregate transfer allowance."""
+    """Cache verified manifests and files within an optional transfer allowance."""
 
     remaining: int | None = None
     manifests: dict[str, tuple[LayerEntry, ...]] = field(default_factory=dict)
+    files: dict[str, bytes] = field(default_factory=dict)
+
+    async def read_file(
+        self, storage: ObjectStorage, entry: LayerEntry, *, max_bytes: int
+    ) -> bytes:
+        """Read and cache verified file bytes within this transfer allowance."""
+        assert entry.digest is not None and entry.size is not None
+        if entry.size > max_bytes:
+            raise TaskTreeUnavailable(f"task file {entry.path} exceeds its size cap")
+        if entry.digest not in self.files:
+            if self.remaining is not None and entry.size + 1 > self.remaining:
+                raise _manifest_capacity_error()
+            try:
+                raw = await read_entry(storage, entry, cap=max_bytes)
+            except (OSError, ValueError) as exc:
+                raise TaskTreeUnavailable(
+                    f"task file {entry.path} is unavailable or corrupt"
+                ) from exc
+            if self.remaining is not None:
+                self.remaining -= len(raw)
+            self.files[entry.digest] = raw
+        raw = self.files[entry.digest]
+        if len(raw) > max_bytes:
+            raise TaskTreeUnavailable(f"task file {entry.path} exceeds its size cap")
+        if len(raw) != entry.size:
+            raise TaskTreeUnavailable(
+                f"task file {entry.path} does not match its recorded size"
+            )
+        return raw
 
     async def read(
         self, storage: ObjectStorage, digests: Sequence[str]

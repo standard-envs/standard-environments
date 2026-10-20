@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-picker-discovery"
+  at: "2026-10-20T18:10:24Z"
+  kind: reread
+  status: pass
+  method: "Read the prompt-picker discovery paragraph against prompts(), prepare_prompt_sources, fetch_prompt_sources and discover_prompt_files; checked the six real independent-database transport/conversation regressions. Other note sections were not reread."
+  details: "Prompt picker commits reads before GitHub IO, reauthorizes refreshed scope and refuses stale conversation discovery; pick save and clear remain available during remote requests."

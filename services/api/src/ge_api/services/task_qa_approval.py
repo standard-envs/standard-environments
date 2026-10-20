@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
@@ -14,20 +13,10 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import task_qa_proposals as proposals
 from ge_api.services.authoring import MAX_FILE_BYTES
-from ge_api.services.task_qa_proposals import PromptDiscovery
+from ge_api.services.task_qa_prompt_types import ApprovalInputs
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
-
-
-@dataclass(frozen=True)
-class ApprovalInputs:
-    """Remote bases and the conversation/candidate state that authorized their fetch."""
-
-    state: str
-    discovery: PromptDiscovery
-    prepared: workspace.RepoRead | None
-    committed_blobs: dict[str, StoredObject]
 
 
 def approval_state(row: TaskQaSession, proposal: TaskQaProposal) -> str:

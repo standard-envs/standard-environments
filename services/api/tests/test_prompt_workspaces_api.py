@@ -1211,20 +1211,22 @@ def test_an_append_is_sized_in_encoded_bytes() -> None:
 async def test_step_instruction_uses_the_executed_draft_and_reverts_independently(
     client, session, users, repo
 ) -> None:
-    """Step text reaches the draft bundle; reverting the root preserves step edits."""
-    step = repo.folders["evals/tasks/alpha"] / "steps/review/instruction.md"
+    """Declared step text reaches the draft bundle and resets independently."""
+    folder = repo.folders["evals/tasks/alpha"]
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
+    step = folder / "steps/review/instruction.md"
     step.parent.mkdir(parents=True)
     step.write_text("Read this step carefully.\n")
     repo.install()
     benchmark_id, _ = await _linked(client, repo)
-    root = "evals/tasks/alpha/instruction.md"
     path = "evals/tasks/alpha/steps/review/instruction.md"
     alpha = next(
         task
         for task in (await _listing(client, benchmark_id)).json()["tasks"]
         if task["folder"] == "evals/tasks/alpha"
     )
-    assert alpha["instruction_paths"] == [root, path]
+    assert alpha["instruction_paths"] == [path]
     assert (
         await _get(client, benchmark_id, path)
     ).text == "Read this step carefully.\n"
@@ -1237,8 +1239,6 @@ async def test_step_instruction_uses_the_executed_draft_and_reverts_independentl
         f"/drafts/{draft_id}/files/steps/review/instruction.md", headers=as_user(OWNER)
     )
     assert from_draft.json()["content"] == "Output findings.json for this step.\n"
-    await _put(client, benchmark_id, root, b"Temporary root prompt.\n")
-    await _discard(client, benchmark_id, root)
     listed = (await _listing(client, benchmark_id)).json()
     alpha = next(
         task for task in listed["tasks"] if task["folder"] == "evals/tasks/alpha"
@@ -1261,8 +1261,11 @@ async def test_listing_exposes_only_executable_bundle_instructions(
 ) -> None:
     """The shared listing includes executable steps and excludes other Markdown."""
     folder = repo.folders["evals/tasks/alpha"]
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
     paths = (
         "steps/review/instruction.md",
+        "steps/old/instruction.md",
         "steps/review/references/instruction.md",
         "notes/instruction.md",
         "steps/review/README.md",
@@ -1276,7 +1279,6 @@ async def test_listing_exposes_only_executable_bundle_instructions(
     listing = (await _listing(client, benchmark_id)).json()
     alpha = next(task for task in listing["tasks"] if task["folder"].endswith("alpha"))
     assert alpha["instruction_paths"] == [
-        "evals/tasks/alpha/instruction.md",
         "evals/tasks/alpha/steps/review/instruction.md",
     ]
 
@@ -1317,6 +1319,10 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
 ) -> None:
     """A removed step cannot block rebasing the surviving instruction edits."""
     folder = repo.folders["evals/tasks/alpha"]
+    config = folder / "task.toml"
+    config.write_text(
+        config.read_text() + '\n[[steps]]\nname = "removed"\n[[steps]]\nname = "kept"\n'
+    )
     removed = folder / "steps/removed/instruction.md"
     kept = folder / "steps/kept/instruction.md"
     for path in (removed, kept):
@@ -1325,7 +1331,6 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
     repo.install()
     benchmark_id, source_id = await _linked(client, repo)
     for path in (
-        "instruction.md",
         "steps/removed/instruction.md",
         "steps/kept/instruction.md",
     ):
@@ -1338,6 +1343,7 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
         assert saved.status_code == 200, saved.text
     old_draft = saved.json()["draft_id"]
     removed.unlink()
+    config.write_text(config.read_text().replace('[[steps]]\nname = "removed"\n', ""))
     kept.write_text("Upstream kept step.\n")
     repo.install(committed(repo, manifest=PROMPTS_MANIFEST))
     assert (await _import(client, source_id)).status_code == 202
@@ -1347,7 +1353,7 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
         task for task in listed.json()["tasks"] if task["folder"] == "evals/tasks/alpha"
     )
     assert alpha["draft_id"] != old_draft
-    for path in ("instruction.md", "steps/kept/instruction.md"):
+    for path in ("steps/kept/instruction.md",):
         assert (
             await _get(client, benchmark_id, f"evals/tasks/alpha/{path}")
         ).text == f"Edited {path}.\n"

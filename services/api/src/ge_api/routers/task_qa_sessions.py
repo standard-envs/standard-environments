@@ -538,10 +538,36 @@ async def prompts(
     github: OptionalGithub,
 ) -> list[dict[str, Any]]:
     """List eligible prompt files for explicit selection by the user."""
-    from ge_api.services.task_qa_proposals import editable_prompts
+    from ge_api.services.task_qa_proposals import (
+        discover_prompt_files,
+        fetch_prompt_sources,
+        prepare_prompt_sources,
+    )
 
     row = await session_for(db, principal, session_id)
-    return await editable_prompts(db, storage, principal, github, row, row.context)
+    scope = (
+        row.benchmark_id,
+        row.context_revision,
+        json.dumps(row.context, sort_keys=True),
+    )
+    source = await prepare_prompt_sources(db, principal, row)
+    await db.commit()
+    prepared = await fetch_prompt_sources(source, github)
+    refreshed = await db.get(TaskQaSession, session_id, populate_existing=True)
+    if refreshed is None:
+        raise HTTPException(404, "Task QA conversation not found")
+    row = await session_for(db, principal, session_id)
+    if scope != (
+        row.benchmark_id,
+        row.context_revision,
+        json.dumps(row.context, sort_keys=True),
+    ):
+        raise HTTPException(409, "Conversation changed; reload before listing prompts")
+    discovery = await discover_prompt_files(
+        db, storage, principal, github, row, row.context, prepared=prepared
+    )
+    await db.commit()
+    return discovery.files
 
 
 @proposals_router.post("/sessions/{session_id}/proposals/{proposal_id}/approve")
@@ -592,9 +618,7 @@ async def approve(
         github,
         row,
         proposal,
-        discovery=inputs.discovery,
-        prepared=inputs.prepared,
-        committed_blobs=inputs.committed_blobs,
+        inputs,
     )
     return _proposal(proposal)
 

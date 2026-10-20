@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/approval-lock-inputs"
+  at: "2026-10-20T18:08:06Z"
+  kind: reread
+  status: pass
+  method: "Read approval transaction and source locking code against Prompt changes and comparisons; reviewed detached preflight and byte-reader flow."
+  details: "Approval locks RepoSource before benchmark link and carries typed inputs through its dedicated byte reader."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/approval-lock-inputs"
+  at: "2026-10-20T18:17:24Z"
+  kind: reread
+  status: pass
+  method: "Read approval transaction, source-lock ordering, declared instruction discovery and experiment freeze/diff code against Prompt changes and comparisons; verified real regression outputs."
+  details: "Source-first approval locks and dependency-neutral typed inputs; detached approval reader; canonical instruction allowlists for repository and collection experiment drafts and diffs."

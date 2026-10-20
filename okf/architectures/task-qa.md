@@ -370,6 +370,12 @@ Creation, restoration, context updates and new sends share one discovery phase h
 that captures authorized repository inputs, commits that read transaction, then fetches
 GitHub authorization, manifests and trees without an open database transaction.
 It commits local discovery before returning to each route's own mutation logic.
+The prompt picker also commits its authorization reads before fetching GitHub data,
+so picked prompt saves and clears can commit during those remote requests.
+It refreshes ownership and authorizes the current conversation scope before using
+the prepared listing; a changed benchmark, context or revision returns 409 with a
+reload instruction, while unavailable ownership or source scope keeps its 404 refusal.
+It commits local discovery before returning the eligible files.
 Discovery binds those remote results to freshly checked source/import rows before
 reading local prompt metadata, and finishes before inserting the conversation.
 Context updates discover files before locking the session, then recheck ownership,
@@ -622,9 +628,11 @@ Approval fetches repository authorization, manifests, trees and proposed skill b
 with no open database transaction or conversation/source locks. Its local discovery
 transaction is rolled back so synchronization cannot persist preflight writes.
 It then locks and refreshes the conversation and proposal, checking ownership,
-conversation scope and the displayed candidate again. Under the source/import locks
-it revalidates the repository inputs and binds one authorized repository for all
-file reads and saves. The source/import/view/workspace locks remain held through
+conversation scope and the displayed candidate again. It locks the repository
+source row before the benchmark link, matching import completion before any
+rename or default-branch update. One typed approval input carries the revalidated
+repository state and verified bases; detached-byte handling stays in the approval
+reader. The authorized repository and source/import/view/workspace locks cover
 current root and selection checks, digest checks, every candidate write and the event.
 Prepared skill bases are verified against their Git blob SHA at the imported commit,
 then stored in CAS one file at a time. Approval retains only CAS references keyed
@@ -644,7 +652,10 @@ Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.
 The review shows all prompt differences in those arms, including existing workspace
-edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
+edits. Both repository and collection comparisons reject every draft change outside
+the immutable task's declared executable instructions, including unused root files
+and undeclared step files; displayed instruction diffs use that same declaration.
+Code/grading edits and unlisted skill changes refuse preparation. The existing
 launcher accepts one target version for QA and submits committed and edited arms
 with the same model, effort, judge,
 repetitions and lane; the API verifies that equality and the frozen references.

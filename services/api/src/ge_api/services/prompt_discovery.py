@@ -264,7 +264,13 @@ def prompts_from_picks(skills: list[str], files: list[str]) -> Prompts:
 
 
 async def lock_source_import(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Keep an import's benchmark link stable through the caller's final writes."""
+    """Lock source before link, matching import completion and rename writes."""
+    await session.execute(
+        sa.select(RepoSource.source_id)
+        .join(RepoBenchmark, RepoBenchmark.source_id == RepoSource.source_id)
+        .where(RepoBenchmark.benchmark_id == benchmark_id)
+        .with_for_update(of=RepoSource)
+    )
     await session.execute(
         sa.select(RepoBenchmark.benchmark_id)
         .where(RepoBenchmark.benchmark_id == benchmark_id)

@@ -110,7 +110,10 @@ async def test_qa_selects_executable_steps_from_the_shared_prompt_listing(
     client, session, qa, repo
 ):
     """QA-selected step instructions remain openable in the shared Prompts view."""
-    step = repo.folders["evals/tasks/alpha"] / "steps/review/instruction.md"
+    folder = repo.folders["evals/tasks/alpha"]
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
+    step = folder / "steps/review/instruction.md"
     step.parent.mkdir(parents=True)
     step.write_text("Review this step.\n")
     repo.install()

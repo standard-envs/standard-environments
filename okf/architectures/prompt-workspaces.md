@@ -103,8 +103,10 @@ set's `ge.toml`, the set its import came from (`repo-imports.md`), so two plugin
 one repository list their own prompts. `GET /custom-benchmarks/{id}/prompts` reads the
 tree at the benchmark's imported commit once, through the source's access check, and returns
 each skill folder with its files, the template files no skill folder holds, and each
-member task's root and executable `steps/<name>/instruction.md` files from its
-imported bundle. Task QA uses the same instruction list, so opening Prompts retains
+member task's executable instructions from its imported bundle. Harbor's shared
+`declared_instruction_paths` helper uses the steps named in `task.toml`, or the root
+`instruction.md` when no steps are declared; other step-shaped files are excluded.
+Task QA uses the same instruction list, so opening Prompts retains
 step instructions selected in QA. Without `[prompts]` only instructions are listed.
 Listing uses the authorized task-manifest reader; missing tasks return 404 and
 unavailable or invalid task manifests return 409 through shared error translation.
@@ -113,7 +115,7 @@ process across Prompts and internal Task QA callers; excess concurrent work retu
 429 with `Retry-After: 30`. Admission is process-local; additional API processes
 would each enforce their own limits.
 Listing refuses with 409 above 1,000 member tasks, including members that share a
-manifest, or 128 MiB plus eight probe bytes of aggregate manifest transfer. The
+manifest, or 128 MiB plus eight probe bytes of aggregate manifest/config transfer. The
 member query reads at most 1,001 rows to detect excess before authorizing or reading
 manifest objects. The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
@@ -126,6 +128,8 @@ These limits return no partial instruction selection and apply equally to Prompt
 Task QA projection/submission and proposal approval through the shared listing
 service. A cancelled listing retains admission until its active storage reads and
 manifest decoder threads finish, including repeated cancellation.
+Task configuration reads verify their content addresses, obey Harbor's 1 MiB
+per-file cap, and share the aggregate transfer budget and a digest cache.
 Base and draft-revision manifests share the same request budget and digest cache;
 draft inspection reuses the verified base entries instead of reading them again.
 The normal draft-inspection API retains its own fetch when no listing entries are supplied.
@@ -156,6 +160,9 @@ A benchmark source lock serializes picked-root changes before workspace and view
 locks; final QA admission compares the same identity under that lock. Without skills
 or a saved view, default selection includes every executable instruction discovered
 from the task manifest, including tasks that contain only step instructions.
+Reads, saves and discards reject instruction paths absent from the imported task's
+declarations. Rebasing preserves only instructions declared by the replacement
+task; retaining a retired step file does not carry its old edit onto the new import.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.

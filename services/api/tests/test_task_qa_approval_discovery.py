@@ -27,12 +27,14 @@ from ge_api.db.tables import (
     PromptWorkspaceFile,
     RepoBenchmark,
     RepoImport,
+    RepoImportTask,
     RepoSource,
 )
 from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaProposal, TaskQaSession
 from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.routers import task_qa_sessions as routes
 from ge_api.services import prompt_workspaces as workspace
+from ge_api.services import repo_imports
 from ge_api.services import task_qa_approval as approval
 from ge_api.services import task_qa_proposals as proposals
 from ge_api.services.authoring import MAX_FILE_BYTES
@@ -577,3 +579,140 @@ async def test_approval_refuses_oversized_blob_before_cas_storage(
         assert error.value.detail == "Prompt exceeds 2 MiB"
         assert not db.in_transaction()
     stored.assert_not_called()
+
+
+async def test_approval_rename_and_finishing_import_share_source_first_lock_order(
+    isolated_engine, bundle_storage, api_app, approval_candidate, monkeypatch
+):
+    """A repository rename cannot deadlock approval against a finishing import."""
+    benchmark, row, _, principal, proposal_id = approval_candidate
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as db:
+        linked = await db.get_one(RepoBenchmark, benchmark)
+        current = await db.get_one(RepoImport, linked.import_id)
+        source = await db.get_one(RepoSource, linked.source_id)
+        source.full_name = "acme/previous-name"
+        imported = RepoImport(
+            source_id=linked.source_id,
+            commit_sha="b" * 40,
+            manifest_path=current.manifest_path,
+            gate_evidence=current.gate_evidence,
+            state="running",
+        )
+        db.add(imported)
+        await db.flush()
+        tasks = await db.scalars(
+            sa.select(RepoImportTask).where(
+                RepoImportTask.import_id == current.import_id
+            )
+        )
+        for task in tasks:
+            db.add(
+                RepoImportTask(
+                    import_id=imported.import_id,
+                    path=task.path,
+                    tree_sha=task.tree_sha,
+                    state=task.state,
+                    task_id=task.task_id,
+                    trusted=task.trusted,
+                )
+            )
+        await db.commit()
+        import_id = imported.import_id
+    source_held, release, admitting = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    source_waiting = asyncio.Event()
+    original_lock = repo_imports._lock_source
+    original_prepare = approval.prepare_approval_inputs
+    original_import_lock = workspace.lock_source_import
+    moving = None
+
+    async def hold_source(db, source_id):
+        """Pause the real finisher after it holds the source row."""
+        await original_lock(db, source_id)
+        source_held.set()
+        await release.wait()
+
+    async def finish():
+        """Finish the next import on its own committed connection."""
+        async with factory() as db:
+            await repo_imports.finish_import(db, import_id)
+            await db.commit()
+
+    async def prepared(*args, **kwargs):
+        """Start the finisher only after detached rename discovery rolled back."""
+        nonlocal moving
+        inputs = await original_prepare(*args, **kwargs)
+        moving = asyncio.create_task(finish())
+        await asyncio.wait_for(source_held.wait(), timeout=5)
+        return inputs
+
+    async def admission(db, benchmark_id):
+        """Observe the final locked phase, beyond detached discovery."""
+        admitting.set()
+        await original_import_lock(db, benchmark_id)
+
+    def source_query_started(connection, cursor, statement, parameters, context, many):
+        """Release the finisher only once approval starts its blocking source query."""
+        if admitting.is_set() and (
+            statement.startswith("UPDATE repo_sources ")
+            or (
+                statement.startswith("SELECT repo_sources.source_id")
+                and "FOR UPDATE" in statement
+            )
+        ):
+            source_waiting.set()
+
+    monkeypatch.setattr(repo_imports, "_lock_source", hold_source)
+    monkeypatch.setattr(approval, "prepare_approval_inputs", prepared)
+    monkeypatch.setattr(workspace, "lock_source_import", admission)
+    async with factory() as db:
+
+        async def approve():
+            """Run the real approval transaction and commit only if accepted."""
+            result = await routes.approve(
+                UUID(row["session_id"]),
+                proposal_id,
+                principal,
+                db,
+                bundle_storage,
+                api_app.state.github_app,
+            )
+            await db.commit()
+            return result
+
+        sa.event.listen(
+            isolated_engine.sync_engine, "before_cursor_execute", source_query_started
+        )
+        pending = asyncio.create_task(approve())
+        try:
+            await asyncio.wait_for(source_waiting.wait(), timeout=5)
+            release.set()
+            assert moving is not None
+            result, finished = await asyncio.wait_for(
+                asyncio.gather(pending, moving, return_exceptions=True), timeout=8
+            )
+            assert finished is None, repr(finished)
+            assert isinstance(result, workspace.WorkspaceRefused), repr(result)
+            assert "source or import changed" in str(result)
+            await db.rollback()
+            async with factory() as observer:
+                linked = await observer.get_one(RepoBenchmark, benchmark)
+                proposal = await observer.get_one(TaskQaProposal, proposal_id)
+                source = await observer.get_one(RepoSource, linked.source_id)
+                assert linked.import_id == import_id
+                assert proposal.status == "proposed"
+                assert source.full_name == "acme/previous-name"
+        finally:
+            release.set()
+            tasks = [task for task in (pending, moving) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            sa.event.remove(
+                isolated_engine.sync_engine,
+                "before_cursor_execute",
+                source_query_started,
+            )

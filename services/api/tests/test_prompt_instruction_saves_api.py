@@ -1,5 +1,6 @@
 """Executable instruction edits work with and without a task root instruction."""
 
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -11,7 +12,9 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_selection import conversation
 from test_task_qa_prompt_sources import read_selected
 
+from ge_api.services.task_tree import ManifestReadBudget, TaskTreeUnavailable
 from ge_api.testing import as_user
+from ge_core.layer_manifest import LayerEntry
 
 FOLDER = "evals/tasks/alpha"
 STEPS = ("steps/review/instruction.md", "steps/report/instruction.md")
@@ -50,10 +53,7 @@ async def test_instruction_saves_and_resets_preserve_other_step_edits(
     _step_instructions(repo, with_root)
     benchmark, _ = await _linked(client, repo, manifest=None)
     alpha = await _alpha(client, benchmark)
-    assert alpha["instruction_paths"] == sorted(
-        f"{FOLDER}/{path}"
-        for path in ((*STEPS, "instruction.md") if with_root else STEPS)
-    )
+    assert alpha["instruction_paths"] == sorted(f"{FOLDER}/{path}" for path in STEPS)
     unchanged = await _put(
         client, benchmark, f"{FOLDER}/{STEPS[0]}", f"Original {STEPS[0]}.\n".encode()
     )
@@ -67,12 +67,11 @@ async def test_instruction_saves_and_resets_preserve_other_step_edits(
     draft_id = saved.json()["draft_id"]
     if with_root:
         root = f"{FOLDER}/instruction.md"
-        assert (
-            await _put(client, benchmark, root, b"Edited root.\n")
-        ).status_code == 200
+        rejected = await _put(client, benchmark, root, b"Edited root.\n")
+        assert rejected.status_code == 422, rejected.text
         assert (
             await client.delete(_files(benchmark, root), headers=as_user(ADMIN))
-        ).status_code == 204
+        ).status_code == 422
     for index, path in enumerate(STEPS):
         if reset == "discard":
             reverted = await client.delete(
@@ -201,3 +200,97 @@ async def test_step_only_instruction_edits_rebase_to_new_import(
     reset = await client.delete(_files(benchmark, path), headers=as_user(ADMIN))
     assert reset.status_code == 204, reset.text
     assert (await _alpha(client, benchmark))["edited"] is False
+
+
+@pytest.mark.parametrize("with_steps", [False, True])
+@pytest.mark.parametrize("operation", ["listing", "read", "save", "discard"])
+async def test_undeclared_step_instruction_is_excluded_and_refuses_mutation(
+    client, session, users, repo, with_steps, operation
+) -> None:
+    """A stored step-shaped Markdown file grants no prompt editing permission."""
+    if with_steps:
+        _step_instructions(repo, with_root=True)
+    stray = repo.folders[FOLDER] / "steps/old/instruction.md"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("Retired instructions.\n")
+    repo.install()
+    benchmark, _ = await _linked(client, repo, manifest=None)
+    path = f"{FOLDER}/steps/old/instruction.md"
+    if operation == "listing":
+        assert path not in (await _alpha(client, benchmark))["instruction_paths"]
+    else:
+        if operation == "read":
+            response = await client.get(_files(benchmark, path), headers=as_user(ADMIN))
+        elif operation == "save":
+            response = await _put(client, benchmark, path, b"Must remain unchanged.\n")
+        else:
+            response = await client.delete(
+                _files(benchmark, path), headers=as_user(ADMIN)
+            )
+        assert response.status_code == 422, response.text
+    assert (await _alpha(client, benchmark))["edited"] is False
+
+
+async def test_rebase_drops_step_whose_declaration_was_removed(
+    client, session, users, repo
+) -> None:
+    """Retaining a retired step file cannot carry its edit onto a new import."""
+    _step_instructions(repo, with_root=False)
+    benchmark, source = await _linked(client, repo, manifest=None)
+    retired = f"{FOLDER}/{STEPS[0]}"
+    kept = f"{FOLDER}/{STEPS[1]}"
+    for path in (retired, kept):
+        saved = await _put(client, benchmark, path, b"Keep only active edits.\n")
+        assert saved.status_code == 200, saved.text
+    config = repo.folders[FOLDER] / "task.toml"
+    config.write_text(config.read_text().replace('[[steps]]\nname = "review"\n', ""))
+    repo.install(committed(repo))
+    imported = await _import(client, source)
+    assert imported.status_code == 202, imported.text
+    alpha = await _alpha(client, benchmark)
+    assert alpha["instruction_paths"] == [kept]
+    assert alpha["other_changes"] == [STEPS[1]]
+    opened = await client.get(_files(benchmark, kept), headers=as_user(ADMIN))
+    assert opened.status_code == 200, opened.text
+    assert opened.text == "Keep only active edits.\n"
+    draft = await client.get(
+        f"/drafts/{alpha['draft_id']}/files/{STEPS[0]}", headers=as_user(ADMIN)
+    )
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["content"] == f"Original {STEPS[0]}.\n"
+
+
+async def test_configuration_cache_remains_bounded_and_verifies_each_entry(
+    bundle_storage, monkeypatch
+) -> None:
+    """Shared config bytes are read once; cached bytes still obey size and caps."""
+    data = b'[[steps]]\nname = "review"\n'
+    stored = await bundle_storage.put_bytes(data)
+    entry = LayerEntry("task.toml", stored.digest, len(data), mode=0o644)
+    budget = ManifestReadBudget(remaining=len(data) + 1)
+    original = bundle_storage.get_prefix
+    reads = []
+
+    async def observe(key, max_bytes):
+        """Retain actual configuration transfers through the bounded reader."""
+        reads.append((key, max_bytes))
+        return await original(key, max_bytes)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
+    assert await budget.read_file(bundle_storage, entry, max_bytes=len(data)) == data
+    assert await budget.read_file(bundle_storage, entry, max_bytes=len(data)) == data
+    assert budget.remaining == 1
+    assert reads == [(entry.digest, len(data) + 1)]
+    with pytest.raises(TaskTreeUnavailable, match="size cap"):
+        await budget.read_file(bundle_storage, entry, max_bytes=len(data) - 1)
+    with pytest.raises(TaskTreeUnavailable, match="recorded size"):
+        await budget.read_file(
+            bundle_storage, replace(entry, size=len(data) - 1), max_bytes=len(data)
+        )
+    with pytest.raises(TaskTreeUnavailable, match="size cap"):
+        await budget.read_file(bundle_storage, replace(entry, size=1), max_bytes=1)
+    assert len(reads) == 1
+    refused = ManifestReadBudget(remaining=len(data))
+    with pytest.raises(TaskTreeUnavailable, match="capacity"):
+        await refused.read_file(bundle_storage, entry, max_bytes=len(data))
+    assert len(reads) == 1
