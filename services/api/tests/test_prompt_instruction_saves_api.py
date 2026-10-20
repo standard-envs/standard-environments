@@ -1,5 +1,7 @@
 """Executable instruction edits work with and without a task root instruction."""
 
+import base64
+import json
 from dataclasses import replace
 from uuid import UUID, uuid4
 
@@ -7,12 +9,14 @@ import pytest
 import sqlalchemy as sa
 from prompt_workspace_helpers import _files, _linked, _listing, _put, committed
 from test_plugin_runs_api import ADMIN
+from test_prompt_pull_requests_api import FakeWrites, _push
 from test_repo_imports_api import _import
 from test_repo_imports_api import repo as repo  # noqa: F401
+from test_repo_sources_api import STRANGER
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_sources import read_selected
 
-from ge_api.db.tables import PromptWorkspace, PromptWorkspaceDraft, TaskDraft
+from ge_api.db.tables import PromptWorkspace, PromptWorkspaceDraft, Task, TaskDraft
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import write_draft_file
 from ge_api.services.task_tree import ManifestReadBudget, TaskTreeUnavailable
@@ -260,6 +264,148 @@ async def test_step_only_instruction_edits_rebase_to_new_import(
     reset = await client.delete(_files(benchmark, path), headers=as_user(ADMIN))
     assert reset.status_code == 204, reset.text
     assert (await _alpha(client, benchmark))["edited"] is False
+
+
+async def _saved_legacy_instruction(client, session, storage, repo, relative):
+    """Retain an old accepted instruction edit beside a current executable step."""
+    _step_instructions(repo, with_root=True)
+    legacy = repo.folders[FOLDER] / relative
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text("Original legacy instruction.\n")
+    repo.install()
+    benchmark, _ = await _linked(client, repo, manifest=None)
+    path = f"{FOLDER}/{relative}"
+    fresh = await _put(client, benchmark, path, b"Must not create a legacy edit.\n")
+    assert fresh.status_code == 422, fresh.text
+    saved = await _put(
+        client, benchmark, f"{FOLDER}/{STEPS[0]}", b"Saved active step.\n"
+    )
+    assert saved.status_code == 200, saved.text
+    draft_id = UUID(saved.json()["draft_id"])
+    draft = await session.get_one(TaskDraft, draft_id)
+    await write_draft_file(
+        session,
+        storage,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        draft_id,
+        relative,
+        "Saved legacy instruction.\n",
+        expected_revision=draft.current_revision_id,
+    )
+    await session.commit()
+    return benchmark, path, draft_id
+
+
+@pytest.mark.parametrize("relative", ["instruction.md", "steps/legacy/instruction.md"])
+async def test_saved_legacy_instruction_can_be_inspected_saved_and_discarded(
+    client, session, bundle_storage, users, repo, relative
+) -> None:
+    """Only an existing changed workspace instruction receives legacy access."""
+    benchmark, path, _ = await _saved_legacy_instruction(
+        client, session, bundle_storage, repo, relative
+    )
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    alpha = next(task for task in listing.json()["tasks"] if task["folder"] == FOLDER)
+    assert path not in alpha["instruction_paths"]
+    assert relative in alpha["other_changes"]
+    [legacy] = [file for file in listing.json()["unlisted"] if file["path"] == path]
+    assert legacy["edited"] and legacy["digest"]
+    assert legacy["size"] == len(b"Saved legacy instruction.\n")
+    opened = await client.get(_files(benchmark, path), headers=as_user(ADMIN))
+    assert opened.status_code == 200, opened.text
+    assert opened.text == "Saved legacy instruction.\n"
+    hidden = await client.get(_files(benchmark, path), headers=as_user(STRANGER))
+    assert hidden.status_code == 404, hidden.text
+    saved = await _put(client, benchmark, path, b"Reviewed legacy instruction.\n")
+    assert saved.status_code == 200, saved.text
+    opened = await client.get(_files(benchmark, path), headers=as_user(ADMIN))
+    assert opened.text == "Reviewed legacy instruction.\n"
+    discarded = await client.delete(_files(benchmark, path), headers=as_user(ADMIN))
+    assert discarded.status_code == 204, discarded.text
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    assert not any(file["path"] == path for file in listing.json()["unlisted"])
+    assert relative not in (await _alpha(client, benchmark))["other_changes"]
+    assert (
+        await _put(client, benchmark, path, b"Cannot recreate.\n")
+    ).status_code == 422
+    assert (
+        await client.get(_files(benchmark, path), headers=as_user(ADMIN))
+    ).status_code == 422
+    active = await client.get(
+        _files(benchmark, f"{FOLDER}/{STEPS[0]}"), headers=as_user(ADMIN)
+    )
+    assert active.text == "Saved active step.\n"
+
+
+@pytest.mark.parametrize("relative", ["instruction.md", "steps/legacy/instruction.md"])
+async def test_push_includes_retained_legacy_instruction_bytes(
+    client, session, bundle_storage, users, api_app, repo, relative
+) -> None:
+    """A real workspace push sends every retained instruction edit to GitHub."""
+    benchmark, path, _ = await _saved_legacy_instruction(
+        client, session, bundle_storage, repo, relative
+    )
+    writes = FakeWrites()
+    writes.install(api_app)
+    response = await _push(client, benchmark)
+    assert response.status_code == 200, response.text
+    assert set(response.json()["files"]) == {path, f"{FOLDER}/{STEPS[0]}"}
+    [tree] = writes.sent("POST", "/git/trees")
+    assert {entry["path"] for entry in json.loads(tree.content)["tree"]} == {
+        path,
+        f"{FOLDER}/{STEPS[0]}",
+    }
+    blobs = {
+        base64.b64decode(json.loads(request.content)["content"])
+        for request in writes.sent("POST", "/git/blobs")
+    }
+    assert blobs == {b"Saved legacy instruction.\n", b"Saved active step.\n"}
+
+
+async def test_rebase_reuses_loaded_base_during_draft_comparison(
+    client, session, bundle_storage, users, repo, monkeypatch
+) -> None:
+    """A real import rebase compares drafts without reading its verified base twice."""
+    _step_instructions(repo, with_root=False)
+    benchmark, source = await _linked(client, repo, manifest=None)
+    saved = await _put(client, benchmark, f"{FOLDER}/{STEPS[0]}", b"Keep this step.\n")
+    assert saved.status_code == 200, saved.text
+    draft = await session.get_one(TaskDraft, UUID(saved.json()["draft_id"]))
+    task = await session.get_one(Task, draft.base_task_id)
+    old_digest = task.archive_digest
+    (repo.folders[FOLDER] / STEPS[1]).write_text("New committed step.\n")
+    repo.install(committed(repo))
+    assert (await _import(client, source)).status_code == 202
+    original_read, original_compare = (
+        bundle_storage.get_prefix,
+        workspace.task_draft_changes,
+    )
+    reads, comparison_reads = [], []
+
+    async def observe(key, limit):
+        """Track only real CAS prefix requests made during the comparison phase."""
+        reads.append(key)
+        return await original_read(key, limit)
+
+    async def compare(*args, **kwargs):
+        """Isolate the draft comparison from the rebase's other text reads."""
+        offset = len(reads)
+        result = await original_compare(*args, **kwargs)
+        if args[2] == task.task_id:
+            comparison_reads.extend(reads[offset:])
+        return result
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
+    monkeypatch.setattr(workspace, "task_draft_changes", compare)
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    assert comparison_reads and old_digest not in comparison_reads
+    opened = await client.get(
+        _files(benchmark, f"{FOLDER}/{STEPS[0]}"), headers=as_user(ADMIN)
+    )
+    assert opened.text == "Keep this step.\n"
 
 
 @pytest.mark.parametrize("relative", ["instruction.md", "steps/legacy/instruction.md"])

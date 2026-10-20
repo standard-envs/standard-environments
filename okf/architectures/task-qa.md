@@ -516,7 +516,9 @@ creation and repeated approvals cannot silently rewrite a manual edit.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
-Repository and My Tasks pickers exclude undeclared step-shaped files. Repository
+Repository and My Tasks pickers exclude undeclared step-shaped files.
+Prompts may expose an existing changed legacy instruction for recovery, but that
+compatibility does not grant QA selection or proposal permission. Repository
 discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
 its separate instruction-array JSON output allowance also applies to QA discovery.
 the generic task-manifest reader retains its per-object cap without that listing policy.

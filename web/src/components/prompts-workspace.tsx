@@ -69,6 +69,7 @@ function BenchmarkPromptsWorkspace({
   // The caller's ticks, kept in the database per benchmark, so they come back on any
   // browser or port. Seeded from the first listing on screen (cached or fresh).
   const [open, setOpen] = useState<readonly string[]>([]);
+  const [unlistedOpen, setUnlistedOpen] = useState<readonly string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
@@ -123,7 +124,16 @@ function BenchmarkPromptsWorkspace({
   const bulkTaskIds = new Set(
     data.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
   );
-  const editorPaths = [...new Set([...open, ...dirty])];
+  const unlistedPaths = new Set(data.unlisted.map((file) => file.path));
+  const editorPaths = [...new Set([...open, ...unlistedOpen.filter((path) => unlistedPaths.has(path)), ...dirty])];
+  /** Opens retained edits without persisting an executable prompt selection. */
+  const openUnlisted = (path: string) => setUnlistedOpen((paths) => paths.includes(path) ? paths : [...paths, path]);
+  /** Closes the single mounted editor while retaining any unsaved text. */
+  const closeEditor = (path: string) => {
+    if (dirty.has(path)) return;
+    if (unlistedOpen.includes(path)) setUnlistedOpen((paths) => paths.filter((value) => value !== path));
+    else toggleOpen(path);
+  };
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
@@ -203,7 +213,7 @@ function BenchmarkPromptsWorkspace({
                 path={path}
                 edited={isEdited(data, path)}
                 readOnly={readOnly}
-                onClose={() => toggleOpen(path)}
+                onClose={() => closeEditor(path)}
                 onDirtyChange={markDirty}
               />
             ))
@@ -216,6 +226,7 @@ function BenchmarkPromptsWorkspace({
           devUserId={devUserId}
           files={data.unlisted}
           readOnly={readOnly}
+          onOpen={openUnlisted}
         />
       ) : null}
       {readOnly ? null : (
@@ -243,11 +254,11 @@ function BenchmarkPromptsWorkspace({
 
 /** Whether the workspace holds an edit of *path*. */
 function isEdited(listing: PromptListing, path: string): boolean {
-  const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files];
+  const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files, ...listing.unlisted];
   return (
     files.some((file) => file.path === path && file.edited) ||
     listing.tasks.some((task) =>
-      (task.path === path && task.edited) ||
+      (task.path === path && task.instructionPaths.includes(path) && task.edited) ||
       (task.instructionPaths.includes(path) && task.otherChanges.includes(path.slice(task.folder.length + 1))),
     )
   );
@@ -818,11 +829,13 @@ function UnlistedEdits({
   devUserId,
   files,
   readOnly,
+  onOpen,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
   readonly files: readonly PromptFile[];
   readonly readOnly: boolean;
+  readonly onOpen: (path: string) => void;
 }) {
   const queryClient = useQueryClient();
   const discard = useMutation({
@@ -848,6 +861,14 @@ function UnlistedEdits({
             <span className={file.changedUpstream ? "text-warn" : "text-faint"}>
               {file.changedUpstream ? "gone or changed in the repository" : "not picked"}
             </span>
+            <button
+              type="button"
+              className={BUTTON}
+              aria-label={`Open ${file.path}`}
+              onClick={() => onOpen(file.path)}
+            >
+              Open
+            </button>
             {readOnly ? null : (
               <button
                 type="button"

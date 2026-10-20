@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
 )
-from ge_api.prompt_workspace_schemas import PromptTaskRead
+from ge_api.prompt_workspace_schemas import PromptFileRead, PromptTaskRead
 from ge_api.services.prompt_discovery import WorkspaceBase, WorkspaceInvalid
 from ge_api.services.task_tree import (
     ManifestReadBudget,
@@ -84,11 +84,20 @@ async def instruction_paths(
         files[config.path] = await (budget or ManifestReadBudget()).read_file(
             storage, config, max_bytes=MAX_TASK_TOML_BYTES
         )
-    root = ManifestTree(entries, files).root
-    (paths,) = await _drain_reads([asyncio.to_thread(declared_instruction_paths, root)])
+    (paths,) = await _drain_reads([asyncio.to_thread(_declared_paths, entries, files)])
     if isinstance(paths, BaseException):
         raise paths
-    return sorted(path.as_posix() for path in paths if path is not None)
+    return paths
+
+
+def _declared_paths(
+    entries: tuple[LayerEntry, ...], files: dict[str, bytes]
+) -> list[str]:
+    """Index the verified tree and parse Harbor declarations in the same worker."""
+    root = ManifestTree(entries, files).root
+    return sorted(
+        path.as_posix() for path in declared_instruction_paths(root) if path is not None
+    )
 
 
 async def workspace_drafts(
@@ -148,6 +157,8 @@ async def task_draft_changes(
     storage: ObjectStorage,
     task_id: UUID,
     draft_id: UUID,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision and every changed file in its task bundle."""
     draft = await session.get(TaskDraft, draft_id)
@@ -155,8 +166,21 @@ async def task_draft_changes(
     assert draft is not None and task is not None and task.archive_digest is not None
     revision = await session.get(DraftRevision, draft.current_revision_id)
     assert revision is not None
-    base_entries = await bundle_entries(storage, task.archive_digest)
-    revised = await bundle_entries(storage, revision.manifest_digest)
+    manifests = (
+        await budget.read(storage, [task.archive_digest, revision.manifest_digest])
+        if budget is not None
+        else None
+    )
+    base_entries = (
+        manifests[task.archive_digest]
+        if manifests is not None
+        else await bundle_entries(storage, task.archive_digest)
+    )
+    revised = (
+        manifests[revision.manifest_digest]
+        if manifests is not None
+        else await bundle_entries(storage, revision.manifest_digest)
+    )
     return revision.revision_id, _changed_files(base_entries, revised)
 
 
@@ -190,14 +214,14 @@ async def _task_read(
     row = drafts.get(folder)
     revision_id = None
     other_changes = []
+    paths = await instruction_paths(storage, entries, budget=budget)
     if row is not None:
         revision_id, digest = revisions[row.draft_id]
         other_changes = [
             path
             for path in _changed_files(entries, budget.manifests[digest])
-            if path != INSTRUCTION_FILE
+            if path != INSTRUCTION_FILE or path not in paths
         ]
-    paths = await instruction_paths(storage, entries, budget=budget)
     return PromptTaskRead(
         task_id=task_id,
         name=name,
@@ -227,12 +251,30 @@ async def instruction_location(
     for found, task_id, _, _ in await task_rows(session, base):
         relative = path.removeprefix(found + "/")
         if path.startswith(found + "/") and is_instruction_path(relative):
+            budget = budget or ManifestReadBudget()
             manifests = await read_visible_task_manifests(
                 session, storage, principal, [task_id], budget=budget
             )
             if relative not in await instruction_paths(
                 storage, manifests[task_id], budget=budget
             ):
+                retained = await session.scalar(
+                    sa.select(PromptWorkspaceDraft)
+                    .join(PromptWorkspace)
+                    .where(
+                        PromptWorkspace.benchmark_id == base.benchmark.benchmark_id,
+                        PromptWorkspace.import_id == base.imported.import_id,
+                        PromptWorkspaceDraft.path == found,
+                        PromptWorkspaceDraft.task_id == task_id,
+                    )
+                    .with_for_update(of=PromptWorkspace)
+                )
+                if retained is not None:
+                    _, changed = await task_draft_changes(
+                        session, storage, task_id, retained.draft_id, budget=budget
+                    )
+                    if relative in changed:
+                        return found, task_id, relative
                 raise WorkspaceInvalid(
                     f"{path} is not an instruction this task declares"
                 )
@@ -248,8 +290,8 @@ async def list_prompt_tasks(
     drafts: dict[str, PromptWorkspaceDraft],
     *,
     budget: ManifestReadBudget | None = None,
-) -> list[PromptTaskRead]:
-    """List authorized instructions within one shared base/draft manifest budget."""
+) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
+    """List executable instructions and retained legacy edits under one read budget."""
     members = await task_rows(
         session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
     )
@@ -297,7 +339,7 @@ async def list_prompt_tasks(
         max_bytes=MAX_TASK_TOML_BYTES,
     )
     output = _InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
-    return [
+    tasks = [
         await _task_read(
             storage,
             folder,
@@ -311,3 +353,24 @@ async def list_prompt_tasks(
         )
         for folder, task_id, org, name in members
     ]
+    unlisted = []
+    for task in tasks:
+        if task.draft_id is None:
+            continue
+        _, digest = revisions[task.draft_id]
+        files = {entry.path: entry for entry in budget.manifests[digest]}
+        declared = set(task.instruction_paths)
+        for relative in task.other_changes:
+            path = f"{task.folder}/{relative}"
+            if not is_instruction_path(relative) or path in declared:
+                continue
+            entry = files.get(relative)
+            unlisted.append(
+                PromptFileRead(
+                    path=path,
+                    size=(entry.size or 0) if entry else 0,
+                    edited=True,
+                    digest=entry.digest if entry else None,
+                )
+            )
+    return tasks, unlisted

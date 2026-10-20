@@ -52,6 +52,7 @@ covers:
   - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
   - "web/src/components/prompts-workspace.test.tsx"
+  - "web/src/components/prompts-workspace-view.test.tsx"
   - "web/src/components/prompts-workspace-pagination.test.tsx"
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
@@ -123,15 +124,18 @@ Task configuration reads verify their content addresses, obey Harbor's 1 MiB
 per-file cap, and share the aggregate transfer budget and a digest cache. They run
 in batches of at most eight, reserving each file's size plus one probe byte before
 transfer and refunding unused probe bytes after verification.
-Harbor parses cached task configurations and resolves executable declarations off
-the API event loop.
+Manifest indexing and Harbor declaration parsing run together off the API event loop.
+Cancellation drains that worker before releasing listing admission.
 Base and draft-revision manifests share the same request budget and digest cache;
 listing rows compare cached entries without fetching the base manifest again.
 Listing fetches current draft revision metadata in one SQL query before storage
 reads, then prefetches revision manifests before task configurations.
 Listing rows use those cached objects, preserving folder order without concurrent
 operations on the SQLAlchemy session.
-The separate draft-inspection helpers fetch their task and revision manifests.
+Draft inspection reads manifests through a supplied digest cache when available.
+Import rebase seeds that cache with its verified old entries before comparing the
+draft, so the comparison does not fetch the old base again; other rebase text
+reads retain their existing behavior.
 The `prompt_discovery.py` service owns detached source reads and source identity.
 It also exposes workspace-facing repository reads and converts saved picks to
 executable prompts. `prompt_workspaces.py` retains compatible imports for existing
@@ -186,7 +190,16 @@ has. Each task carries its draft, the draft's current revision, and the paths be
 the instruction where the draft differs from the task (`other_changes`). An edit whose
 file the listing no longer shows (a later import removed it, or it is no longer picked)
 is listed under `unlisted`, marked changed upstream when its file is gone, and the tab
-shows it with Discard, since it would otherwise still reach a pull request.
+shows Open and Discard, since it would otherwise still reach a pull request. Open
+uses the existing editor, whose dirty state blocks closing and GitHub publication.
+A changed legacy root or step retained in the current workspace draft also appears
+here, with its exact CAS metadata. It can be read, revised and discarded while that
+actual change remains linked to the current import; no fresh undeclared instruction
+is admitted. After discard restores committed bytes, legacy access ends. Push
+includes every changed retained instruction-shaped path, including these legacy
+edits. Authorization and path validation are unchanged. QA selection still admits
+only Harbor-declared instruction paths, so these retained edits do not become QA
+proposal targets.
 
 ## Where edits live
 

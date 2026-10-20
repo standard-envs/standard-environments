@@ -352,9 +352,10 @@ async def _rebase_draft(
         assert old_task.archive_digest is not None
         changes = {}
         entries = await bundle_entries(storage, old_task.archive_digest)
-        declared = await instruction_paths(storage, entries)
+        budget = ManifestReadBudget(manifests={old_task.archive_digest: entries})
+        declared = await instruction_paths(storage, entries, budget=budget)
         _, edited = await task_draft_changes(
-            session, storage, row.task_id, row.draft_id
+            session, storage, row.task_id, row.draft_id, budget=budget
         )
         legacy = sorted(
             path
@@ -519,7 +520,7 @@ async def _list_prompts(
     templates = [_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)]
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
-    tasks = await list_prompt_tasks(
+    tasks, legacy = await list_prompt_tasks(
         session, storage, principal, base, drafts, budget=budget
     )
     listing = PromptListingRead(
@@ -538,7 +539,8 @@ async def _list_prompts(
             _unlisted_read(path, edit, tree.get(path))
             for path, edit in sorted(edits.items())
             if path not in listed
-        ],
+        ]
+        + legacy,
         tasks=tasks,
         view=await read_view(session, principal, benchmark_id),
     )
@@ -1323,8 +1325,12 @@ async def push_pull_request(
     for row in drafts:
         task = await session.get_one(Task, row.task_id)
         assert task.archive_digest is not None
-        entries = await bundle_entries(storage, task.archive_digest)
-        for path in await instruction_paths(storage, entries):
+        _, changed = await task_draft_changes(
+            session, storage, row.task_id, row.draft_id
+        )
+        for path in changed:
+            if not is_instruction_path(path):
+                continue
             prompt_text = await instruction_text(
                 session, storage, principal, workspace, row.path, row.task_id, path
             )

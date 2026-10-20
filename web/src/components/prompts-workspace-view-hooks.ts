@@ -26,7 +26,10 @@ export function useViewSaver(benchmarkId: string, devUserId: string) {
   const [acknowledged, setAcknowledged] = useState<string | null>(null);
   /** Retain the last reconciled view when the workspace later unmounts. */
   const rebase = useCallback((view: PromptView) => {
-    if (!inFlight.current) saved.current = view;
+    if (!inFlight.current) {
+      saved.current = view;
+      setAcknowledged((current) => current === viewKey(view) ? current : null);
+    }
   }, []);
   /** Puts *view* in the cached listing, which the next visit seeds from before its fetch. */
   const cache = useCallback(

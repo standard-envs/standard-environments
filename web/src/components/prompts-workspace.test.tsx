@@ -1060,6 +1060,33 @@ it("lists an edit the listing no longer shows, so it can be discarded", async ()
   );
 });
 
+/** Retained instruction edits stay inspectable without becoming executable selections. */
+it.each(["instruction.md", "steps/legacy/instruction.md"])("opens an unlisted legacy instruction for review and keeps dirty edits mounted (%s)", async (relative) => {
+  const path = `evals/tasks/ge-001/${relative}`;
+  const step = "evals/tasks/ge-001/steps/review/instruction.md";
+  fixture.state.fileText = "Saved legacy instruction.";
+  fixture.state.listing = {
+    ...twoTasks(),
+    tasks: [{ ...twoTasks().tasks[0]!, instruction_paths: [step], other_changes: [relative] }],
+    unlisted: [{ path, size: 25, edited: true, changed_upstream: false, digest: `sha256:${"d".repeat(64)}` }],
+  };
+  const user = userEvent.setup();
+  renderWorkspace();
+  const unlisted = await screen.findByRole("region", { name: "Edits not in this listing" });
+  await user.click(within(unlisted).getByRole("button", { name: `Open ${path}` }));
+  const editor = await screen.findByRole("region", { name: path });
+  const text = within(editor).getByRole("textbox", { name: `Edit ${path}` });
+  await waitFor(() => expect(text).toHaveValue("Saved legacy instruction."));
+  expect(within(editor).getByRole("button", { name: `Discard ${path}` })).toBeEnabled();
+  await user.type(text, " Reviewed.");
+  expect(within(editor).getByRole("button", { name: `Close ${path}` })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open pull request" })).toBeDisabled();
+  await user.click(within(editor).getByRole("button", { name: `Save ${path}` }));
+  await waitFor(() => expect(calls.some((call) => call.method === "PUT" && call.url.endsWith(`/prompts/files/${path}`))).toBe(true));
+  await waitFor(() => expect(within(editor).getByRole("button", { name: `Close ${path}` })).toBeEnabled());
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
+});
+
 it("holds both Save picks and Use ge.toml while either is in flight", async () => {
   const user = userEvent.setup();
   const answer = vi.mocked(fetch).getMockImplementation();

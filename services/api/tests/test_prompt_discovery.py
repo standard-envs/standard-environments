@@ -630,6 +630,28 @@ async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
     assert limits._listings_in_flight == {}
 
 
+async def test_listing_indexes_instruction_trees_in_worker_threads(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Manifest indexing belongs to the same worker as Harbor declaration parsing."""
+    from ge_api.services import prompt_task_listing
+
+    benchmark, _ = await _linked(client, repo)
+    loop_thread = threading.get_ident()
+    original = prompt_task_listing.ManifestTree
+    threads = []
+
+    def observe(*args, **kwargs):
+        """Observe the real index constructor without replacing its implementation."""
+        threads.append(threading.get_ident())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(prompt_task_listing, "ManifestTree", observe)
+    response = await _listing(client, benchmark)
+    assert response.status_code == 200, response.text
+    assert threads and all(thread != loop_thread for thread in threads)
+
+
 async def test_listing_keeps_loop_responsive_and_drains_instruction_parsing(
     client, users, repo, monkeypatch
 ) -> None:
