@@ -154,6 +154,8 @@ then applies authorized renames and legacy import naming in the caller's transac
 PUT picks takes its source advisory lock after GitHub completes, then holds a shared
 benchmark-link row lock while refreshing and validating the source/import and saving.
 A source or import changed during GitHub reads returns 409 without changing picks.
+An archive committed during detached GitHub reads also returns 409 without saving
+picks; detached inputs do not retain a benchmark ORM row across that boundary.
 `PUT picks` uses the same process and per-user admission as remote prompt discovery.
 It takes a slot before reading the GitHub tree or blobs. If no slot is available, it
 returns 429 with `Retry-After: 30` and leaves saved picks unchanged.

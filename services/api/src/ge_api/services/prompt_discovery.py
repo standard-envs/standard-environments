@@ -70,6 +70,8 @@ async def load_base(
 ) -> WorkspaceBase:
     """The caller's benchmark with its repository and imported commit; not found for
     anyone else's, and refused until imported (or archived, when *writable*)."""
+    # Detached picks retain no benchmark row; clean ORM identities are weakly held.
+    # The request reloads liveness after GitHub, even with expire_on_commit=False.
     try:
         benchmark = await load_owned(session, principal, benchmark_id)
         if writable:
