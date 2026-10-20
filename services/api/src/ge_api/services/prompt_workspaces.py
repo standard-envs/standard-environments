@@ -55,8 +55,10 @@ from ge_api.prompt_workspace_schemas import (
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
     AuthoringError,
+    AuthoringNotFound,
     AuthoringValidationError,
     create_or_resume_draft,
+    delete_draft_file,
     read_bundle_text,
     read_draft_file,
     write_draft_file,
@@ -614,10 +616,23 @@ async def _base_text(
     storage: ObjectStorage, task: Task, path: str = INSTRUCTION_FILE
 ) -> str:
     """A task version's committed instruction."""
+    text = await _committed_instruction_text(storage, task, path)
+    if text is None:
+        raise WorkspaceRefused(f"draft has no file {path}")
+    return text
+
+
+async def _committed_instruction_text(
+    storage: ObjectStorage, task: Task, path: str
+) -> str | None:
+    """Distinguish a missing committed instruction from an empty one."""
     if task.archive_digest is None:
         raise WorkspaceRefused(f"task {task.task_id} has no stored bundle")
     with _authoring_refusals():
-        return await read_bundle_text(storage, task.archive_digest, path)
+        try:
+            return await read_bundle_text(storage, task.archive_digest, path)
+        except AuthoringNotFound:
+            return None
 
 
 async def instruction_text(
@@ -650,17 +665,27 @@ async def _set_instruction(
     folder: str,
     task_id: UUID,
     path: str,
-    text: str,
+    text: str | None,
 ) -> PromptWorkspaceDraft | None:
-    """Make *text* the instruction of the task in *folder*: through its draft, which
-    is made or resumed, and recorded as edited unless *text* is the committed one."""
-    base_text = await _base_text(storage, await session.get_one(Task, task_id), path)
+    """Set draft text, or remove a retained addition when *text* is None."""
+    base_text = await _committed_instruction_text(
+        storage, await session.get_one(Task, task_id), path
+    )
     row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
     if row is None and text == base_text:
         return None
     draft = await create_or_resume_draft(session, storage, principal, task_id)
     current = await read_draft_file(session, storage, principal, draft.draft_id, path)
-    if current.content != text:
+    if text is None:
+        await delete_draft_file(
+            session,
+            storage,
+            principal,
+            draft.draft_id,
+            path,
+            expected_revision=current.revision_id,
+        )
+    elif current.content != text:
         await write_draft_file(
             session,
             storage,
@@ -846,7 +871,9 @@ async def discard_prompt_file(
         return
     if workspace is not None:
         folder, task_id, path = task
-        text = await _base_text(storage, await session.get_one(Task, task_id), path)
+        text = await _committed_instruction_text(
+            storage, await session.get_one(Task, task_id), path
+        )
         with _authoring_refusals():
             await _set_instruction(
                 session, storage, principal, workspace, folder, task_id, path, text
@@ -1382,7 +1409,7 @@ async def push_pull_request(
             prompt_text = await instruction_text(
                 session, storage, principal, workspace, row.path, row.task_id, path
             )
-            if prompt_text != await _base_text(storage, task, path):
+            if prompt_text != await _committed_instruction_text(storage, task, path):
                 texts[f"{row.path}/{path}"] = prompt_text.encode()
     paths = sorted(edits) + list(texts)
     content = {path: _blob_id(data) for path, data in texts.items()}

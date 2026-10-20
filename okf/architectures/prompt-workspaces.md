@@ -174,8 +174,9 @@ benchmark-link row locks in the same order as picked-root updates, before worksp
 locks. Locked inputs are refreshed before use. Prompts GET retains one admission slot
 across remote fetch and database projection, so later arrivals cannot take its capacity
 between phases. Shared helpers never commit caller-owned writes.
-Reads, saves and discards reject instruction paths absent from the imported task's
-declarations. Rebasing preserves only instructions declared by the replacement
+Fresh instruction edits reject paths absent from the imported task's declarations.
+Retained changed instructions have the recovery access described below.
+Rebasing preserves only instructions declared by the replacement
 task; retaining a retired step file does not carry its old edit onto the new import.
 Before replacing a draft link, rebase checks every changed instruction-shaped path
 against the original task's declarations. A saved legacy root or undeclared step
@@ -217,7 +218,13 @@ here, with its exact CAS metadata. Its Open action uses the existing editor, who
 dirty state blocks closing and GitHub publication; other unlisted files keep only
 Discard. The retained instruction can be read, revised and discarded while that
 actual change remains linked to the current import; no fresh undeclared instruction
-is admitted. After discard restores committed bytes, legacy access ends. Push
+is admitted. An added legacy root or step absent from the committed task can also
+be revised and pushed as an addition; saving empty text keeps an empty added file.
+Discard removes an added file through an immutable draft revision, or restores an
+existing file's committed bytes, then ends legacy access. Removing an added root
+requires a workspace link to an existing task base with no committed root; roots
+present in the base and new-task scaffold roots remain required. Other task edits
+and declared steps are preserved. Push
 includes every changed retained instruction-shaped path, including these legacy
 edits. Authorization and path validation are unchanged. QA selection still admits
 only Harbor-declared instruction paths, so these retained edits do not become QA
