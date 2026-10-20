@@ -47,6 +47,30 @@ it.each([true, false])("follows Prompts selections while retaining local task ch
   queryClient.clear();
 });
 
+/** Changing task evidence preserves the exact saved prompt edit permissions. */
+it("retains prompt permissions when selected tasks change", async () => {
+  const editablePaths = ["first/SKILL.md", "shared/README.md"];
+  const context = { group_ids: [], task_ids: ["old-task"], job_ids: [], analysis_ids: [], editable_paths: editablePaths, prompt_selection: editablePaths };
+  const row = { session_id: "task-scope", context_revision: 1, context } as unknown as QaSession;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onSave = vi.fn();
+  try {
+    render(<QueryClientProvider client={queryClient}><EvidencePicker
+      row={row} taskIds={[]} availableTasks={[{ id: "old-task", title: "Old task" }, { id: "new-task", title: "New task" }]}
+      disabled={false} saving={false} onSave={onSave} initiallyOpen
+    /></QueryClientProvider>);
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Tasks (1 selected)"));
+    await user.click(screen.getByLabelText("Old task"));
+    await user.click(screen.getByLabelText("New task"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Apply selection" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["new-task"], editable_paths: editablePaths }));
+  } finally {
+    queryClient.clear();
+  }
+});
+
 /** A local prompt edit carries its old baseline so the API can refuse conflicts. */
 it("retains staged prompt narrowing and its snapshot after Prompts changes", async () => {
   const previous = vi.mocked(qaRequest).getMockImplementation()!;

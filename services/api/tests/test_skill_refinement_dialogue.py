@@ -85,6 +85,8 @@ async def test_discussion_and_later_correction_reach_frozen_revision_packets(
         "Discuss a focused skill improvement",
         "Keep the existing examples and add a verification step.",
     )
+    first.created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    await session.commit()
     assert accepted["context"]["intent"] == "refine"
     other = await client.post(
         "/task-qa/sessions", headers=as_user(ADMIN), json={"context": {}}
@@ -140,14 +142,37 @@ async def test_discussion_and_later_correction_reach_frozen_revision_packets(
         "Correction: retain all examples and change only the verification paragraph.",
         "I will keep the examples and revise only that paragraph.",
     )
+    second.created_at = first.created_at + timedelta(seconds=1)
+    await session.commit()
     revised = await prepare(client, base, body, parent_id=initial["refinement_id"])
     newer = await packet_for(session, api_app, bundle_storage, revised)
     assert newer.feedback == ["Preserve examples"]
-    assert any(
-        source.id == f"discussion:{second.turn_id}:user"
-        and "change only" in source.text
-        for source in newer.sources
-    )
+    assert revised["discussion"] == {
+        "turn_ids": [str(first.turn_id), str(second.turn_id)],
+        "omitted_turns": 0,
+        "omitted_bytes": 0,
+    }
+    dialogue = [
+        source for source in newer.sources if source.id.startswith("discussion:")
+    ]
+    assert [source.id for source in dialogue] == [
+        f"discussion:{first.turn_id}:user",
+        f"discussion:{first.turn_id}:assistant",
+        f"discussion:{second.turn_id}:user",
+        f"discussion:{second.turn_id}:assistant",
+    ]
+    assert [source.kind for source in dialogue] == [
+        "human_requirement",
+        "assistant_discussion",
+        "human_requirement",
+        "assistant_discussion",
+    ]
+    assert [source.text for source in dialogue] == [
+        "Discuss a focused skill improvement",
+        "A later edit must not rewrite the prepared discussion",
+        "Correction: retain all examples and change only the verification paragraph.",
+        "I will keep the examples and revise only that paragraph.",
+    ]
     assert not any(
         source.id == f"discussion:{second.turn_id}:user" for source in packet.sources
     )

@@ -55,6 +55,25 @@ it("refuses an over-budget active group before creating a conversation", async (
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
 });
 
+/** Stale active group selections must be visible and must not start a conversation. */
+it.each(["missing", "unavailable"])("refuses a %s active group before creating a conversation", async (state) => {
+  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return { groups: state === "missing" ? [] : [
+      { id: "active", name: "Unavailable group", unavailable: true, choices: [] },
+    ], executions: [] };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The active group is unavailable");
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+});
+
 /** Benchmarks without eligible runs still start with their current tasks and explain empty evidence. */
 it.each([true, false])("starts from benchmark tasks without runs (tasks available: %s)", async (hasTasks) => {
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T12:34:24Z"
+  kind: reread
+  status: pass
+  method: "Read snapshot packing in skill_refinement.py and chronological dialogue assertions against the frozen discussion paragraph; other note sections were not reread."
+  details: "Extracted excerpt and coverage helpers without changing budgets or ordering; added exact chronology and selection guard regressions."

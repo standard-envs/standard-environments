@@ -348,38 +348,62 @@ async def discussion_snapshot(
         sources = []
         omitted = 0
         for role, text in (("user", turn.message), ("assistant", turn.answer or "")):
-            data = text.encode()
-            budget = min(
-                remaining,
-                MAX_DISCUSSION_ANSWER_BYTES if role == "assistant" else remaining,
+            source, omitted_bytes, remaining = _discussion_source(
+                turn, role, text, remaining
             )
-            excerpt = (
-                data[-budget:] if role == "user" and budget else data[:budget]
-            ).decode("utf-8", errors="ignore")
-            size = len(excerpt.encode())
-            omitted += len(data) - size
-            remaining -= size
-            if not excerpt:
-                continue
-            sources.append(
-                Source(
-                    id=f"discussion:{turn.turn_id}:{role}",
-                    kind="human_requirement"
-                    if role == "user"
-                    else "assistant_discussion",
-                    digest=content_digest(data),
-                    path=f"discussion/{turn.turn_id}/{role}.md",
-                    locator=(
-                        f"Saved {role} message at {turn.created_at.isoformat()}, "
-                        f"evidence revision {turn.context_revision}"
-                    ),
-                    text=excerpt,
-                    omitted_bytes=len(data) - size,
-                ).model_dump()
-            )
+            omitted += omitted_bytes
+            if source is not None:
+                sources.append(source)
         if not sources:
             break
         blocks.append((str(turn.turn_id), sources, omitted))
+
+    coverage, sources = _discussion_coverage(count, blocks)
+    return {**coverage, "sources": sources}
+
+
+def _discussion_source(
+    turn: TaskQaTurn,
+    role: str,
+    text: str,
+    remaining: int,
+) -> tuple[dict[str, Any] | None, int, int]:
+    """Build one budgeted role excerpt and return its omitted bytes and budget."""
+    data = text.encode()
+    budget = min(
+        remaining,
+        MAX_DISCUSSION_ANSWER_BYTES if role == "assistant" else remaining,
+    )
+    excerpt = (data[-budget:] if role == "user" and budget else data[:budget]).decode(
+        "utf-8", errors="ignore"
+    )
+    size = len(excerpt.encode())
+    omitted_bytes = len(data) - size
+    remaining -= size
+    if not excerpt:
+        return None, omitted_bytes, remaining
+    return (
+        Source(
+            id=f"discussion:{turn.turn_id}:{role}",
+            kind="human_requirement" if role == "user" else "assistant_discussion",
+            digest=content_digest(data),
+            path=f"discussion/{turn.turn_id}/{role}.md",
+            locator=(
+                f"Saved {role} message at {turn.created_at.isoformat()}, "
+                f"evidence revision {turn.context_revision}"
+            ),
+            text=excerpt,
+            omitted_bytes=omitted_bytes,
+        ).model_dump(),
+        omitted_bytes,
+        remaining,
+    )
+
+
+def _discussion_coverage(
+    count: int, blocks: list[tuple[str, list[dict[str, Any]], int]]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Assemble chronological dialogue sources with their coverage record."""
     coverage = {
         "turn_ids": [block[0] for block in reversed(blocks)],
         "omitted_turns": count - len(blocks),
@@ -398,7 +422,7 @@ async def discussion_snapshot(
                 text=text,
             ).model_dump()
         )
-    return {**coverage, "sources": sources}
+    return coverage, sources
 
 
 async def create_refinement(

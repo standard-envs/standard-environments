@@ -681,6 +681,8 @@ New preparations freeze the conversation's latest 24 completed discussion turns,
 up to 128 KiB of message text with each assistant response limited to 16 KiB. The
 newest human input receives space first. Excerpts report omitted bytes; the prepared
 record and packet coverage source report omissions when discussion is truncated.
+Snapshot packing separates per-message UTF-8 excerpts from chronological source
+and coverage assembly, retaining user-before-assistant order within each turn.
 User messages become chronological human requirement
 sources, while assistant messages remain suggestions rather than verified evidence
 or approval. The generator follows explicit later corrections without treating
