@@ -245,7 +245,8 @@ def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> di
     """A plan.json as snapshot.py records it from `ra_plan.py --json` (PLAN_FIELDS, the mode and
     the skill version that planned it)."""
     masters = int(master)
-    return {"mode": mode, "groups": groups, "capability_group_agents": len(groups), "master_agents": masters,
+    return {"mode": mode, "groups": groups, "agents": [{"capability": g, "brief": f"tasks-{g}.md"} for g in groups],
+            "capability_group_agents": len(groups), "master_agents": masters,
             "total_agents": len(groups) + masters, "plan_producer": f"run-analysis@{VERSION}",
             "plan_inputs": f"sha256:{'a' * 64}"}  # fmt: skip
 
@@ -331,6 +332,21 @@ def test_the_steps_are_the_agents_the_skills_plan_names(plan: dict, names: list[
     """One step per capability-group agent, then the master; one job has no master, and a
     comparison is its one summary agent."""
     assert [s["name"] for s in generate.steps(plan)] == names
+
+
+def test_a_group_planned_as_several_briefs_is_one_step_per_brief(tmp_path: Path) -> None:
+    """Principal, 2026-10-20: the eval runs the agents the plan names, so a group cut into two
+    briefs is two steps, each reading and checking its own brief; the last writes the reports."""
+    plan = _plan(["a"]) | {"agents": [{"capability": "a", "brief": "tasks-a-1.md"},
+                                      {"capability": "a", "brief": "tasks-a-2.md"}]}  # fmt: skip
+    case = _case(tmp_path / "cases", plan=plan)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    steps = tmp_path / "tasks" / "c" / "steps"
+    assert sorted(p.name for p in steps.iterdir()) == ["group-a-1", "group-a-2", "master"]
+    first, second = ((steps / f"group-a-{n}/instruction.md").read_text() for n in (1, 2))
+    assert "briefs/tasks-a-1.md" in first and "ra_report.py groups" not in first
+    assert "briefs/tasks-a-2.md" in second and "ra_report.py groups" in second
+    assert "briefs/tasks-a-1.md" in (steps / "group-a-1/tests/test.sh").read_text()
 
 
 def test_a_capability_that_cannot_name_a_step_folder_is_refused() -> None:
@@ -1067,10 +1083,14 @@ def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path)
     ]
     subprocess.run([sys.executable, scripts / "ra_fetch.py", *target, "--recorded", case / generate.LOCAL_INPUTS,
                     "--out", out, "--json"], check=True, capture_output=True)  # fmt: skip
+    # As the first step's setup does: the plan writes the briefs before any agent works.
+    subprocess.run([sys.executable, scripts / "ra_plan.py", "--out", out, "--json"], check=True, capture_output=True)
     with tarfile.open(case / generate.REPORT) as tar:
         tar.extractall(out, filter="data")
     logs = tmp_path / "logs"
-    script = generate.group_check_sh(bundle, found, "unclassified").replace("/logs/verifier", str(logs))
+    script = generate.group_check_sh(bundle, found, "unclassified", "tasks-unclassified.md").replace(
+        "/logs/verifier", str(logs)
+    )
     script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
     subprocess.run(["bash", "-c", script], check=True)
     assert json.loads((logs / "reward.json").read_text()) == {"reward": 1.0}
@@ -1090,7 +1110,9 @@ def test_a_group_check_never_writes_through_a_link_the_analyst_planted(tmp_path:
     victim.write_text("keep")
     (logs / "plan.json").symlink_to(victim)
     (logs / "reward.json").symlink_to(victim)
-    script = generate.group_check_sh(bundle, found, "unclassified").replace("/logs/verifier", str(logs))
+    script = generate.group_check_sh(bundle, found, "unclassified", "tasks-unclassified.md").replace(
+        "/logs/verifier", str(logs)
+    )
     script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
     subprocess.run(["bash", "-c", script], capture_output=True)
     assert victim.read_text() == "keep"

@@ -352,6 +352,20 @@ no tasks. Cause: the 2026-10-13 Haiku analysis (96892312) held each execution's 
 minutes in `metrics.json`, but no summary-level agent saw them, so neither `SUMMARY.md` nor the
 Argon analysis said anything about cost or speed.
 
+Run-analysis 0.8.0 decides every agent up front. `ra_plan.py` cuts each capability group's
+pending tasks into briefs of at most `TASKS_PER_AGENT` (12): one brief keeps the name
+`tasks-<group>.md`, several are `tasks-<group>-<n>.md`, and the plan's `agents` lists each brief
+with its group in order. The skill starts exactly those agents, at most three at once; the group's
+last agent writes its reports, and a task left without a valid analysis is named in the report,
+never handed to another agent, so the 0.6.0 re-plan loop is gone. The eval generator makes one
+step per brief from the same plan. Every brief now opens with what the analysis is for (measuring
+the agent so it can be improved, never helping it pass the task) and `SUGGESTION-RULES.md` sits
+before "What you produce" instead of after the work. Cause: across 69 plugin runs (2026-10-20),
+every analysis whose briefs held 12 or fewer tasks finished, a 20-task brief needed four agents,
+and 2f4c470b's 60 to 75-task briefs failed with 142 or more tasks pending; no agent ran out of
+context, since compaction covers that. Argon's analyses were flagged for answer-leak in 3 of 3
+trials, which the reframing targets.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and

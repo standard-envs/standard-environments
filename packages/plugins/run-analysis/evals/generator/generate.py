@@ -249,15 +249,21 @@ def load_plan(folder: Path) -> dict:
 
 
 def steps(plan: dict) -> list[dict]:
-    """One step per agent the plan names, in the skill's order: each capability group's agent,
-    then the master (none for one job). A comparison is one agent writing its summary."""
+    """One step per agent the plan names, in the skill's order: each task brief's agent, the
+    group's last one also writing its reports, then the master (none for one job)."""
     if plan["mode"] == "comparison":
         return [{"name": "comparison", "kind": "comparison"}]
     found = []
     for capability in plan["groups"]:
         if not _CAPABILITY.fullmatch(capability):
             raise GenerationError(f"capability group {capability!r} cannot name a step folder")
-        found.append({"name": f"group-{capability}", "kind": "group", "capability": capability})
+        briefs = [a["brief"] for a in plan["agents"] if a["capability"] == capability]
+        if not briefs:
+            raise GenerationError(f"capability group {capability!r} has no task brief in the plan")
+        for number, brief in enumerate(briefs, 1):
+            name = "group-" + brief.removeprefix("tasks-").removesuffix(".md")
+            found.append({"name": name, "kind": "group", "capability": capability, "brief": brief,
+                          "reports": number == len(briefs)})  # fmt: skip
     if plan["master_agents"]:
         found.append({"name": "master", "kind": "master"})
     if not found:
@@ -447,22 +453,20 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
                  "   summary as they say and run it again, once."]  # fmt: skip
     else:
         c = step["capability"]
-        lines = [f"Analyze the `{c}` capability group of a benchmark run {where}. The run is fetched",
-                 f"and planned in `{out}`.", "",
-                 f"1. Read `{out}/briefs/tasks-{c}.md` and do exactly what it says.",
-                 f"2. Run `python3 {s}/ra_plan.py --out {out} --capability {c} --json`. If its `tasks_to_analyze`",
-                 "   is above 0, read the brief it returns and do exactly what it says, once."]  # fmt: skip
+        lines = [f"Analyze tasks of the `{c}` capability group of a benchmark run {where}. The run is",
+                 f"fetched and planned in `{out}`.", "",
+                 f"1. Read `{out}/briefs/{step['brief']}` and do exactly what it says."]  # fmt: skip
         if last:
-            lines.append(f"3. Run `{finish}`, which writes `results.csv`.")
-        else:
-            lines += [f"3. Run `python3 {s}/ra_report.py groups --out {out} --capability {c} --json`. If it",
+            lines.append(f"2. Run `{finish}`, which writes `results.csv`.")
+        elif step["reports"]:
+            lines += [f"2. Run `python3 {s}/ra_report.py groups --out {out} --capability {c} --json`. If it",
                       "   returns a brief, read it and do exactly what it says."]  # fmt: skip
     return "\n".join([*lines, "", RULES.format(out=out)]) + "\n"
 
 
-def group_check_sh(b: dict, found: Plugin, capability: str) -> str:
+def group_check_sh(b: dict, found: Plugin, capability: str, brief: str) -> str:
     """A group step's diagnostic check: 1.0 when the skill's re-plan of the group, run on a copy of
-    the report folder, finds no task left."""
+    the report folder, leaves none of this step's brief's tasks pending."""
     s, out, py, a = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"], b["agent"]
     # Review note (security, PR 1125): GE gives every verifier the judge credential, so this runs as root,
     # out of the analyst's reach; the copy and re-plan run as the analyst with an empty environment,
@@ -497,11 +501,21 @@ for entry in {out}/* {out}/.[!.]*; do
   if [ "$(basename "$entry")" = raw ]; then cp -al "$entry" "$copy/raw"; else cp -a "$entry" "$copy/"; fi
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
-{py} -E -s {s}/ra_plan.py --out "$copy" --capability {capability} --json
+plan=$({py} -E -s {s}/ra_plan.py --out "$copy" --capability {capability} --json)
+# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent.
+{py} -I -c '
+import json, pathlib, re, sys
+write = re.compile(r"- write: `[^`]*/(draft-[^`/]+)`")
+mine = set(write.findall(pathlib.Path(sys.argv[2]).read_text()))
+left = set()
+for pattern in ("tasks-" + sys.argv[3] + ".md", "tasks-" + sys.argv[3] + "-*.md"):
+    for brief in pathlib.Path(sys.argv[1]).glob(pattern):
+        left.update(write.findall(brief.read_text()))
+print(json.dumps(json.loads(sys.argv[4]) | {{"brief_tasks_left": len(mine & left)}}))' "$copy/briefs" {out}/briefs/{brief} {capability} "$plan"
 PLAN
 )
 printf '%s\n' "$plan" | put plan.json
-left=$(printf '%s' "$plan" | {py} -I -c 'import json, sys; print(json.load(sys.stdin)["tasks_to_analyze"])' 2>/dev/null)
+left=$(printf '%s' "$plan" | {py} -I -c 'import json, sys; print(json.load(sys.stdin)["brief_tasks_left"])' 2>/dev/null)
 if [ "$left" = 0 ]; then echo '{{"reward": 1.0}}'; else echo '{{"reward": 0.0}}'; fi | put reward.json
 """
 
@@ -936,7 +950,7 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
         here = f"steps/{step['name']}"
         files[f"{here}/instruction.md"] = step_instruction(bundle, found, case, step, last=number == len(layout) - 1)
         if step["kind"] == "group" and number < len(layout) - 1:
-            files[f"{here}/tests/test.sh"] = group_check_sh(bundle, found, step["capability"])
+            files[f"{here}/tests/test.sh"] = group_check_sh(bundle, found, step["capability"], step["brief"])
         if step["kind"] == "master" and number:
             files[f"{here}/workdir/setup.sh"] = master_setup_sh(bundle, found)
     if replayed:

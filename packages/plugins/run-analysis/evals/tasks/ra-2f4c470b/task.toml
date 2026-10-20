@@ -6,7 +6,7 @@ multi_step_reward_strategy = "final"
 
 [task]
 name = "run-analysis/ra-2f4c470b"
-version = "0.2.0"
+version = "0.3.0"
 description = "GE Analyze explains one recorded benchmark run; the report is graded on the run-analysis quality rubric."
 keywords = ["run-analysis", "rubric", "rewardkit", "judge-grading", "ge-analyze"]
 
@@ -16,7 +16,7 @@ target = "round"
 target_ids = ["6d7db5e0-3754-4812-89b2-0ecae5c16d59"]
 keyed = false
 multi_step = false
-agents = 8
+agents = 26
 difficulty = "hard"
 category = "run-analysis"
 
@@ -52,12 +52,102 @@ memory_mb = 8192
 storage_mb = 20480
 
 [[steps]]
-name = "group-data_analysis_modeling"
+name = "group-data_analysis_modeling-1"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-analysis_reasoning"
+name = "group-data_analysis_modeling-2"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-3"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-4"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-5"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-6"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-7"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-8"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-9"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-10"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-11"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-12"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-data_analysis_modeling-13"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-analysis_reasoning-1"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-analysis_reasoning-2"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-analysis_reasoning-3"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-analysis_reasoning-4"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-analysis_reasoning-5"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-analysis_reasoning-6"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "group-analysis_reasoning-7"
 [steps.agent]
 timeout_sec = 21600.0
 

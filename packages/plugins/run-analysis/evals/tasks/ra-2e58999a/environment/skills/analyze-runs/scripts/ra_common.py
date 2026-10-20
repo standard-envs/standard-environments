@@ -13,7 +13,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar, cast
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -52,12 +52,18 @@ VERDICTS = ("improved", "no_change", "worse", "cant_tell")
 MAX_SUGGESTIONS = 3
 
 
+_Main = TypeVar("_Main", bound=Callable[..., int])
+
+
 class Fatal(Exception):
     """A usage or environment error: the script prints it and exits 2."""
 
 
-def cli(main: Callable[[list[str] | None], int]) -> Callable[[list[str] | None], int]:
-    """Wrap a script's main so a Fatal becomes one stderr line and exit 2."""
+# A TypeVar, not `def cli[M]`: these scripts run on whatever python3 the user has, and the 3.12
+# generic syntax would fail to import on anything older.
+def cli(main: _Main) -> _Main:  # noqa: UP047
+    """Wrap a script's main so a Fatal becomes one stderr line and exit 2; it keeps main's
+    signature, so `main()` with argv defaulted still type-checks."""
 
     @functools.wraps(main)
     def wrapper(argv: list[str] | None = None) -> int:
@@ -68,7 +74,7 @@ def cli(main: Callable[[list[str] | None], int]) -> Callable[[list[str] | None],
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_FATAL
 
-    return wrapper
+    return cast(_Main, wrapper)
 
 
 def emit(payload: dict[str, Any], as_json: bool, lines: list[str]) -> None:

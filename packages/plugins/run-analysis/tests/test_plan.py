@@ -141,6 +141,26 @@ def test_each_capability_group_gets_one_brief_holding_all_its_tasks_in_name_orde
     assert "one at a time" in text
 
 
+def test_a_group_larger_than_one_agent_takes_is_cut_into_briefs_one_agent_each(api, out, capsys, monkeypatch):
+    """Principal, 2026-10-20: the plan, not how far an agent got, decides the agents; a group over
+    TASKS_PER_AGENT pending tasks gets one brief and one agent per slice, in name order."""
+    shared = WORLD[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"]
+    api.world[f"/tasks/{TASK_THREE_FAILURES}"]["capabilities"] = shared
+    index = fetch(out, EARLY, RERUN)
+    monkeypatch.setattr(ra_plan, "TASKS_PER_AGENT", 1)
+    printed = plan(out, capsys)
+    capability = index["tasks"][TASK_PASSED_ONCE]["capability_key"]
+    groups = ra_report.Run(out).capabilities()
+    mine = [a["brief"] for a in printed["agents"] if a["capability"] == capability]
+    assert mine == [f"tasks-{capability}-1.md", f"tasks-{capability}-2.md"]
+    assert printed["capability_group_agents"] == len(groups) + 1 == len(printed["agents"])
+    names = sorted(index["tasks"][t]["name"] for t in groups[capability])
+    for brief, name in zip(mine, names, strict=True):
+        text = (out / "briefs" / brief).read_text()
+        assert text.count("\n### ") == 1 and f"### {name}" in text
+    assert not (out / "briefs" / f"tasks-{capability}.md").exists()
+
+
 def test_rerun_plans_only_tasks_without_a_valid_analysis_and_one_that_gained_an_execution(api, out, capsys):
     """Rerun plans only tasks without a valid analysis and one that gained an execution."""
     index = fetch(out, EARLY, RERUN)

@@ -38,10 +38,10 @@ Python 3.12 or later, standard library only.
 
 The skill runs the scripts below in order, shows how much was downloaded and how many agents
 it would start, and waits for a yes before starting any.
-It starts one agent per capability group at a time, which analyzes that group's tasks one at
-a time and then writes the group's reports, plus one agent for the master summary. In an app
-job (`--yes`), fresh agents continue with a group's pending or refused tasks until a round
-finishes none.
+The plan cuts each capability group's pending tasks into briefs of at most 12 and starts one
+agent per brief, each analyzing its tasks one at a time; the group's last agent writes the
+group's reports, and one more agent writes the master summary. The plan's agent count is final:
+a task left without a valid analysis is named in the report, never handed to another agent.
 
 | Script | What it does | Exit codes |
 |---|---|---|
