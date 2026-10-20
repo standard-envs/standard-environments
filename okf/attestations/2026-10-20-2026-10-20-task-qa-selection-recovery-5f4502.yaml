@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-selection-recovery"
+  at: "2026-10-20T20:25:28Z"
+  kind: reread
+  status: pass
+  method: "Read the shared-selection and Apply contract against EvidencePicker, Conversation error/refetch handling, the server prompt_context baseline check and the focused recovery regression."
+  details: "Document explicit prompt-only reload after changed saved ticks; other staged evidence and conflict protection remain intact."

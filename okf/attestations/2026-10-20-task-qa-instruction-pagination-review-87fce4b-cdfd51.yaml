@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-instruction-pagination"
+  at: "2026-10-20T20:23:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed step-instruction rail paragraph against PromptTree, TaskInstructions, persisted selection state and the production _task_read row shape; remaining backend and run sections were not re-read. Measured the actual PromptsWorkspace component in Vitest/jsdom before and after, with three empty and three preloaded QueryClient mounts per revision and valid step-only draft metadata; these are not browser or network timings. All 5 affected pagination and task-kind cases passed with final fixtures, and touched ESLint passed. Project tsc passed before the final fixture-only metadata correction."
+  details: "Pages expose 25 tasks and 20 step instructions per visible task, preserving global selections and open editors and clamping pages after refresh. For 16 step-only tasks with 256 declared paths each, empty/preloaded QueryClient median readiness fell from 159.8/171.1 ms to 24.2/29.5 ms, with 4096 versus 320 mounted step rows. Final measurements are retained as task-qa-prompts-pagination-baseline-v2.json and task-qa-prompts-pagination-after-v2.json under the task cache. Browser acceptance remains pending."
