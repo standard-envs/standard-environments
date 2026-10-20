@@ -87,6 +87,10 @@ covers:
   - "services/api/src/ge_api/services/task_qa.py"
   - "services/api/src/ge_api/services/task_qa_analyze.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
+  - "services/api/src/ge_api/services/task_qa_approval.py"
+  - "services/api/tests/task_qa_prompt_concurrency_support.py"
+  - "services/api/tests/test_task_qa_prompt_discovery_concurrency.py"
+  - "services/api/tests/test_task_qa_prompt_session_concurrency.py"
   - "services/api/src/ge_api/services/task_qa_tools.py"
   - "services/api/src/ge_api/services/trial_projection.py"
   - "services/api/src/ge_api/task_qa_schemas.py"
@@ -603,8 +607,18 @@ scope and target validation; a newly selected file can be approved
 without saving evidence again, while a removed permission still blocks approval.
 It holds the shared prompt-view lock from that permission read through draft apply
 and commit, serializing approval with concurrent Prompts revocations.
-Approval takes the source lock before its workspace lock and keeps its existing
-atomic transaction through discovery and apply; its helpers do not commit.
+Approval fetches repository authorization, manifests, trees and proposed skill bases
+with no open database transaction or conversation/source locks. Its local discovery
+transaction is rolled back so synchronization cannot persist preflight writes.
+It then locks and refreshes the conversation and proposal, checking ownership,
+conversation scope and the displayed candidate again. Under the source/import locks
+it revalidates the repository inputs and binds one authorized repository for all
+file reads and saves. The source/import/view/workspace locks remain held through
+current root and selection checks, digest checks, every candidate write and the event.
+Prepared skill bases are keyed by their verified Git blob SHA at the imported commit;
+current workspace edits and instruction drafts are read again under those locks.
+A changed conversation or displayed candidate returns 409, and a repeated approved
+candidate returns its existing receipt. No approval write commits before final apply.
 An empty eligible-file listing rejects approval without a second listing or a draft write.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.

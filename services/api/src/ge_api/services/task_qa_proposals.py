@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from difflib import unified_diff
@@ -297,6 +298,9 @@ async def prompt_bytes(
     github: GithubApp | None,
     row: TaskQaSession,
     item: dict[str, Any],
+    *,
+    prepared: workspace.RepoPrompts | None = None,
+    committed_blobs: Mapping[str, bytes] | None = None,
 ) -> bytes:
     """Read the workspace bytes whose digest an approval must still match."""
     benchmark_id = await repository_benchmark(db, row)
@@ -304,7 +308,14 @@ async def prompt_bytes(
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
         chunks = await workspace.read_prompt_file(
-            db, storage, principal, github, benchmark_id, item["path"]
+            db,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            item["path"],
+            prepared=prepared,
+            committed_blobs=committed_blobs,
         )
         data = b""
         async for chunk in chunks:
@@ -458,6 +469,10 @@ async def approve_proposal(
     github: GithubApp | None,
     row: TaskQaSession,
     proposal: TaskQaProposal,
+    *,
+    discovery: PromptDiscovery,
+    prepared: workspace.RepoRead | None,
+    committed_blobs: Mapping[str, bytes],
 ) -> None:
     """Compare every base before applying all changes in the same transaction."""
     benchmark_id = await repository_benchmark(db, row)
@@ -465,13 +480,22 @@ async def approve_proposal(
         return
     if proposal.status != "proposed":
         raise HTTPException(409, "This proposal is no longer awaiting approval")
+    repo = None
     if benchmark_id is not None:
         await workspace.lock_source(db, benchmark_id)
-        base = await workspace.load_base(db, principal, benchmark_id, writable=True)
+        await workspace.lock_source_import(db, benchmark_id)
+        base = await workspace.load_base(
+            db, principal, benchmark_id, writable=True, refresh=True
+        )
+        if prepared is None:
+            raise HTTPException(
+                409, "Repository source changed; reload before approval"
+            )
+        workspace.revalidate_repo_read(base, prepared)
+        if github is None:
+            raise HTTPException(503, "GitHub repositories are not configured")
+        repo = await workspace.open_repo(db, base, github, prepared=prepared)
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
-    discovery = await discover_prompt_files(
-        db, storage, principal, github, row, row.context
-    )
     context = await prompt_context(
         db,
         storage,
@@ -489,7 +513,16 @@ async def approve_proposal(
             "editable_paths", []
         ):
             raise HTTPException(409, "Prompt selection or imported revision changed")
-        current = await prompt_bytes(db, storage, principal, github, row, item)
+        current = await prompt_bytes(
+            db,
+            storage,
+            principal,
+            github,
+            row,
+            item,
+            prepared=repo,
+            committed_blobs=committed_blobs,
+        )
         if digest(current) != change["base_digest"]:
             raise HTTPException(
                 409, "Prompt changed since this proposal; request a fresh candidate"
@@ -508,6 +541,7 @@ async def approve_proposal(
                 benchmark_id,
                 change["path"],
                 change["content"].encode(),
+                prepared=repo,
             )
             receipts.append(saved.model_dump(mode="json"))
         else:

@@ -1,0 +1,373 @@
+"""Approval fetches remote inputs before its atomic, revalidated write phase."""
+
+import asyncio
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from task_qa_prompt_concurrency_support import (
+    saved_prompt_view as saved_prompt_view,
+)
+from task_qa_prompt_concurrency_support import (
+    session as session,
+)
+from test_prompt_workspaces_api import ORCHESTRATOR, _view
+from test_repo_imports_api import repo as repo  # noqa: F401
+from test_task_qa_api import qa as qa  # noqa: F401
+from test_task_qa_prompt_sources import read_selected
+
+from ge_api.db.tables import (
+    PromptWorkspace,
+    PromptWorkspaceFile,
+    RepoBenchmark,
+    RepoImport,
+    RepoSource,
+)
+from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaProposal, TaskQaSession
+from ge_api.prompt_workspace_schemas import PromptViewWrite
+from ge_api.routers import task_qa as routes
+from ge_api.services import prompt_workspaces as workspace
+
+
+@pytest.fixture
+async def approval_candidate(client, session, saved_prompt_view, request):
+    """Persist a real selected-prompt candidate with the production proposal shape."""
+    benchmark, row, task_id, principal = saved_prompt_view
+    path = getattr(request, "param", ORCHESTRATOR)
+    if path != ORCHESTRATOR:
+        saved = await _view(
+            client, str(benchmark), {"open_paths": [path]}, principal.user_id
+        )
+        assert saved.status_code == 200, saved.text
+    turn, route, headers, value = await read_selected(client, session, row, path)
+    response = await client.post(
+        route + "/tools",
+        headers=headers,
+        json={
+            "turn_id": turn["turn_id"],
+            "name": "prepare_proposal",
+            "arguments": {
+                "request_id": str(uuid4()),
+                "rationale": "Clarify prompt",
+                "changes": [
+                    {
+                        "path": path,
+                        "base_digest": value["digest"],
+                        "content": "# Inspect the current diff carefully.\n",
+                    }
+                ],
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    await session.commit()
+    return benchmark, row, task_id, principal, UUID(response.json()["proposal_id"])
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_approval_github_transport_has_no_open_transaction(
+    isolated_engine, bundle_storage, api_app, approval_candidate, monkeypatch, legacy
+):
+    """Every real GitHub request, including base blobs and save validation, is idle."""
+    benchmark, row, _, principal, proposal_id = approval_candidate
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    transport = api_app.state.github_app._client._transport
+    original, observed = transport.handler, []
+    async with factory() as db:
+        if legacy:
+            linked = await db.get_one(RepoBenchmark, benchmark)
+            imported = await db.get_one(RepoImport, linked.import_id)
+            linked.manifest_path, imported.manifest_path = None, None
+            await db.commit()
+
+        def recording(request):
+            """Observe the actual HTTP transport and owning request connection."""
+            observed.append(request.url.path)
+            assert not db.in_transaction(), request.url.path
+            return original(request)
+
+        monkeypatch.setattr(transport, "handler", recording)
+        approved = await routes.approve(
+            UUID(row["session_id"]),
+            proposal_id,
+            principal,
+            db,
+            bundle_storage,
+            api_app.state.github_app,
+        )
+        assert approved["status"] == "approved"
+        assert observed
+        async with factory() as observer:
+            proposal = await observer.get_one(TaskQaProposal, proposal_id)
+            assert proposal.status == "proposed"
+            assert proposal.result == {}
+            assert not await observer.scalar(
+                sa.select(PromptWorkspaceFile.digest)
+                .join(PromptWorkspace)
+                .where(
+                    PromptWorkspace.benchmark_id == benchmark,
+                    PromptWorkspaceFile.path == ORCHESTRATOR,
+                )
+            )
+            if legacy:
+                linked = await observer.get_one(RepoBenchmark, benchmark)
+                imported = await observer.get_one(RepoImport, linked.import_id)
+                assert imported.manifest_path is None
+            assert not await observer.scalar(
+                sa.select(TaskQaEvent.sequence).where(
+                    TaskQaEvent.session_id == UUID(row["session_id"]),
+                    TaskQaEvent.kind == "approved",
+                )
+            )
+        await db.commit()
+        requests = len(observed)
+        repeated = await routes.approve(
+            UUID(row["session_id"]),
+            proposal_id,
+            principal,
+            db,
+            bundle_storage,
+            api_app.state.github_app,
+        )
+        assert repeated == approved
+        assert len(observed) == requests
+        assert (
+            await db.scalar(
+                sa.select(sa.func.count())
+                .select_from(TaskQaEvent)
+                .where(
+                    TaskQaEvent.session_id == UUID(row["session_id"]),
+                    TaskQaEvent.kind == "approved",
+                )
+            )
+            == 1
+        )
+
+
+@pytest.mark.parametrize(
+    "race",
+    [
+        "locks",
+        "picks",
+        "roots",
+        "source",
+        "import",
+        "session",
+        "owner",
+        "deleted",
+        "rejected",
+        "proposal",
+        "edit",
+    ],
+)
+async def test_approval_revalidates_state_changed_during_github_fetch(
+    isolated_engine, bundle_storage, api_app, approval_candidate, monkeypatch, race
+):
+    """Remote IO holds no conversation/source locks and cannot admit stale writes."""
+    benchmark, row, _, principal, proposal_id = approval_candidate
+    session_id = UUID(row["session_id"])
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    transport = api_app.state.github_app._client._transport
+    original = transport.handler
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def paused(request):
+        """Pause one real remote request before final approval admission."""
+        if "/git/blobs/" in request.url.path and not started.is_set():
+            started.set()
+            await release.wait()
+        return original(request)
+
+    async with factory() as approval_db:
+
+        async def approve():
+            """Commit the candidate only when the production route accepts it."""
+            result = await routes.approve(
+                session_id,
+                proposal_id,
+                principal,
+                approval_db,
+                bundle_storage,
+                api_app.state.github_app,
+            )
+            await approval_db.commit()
+            return result
+
+        monkeypatch.setattr(transport, "handler", paused)
+        pending = asyncio.create_task(approve())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            async with factory() as db:
+                await db.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+                await db.get_one(TaskQaSession, session_id, with_for_update=True)
+                await workspace.lock_source(db, benchmark)
+                if race == "picks":
+                    await workspace.save_view(
+                        db, principal, benchmark, PromptViewWrite(open_paths=[])
+                    )
+                elif race == "roots":
+                    base = await workspace.load_base(db, principal, benchmark)
+                    current = await workspace.synchronize_workspace(
+                        db, bundle_storage, principal, base, create=True
+                    )
+                    current.picked_skills, current.picked_files = [], []
+                elif race == "source":
+                    linked = await db.get_one(RepoBenchmark, benchmark)
+                    source = await db.get_one(RepoSource, linked.source_id)
+                    source.github_user_id += 1
+                elif race == "import":
+                    linked = await db.get_one(RepoBenchmark, benchmark)
+                    linked.import_id = None
+                elif race == "session":
+                    chat = await db.get_one(TaskQaSession, session_id)
+                    chat.context_revision += 1
+                elif race == "deleted":
+                    await db.execute(
+                        sa.delete(TaskQaSession).where(
+                            TaskQaSession.session_id == session_id
+                        )
+                    )
+                elif race == "rejected":
+                    proposal = await db.get_one(TaskQaProposal, proposal_id)
+                    proposal.status = "rejected"
+                elif race == "owner":
+                    chat = await db.get_one(TaskQaSession, session_id)
+                    chat.owner_id = "dev-contributor"
+                elif race == "proposal":
+                    proposal = await db.get_one(TaskQaProposal, proposal_id)
+                    proposal.changes = [
+                        {**change, "content": "# Replaced after review.\n"}
+                        for change in proposal.changes
+                    ]
+                elif race == "edit":
+                    await workspace.save_prompt_file(
+                        db,
+                        bundle_storage,
+                        principal,
+                        api_app.state.github_app,
+                        benchmark,
+                        ORCHESTRATOR,
+                        b"# Concurrent manual edit.\n",
+                    )
+                await db.commit()
+            release.set()
+            if race == "deleted":
+                with pytest.raises(HTTPException) as error:
+                    await asyncio.wait_for(pending, timeout=5)
+                assert error.value.status_code == 404
+                await approval_db.rollback()
+                async with factory() as db:
+                    assert await db.get(TaskQaProposal, proposal_id) is None
+                return
+            if race == "locks":
+                result = await asyncio.wait_for(pending, timeout=5)
+                assert result["status"] == "approved"
+            else:
+                with pytest.raises((HTTPException, workspace.WorkspaceRefused)):
+                    await asyncio.wait_for(pending, timeout=5)
+                await approval_db.rollback()
+                async with factory() as db:
+                    proposal = await db.get_one(TaskQaProposal, proposal_id)
+                    assert proposal.status == (
+                        "rejected" if race == "rejected" else "proposed"
+                    )
+                    assert proposal.result == {}
+                    assert not await db.scalar(
+                        sa.select(TaskQaEvent.sequence).where(
+                            TaskQaEvent.session_id == session_id,
+                            TaskQaEvent.kind == "approved",
+                        )
+                    )
+                    edited = await db.scalar(
+                        sa.select(PromptWorkspaceFile.digest)
+                        .join(PromptWorkspace)
+                        .where(
+                            PromptWorkspace.benchmark_id == benchmark,
+                            PromptWorkspaceFile.path == ORCHESTRATOR,
+                        )
+                    )
+                    assert bool(edited) == (race == "edit")
+        finally:
+            release.set()
+            if not pending.done():
+                pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    "approval_candidate", ["evals/tasks/alpha/instruction.md"], indirect=True
+)
+async def test_approval_rechecks_instruction_draft_after_detached_fetch(
+    isolated_engine, bundle_storage, api_app, approval_candidate, monkeypatch
+):
+    """A draft edited during remote preflight retains its newer revision and bytes."""
+    benchmark, row, _, principal, proposal_id = approval_candidate
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    transport = api_app.state.github_app._client._transport
+    original = transport.handler
+    started, release = asyncio.Event(), asyncio.Event()
+    path = "evals/tasks/alpha/instruction.md"
+
+    async def paused(request):
+        """Pause authorization before the local instruction discovery phase."""
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return original(request)
+
+    async with factory() as approval_db:
+
+        async def approve():
+            """Apply only if the current instruction still matches the reviewed base."""
+            return await routes.approve(
+                UUID(row["session_id"]),
+                proposal_id,
+                principal,
+                approval_db,
+                bundle_storage,
+                api_app.state.github_app,
+            )
+
+        monkeypatch.setattr(transport, "handler", paused)
+        pending = asyncio.create_task(approve())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            async with factory() as db:
+                await db.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+                await workspace.save_prompt_file(
+                    db,
+                    bundle_storage,
+                    principal,
+                    api_app.state.github_app,
+                    benchmark,
+                    path,
+                    b"# Preserve the concurrent instruction edit.\n",
+                )
+                await db.commit()
+            release.set()
+            with pytest.raises(
+                HTTPException, match="Prompt changed since this proposal"
+            ):
+                await asyncio.wait_for(pending, timeout=5)
+            await approval_db.rollback()
+            async with factory() as db:
+                proposal = await db.get_one(TaskQaProposal, proposal_id)
+                assert proposal.status == "proposed"
+                chunks = await workspace.read_prompt_file(
+                    db,
+                    bundle_storage,
+                    principal,
+                    api_app.state.github_app,
+                    benchmark,
+                    path,
+                )
+                assert b"".join([chunk async for chunk in chunks]) == (
+                    b"# Preserve the concurrent instruction edit.\n"
+                )
+        finally:
+            release.set()
+            if not pending.done():
+                pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)

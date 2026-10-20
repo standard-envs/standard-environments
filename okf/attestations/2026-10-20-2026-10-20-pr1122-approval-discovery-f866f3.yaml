@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-approval-discovery"
+  at: "2026-10-20T15:34:21Z"
+  kind: reread
+  status: pass
+  method: "Read the approval and detached discovery sections against task_qa.approve, task_qa_approval.prepare_approval_inputs, approve_proposal and optional bound repository/blob paths in prompt_workspaces; read the split concurrency covers entries and shared fixture imports. Other sections were not reread."
+  details: "Approval fetches authorized GitHub inputs with no DB transaction, rolls back discovery effects, revalidates source and candidate state, and applies using one bound repository without intermediate commits."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-approval-discovery"
+  at: "2026-10-20T15:34:21Z"
+  kind: reread
+  status: pass
+  method: "Read the approval and detached discovery sections against task_qa.approve, task_qa_approval.prepare_approval_inputs, approve_proposal and optional bound repository/blob paths in prompt_workspaces; read the split concurrency covers entries and shared fixture imports. Other sections were not reread."
+  details: "Approval fetches authorized GitHub inputs with no DB transaction, rolls back discovery effects, revalidates source and candidate state, and applies using one bound repository without intermediate commits."

@@ -134,6 +134,13 @@ benchmark-link row lock while refreshing and validating the source/import and sa
 A source or import changed during GitHub reads returns 409 without changing picks.
 PUT picks shares the same process/user admission as remote prompt discovery,
 returning 429 with `Retry-After: 30` when those slots are occupied.
+Task QA approval also fetches its proposed committed skill blobs with the database
+idle, verifying each Git blob SHA against the imported tree. It discards its local
+discovery transaction before taking conversation or source write locks. After
+revalidating source/import inputs it binds one authorized repository for file reads
+and saves, preserving canonical renames and legacy import naming within final apply.
+Prepared reads still prefer current workspace edits and instruction draft revisions;
+a missing prepared committed blob refuses approval instead of making a remote call.
 Shared helpers never commit approvals or other caller-owned writes. Discovery
 returns its files with the exact import and normalized configured roots it applied.
 A benchmark source lock serializes picked-root changes before workspace and view
