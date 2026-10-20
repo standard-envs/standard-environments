@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import prompt_listing_limits as listing_limits
 from ge_api.db.tables import DraftRevision, RepoBenchmark, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services import prompt_workspaces as workspace
@@ -21,6 +22,7 @@ from ge_api.services.authoring import (
     read_draft_file,
     write_draft_file,
 )
+from ge_api.services.prompt_task_listing import InstructionPathBudget
 from ge_api.services.task_qa import (
     append_event,
     authorize_context,
@@ -83,12 +85,16 @@ async def editable_prompts(
         return items
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
+    output = InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
     for task_id, folder in tasks:
         entries = await read_visible_task_manifest(db, storage, principal, task_id)
-        for path in await workspace.instruction_paths(storage, entries):
+        relative_paths = await workspace.instruction_paths(storage, entries)
+        for path, full_path in zip(
+            relative_paths, output.project(folder, relative_paths), strict=True
+        ):
             items.append(
                 {
-                    "path": f"{folder}/{path}",
+                    "path": full_path,
                     "task_id": str(task_id),
                     "relative_path": path,
                     "kind": "instruction",

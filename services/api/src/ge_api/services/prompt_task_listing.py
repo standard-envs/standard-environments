@@ -46,7 +46,7 @@ _PATH_JSON = TypeAdapter(str)
 
 
 @dataclass
-class _InstructionPathBudget:
+class InstructionPathBudget:
     """Bound instruction-path JSON arrays separately from manifest input bytes."""
 
     remaining: int
@@ -220,7 +220,7 @@ class _ListingProjection:
     drafts: dict[str, PromptWorkspaceDraft]
     budget: ManifestReadBudget
     revisions: dict[UUID, tuple[UUID, str]]
-    output: _InstructionPathBudget
+    output: InstructionPathBudget
 
     async def task_read(self, member: _TaskInput) -> PromptTaskRead:
         """Project one member without fetching its draft manifests again."""
@@ -367,7 +367,7 @@ async def list_prompt_tasks(
         drafts,
         budget,
         revisions,
-        _InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES),
+        InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES),
     )
     tasks = [
         await projection.task_read(

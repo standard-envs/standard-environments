@@ -524,8 +524,12 @@ Repository and My Tasks pickers exclude undeclared step-shaped files.
 Prompts may expose an existing changed legacy instruction for recovery, but that
 compatibility does not grant QA selection or proposal permission. Repository
 discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
-its separate instruction-array JSON output allowance also applies to QA discovery.
-the generic task-manifest reader retains its per-object cap without that listing policy.
+its separate instruction-array JSON output allowance also applies to My Tasks and
+ordinary collection discovery. The same counter reserves the escaped UTF-8 path
+arrays across tasks before retaining picker items; overflow refuses the whole
+response with 409. Other response fields remain outside that component allowance.
+Collections retain their task-count behavior; the generic task-manifest reader
+retains its per-object cap without the repository listing policy.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing

@@ -112,7 +112,9 @@ It counts escaped strings, commas and array brackets before retaining each expan
 path; overflow returns 409 for the whole listing without truncating selection.
 This component allowance does not cap other response fields or process memory,
 and does not change the independent manifest/config transfer budget. The earlier
-65 MiB instruction-array case remains allowed. The `prompt_task_listing.py` service owns member enumeration,
+65 MiB instruction-array case remains allowed. QA My Tasks and ordinary collection
+pickers reuse the same counter without adopting the repository task-count limit.
+The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader
 has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
