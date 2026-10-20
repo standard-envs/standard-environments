@@ -17,6 +17,7 @@ migrate_test_database(make_url(f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{os.e
 
 PY
 # Keep the test role, replication flag and publication inside a rolled-back transaction.
+# GE_ZERO_TEST_ADMIN_USER can name an existing administrator when ge lacks CREATEROLE.
 {
   echo 'BEGIN;'
   echo 'CREATE ROLE ge_zero_bootstrap_test NOLOGIN;'
@@ -29,7 +30,10 @@ print("\n".join(line for line in render("ge_zero_bootstrap_test", sys.argv[2]).s
 PYTHON
   cat <<'SQL'
 DO $$
-DECLARE names text[]; active boolean;
+DECLARE names text[]; active boolean; comparison_columns text[];
+ expected_comparison_columns CONSTANT text[] := ARRAY[
+  'authorization_epoch','benchmark_id','document','generation','published_generation',
+  'request_key','snapshot_id','state','updated_at','user_id'];
 BEGIN
  SELECT array_agg(tablename::text ORDER BY tablename) INTO names
  FROM pg_publication_tables WHERE pubname='ge_zero_display';
@@ -40,8 +44,21 @@ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='sync_authorization_update' AND NOT tgisinternal) THEN
   RAISE EXCEPTION 'Authorization statement triggers were not installed';
  END IF;
- IF names <> ARRAY['job_submissions','run_groups','sync_authorization_epoch','sync_read_grants','task_display_projections','tasks','trial_display_projections','trials','users'] THEN
+ IF names IS DISTINCT FROM ARRAY['comparison_reads','job_submissions','run_groups','sync_authorization_epoch','sync_read_grants','task_display_projections','tasks','trial_display_projections','trials','users'] THEN
   RAISE EXCEPTION 'Unexpected publication tables: %', names;
+ END IF;
+ SELECT array_agg(column_name ORDER BY column_name) INTO comparison_columns
+ FROM pg_publication_tables p, unnest(p.attnames::text[]) AS columns(column_name)
+ WHERE p.pubname='ge_zero_display' AND p.tablename='comparison_reads';
+ IF comparison_columns IS DISTINCT FROM expected_comparison_columns THEN
+  RAISE EXCEPTION 'Unexpected comparison publication columns: %', comparison_columns;
+ END IF;
+ SELECT array_agg(attname::text ORDER BY attname::text) INTO comparison_columns
+ FROM pg_attribute WHERE attrelid='comparison_reads'::regclass
+  AND attnum > 0 AND NOT attisdropped
+  AND has_column_privilege('ge_zero_bootstrap_test','comparison_reads',attname::text,'SELECT');
+ IF comparison_columns IS DISTINCT FROM expected_comparison_columns THEN
+  RAISE EXCEPTION 'Unexpected comparison SELECT grants: %', comparison_columns;
  END IF;
  IF EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname='ge_zero_display'
   AND attnames::text[] && ARRAY['harbor_payload','harbor_job_config','launch_request','credentials','content']) THEN
@@ -58,4 +75,4 @@ BEGIN
 END $$;
 ROLLBACK;
 SQL
-} | psql -h 127.0.0.1 -U ge -d "$database" -v ON_ERROR_STOP=1 -v zero_user=ge_zero_bootstrap_test -v database_name="$database"
+} | psql -h 127.0.0.1 -U "${GE_ZERO_TEST_ADMIN_USER:-ge}" -d "$database" -v ON_ERROR_STOP=1 -v zero_user=ge_zero_bootstrap_test -v database_name="$database"

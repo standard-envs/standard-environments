@@ -141,7 +141,13 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
     return () => { clearInterval(timer); if (retry) clearTimeout(retry); controller.abort(); };
   }, [enabled, connected, requestKey, key, snapshot?.removedAt, snapshot?.key, zero, invalidateZero, denied]);
   const row = enabled && !denied && connected && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
-  const freshAfter = snapshot?.key === key ? snapshot.zero !== zero || !connected && snapshot.row ? Infinity : snapshot.removedAt : 0;
+  let freshAfter = 0;
+  if (snapshot?.key === key) {
+    const clientReplaced = snapshot.zero !== zero;
+    const disconnectedPriorRow = !connected && snapshot.row !== undefined;
+    if (clientReplaced || disconnectedPriorRow) freshAfter = Infinity;
+    else freshAfter = snapshot.removedAt;
+  }
   return {
     document: row?.document, updatedAt: row?.updatedAt, revision: row ? `${row.publishedGeneration}:${row.updatedAt}` : undefined,
     updating: !!row && row.generation > row.publishedGeneration,

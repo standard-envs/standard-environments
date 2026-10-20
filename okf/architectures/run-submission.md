@@ -424,6 +424,8 @@ covers:
 
 # Run Submission and Durable Run Groups
 
+Worker schema readiness now expects comparison-read migration `f62c8a1d93b0`; the runtime constant and single Alembic head are checked together before release.
+
 ## Inline launch presentation
 
 The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, spend limits, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
