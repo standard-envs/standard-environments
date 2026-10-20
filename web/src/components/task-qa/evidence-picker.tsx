@@ -39,12 +39,16 @@ export function EvidencePicker({
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
   const [promptTouched, setPromptTouched] = useState(false);
-  // Explicit [] is truthy; same-revision clears are tested. Successful Apply remounts this picker.
-  // Until then, touched prompt baselines stay frozen so the API can refuse conflicts.
-  if (row.context.prompt_selection &&
-      JSON.stringify(row.context.prompt_selection) !== JSON.stringify(draft.prompt_selection) &&
-      !promptTouched) {
+  const promptSelectionChanged = row.context.prompt_selection !== undefined &&
+    JSON.stringify(row.context.prompt_selection) !== JSON.stringify(draft.prompt_selection);
+  // Touched baselines stay frozen until Apply succeeds or the user explicitly reloads.
+  if (promptSelectionChanged && !promptTouched) {
     setDraft({ ...draft, editable_paths: row.context.editable_paths, prompt_selection: row.context.prompt_selection });
+  }
+  /** Replace prompt choices with the saved selection while preserving other staged evidence. */
+  function reloadPromptSelection() {
+    setDraft((current) => ({ ...current, editable_paths: row.context.editable_paths, prompt_selection: row.context.prompt_selection }));
+    setPromptTouched(false);
   }
   const [offset, setOffset] = useState(0);
   const taskRuns = useQuery({
@@ -232,6 +236,10 @@ export function EvidencePicker({
             Prompt proposal access ({draft.editable_paths.length} files)
           </summary>
           <p className="py-2 text-xs text-muted">{benchmarkId ? "Uses your Prompts selections. Apply selection saves these choices for future messages and conversations." : "Allow proposals for these prompt files."} Skill refinements use the skill files below.</p>
+          {promptTouched && promptSelectionChanged ? <div role="status" className="space-y-2 py-2">
+            <p>Prompts changed elsewhere. Reloading replaces your staged prompt choices and keeps your other evidence changes.</p>
+            <button type="button" className="button-secondary" disabled={saving} onClick={reloadPromptSelection}>Reload prompt selection</button>
+          </div> : null}
           {prompts.data?.map((prompt) => (
             <label key={prompt.path} className="flex gap-2 py-1 text-xs">
               <input
