@@ -327,6 +327,51 @@ async def test_listing_admission_refuses_before_source_or_manifest_reads(
     assert limits._listings_in_flight == {}
 
 
+@pytest.mark.parametrize("scope", ["user", "process"])
+async def test_picking_prompts_refuses_before_repo_reads_and_preserves_saved_picks(
+    client, session, users, repo, monkeypatch, scope
+) -> None:
+    """Busy admission stops PUT picks before GitHub reads or changing saved roots."""
+    from ge_api import prompt_listing_limits as limits
+
+    benchmark_id, _ = await _linked(client, repo)
+    saved = {
+        "skills": [f"{SKILLS}/review-orchestrator"],
+        "files": [TEMPLATE],
+    }
+    assert (await _picks(client, benchmark_id, saved)).status_code == 200
+    repo.blob_reads = 0
+    repo.tree_reads = 0
+    held = (
+        {OWNER: limits.MAX_LISTINGS_PER_USER}
+        if scope == "user"
+        else {
+            "other-a": limits.MAX_LISTINGS_PER_USER,
+            "other-b": limits.MAX_LISTINGS_PER_USER,
+        }
+    )
+    monkeypatch.setattr(limits, "_listings_in_flight", held)
+
+    refused = await _picks(
+        client,
+        benchmark_id,
+        {"skills": [f"{SKILLS}/review-security"], "files": []},
+    )
+
+    assert refused.status_code == 429, refused.text
+    assert refused.headers["Retry-After"] == "30"
+    assert repo.blob_reads == repo.tree_reads == 0
+    stored = await session.execute(
+        sa.select(PromptWorkspace.picked_skills, PromptWorkspace.picked_files).where(
+            PromptWorkspace.benchmark_id == UUID(benchmark_id)
+        )
+    )
+    assert stored.one() == (
+        [f"{SKILLS}/review-orchestrator"],
+        [TEMPLATE],
+    )
+
+
 async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
     client, users, repo, monkeypatch
 ) -> None:

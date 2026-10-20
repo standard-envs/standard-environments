@@ -21,6 +21,29 @@ const emptyContext: QaContext = {
   editable_paths: [],
 };
 
+/** Resolve the active shared group into bounded evidence for a new benchmark chat. */
+async function benchmarkEvidenceContext(
+  context: QaContext,
+  benchmarkId: string,
+  selectedGroupId: string | null | undefined,
+): Promise<QaContext> {
+  const catalog = await fetchLeaderboardGroupsSummary(benchmarkId);
+  const activeGroupId = selectedGroupId ?? catalog.groups[0]?.group_id;
+  if (!activeGroupId) return context;
+
+  const choices = await qaRequest<EvidenceChoices>(`/benchmarks/${benchmarkId}/evidence-choices`);
+  const group = choices.groups.find((item) => item.id === activeGroupId);
+  if (!group || group.unavailable) throw new Error("The active group is unavailable. Choose an available group before starting a conversation.");
+
+  const filter = { ...emptyFilter, comparison_id: activeGroupId };
+  const executions = filterExecutions(choices, filter);
+  if (!executions.length) return context;
+
+  const selected = executionContext(context, executions, filter, choices.max_selected_runs, choices.max_selected_execution_identities);
+  if (!selected.group_ids.length) throw new Error("The active group exceeds Task QA's evidence limits. Narrow the selection in Analyze before starting a conversation.");
+  return selected;
+}
+
 /** Tabs share the selected conversation without owning its lifetime. */
 export function TaskQaWorkspace({
   inline = false,
@@ -98,19 +121,7 @@ export function TaskQaWorkspace({
       let context = analyze.selected ? analyze.data! : { ...emptyContext,
         task_ids: taskIds.length || !benchmarkId ? taskIds : availableTasks.map((task) => task.id) };
       if (benchmarkId && !analyze.selected) {
-        const catalog = await fetchLeaderboardGroupsSummary(benchmarkId);
-        const activeGroupId = navigation.groupId ?? catalog.groups[0]?.group_id;
-        if (activeGroupId) {
-          const choices = await qaRequest<EvidenceChoices>(`/benchmarks/${benchmarkId}/evidence-choices`);
-          const group = choices.groups.find((item) => item.id === activeGroupId);
-          if (!group || group.unavailable) throw new Error("The active group is unavailable. Choose an available group before starting a conversation.");
-          const filter = { ...emptyFilter, comparison_id: activeGroupId };
-          const executions = filterExecutions(choices, filter);
-          if (executions.length) {
-            context = executionContext(context, executions, filter, choices.max_selected_runs, choices.max_selected_execution_identities);
-            if (!context.group_ids.length) throw new Error("The active group exceeds Task QA's evidence limits. Narrow the selection in Analyze before starting a conversation.");
-          }
-        }
+        context = await benchmarkEvidenceContext(context, benchmarkId, navigation.groupId);
         if (!context.task_ids.length && !context.group_ids.length) {
           notice = "No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.";
         }

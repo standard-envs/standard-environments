@@ -211,6 +211,7 @@ the published limits refuse creation visibly. A group without eligible runs star
 with the available benchmark tasks; when neither tasks nor runs are available, a
 notice explains that the selected Prompts files can still be discussed. Existing
 conversations retain their saved evidence until the user applies a changed selection.
+The benchmark evidence resolver selects or refuses evidence before session creation.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. The skill-file list shows six
 rows before it scrolls; each folder's header stays pinned with its ticked count, and its
@@ -751,7 +752,8 @@ New preparations freeze the conversation's latest 24 completed discussion turns,
 up to 128 KiB of message text with each assistant response limited to 16 KiB. The
 selected human messages receive space newest first, before any assistant excerpt.
 Excerpts report omitted bytes; the prepared record and packet coverage source
-report omissions when discussion is truncated.
+report omissions when discussion is truncated, including all bytes in selected turns
+with no retained excerpt. Coverage turn IDs list only turns with retained excerpts.
 `skill_refinement_discussion.py` owns snapshot packing and its limits.
 Packing separates per-message UTF-8 excerpts from chronological source
 and coverage assembly, retaining user-before-assistant order within each turn.

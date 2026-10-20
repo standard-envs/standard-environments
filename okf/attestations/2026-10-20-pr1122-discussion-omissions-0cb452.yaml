@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-discussion-omissions"
+  at: "2026-10-20T17:25:37Z"
+  kind: reread
+  status: pass
+  method: "Read discussion snapshot packing and coverage assembly, owning dialogue regressions, the benchmark evidence resolver and its session creation caller, and the related Task QA note paragraphs; unrelated note sections were not reread."
+  details: "Coverage retains omitted bytes for selected turns with no retained source while turn IDs and omitted-turn counts still describe retained dialogue. Documented the extracted benchmark evidence resolver before session creation; its selection and refusal behavior is unchanged. Both regression variants failed before the fix; all 16 dialogue and execution-display cases pass."

@@ -56,7 +56,6 @@ async def discussion_snapshot(
     blocks = [
         (turn_id, sources, omitted_by_turn[turn_id])
         for turn_id, sources in sources_by_turn.items()
-        if sources
     ]
 
     coverage, sources = _discussion_coverage(count, blocks)
@@ -105,9 +104,10 @@ def _discussion_coverage(
     count: int, blocks: list[tuple[str, list[dict[str, Any]], int]]
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Assemble chronological dialogue sources with their coverage record."""
+    turn_ids = [block[0] for block in reversed(blocks) if block[1]]
     coverage = {
-        "turn_ids": [block[0] for block in reversed(blocks)],
-        "omitted_turns": count - len(blocks),
+        "turn_ids": turn_ids,
+        "omitted_turns": count - len(turn_ids),
         "omitted_bytes": sum(block[2] for block in blocks),
     }
     sources = [source for block in reversed(blocks) for source in block[1]]

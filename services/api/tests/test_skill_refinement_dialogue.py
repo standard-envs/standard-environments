@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 from test_plugin_inputs import _reads
 from test_plugin_runs_api import ADMIN
 from test_skill_refinement_api import refinement as refinement  # noqa: F401
@@ -371,3 +372,58 @@ async def test_oversized_utf8_human_discussion_preserves_its_tail(
     assert prepared["discussion"]["omitted_bytes"] == (
         human.omitted_bytes + assistant.omitted_bytes
     )
+
+
+@pytest.mark.parametrize(
+    "correction",
+    [
+        "Final correction: keep the original examples.",
+        "Final correction: please keep the original examples.",
+    ],
+)
+async def test_human_byte_limit_counts_wholly_omitted_turns(
+    client, session, api_app, bundle_storage, refinement, correction
+):
+    """Coverage counts every selected byte when a human message displaces turns."""
+    base, _, body = refinement
+    turns = []
+    for index in range(3):
+        turn, _ = await discuss(
+            client,
+            session,
+            base,
+            body,
+            f"Earlier correction {index}: keep current validation. 🧭",
+            "🧭 Preserve the existing validation checks.",
+        )
+        turns.append(turn)
+    message = "🧭" * (64000 - len(correction)) + correction
+    newest, _ = await discuss(client, session, base, body, message, "Acknowledged.")
+    turns.append(newest)
+    started = datetime.now(UTC)
+    for index, turn in enumerate(turns):
+        turn.created_at = started + timedelta(seconds=index)
+    await session.commit()
+
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    dialogue = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    assert {source.id.split(":")[1] for source in dialogue} == {str(newest.turn_id)}
+    human = next(source for source in dialogue if source.kind == "human_requirement")
+    assert human.text.endswith(correction)
+    retained_bytes = sum(len(source.text.encode()) for source in dialogue)
+    assert retained_bytes == 128 * 1024
+    original_bytes = sum(
+        len(turn.message.encode()) + len(turn.answer.encode()) for turn in turns
+    )
+    assert prepared["discussion"] == {
+        "turn_ids": [str(newest.turn_id)],
+        "omitted_turns": 3,
+        "omitted_bytes": original_bytes - retained_bytes,
+    }
+    coverage = next(
+        source for source in packet.sources if source.id == "discussion-coverage"
+    )
+    assert json.loads(coverage.text) == prepared["discussion"]

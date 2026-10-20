@@ -5,3 +5,10 @@
   status: pass
   method: "Read the saved-view paragraph and covers entry against BenchmarkPromptsWorkspace, its usePromptViewReconciliation call, and prompts-workspace-view-hooks.ts; other note sections were not reread."
   details: "The workspace delegates saved-view fetch reconciliation and serialization to the new view-hook module."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T17:26:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed PUT picks admission paragraph against put_picks, fetch_repo_read, listing_slot and the user/process busy-picks regression. Mutation bypass of fetch_repo_read admission made both busy cases return 200 with remote reads; restored test_prompt_discovery.py passed (29 tests). Other note sections and UI behavior were not reverified."
+  details: "PUT picks returns 429 Retry-After 30 before GitHub tree/blob reads on a full user or process slot and leaves prior picks unchanged."
