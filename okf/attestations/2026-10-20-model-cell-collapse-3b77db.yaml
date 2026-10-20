@@ -1,0 +1,7 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/model-cell-collapse"
+  at: "2026-10-20T18:11:11Z"
+  kind: reread
+  status: pass
+  method: "Read the self-hosted name bullet (lines ~396-410) against displayModelName in web/src/lib/self-hosted.ts and the completed-runs-table Model cell, with their red-then-green tests and a browser check on a worktree server. The rest of the note was not re-read."
+  details: "The web strips a harness route (openai/) in front of self-hosted/ too; the completed-runs Model cell names model and quant once and folds frozen settings behind an arrow."
