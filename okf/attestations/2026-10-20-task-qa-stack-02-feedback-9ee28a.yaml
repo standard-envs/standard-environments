@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-02-feedback"
+  at: "2026-10-20T20:51:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed root entrypoint defaults, immutable discovery metadata, stored legacy Apply baseline, detached discovery calls and eight regression cases against the two changed selection sections; other runtime and comparison behavior was not re-read."
+  details: "Use actual enabled skill roots for defaults, preserve current Prompts ticks for legacy Apply, remove inert discovery mode and defer carried discovery budget to its comparison consumer."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-02-feedback"
+  at: "2026-10-20T20:51:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed root entrypoint defaults, immutable discovery metadata, stored legacy Apply baseline, detached discovery calls and eight regression cases against the two changed selection sections; other runtime and comparison behavior was not re-read."
+  details: "Use actual enabled skill roots for defaults, preserve current Prompts ticks for legacy Apply, remove inert discovery mode and defer carried discovery budget to its comparison consumer."

@@ -597,7 +597,13 @@ def test_effective_prompt_paths_preserves_saved_views_and_initial_defaults(
 
     view = PromptViewRead(saved=saved, open_paths=open_paths)
     assert (
-        effective_prompt_paths(view, skills, ["tasks/alpha/instruction.md"]) == expected
+        effective_prompt_paths(
+            view,
+            skills,
+            ["tasks/alpha/instruction.md"],
+            skill_roots=[ORCHESTRATOR.rsplit("/", 1)[0]],
+        )
+        == expected
     )
 
 

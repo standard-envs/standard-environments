@@ -80,8 +80,9 @@ application uses the revision saved in its receipt and does not advance it again
 The revision migration test seeds existing workspaces through tables reflected at
 the old revision, so later ORM defaults cannot prevent the backfill assertion.
 
-Without a saved view, Prompts opens enabled skills' `SKILL.md` entrypoints, or current
-task instructions when no skill entrypoints exist; reference files start unchecked.
+Without a saved view, Prompts opens enabled skill roots' `SKILL.md` entrypoints, or
+current task instructions when no eligible root entrypoint exists. Support files,
+including nested `SKILL.md` files, start unchecked and remain available to select.
 An explicitly saved empty view remains empty. Task QA proposal access shares these
 per-user benchmark ticks. Its Apply selection changes only eligible prompt paths,
 preserving open templates and bulk task selection. Both save routes serialize on

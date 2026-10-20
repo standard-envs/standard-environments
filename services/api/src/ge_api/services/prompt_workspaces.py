@@ -517,6 +517,7 @@ async def _list_prompts(
             if not file.changed_upstream
         ],
         [path for task in tasks for path in task.instruction_paths],
+        skill_roots=[skill.path for skill in skills],
     )
     listing = PromptListingRead(
         picked=repo.picked,
@@ -543,22 +544,32 @@ async def _list_prompts(
 
 
 def initial_prompt_paths(
-    skill_paths: Sequence[str], instruction_paths: Sequence[str]
+    skill_paths: Sequence[str],
+    instruction_paths: Sequence[str],
+    *,
+    skill_roots: Sequence[str],
 ) -> list[str]:
     """Start with enabled skill entrypoints, or task instructions without skills."""
-    return [
-        path for path in skill_paths if path.rsplit("/", 1)[-1] == SKILL_FILE
-    ] or list(instruction_paths)
+    entrypoints = {f"{root}/{SKILL_FILE}" for root in skill_roots}
+    return [path for path in skill_paths if path in entrypoints] or list(
+        instruction_paths
+    )
 
 
 def effective_prompt_paths(
-    view: PromptViewRead, skill_paths: Sequence[str], instruction_paths: Sequence[str]
+    view: PromptViewRead,
+    skill_paths: Sequence[str],
+    instruction_paths: Sequence[str],
+    *,
+    skill_roots: Sequence[str],
 ) -> list[str]:
     """Honor saved selections, including empty views, before shared defaults."""
     return (
         list(view.open_paths)
         if view.saved
-        else initial_prompt_paths(skill_paths, instruction_paths)
+        else initial_prompt_paths(
+            skill_paths, instruction_paths, skill_roots=skill_roots
+        )
     )
 
 

@@ -72,7 +72,9 @@ async def discover_prompt_files(
                         "commit": listing.commit,
                     }
                 )
-        return PromptDiscovery(items, source, budget)
+        return PromptDiscovery(
+            items, source, skill_roots=tuple(skill.path for skill in listing.skills)
+        )
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
     manifests = await read_visible_task_manifests(
@@ -89,7 +91,7 @@ async def discover_prompt_files(
                     "kind": "instruction",
                 }
             )
-    return PromptDiscovery(items, budget=budget)
+    return PromptDiscovery(items)
 
 
 async def prepare_prompt_sources(
