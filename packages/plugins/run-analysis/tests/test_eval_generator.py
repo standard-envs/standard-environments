@@ -427,6 +427,29 @@ def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:
     assert (case / generate.CASE_CRITERIA).read_text() == notes.read_text()
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _row("other", "analysis", 1.0),
+        _row("other", "analysis", 1.0, source="n").replace("weight = 1.0", 'weight = "x"'),
+    ],
+    ids=["no-source", "weight-not-a-number"],
+)
+def test_refused_notes_leave_the_cases_rows_as_they_were(tmp_path: Path, bad: str) -> None:
+    """Review (Sonnet, 2026-10-20): notes the snapshot refuses never overwrite or delete the
+    owner's existing rows, and a weight that is not a number is refused, not a crash."""
+    snapshot = _snapshot_module()
+    case = tmp_path / "case"
+    case.mkdir()
+    kept = _row("own", "analysis", 1.0, source="n")
+    (case / generate.CASE_CRITERIA).write_text(kept)
+    notes = tmp_path / "notes.toml"
+    notes.write_text(bad)
+    with pytest.raises(SystemExit):
+        snapshot.add_criteria(notes, case)
+    assert (case / generate.CASE_CRITERIA).read_text() == kept
+
+
 def _score_module():
     """This eval's score.py, loaded by path like snapshot.py."""
     import importlib.util
@@ -444,6 +467,29 @@ def test_the_grader_files_build_after_this_evals_snapshot_is_imported(monkeypatc
     monkeypatch.setitem(sys.modules, "snapshot", _snapshot_module())
     assert "CODEX_AUTH_JSON" in generate.test_sh(BUNDLE)
     assert sys.modules["snapshot"].__file__ == str(GENERATOR / "snapshot.py")
+
+
+def test_scoring_a_committed_case_only_fetches_its_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review (Sonnet, 2026-10-20): on a clean checkout `score.py --case` fetches the case's
+    staged files by its pointer and never re-snapshots, which would rewrite its committed files."""
+    score = _score_module()
+    case = _case(tmp_path / "cases")
+    committed = {p.name: p.read_bytes() for p in case.iterdir() if p.is_file()}
+    fetched: list[Path] = []
+
+    async def fetch_inputs(folder: Path) -> None:
+        """Stand in for the content-store fetch."""
+        fetched.append(folder)
+
+    async def snapshot(*_args, **_kwargs) -> None:
+        """A re-snapshot must not happen."""
+        raise AssertionError("re-snapshotted a committed case")
+
+    monkeypatch.setattr(score.snapshot, "fetch_inputs", fetch_inputs)
+    monkeypatch.setattr(score.snapshot, "snapshot", snapshot)
+    score.stage("c974dceb", case)
+    assert fetched == [case]
+    assert {p.name: p.read_bytes() for p in case.iterdir() if p.is_file()} == committed
 
 
 def test_the_baseline_records_the_cases_own_report_and_its_judge(tmp_path: Path) -> None:
@@ -816,6 +862,21 @@ def test_the_replayed_report_passes_the_plugins_own_check(tmp_path: Path, case: 
         tar.extractall(out, filter="data")
     collect_report.collect(found.folder / "plugin.toml", skill, inputs, order, out, tmp_path / "artifacts")
     assert json.loads((tmp_path / "artifacts" / "check.json").read_text())["passed"] is True
+
+
+#: Cases with their inputs written locally by snapshot.py, whose plan can be run again here.
+STAGED = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.LOCAL_INPUTS}"))
+
+
+@pytest.mark.parametrize("case", STAGED, ids=[p.name for p in STAGED])
+def test_each_cases_steps_are_the_skills_plan_for_its_inputs_now(case: Path) -> None:
+    """Review (Sonnet, 2026-10-20): the steps come from a recorded plan.json while a trial runs
+    the live plan, so a skill change to its grouping must fail here until the case is replanned."""
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    live = _snapshot_module().plan_facts(found, generate.case_facts(case), case / generate.LOCAL_INPUTS)
+    assert live == generate.load_plan(case), f"replan it: snapshot.py --replan {case}"
 
 
 def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:

@@ -45,8 +45,13 @@ PLATFORM = "linux/amd64"
 
 
 def stage(analysis: str, case: Path) -> None:
-    """Snapshot *analysis*'s inputs and report into *case*, unless an earlier run already did."""
-    if (case / generate.LOCAL_INPUTS).is_dir() and (case / generate.REPORT).is_file():
+    """Snapshot *analysis*'s inputs and report into *case*; a case already snapshotted only gets
+    its staged files fetched by its pointer, so its committed files never change."""
+    if (case / generate.CASE).is_file() and (case / generate.POINTER).is_file():
+        if not (case / generate.REPORT).is_file():
+            raise SystemExit(f"{case.name} holds no recorded report to grade")
+        if not (case / generate.LOCAL_INPUTS).is_dir():
+            asyncio.run(snapshot.fetch_inputs(case))
         return
 
     async def run() -> None:
@@ -84,10 +89,9 @@ def plugin_at(version: str | None, trees: Path) -> Plugin:
 
 
 def collect(case: Path, run: Path, found: Plugin | None = None) -> Path:
-    """Lay out the case's inputs and recorded report as the agent left them, then run the collect
-    hook, with *found*'s skill (the current one by default); returns the artifacts folder the
-    grader reads."""
-    facts = tomllib.loads((case / "case.toml").read_text())
+    """Lay out the case's inputs and report as the agent left them and run the collect hook with
+    *found*'s skill (the current one by default); returns the artifacts folder the grader reads."""
+    facts = generate.case_facts(case)
     found = found or plugin("run-analysis", generate.PACKAGE.parent)
     skill = run / "skills" / found.skill.name
     copy_skill(found, skill)
@@ -151,10 +155,10 @@ def score(analysis: str, root: Path, bundle: dict, shared: dict, rows: dict[str,
     run = work / "run"
     shutil.rmtree(run, ignore_errors=True)
     # The app checked the report with the skill that wrote it, so the baseline does too.
-    producer = plugin_at(generate.report_version(tomllib.loads((case / "case.toml").read_text())), root / "plugins")
+    producer = plugin_at(generate.report_version(generate.case_facts(case)), root / "plugins")
     artifacts = collect(case, run, producer)
     criteria, multi_step = generate.load_scan(case)
-    facts = {"previous": tomllib.loads((case / "case.toml").read_text()).get("previous")}
+    facts = {"previous": generate.case_facts(case).get("previous")}
     tests = run / "tests"
     generate.write_files(tests, generate.grader_files(
         case=facts, criteria=criteria, multi_step=multi_step, rows=generate.case_criteria(bundle, case, rows),
@@ -168,7 +172,7 @@ def score(analysis: str, root: Path, bundle: dict, shared: dict, rows: dict[str,
 def write_baseline(case: Path, analysis: str, reward: dict, judge: str, model: str | None,
                    today: datetime.date | None = None) -> dict:  # fmt: skip
     """Record a case's recorded-report score as its baseline.json; returns what was written."""
-    facts = tomllib.loads((case / "case.toml").read_text())
+    facts = generate.case_facts(case)
     if not str(facts.get("report", "")).startswith(analysis):
         raise SystemExit(f"{case.name} replays {facts.get('report')}, not {analysis}; its baseline is that report's")
     baseline = {"analysis": facts["report"], "judge": judge, "model": model,

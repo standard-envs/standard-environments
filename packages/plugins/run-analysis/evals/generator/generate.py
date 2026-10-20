@@ -56,6 +56,8 @@ HIDDEN = "hidden-criteria.md"
 HAZARDS = "hazards"
 #: When a criterion applies, by its `applies` value, from what the case stages.
 APPLIES = ("always", "previous", "keyed", "multi_step")
+#: A case's machine facts: its target, staged earlier analysis and recorded report.
+CASE = "case.toml"
 #: A case's own criteria rows, in the shared rubric's schema, from the principal's notes on its report.
 CASE_CRITERIA = "criteria.toml"
 #: The skill's plan for the case's inputs (snapshot.py runs it): its agents, so the task's steps.
@@ -99,9 +101,14 @@ def load_bundle(path: Path) -> tuple[dict, dict]:
     return bundle, shared
 
 
+def case_facts(folder: Path) -> dict:
+    """A case folder's case.toml, as snapshot.py wrote it."""
+    return tomllib.loads((folder / CASE).read_text(encoding="utf-8"))
+
+
 def load_case(folder: Path, found: Plugin) -> dict:
     """A case folder's row: case.toml plus its slug, for a target *found* accepts."""
-    case = {"slug": folder.name, **tomllib.loads((folder / "case.toml").read_text())}
+    case = {"slug": folder.name, **case_facts(folder)}
     if case["target"] not in found.manifest.targets:
         raise GenerationError(f"{folder.name}: target {case['target']!r} is not one this eval runs")
     for name in (POINTER, SCAN, PLAN):
@@ -114,6 +121,8 @@ def check_row(name: str, row: dict, dimensions: set[str]) -> None:
     """Refuse a criterion row that could not be graded as written."""
     if row["dimension"] not in dimensions:
         raise GenerationError(f"criterion {name}: dimension {row['dimension']!r} has no weight in the bundle")
+    if isinstance(row["weight"], bool) or not isinstance(row["weight"], int | float):
+        raise GenerationError(f"criterion {name}: weight {row['weight']!r} is not a number")
     if (row["weight"] < 0) != (row["dimension"] == HAZARDS):
         raise GenerationError(f"criterion {name}: only a {HAZARDS} row has a negative weight, and every one does")
     if row["applies"] not in APPLIES:
@@ -158,9 +167,8 @@ def report_version(case: dict) -> str | None:
 
 
 def replays(folder: Path, case: dict, found: Plugin) -> bool:
-    """Whether the task's oracle replays the case's recorded report: only one this skill version
-    wrote, since the check rejects an older version's freshness markers (0.7.0 added cost and time
-    to the numbers they hash). An older report is still the case's baseline (`score.py --case`)."""
+    """Whether the oracle replays the case's report: only one this skill version wrote, since the
+    check rejects an older version's freshness markers; an older report is the baseline only."""
     return (folder / REPORT).is_file() and report_version(case) == found.version
 
 
@@ -372,9 +380,8 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
 
 
 def group_check_sh(b: dict, found: Plugin, capability: str) -> str:
-    """A group step's check, in the agent's container: 1.0 when every task of the group has a
-    valid analysis, by the skill's own re-plan, run on a copy so the next step finds the folder as
-    the agent left it. A diagnostic: the trial reward is the last step's."""
+    """A group step's diagnostic check: 1.0 when the skill's re-plan of the group, run on a copy of
+    the report folder, finds no task left."""
     s, out, py = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"]
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
@@ -851,7 +858,7 @@ def generate(args) -> list[Path]:
     found = plugin("run-analysis", PACKAGE.parent)
     rows = load_criteria(bundle)
     tasks = []
-    for folder in sorted(p for p in args.cases.iterdir() if (p / "case.toml").is_file()):
+    for folder in sorted(p for p in args.cases.iterdir() if (p / CASE).is_file()):
         if args.only and folder.name not in args.only:
             continue
         case = load_case(folder, found)

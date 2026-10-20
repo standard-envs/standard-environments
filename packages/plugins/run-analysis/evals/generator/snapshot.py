@@ -49,10 +49,6 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, plugin, plugins_root
 
-#: The recorded report's archive inside a case folder; `generate.py` reads it.
-REPORT_ARCHIVE = "report.tar.gz"
-#: The case's machine facts, written beside the pointer.
-CASE_FILE = "case.toml"
 #: Every archive member gets this time and mode, so a snapshot is byte-stable.
 FIXED_MTIME = 946684800
 #: Where the skill runs its fetch and plan on a case's inputs; throwaway, outside the repository.
@@ -149,7 +145,7 @@ def plan_facts(found: Plugin, case: dict, inputs: Path) -> dict:
 
 def write_plan(found: Plugin, folder: Path) -> dict:
     """Record the skill's plan for a case's local inputs as its plan.json; returns it."""
-    case = tomllib.loads((folder / CASE_FILE).read_text(encoding="utf-8"))
+    case = generate.case_facts(folder)
     plan = plan_facts(found, case, folder / generate.LOCAL_INPUTS)
     generate.steps(plan)  # refuse a plan no task could be laid out from
     (folder / generate.PLAN).write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -160,12 +156,15 @@ def add_criteria(notes: Path, folder: Path) -> None:
     """Copy the principal's notes on the recorded report into the case as its own rubric rows,
     refused unless every row could be graded beside the shared rubric."""
     bundle, _ = generate.load_bundle(generate.HERE / "bundle.toml")
+    PLAN_WORK.mkdir(parents=True, exist_ok=True)
+    # Checked in a scratch folder first, so refused notes never touch the case's rows.
+    with tempfile.TemporaryDirectory(dir=PLAN_WORK) as trial:
+        shutil.copyfile(notes, Path(trial) / generate.CASE_CRITERIA)
+        try:
+            generate.case_criteria(bundle, Path(trial), generate.load_criteria(bundle))
+        except (generate.GenerationError, KeyError, tomllib.TOMLDecodeError) as exc:
+            raise SystemExit(f"{notes}: {exc}") from exc
     shutil.copyfile(notes, folder / generate.CASE_CRITERIA)
-    try:
-        generate.case_criteria(bundle, folder, generate.load_criteria(bundle))
-    except (generate.GenerationError, KeyError, tomllib.TOMLDecodeError) as exc:
-        (folder / generate.CASE_CRITERIA).unlink()
-        raise SystemExit(f"{notes}: {exc}") from exc
 
 
 def input_digest(found: Plugin, target: str, local: Path) -> str | None:
@@ -205,7 +204,7 @@ def _reader(path: Path) -> Callable[[], IO[bytes]]:
 
 def clear_oracle(out: Path) -> None:
     """Drop an earlier snapshot's recorded report, so the case replays none."""
-    (out / REPORT_ARCHIVE).unlink(missing_ok=True)
+    (out / generate.REPORT).unlink(missing_ok=True)
 
 
 async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
@@ -295,14 +294,22 @@ async def snapshot(
         clear_oracle(out)
     else:
         assert recorded.manifest_digest is not None
-        await _write_tar(services.storage, recorded.manifest_digest, "", out / REPORT_ARCHIVE)
-    if split is None and (out / CASE_FILE).is_file():
-        split = tomllib.loads((out / CASE_FILE).read_text(encoding="utf-8")).get("split")
-    (out / CASE_FILE).write_text(case_toml(target, recorded, split), encoding="utf-8")
+        await _write_tar(services.storage, recorded.manifest_digest, "", out / generate.REPORT)
+    if split is None and (out / generate.CASE).is_file():
+        split = generate.case_facts(out).get("split")
+    (out / generate.CASE).write_text(case_toml(target, recorded, split), encoding="utf-8")
     plan = write_plan(found, out)
     print(f"{target.spec.kind.value} previous {target.previous_analysis_id}: {count} files,"
           f" {size} bytes staged, named by {parts[0]}; {plan['total_agents']} agents")  # fmt: skip
     await dispose_engine()
+
+
+async def fetch_inputs(folder: Path) -> None:
+    """Write a snapshotted case's staged files to its local inputs/ by its pointer, changing
+    nothing the snapshot committed."""
+    pointer = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))
+    storage = build_services().storage
+    await _write_files(storage, pointer["manifest"], pointer["prefix"], folder / generate.LOCAL_INPUTS)
 
 
 async def replan(folder: Path) -> None:
@@ -313,9 +320,7 @@ async def replan(folder: Path) -> None:
         raise SystemExit("no plugins root: run from the repository with its .env")
     found = plugin("run-analysis", root)
     if not (folder / generate.LOCAL_INPUTS).is_dir():
-        pointer = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))
-        storage = build_services().storage
-        await _write_files(storage, pointer["manifest"], pointer["prefix"], folder / generate.LOCAL_INPUTS)
+        await fetch_inputs(folder)
     plan = write_plan(found, folder)
     print(f"{folder.name}: {plan['total_agents']} agents, groups {plan['groups']}")
 

@@ -39,9 +39,11 @@ holding a link to the root `.env` (`ln -s ../../.env .env`; it is gitignored). `
 5. **Regenerate.** `uv run python $E/generate.py`, bump `version` in `$E/bundle.toml`, then
    `uv run pytest packages/plugins/run-analysis/tests/test_eval_generator.py`; the staleness test
    proves the committed tasks match.
-6. **Prove the task.** Harbor's `oracle` and `nop` agents on `packages/plugins/run-analysis/evals/tasks/ra-<id8>`
-   on beast. Oracle should land within judge noise of `baseline.json`; nop scores 0.0. A larger gap
-   means the grader and `score.py` disagree: fix that before anything else.
+6. **Prove the task.** Harbor's `nop` agent on `packages/plugins/run-analysis/evals/tasks/ra-<id8>` on
+   beast scores 0.0. The `oracle` exists only when the current skill version wrote the report
+   (`report_producer` in `case.toml`): an older version's report fails today's check, so it is the
+   baseline only. When there is one, it should land within judge noise of `baseline.json`; a larger
+   gap means the grader and `score.py` disagree: fix that before anything else.
 7. **PR.** Follow `CLAUDE.md`'s Git rules (one headless review, the gate, push, PR). The owner merges.
 8. **Report.** The slug, the agent count and steps, the case's rows, the baseline and the oracle and
    nop scores.
