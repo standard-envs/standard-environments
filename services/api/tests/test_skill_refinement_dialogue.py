@@ -1,0 +1,429 @@
+"""Refinement packets retain the discussion that led to a proposal and correction."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from test_plugin_inputs import _reads
+from test_plugin_runs_api import ADMIN
+from test_skill_refinement_api import refinement as refinement  # noqa: F401
+from test_task_qa_api import qa as qa  # noqa: F401
+
+from ge_api.db.tables.skill_refinements import SkillRefinement
+from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services import skill_refinement as service
+from ge_api.testing import as_user
+from ge_core.ports.identity import Principal, Role
+from ge_core.skill_refinement import Packet
+
+
+async def discuss(client, session, base, body, message, answer, *, complete=True):
+    """Submit a QA message and retain its completed answer."""
+    response = await client.post(
+        base.removesuffix("/refinements") + "/messages",
+        headers=as_user(ADMIN),
+        json={
+            "request_id": str(uuid4()),
+            "message": message,
+            "intent": "refine",
+            "context_revision": body["expected_context_revision"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    turn = await session.get(
+        TaskQaTurn, UUID(response.json()["turn_id"]), populate_existing=True
+    )
+    if complete:
+        turn.status, turn.answer = "completed", answer
+        await session.commit()
+    return turn, response.json()
+
+
+async def prepare(client, base, body, **changes):
+    """Prepare a fresh immutable proposal attempt without launching its model."""
+    response = await client.post(
+        base,
+        headers=as_user(ADMIN),
+        json={
+            **body,
+            "request_id": str(uuid4()),
+            **changes,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["analysis_id"] is None
+    return response.json()
+
+
+async def packet_for(session, api_app, storage, record):
+    """Stage generator inputs without starting a lane or model."""
+
+    async def no_lane(job, phase):
+        """The fixture job has no external trial artifacts."""
+        return None
+
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, no_lane),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        UUID(record["refinement_id"]),
+    )
+    packet = next(entry for entry in entries if entry.path == "packet.json")
+    return Packet.model_validate_json(await storage.get_bytes(packet.digest))
+
+
+async def test_discussion_and_later_correction_reach_frozen_revision_packets(
+    client, session, api_app, bundle_storage, refinement
+):
+    """The generator sees role-separated dialogue, then the next human correction."""
+    base, _, body = refinement
+    first, accepted = await discuss(
+        client,
+        session,
+        base,
+        body,
+        "Discuss a focused skill improvement",
+        "Keep the existing examples and add a verification step.",
+    )
+    first.created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    await session.commit()
+    assert accepted["context"]["intent"] == "refine"
+    other = await client.post(
+        "/task-qa/sessions", headers=as_user(ADMIN), json={"context": {}}
+    )
+    assert other.status_code == 201, other.text
+    await discuss(
+        client,
+        session,
+        f"/task-qa/sessions/{other.json()['session_id']}/refinements",
+        {"expected_context_revision": 1},
+        "Unrelated conversation",
+        "Do not include this answer",
+    )
+    initial = await prepare(client, base, body)
+    first.answer = "A later edit must not rewrite the prepared discussion"
+    await session.commit()
+    packet = await packet_for(session, api_app, bundle_storage, initial)
+    human = next(
+        source
+        for source in packet.sources
+        if source.id == f"discussion:{first.turn_id}:user"
+    )
+    assistant = next(
+        source
+        for source in packet.sources
+        if source.id == f"discussion:{first.turn_id}:assistant"
+    )
+    assert human.kind == "human_requirement"
+    assert human.text == "Discuss a focused skill improvement"
+    assert assistant.kind == "assistant_discussion"
+    assert assistant.text == "Keep the existing examples and add a verification step."
+    assert not any(
+        "Unrelated conversation" in source.text or "Do not include" in source.text
+        for source in packet.sources
+    )
+    assert initial["discussion"] == {
+        "turn_ids": [str(first.turn_id)],
+        "omitted_turns": 0,
+        "omitted_bytes": 0,
+    }
+    stored = await session.get(
+        SkillRefinement, UUID(initial["refinement_id"]), populate_existing=True
+    )
+    stored.feedback = [
+        {"decision": "reject", "reason": "Preserve examples", "actor": ADMIN}
+    ]
+    await session.commit()
+    second, _ = await discuss(
+        client,
+        session,
+        base,
+        body,
+        "Correction: retain all examples and change only the verification paragraph.",
+        "I will keep the examples and revise only that paragraph.",
+    )
+    second.created_at = first.created_at + timedelta(seconds=1)
+    await session.commit()
+    revised = await prepare(client, base, body, parent_id=initial["refinement_id"])
+    newer = await packet_for(session, api_app, bundle_storage, revised)
+    assert newer.feedback == ["Preserve examples"]
+    assert revised["discussion"] == {
+        "turn_ids": [str(first.turn_id), str(second.turn_id)],
+        "omitted_turns": 0,
+        "omitted_bytes": 0,
+    }
+    dialogue = [
+        source for source in newer.sources if source.id.startswith("discussion:")
+    ]
+    assert [source.id for source in dialogue] == [
+        f"discussion:{first.turn_id}:user",
+        f"discussion:{first.turn_id}:assistant",
+        f"discussion:{second.turn_id}:user",
+        f"discussion:{second.turn_id}:assistant",
+    ]
+    assert [source.kind for source in dialogue] == [
+        "human_requirement",
+        "assistant_discussion",
+        "human_requirement",
+        "assistant_discussion",
+    ]
+    assert [source.text for source in dialogue] == [
+        "Discuss a focused skill improvement",
+        "A later edit must not rewrite the prepared discussion",
+        "Correction: retain all examples and change only the verification paragraph.",
+        "I will keep the examples and revise only that paragraph.",
+    ]
+    assert not any(
+        source.id == f"discussion:{second.turn_id}:user" for source in packet.sources
+    )
+    repeated = await packet_for(session, api_app, bundle_storage, initial)
+    assert repeated == packet
+
+
+async def test_preparation_waits_for_active_discussion_and_message_replay_checks_intent(
+    client, session, refinement
+):
+    """A pending correction cannot disappear from a prepared packet."""
+    base, _, body = refinement
+    _, accepted = await discuss(
+        client, session, base, body, "Keep the examples", "", complete=False
+    )
+    response = await client.post(
+        base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+    )
+    assert response.status_code == 409, response.text
+    assert "discussion" in response.json()["detail"]
+    replay = await client.post(
+        base.removesuffix("/refinements") + "/messages",
+        headers=as_user(ADMIN),
+        json={
+            "request_id": accepted["request_id"],
+            "message": "Keep the examples",
+            "intent": "question",
+            "context_revision": body["expected_context_revision"],
+        },
+    )
+    assert replay.status_code == 409, replay.text
+
+
+async def test_discussion_limits_are_explicit_and_keep_the_latest_correction(
+    client, session, api_app, bundle_storage, refinement
+):
+    """Excerpts report omitted turns and bytes and retain the latest correction."""
+    base, record, body = refinement
+    stored = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, stored.session_id)
+    started = datetime.now(UTC)
+    for index in range(26):
+        session.add(
+            TaskQaTurn(
+                session_id=conversation.session_id,
+                request_id=uuid4(),
+                message=f"Human correction {index}",
+                answer="Large assistant discussion " + "é" * 20000,
+                context=conversation.context,
+                context_revision=conversation.context_revision,
+                status="completed",
+                created_at=started + timedelta(seconds=index),
+            )
+        )
+    await session.commit()
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    assert len(prepared["discussion"]["turn_ids"]) == 24
+    assert prepared["discussion"]["omitted_turns"] == 2
+    assert prepared["discussion"]["omitted_bytes"] > 0
+    discussion = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    assert sum(len(source.text.encode()) for source in discussion) <= 128 * 1024
+    assert any(source.text == "Human correction 25" for source in discussion)
+    assert any(source.omitted_bytes > 0 for source in discussion)
+    coverage = next(
+        source for source in packet.sources if source.id == "discussion-coverage"
+    )
+    assert json.loads(coverage.text) == prepared["discussion"]
+
+
+async def test_long_assistant_answers_preserve_older_human_corrections(
+    client, session, api_app, bundle_storage, refinement
+):
+    """Assistant excerpts consume only the budget left after selected human input."""
+    base, record, body = refinement
+    stored = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, stored.session_id)
+    started = datetime.now(UTC)
+    turns = []
+    for index in range(12):
+        turn = TaskQaTurn(
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            message=f"Correction {index}: preserve the original examples.",
+            answer=f"Assistant suggestion {index}: " + "é" * 20000,
+            context=conversation.context,
+            context_revision=conversation.context_revision,
+            status="completed",
+            created_at=started + timedelta(seconds=index),
+        )
+        session.add(turn)
+        turns.append(turn)
+    await session.commit()
+
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    dialogue = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    assert [
+        source.text for source in dialogue if source.kind == "human_requirement"
+    ] == [turn.message for turn in turns]
+    assert prepared["discussion"]["turn_ids"] == [str(turn.turn_id) for turn in turns]
+    assert prepared["discussion"]["omitted_turns"] == 0
+    positions = {
+        f"discussion:{turn.turn_id}:{role}": (index, role == "assistant")
+        for index, turn in enumerate(turns)
+        for role in ("user", "assistant")
+    }
+    assert [positions[source.id] for source in dialogue] == sorted(
+        positions[source.id] for source in dialogue
+    )
+    assert all(
+        len(source.text.encode()) <= 16 * 1024
+        for source in dialogue
+        if source.kind == "assistant_discussion"
+    )
+    assert any(
+        not any(
+            source.id == f"discussion:{turn.turn_id}:assistant" for source in dialogue
+        )
+        for turn in turns
+    )
+    retained_bytes = sum(len(source.text.encode()) for source in dialogue)
+    assert retained_bytes <= 128 * 1024
+    original_bytes = sum(
+        len(turn.message.encode()) + len(turn.answer.encode()) for turn in turns
+    )
+    originals = {
+        f"discussion:{turn.turn_id}:{role}": text
+        for turn in turns
+        for role, text in (("user", turn.message), ("assistant", turn.answer))
+    }
+    assert all(
+        source.omitted_bytes
+        == len(originals[source.id].encode()) - len(source.text.encode())
+        for source in dialogue
+    )
+    assert prepared["discussion"]["omitted_bytes"] == original_bytes - retained_bytes
+    coverage = next(
+        source for source in packet.sources if source.id == "discussion-coverage"
+    )
+    assert json.loads(coverage.text) == prepared["discussion"]
+
+
+async def test_oversized_utf8_human_discussion_preserves_its_tail(
+    client, session, api_app, bundle_storage, refinement
+):
+    """A maximum-length human message keeps its final correction within the byte cap."""
+    base, _, body = refinement
+    correction = "Final correction: keep the original behavior."
+    answer = "Acknowledged."
+    message = "🧭" * (64000 - len(correction)) + correction
+    assert len(message) == 64000
+    turn, _ = await discuss(
+        client,
+        session,
+        base,
+        body,
+        message,
+        answer,
+    )
+
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    human = next(
+        source
+        for source in packet.sources
+        if source.id == f"discussion:{turn.turn_id}:user"
+    )
+    assistant = next(
+        source
+        for source in packet.sources
+        if source.id == f"discussion:{turn.turn_id}:assistant"
+    )
+    dialogue = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    message_bytes = len(message.encode("utf-8"))
+    excerpt_bytes = len(human.text.encode("utf-8"))
+    answer_bytes = len(answer.encode("utf-8"))
+
+    assert human.text.endswith(correction)
+    assert all(
+        source.text.encode("utf-8").decode("utf-8") == source.text
+        for source in dialogue
+    )
+    assert excerpt_bytes <= 128 * 1024
+    assert sum(len(source.text.encode("utf-8")) for source in dialogue) <= 128 * 1024
+    assert human.omitted_bytes == message_bytes - excerpt_bytes
+    assert assistant.omitted_bytes == (
+        answer_bytes - len(assistant.text.encode("utf-8"))
+    )
+    assert prepared["discussion"]["omitted_bytes"] == (
+        human.omitted_bytes + assistant.omitted_bytes
+    )
+
+
+@pytest.mark.parametrize(
+    "correction",
+    [
+        "Final correction: keep the original examples.",
+        "Final correction: please keep the original examples.",
+    ],
+)
+async def test_human_byte_limit_counts_wholly_omitted_turns(
+    client, session, api_app, bundle_storage, refinement, correction
+):
+    """Coverage counts every selected byte when a human message displaces turns."""
+    base, _, body = refinement
+    turns = []
+    for index in range(3):
+        turn, _ = await discuss(
+            client,
+            session,
+            base,
+            body,
+            f"Earlier correction {index}: keep current validation. 🧭",
+            "🧭 Preserve the existing validation checks.",
+        )
+        turns.append(turn)
+    message = "🧭" * (64000 - len(correction)) + correction
+    newest, _ = await discuss(client, session, base, body, message, "Acknowledged.")
+    turns.append(newest)
+    started = datetime.now(UTC)
+    for index, turn in enumerate(turns):
+        turn.created_at = started + timedelta(seconds=index)
+    await session.commit()
+
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    dialogue = [
+        source for source in packet.sources if source.id.startswith("discussion:")
+    ]
+    assert {source.id.split(":")[1] for source in dialogue} == {str(newest.turn_id)}
+    human = next(source for source in dialogue if source.kind == "human_requirement")
+    assert human.text.endswith(correction)
+    retained_bytes = sum(len(source.text.encode()) for source in dialogue)
+    assert retained_bytes == 128 * 1024
+    original_bytes = sum(
+        len(turn.message.encode()) + len(turn.answer.encode()) for turn in turns
+    )
+    assert prepared["discussion"] == {
+        "turn_ids": [str(newest.turn_id)],
+        "omitted_turns": 3,
+        "omitted_bytes": original_bytes - retained_bytes,
+    }
+    coverage = next(
+        source for source in packet.sources if source.id == "discussion-coverage"
+    )
+    assert json.loads(coverage.text) == prepared["discussion"]

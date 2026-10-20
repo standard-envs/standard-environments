@@ -10,6 +10,11 @@ sources:
   - "okf/architectures/run-submission.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/services/skill_refinement_discussion.py"
+  - "services/api/tests/test_skill_refinement_dialogue.py"
+  - "services/api/tests/test_skill_refinement_execution_display.py"
+  - "web/src/components/task-qa/selector-divider.tsx"
+  - "web/src/components/task-qa/refinement-dialogue.test.tsx"
   - "services/api/src/ge_api/routers/task_qa_sessions.py"
   - "services/api/src/ge_api/services/task_qa_prompt_discovery.py"
   - "services/api/src/ge_api/services/task_qa_prompt_types.py"
@@ -185,8 +190,10 @@ The evidence controls, composer action selector, conversation status, export lin
 and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
 dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
 The single composer selects Ask a question or Refine skills without clearing its text.
-Refine skills opens the selector rail and skill-file controls; preparing uses the composer
-text without creating a chat turn or launching execution. Evidence selectors and skill
+Refine skills opens the selector rail and skill-file controls. Send continues the
+conversation with a refinement intent; Prepare proposal separately freezes the draft
+objective and completed discussion. Launch and reviewed application remain separate
+actions. Preparation waits for the active discussion to finish or be stopped. Evidence selectors and skill
 files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
 chat the full width; the saved evidence summary stays above chat with Edit selection.
 The summary reads the saved context, independently of staged selector changes.
@@ -199,6 +206,11 @@ without reducing chat height. Short chat panes can scroll to reach the composer.
 Edit selection moves focus to Hide selectors; hiding the rail returns it to Edit selection.
 Automatic compact collapse returns focus there only when the rail held focus.
 The panel observer owns the compact breakpoint; CSS follows its data attribute.
+A keyboard-focusable separator resizes the selection rail with captured pointer
+movement, left/right arrows, Home and End. It clamps the rail to available workspace
+width, preserves the chosen width across hide/show, and returns focus to Edit selection
+when compact mode hides the focused divider. Selectors and transcript scroll separately;
+wheel overscroll does not move the other pane.
 `web/qa/task-qa-drawer.check.js` checks actual narrow-screen geometry in a browser;
 jsdom tests cover selection state and focus, not rendered positioning.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
@@ -585,7 +597,16 @@ The no-op merge `e947b79d42e8` joins that history with harness quota head
 usage head `b955d610a015`; runtime expects this single head with all histories retained.
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
-plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
+plugin. Version `0.2.1` includes frozen authenticated discussion beside the objective
+and existing evidence. Human messages are requirements, with later corrections taking
+precedence; prior assistant messages remain hypotheses. Discussion grants no permission
+to edit outside the selected files, launch, or apply a candidate.
+The snapshot includes at most 24 recent completed turns and 128 KiB of dialogue.
+Human excerpts take the budget before assistant excerpts and preserve message tails
+when truncated; assistant excerpts use at most 16 KiB each. Sources retain complete
+message digests and explicit omitted-byte counts. Coverage names included turns and
+omitted turns/bytes; the UI reports that coverage beside the proposal. Later conversation
+changes do not change an existing packet; a new explicit preparation gets a new snapshot. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
@@ -606,6 +627,13 @@ an explicit choice and does not replace that baseline. Refinement history is col
 newest first, and opens one selected revision for evidence review. If refresh removes
 the selected revision, both the selector and details fall back to the first result. Preparing reveals
 history for explicit launch; unreviewed proposals are never activated automatically.
+The current proposal appears in the transcript outside the collapsed controls, stays
+available when history pages or filters change, and scrolls into keyboard focus after
+preparation. Revising restores its objective and files into the same composer after
+loading current target choices; stale targets show an error beside the action.
+Current-proposal refresh failures stay visible outside collapsed controls with Retry
+current proposal, including when no candidate was cached. The same refresh failure is
+not repeated inside the history controls.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
@@ -706,7 +734,12 @@ This acceptance does not cover substituting another user’s private instruction
 which admission and execution reject through the credential-owner check.
 
 GET lists saved revisions without mutation in newest-first pages (20 by default,
-50 maximum). The panel exposes older/newer pages and an Activated revisions only
+50 maximum). A queued analysis with an execution handle and launch timestamp reports
+`execution_status: launched`, which confirms submission rather than provider start.
+Ready, failed and cancelled statuses take precedence. The current card refreshes
+queued revisions and queued/launched/running executions or unavailable artifacts;
+history refreshes execution and unavailable-artifact states without polling an
+unlaunched preparation alone. The panel exposes older/newer pages and an Activated revisions only
 filter using current activation pointers. The panel automatically POSTs refresh
 for the displayed page while polling; collection commits each revision separately and marks malformed outputs
 invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep

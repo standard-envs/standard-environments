@@ -43,6 +43,14 @@ vi.mock("@/data/analyses-client", () => ({
   fetchAnalyses: vi.fn().mockResolvedValue([]),
 }));
 
+/** Make the prepared-refinement response match the full API contract used by the chat. */
+export function preparedRevision(objective: string) {
+  return { refinement_id: "prepared", objective, status: "prepared", target: {
+    key: "prompts", benchmark_id: "benchmark", request: { prompt_workspace: true }, paths: ["review/SKILL.md"],
+  }, candidate: {}, feedback: [], proposal_id: null, execution_status: null, error: null,
+  discussion: { turn_ids: ["discussed"], omitted_turns: 0, omitted_bytes: 0 } };
+}
+
 /** Persist the exact rows and baseline used by benchmark-start scenarios. */
 export async function analyzePreview() {
   const selection = { group_id: "comparison", partition_id: "partition", revision: "revision", candidate_ids: ["row:high", "row:medium"], baseline_id: "row:high", analysis_ids: [] };
