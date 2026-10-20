@@ -558,8 +558,8 @@ it.each([
   await waitFor(() => expect(views.get(BENCHMARK)).toEqual({ open_paths: paths, selected_task_ids: [TASK, OTHER_TASK], saved: true }));
 });
 
-/** A late listing cannot undo checkbox intent made after that request started. */
-it("keeps local ticks when an older mounted-workspace refetch finishes", async () => {
+/** A late listing preserves local intent, then the next fetch adopts shared selections. */
+it.each([false, true])("keeps local ticks during a refetch and reconciles the next saved view (save pending first: %s)", async (savePendingFirst) => {
   remember([SKILL]);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
@@ -569,16 +569,32 @@ it("keeps local ticks when an older mounted-workspace refetch finishes", async (
   await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
   let arrive!: (response: Response) => void;
   stubListing(() => new Promise<Response>((resolve) => { arrive = resolve; }));
+  let releaseSave!: () => void;
+  if (savePendingFirst) {
+    viewGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+    await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/prompts/view"))).toBe(true));
+  }
   const refresh = client.invalidateQueries({ queryKey: key });
   await waitFor(() => expect(arrive).toBeTypeOf("function"));
-  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  if (savePendingFirst) await act(async () => { releaseSave(); });
+  else await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
   await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK]));
   await act(async () => {
-    arrive(Response.json({ ...twoTasks(), view: { open_paths: [SKILL], selected_task_ids: [], saved: true } }));
+    arrive(Response.json({ ...twoTasks(), commit: "b".repeat(40), view: { open_paths: [SKILL], selected_task_ids: [], saved: true } }));
     await refresh;
   });
+  await screen.findByText(/at bbbbbbb/);
   expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" })).toBeChecked();
   expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK]);
+  const savesBeforeRefresh = calls.filter((call) => call.url.endsWith("/prompts/view")).length;
+  remember([], BENCHMARK, [TASK]);
+  stubListing(async () => Response.json({ ...twoTasks(), view: views.get(BENCHMARK) }));
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).not.toBeChecked());
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" })).not.toBeChecked();
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toHaveLength(savesBeforeRefresh);
 });
 
 it("says so when the ticks could not be saved, and keeps them on screen", async () => {

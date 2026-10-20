@@ -9,6 +9,7 @@ from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import ORCHESTRATOR, _linked, _view
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
+from test_task_qa_api import runtime
 from test_task_qa_prompt_selection import conversation
 
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
@@ -16,6 +17,33 @@ from ge_api.services import task_qa_proposals
 from ge_api.services.task_qa import submit_message
 from ge_api.task_qa_schemas import QaMessage
 from ge_api.testing import as_user
+
+
+@pytest.mark.parametrize("intent", [None, "question", "refine"])
+async def test_runtime_next_preserves_submitted_message_intent(
+    client, session, qa, intent
+):
+    """Both initial claims and resumed turns project the user's dialogue mode."""
+    row, _ = qa
+    response = await client.post(
+        f"/task-qa/sessions/{row['session_id']}/messages",
+        headers=as_user(ADMIN),
+        json={
+            "request_id": str(uuid4()),
+            "message": "Discuss these prompts",
+            "context_revision": row["context_revision"],
+            **({"intent": intent} if intent is not None else {}),
+        },
+    )
+    assert response.status_code == 200, response.text
+    route, headers = await runtime(session, row)
+    for _ in range(2):
+        command = await client.post(route + "/next", headers=headers)
+        assert command.status_code == 200, command.text
+        assert command.json()["command"] == "turn"
+        assert command.json()["turn_id"] == response.json()["turn_id"]
+        assert command.json()["message"] == "Discuss these prompts"
+        assert command.json()["context"]["intent"] == (intent or "question")
 
 
 async def test_accepted_message_retries_do_not_resolve_prompt_sources(

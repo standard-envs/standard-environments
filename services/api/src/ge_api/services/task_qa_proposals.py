@@ -113,14 +113,14 @@ async def prompt_context(
     paths = context.get("editable_paths", [])
     if benchmark_id is None and (not save or not paths):
         return context
-    if save and benchmark_id is not None:
-        await workspace.lock_view(db, principal, benchmark_id)
     if available is None:
         available = await editable_prompts(db, storage, principal, github, row, context)
     eligible = {item["path"] for item in available}
     if benchmark_id is None:
         _require_prompt_paths(paths, eligible)
         return context
+    if save:
+        await workspace.lock_view(db, principal, benchmark_id)
     view = await workspace.read_view(db, principal, benchmark_id)
     selected = (
         [path for path in view.open_paths if path in eligible]

@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T12:11:35Z"
+  kind: reread
+  status: pass
+  method: "Read shared selection and reconciliation paragraphs against prompt_context lock order, independent transaction tests, runtime next projection tests and BenchmarkPromptsWorkspace fetch completion handling; other note sections were not reread."
+  details: "Narrowed the prompt-view lock around database coordination while retaining session lock scope; response protection expires so subsequent fast refetches reconcile saved ticks."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T12:11:35Z"
+  kind: reread
+  status: pass
+  method: "Read shared selection and reconciliation paragraphs against prompt_context lock order, independent transaction tests, runtime next projection tests and BenchmarkPromptsWorkspace fetch completion handling; other note sections were not reread."
+  details: "Narrowed the prompt-view lock around database coordination while retaining session lock scope; response protection expires so subsequent fast refetches reconcile saved ticks."

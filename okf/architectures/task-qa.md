@@ -336,7 +336,8 @@ selections stay empty. QA Apply updates the same per-user benchmark view, retain
 templates and bulk task selection. The optional `prompt_selection` baseline distinguishes
 unchanged prompt scope from checkbox edits: evidence-only Apply retains newer Prompts
 choices, while stale prompt edits return 409. Compare and partial save share the
-Prompts transaction lock. Source failures leave history readable with an explicit
+Prompts transaction lock, acquired after eligible-file listing so GitHub reads do not
+block other prompt-view saves. The session row lock remains unchanged. Source failures leave history readable with an explicit
 selection error and refuse new messages until current prompt scope is available.
 Accepted message retries return their original turn without rereading prompt sources;
 reusing a request ID with changed content still returns 409. New sends resolve

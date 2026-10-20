@@ -1,146 +1,21 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
+import {
+  analyzePreview,
+  context,
+  mount,
+  preparedRevision,
+  queryClient,
+  setupTaskQaTest,
+} from "./task-qa/test-setup";
 import * as qa from "@/data/task-qa-client";
-import { TaskQa } from "./task-qa";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
-import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 
-/** The server's canonical two-row preview, including a baseline and exact trial membership. */
-async function analyzePreview() {
-  const selection = { group_id: "comparison", partition_id: "partition", revision: "revision", candidate_ids: ["row:high", "row:medium"], baseline_id: "row:high", analysis_ids: [] };
-  await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-high", "trial-medium"]);
-  const saved = JSON.parse(localStorage.getItem("ge.task-qa-analyze:admin:benchmark")!);
-  return {
-    ...context, group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial-high", "trial-medium"], analyze_selection: saved,
-    analyze_snapshot: { group_name: "Shared comparison", rows: ["high", "medium"].map((effort) => ({ id: `row:${effort}`, configuration: { model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: effort, harness: "codex", harness_version: "1" }, run_ids: ["run"], trial_ids: [`trial-${effort}`] })) },
-  } satisfies qa.QaContext;
-}
-
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: vi.fn(async () => ({ groups: [{ group_id: "comparison" }] })), fetchBenchmarkLeaderboard: vi.fn(async () => ({ partition_id: "partition" })) }));
-
-vi.mock("@/lib/identity", () => ({
-  useIdentity: () => ({
-    identity: { userId: "admin" },
-    capabilities: { isAdmin: true },
-  }),
-}));
-vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: () => null,
-}));
-vi.mock("@/app/(app)/tasks/selection-run", () => ({
-  SelectionRun: () => null,
-}));
-vi.mock("@/data/plugin-settings-client", () => ({
-  fetchPluginSettings: vi.fn().mockResolvedValue([]),
-}));
-vi.mock("@/data/task-qa-client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/data/task-qa-client")>(),
-  qaRequest: vi.fn(),
-  qaStream: vi.fn(),
-}));
-vi.mock("@/data/dataset-client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/data/dataset-client")>(),
-  fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
-}));
-vi.mock("@/data/analyses-client", () => ({
-  fetchAnalyses: vi.fn().mockResolvedValue([]),
-}));
-
-const context = {
-  task_ids: ["task"],
-  group_ids: [],
-  job_ids: [],
-  analysis_ids: [],
-  editable_paths: [],
-};
 let row: qa.QaSession;
-let queryClient: QueryClient;
 let notify: Parameters<typeof qa.qaStream>[2];
 
-/** Match the preparation endpoint before history adds evaluation and activation details. */
-function preparedRevision(objective: string) {
-  return { refinement_id: "prepared", objective, status: "prepared", target: {
-    key: "prompts", benchmark_id: "benchmark", request: { prompt_workspace: true }, paths: ["review/SKILL.md"],
-  }, candidate: {}, feedback: [], proposal_id: null, execution_status: null, error: null,
-  discussion: { turn_ids: ["discussed"], omitted_turns: 0, omitted_bytes: 0 } };
-}
-
-afterEach(() => vi.restoreAllMocks());
-
-/** Render real assistant-ui primitives against retained server state. */
-function mount(benchmarkId?: string, availableTasks = [{ id: "unrunnable", title: "Broken runtime task" }]) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  queryClient = client;
-  return render(
-    <QueryClientProvider client={client}>
-      <TaskQa
-        benchmarkId={benchmarkId}
-        availableTasks={availableTasks}
-      />
-    </QueryClientProvider>,
-  );
-}
-
-beforeEach(() => {
-  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
-    value: vi.fn(),
-    configurable: true,
-  });
-  localStorage.clear();
-  window.history.replaceState(null, "", "/");
-  localStorage.setItem("ge.task-qa:admin:my-tasks", "session");
-  row = {
-    session_id: "session",
-    title: "Question",
-    context,
-    context_revision: 1,
-    status: "idle",
-    model: "codex",
-    error: null,
-    turns: [
-      {
-        turn_id: "turn",
-        message: "Why?",
-        answer: "",
-        status: "running",
-        context_revision: 1,
-        usage: {},
-        evidence: [],
-        feedback: null,
-      },
-    ],
-    proposals: [],
-    cursor: 3,
-    artifacts: [],
-  };
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
-    if (path === "/sessions") return { items: [row] };
-    if (path.endsWith("/prompts")) return [];
-    if (path.includes("/refinements/refresh")) return [];
-    if (path.includes("/task-runs")) return { items: [], next_offset: null };
-    if (path.endsWith("/messages")) return { turn_id: "accepted", message: (body as { message: string }).message, answer: "", status: "queued", context_revision: row.context_revision, usage: {}, evidence: [], feedback: null };
-    if (method === "PUT") {
-      row = {
-        ...row,
-        context: (body as { context: qa.QaContext }).context,
-        context_revision: 2,
-      };
-      return row;
-    }
-    return row;
-  });
-  vi.mocked(qa.qaStream).mockImplementation(
-    (_id, _cursor, onEvent, onConnection) => {
-      notify = onEvent;
-      onConnection(true);
-      return vi.fn();
-    },
-  );
-});
+setupTaskQaTest(() => row, (value) => { row = value; }, (value) => { notify = value; });
 
 it("replays ordered text once and restores saved history when reopened", async () => {
   const user = userEvent.setup();
@@ -466,106 +341,6 @@ it("locks the composer action while preparing a refinement", async () => {
   expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeDisabled();
   await act(async () => { finish(); });
   await waitFor(() => expect(screen.getByLabelText("Message action")).toBeEnabled());
-});
-
-/** Refinement is a normal dialogue even when no editable proposal target is selected yet. */
-it("sends refinement discussion through QA while retaining the user's exact words", async () => {
-  row = { ...row, turns: [] };
-  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
-    if (path.endsWith("/refinement-targets") || path.includes("/refinements/refresh")) return [];
-    return previous(path, ...args);
-  });
-  const user = userEvent.setup();
-  mount();
-  await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
-  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Let's discuss a smaller correction");
-  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Send" }));
-  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/messages", "POST",
-    expect.objectContaining({ message: "Let's discuss a smaller correction", intent: "refine" })));
-  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/refinements"))).toBe(false);
-});
-
-/** The returned proposal is reviewable immediately even if the older history collection is still pending. */
-it("shows a prepared proposal in chat before history refresh and keeps its objective", async () => {
-  row = { ...row, turns: [] };
-  let finishHistory!: () => void;
-  const history = new Promise<never[]>((resolve) => { finishHistory = () => resolve([]); });
-  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
-    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
-      paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return history;
-    if (path.endsWith("/refinements")) return preparedRevision("Keep explicit evidence checks");
-    if (path.endsWith("/launch")) return { ...preparedRevision("Keep explicit evidence checks"), status: "queued", execution_status: "queued" };
-    return previous(path, ...args);
-  });
-  const user = userEvent.setup();
-  mount();
-  await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
-  const input = screen.getByRole("textbox", { name: "Message Task QA" });
-  await user.type(input, "Keep explicit evidence checks");
-  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
-  await waitFor(() => expect(prepare).toBeEnabled());
-  try {
-    await user.click(prepare);
-    const proposal = await screen.findByRole("region", { name: "Current proposal" });
-    expect(proposal).toHaveTextContent("Keep explicit evidence checks");
-    expect(proposal).toHaveTextContent("1 discussion turn");
-    expect(screen.getAllByRole("heading", { name: "Keep explicit evidence checks" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Launch refinement" })).toBeVisible();
-    expect(proposal).toHaveFocus();
-    expect(input).toHaveValue("Keep explicit evidence checks");
-    expect(screen.getByLabelText("Message action")).toBeEnabled();
-    await user.click(screen.getByRole("button", { name: "Hide selectors" }));
-    expect(proposal).toBeVisible();
-    expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/launch"))).toBe(false);
-    await user.click(screen.getByRole("button", { name: "Launch refinement" }));
-    await waitFor(() => expect(proposal).toHaveTextContent("execution queued"));
-    expect(screen.queryByRole("button", { name: "Launch refinement" })).not.toBeInTheDocument();
-  } finally { await act(async () => { finishHistory(); }); }
-});
-
-/** Completed dialogue supplies the objective when the composer has been cleared by Send. */
-it("prepares the latest discussed correction after a two-turn refinement conversation", async () => {
-  row = { ...row, turns: [] };
-  let messageCount = 0;
-  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
-    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
-      paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
-    if (path.endsWith("/messages")) {
-      const turn = { ...row.turns[0], turn_id: `discussion-${++messageCount}`, message: (body as { message: string }).message,
-        answer: messageCount === 1 ? "I can narrow the scope." : "I will keep the evidence checks.", status: "completed",
-        context_revision: 1, usage: {}, evidence: [], feedback: null };
-      row = { ...row, turns: [...row.turns, turn], cursor: row.cursor + 1 };
-      return turn;
-    }
-    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
-    return previous(path, method, body, ...args);
-  });
-  const user = userEvent.setup();
-  mount();
-  await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
-  const input = screen.getByRole("textbox", { name: "Message Task QA" });
-  await user.type(input, "Make the wording more direct{Enter}");
-  await screen.findByText("I can narrow the scope.");
-  await user.type(input, "Keep explicit evidence checks{Enter}");
-  await screen.findByText("I will keep the evidence checks.");
-  expect(input).toHaveValue("");
-  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
-  await waitFor(() => expect(prepare).toBeEnabled());
-  await user.click(prepare);
-  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
-    expect.objectContaining({ objective: "Keep explicit evidence checks" })));
-  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/messages"))).toHaveLength(2);
-  expect(await screen.findByRole("region", { name: "Current proposal" })).toBeVisible();
 });
 
 it("sends an open question without selected evidence", async () => {
@@ -934,75 +709,6 @@ it("seeds a fresh conversation with exact Analyze rows and baseline without send
   expect(created.context.trial_ids).toEqual(preview.trial_ids);
   expect(created.context).not.toHaveProperty("analyze_snapshot");
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
-});
-
-/** New benchmark chats inherit the shared active group's exact evidence instead of every run. */
-it("starts benchmark conversations from the active group without an Analyze handoff", async () => {
-  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
-  const inventory = { groups: [
-    { id: "active", name: "Current group", unavailable: false, choices: [0] },
-    { id: "other", name: "Other group", unavailable: false, choices: [1] },
-  ], executions: ["active", "other"].map((id) => ({ run_id: `${id}-run`, job_id: `${id}-job`, task_id: `${id}-task`,
-    task_name: `${id} task`, trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-19" })) };
-  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
-    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return inventory;
-    if (path === "/sessions" && method === "POST") {
-      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
-      return row;
-    }
-    return previous(path, method, body, ...args);
-  });
-  const user = userEvent.setup();
-  mount("benchmark");
-  await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await user.click(screen.getByRole("button", { name: "Start conversation" }));
-  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
-    context: expect.objectContaining({ group_ids: ["active-run"], task_ids: ["active-task"], selected_jobs: { "active-run": ["active-job"] },
-      trial_ids: ["active-trial"], evidence_filter: expect.objectContaining({ comparison_id: "active" }) }),
-  })));
-});
-
-/** Limits refuse creation visibly rather than silently replacing current evidence with an empty scope. */
-it("refuses an over-budget active group before creating a conversation", async () => {
-  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
-  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
-    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { max_selected_runs: 1, groups: [
-      { id: "active", name: "Large group", unavailable: false, choices: [0, 1] },
-    ], executions: ["one", "two"].map((id) => ({ run_id: id, job_id: id, trial_id: id, task_id: id })) };
-    return previous(path, ...args);
-  });
-  const user = userEvent.setup();
-  mount("benchmark");
-  await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await user.click(screen.getByRole("button", { name: "Start conversation" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("active group exceeds");
-  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
-});
-
-/** Benchmarks without eligible runs still start with their current tasks and explain truly empty evidence. */
-it.each([true, false])("starts from benchmark tasks without runs (tasks available: %s)", async (hasTasks) => {
-  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
-    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { groups: [{ id: "comparison", name: "Empty group", unavailable: false, choices: [] }], executions: [] };
-    if (path === "/sessions" && method === "POST") {
-      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
-      return row;
-    }
-    return previous(path, method, body, ...args);
-  });
-  const user = userEvent.setup();
-  mount("benchmark", hasTasks ? [{ id: "benchmark-task", title: "Current task" }] : []);
-  await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await user.click(screen.getByRole("button", { name: "Start conversation" }));
-  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
-    context: expect.objectContaining({ task_ids: hasTasks ? ["benchmark-task"] : [] }),
-  })));
-  if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
 });
 
 it("preserves an existing conversation until Update from Analyze explicitly applies the new selection", async () => {

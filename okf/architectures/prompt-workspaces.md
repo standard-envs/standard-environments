@@ -78,7 +78,8 @@ preserving open templates and bulk task selection; both save routes serialize on
 the same per-user benchmark transaction lock. Successful Prompts saves refresh
 open Task QA conversations, and QA Apply refreshes Prompts and refinement targets.
 Mounted Prompts workspaces reconcile these refreshed saved ticks after local view
-saves settle; checkbox intent made during a fetch is retained. Dirty editors stay
+saves settle; checkbox intent made during a fetch is retained. Fetch protection clears
+when that response completes, so a later batched fast fetch can adopt remote ticks. Dirty editors stay
 mounted independently of the ticks, so keeping unsaved text does not add a path
 back to the proposal permissions removed in Task QA.
 

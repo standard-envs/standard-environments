@@ -169,7 +169,10 @@ function BenchmarkPromptsWorkspace({
   const [protectFetch, setProtectFetch] = useState(false);
   if (listing.isFetching !== fetching) {
     setFetching(listing.isFetching);
+    // Protection ends with this response, since a later fast fetch can finish before
+    // React renders its fetching state and would otherwise inherit the old protection.
     if (listing.isFetching) setProtectFetch(!locallySaved || viewSaver.saving);
+    else setProtectFetch(false);
   }
   if (baseline !== null && currentKey === viewSaver.acknowledged && baseline !== currentKey) setBaseline(currentKey);
   if (listing.data && baseline === null) {
