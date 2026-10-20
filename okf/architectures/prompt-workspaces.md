@@ -102,9 +102,11 @@ process for prompt listings; excess concurrent work returns
 429 with `Retry-After: 30`. Admission is process-local; additional API processes
 would each enforce their own limits. Busy admission refuses before GitHub or manifest reads.
 Listing refuses with 409 above 1,000 member tasks, including members that share a
-manifest, or 128 MiB plus eight probe bytes of aggregate manifest/config transfer. The
-member query reads at most 1,001 rows to detect excess before authorizing or reading
-manifest objects. A separate per-request allowance bounds the UTF-8 JSON
+manifest, or 128 MiB plus eight probe bytes of manifest/config input for discovery,
+declaration parsing and draft comparison. The member query reads at most 1,001 rows
+to detect excess before any draft migration. A stale workspace also admits at most
+1,000 migration draft rows, including folders removed by the new import, before
+reading their objects or changing draft links. A separate allowance bounds the UTF-8 JSON
 instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
 It counts escaped strings, commas and array brackets before retaining each expanded
 path; overflow returns 409 for the whole listing without truncating selection.
@@ -133,9 +135,14 @@ reads, then prefetches revision manifests before task configurations.
 Listing rows use those cached objects, preserving folder order without concurrent
 operations on the SQLAlchemy session.
 Draft inspection reads manifests through a supplied digest cache when available.
-Import rebase seeds that cache with its verified old entries before comparing the
-draft, so the comparison does not fetch the old base again; other rebase text
-reads retain their existing behavior.
+Listing-driven import rebase shares discovery's input budget and digest cache for
+old and current task manifests, draft comparison manifests and declaration configs.
+Other callers seed the rebase comparison cache with the verified old entries.
+Existing migration text reads, authoring manifest rereads, draft creation and write
+verification remain outside that input allowance; it is not a total CAS transfer cap.
+Listing migration visits at most 1,000 drafts and 256 declared instructions per draft;
+its authoring reads retain the 16 MiB manifest and 2 MiB file limits. A later input
+overflow returns 409 and rolls back workspace import links and draft revision pointers.
 The `prompt_discovery.py` service owns detached source reads and source identity.
 It also exposes workspace-facing repository reads and converts saved picks to
 executable prompts. `prompt_workspaces.py` retains compatible imports for existing

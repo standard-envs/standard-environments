@@ -101,7 +101,10 @@ def _declared_paths(
 
 
 async def workspace_drafts(
-    session: AsyncSession, workspace: PromptWorkspace | None
+    session: AsyncSession,
+    workspace: PromptWorkspace | None,
+    *,
+    limit: int | None = None,
 ) -> list[PromptWorkspaceDraft]:
     """The tasks whose instruction the workspace edited, by folder."""
     if workspace is None:
@@ -110,6 +113,7 @@ async def workspace_drafts(
         sa.select(PromptWorkspaceDraft)
         .where(PromptWorkspaceDraft.workspace_id == workspace.workspace_id)
         .order_by(PromptWorkspaceDraft.path)
+        .limit(limit)
     )
     return list(rows)
 
@@ -282,16 +286,10 @@ async def instruction_location(
     return None
 
 
-async def list_prompt_tasks(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    base: WorkspaceBase,
-    drafts: dict[str, PromptWorkspaceDraft],
-    *,
-    budget: ManifestReadBudget | None = None,
-) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
-    """List executable instructions and retained legacy edits under one read budget."""
+async def listed_task_rows(
+    session: AsyncSession, base: WorkspaceBase
+) -> Sequence[Row[tuple[str, UUID, str, str]]]:
+    """Admit the complete member set before any listing-driven draft migration."""
     members = await task_rows(
         session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
     )
@@ -300,6 +298,19 @@ async def list_prompt_tasks(
             "Task manifest listing exceeds synchronous capacity "
             f"({listing_limits.MAX_TASK_MANIFESTS} tasks); use a smaller benchmark"
         )
+    return members
+
+
+async def list_prompt_tasks(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    members: Sequence[Row[tuple[str, UUID, str, str]]],
+    drafts: dict[str, PromptWorkspaceDraft],
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
+    """List executable instructions and retained legacy edits under one read budget."""
     budget = budget or ManifestReadBudget(
         remaining=listing_limits.MAX_MANIFEST_READ_BYTES
     )

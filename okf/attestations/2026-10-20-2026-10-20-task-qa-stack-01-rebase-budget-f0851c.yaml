@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-rebase-budget"
+  at: "2026-10-20T22:55:49Z"
+  kind: reread
+  status: pass
+  method: "Read listing member admission, stale workspace draft enumeration, rebase declaration and comparison reads, and unchanged authoring text/read/write paths against the prompt-workspaces allowance wording. Checked four real-import request regressions with independent transaction-state reads and nine existing rebase/listing cases. Other workspace flows were not fully reread."
+  details: "Listing admits current members and stale draft count before migration; discovery and rebase declaration/comparison share one budget. Existing authoring rereads remain outside that allowance with bounded draft and declaration counts, not a total CAS cap."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-rebase-budget"
+  at: "2026-10-20T22:55:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names the QA note through prompt-workspaces. Searched listing and manifest references; this change preserves generic task reads and documents listing-driven stale-draft migration in prompt-workspaces. QA note and runtime flows were not fully reread."

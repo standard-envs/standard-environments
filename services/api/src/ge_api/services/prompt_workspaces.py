@@ -85,6 +85,7 @@ from ge_api.services.prompt_task_listing import (
     instruction_location,
     instruction_paths,
     list_prompt_tasks,
+    listed_task_rows,
     task_draft_changes,
     task_rows,
     workspace_drafts,
@@ -92,7 +93,11 @@ from ge_api.services.prompt_task_listing import (
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_api.services.task_tree import ManifestReadBudget, read_visible_task_manifests
+from ge_api.services.task_tree import (
+    ManifestReadBudget,
+    TaskTreeUnavailable,
+    read_visible_task_manifests,
+)
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -320,16 +325,36 @@ async def synchronize_workspace(
     base: WorkspaceBase,
     *,
     create: bool = False,
+    members: Mapping[str, UUID] | None = None,
+    budget: ManifestReadBudget | None = None,
 ) -> PromptWorkspace | None:
     """The workspace with its task drafts moved onto the benchmark's current import."""
     workspace = await _workspace(session, base, create=create)
     if workspace is not None and workspace.import_id != base.imported.import_id:
-        members = {
-            folder: task_id for folder, task_id, _, _ in await task_rows(session, base)
-        }
-        for row in await workspace_drafts(session, workspace):
+        if members is None:
+            members = {
+                folder: task_id
+                for folder, task_id, _, _ in await task_rows(session, base)
+            }
+        drafts = await workspace_drafts(
+            session,
+            workspace,
+            limit=listing_limits.MAX_TASK_MANIFESTS + 1 if budget is not None else None,
+        )
+        if budget is not None and len(drafts) > listing_limits.MAX_TASK_MANIFESTS:
+            raise TaskTreeUnavailable(
+                "Prompt draft migration exceeds synchronous capacity "
+                f"({listing_limits.MAX_TASK_MANIFESTS} drafts); use a smaller workspace"
+            )
+        for row in drafts:
             await _rebase_draft(
-                session, storage, principal, workspace, row, members.get(row.path)
+                session,
+                storage,
+                principal,
+                workspace,
+                row,
+                members.get(row.path),
+                budget=budget,
             )
         workspace.import_id = base.imported.import_id
         await session.flush()
@@ -343,6 +368,8 @@ async def _rebase_draft(
     workspace: PromptWorkspace,
     row: PromptWorkspaceDraft,
     task_id: UUID | None,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> None:
     """Rebase declared edits, refusing legacy instructions before replacing their
     draft link; a removed folder drops its declared edits."""
@@ -352,11 +379,19 @@ async def _rebase_draft(
         old_task = await session.get_one(Task, row.task_id)
         assert old_task.archive_digest is not None
         changes = {}
-        entries = await bundle_entries(storage, old_task.archive_digest)
-        budget = ManifestReadBudget(manifests={old_task.archive_digest: entries})
-        declared = await instruction_paths(storage, entries, budget=budget)
+        if budget is None:
+            entries = await bundle_entries(storage, old_task.archive_digest)
+            comparison_budget = ManifestReadBudget(
+                manifests={old_task.archive_digest: entries}
+            )
+        else:
+            entries = (await budget.read(storage, [old_task.archive_digest]))[
+                old_task.archive_digest
+            ]
+            comparison_budget = budget
+        declared = await instruction_paths(storage, entries, budget=comparison_budget)
         _, edited = await task_draft_changes(
-            session, storage, row.task_id, row.draft_id, budget=budget
+            session, storage, row.task_id, row.draft_id, budget=comparison_budget
         )
         legacy = sorted(
             path
@@ -381,9 +416,14 @@ async def _rebase_draft(
         if task_id is not None:
             new_task = await session.get_one(Task, task_id)
             assert new_task.archive_digest is not None
-            present = await instruction_paths(
-                storage, await bundle_entries(storage, new_task.archive_digest)
+            new_entries = (
+                (await budget.read(storage, [new_task.archive_digest]))[
+                    new_task.archive_digest
+                ]
+                if budget is not None
+                else await bundle_entries(storage, new_task.archive_digest)
             )
+            present = await instruction_paths(storage, new_entries, budget=budget)
             for path, text in changes.items():
                 if path not in present:
                     continue
@@ -509,7 +549,18 @@ async def _list_prompts(
         tuple(repo.prompts.skills) if repo.picked else None,
         tuple(repo.prompts.files) if repo.picked else None,
     )
-    workspace = await synchronize_workspace(session, storage, principal, base)
+    members = await listed_task_rows(session, base)
+    budget = budget or ManifestReadBudget(
+        remaining=listing_limits.MAX_MANIFEST_READ_BYTES
+    )
+    workspace = await synchronize_workspace(
+        session,
+        storage,
+        principal,
+        base,
+        members={folder: task_id for folder, task_id, _, _ in members},
+        budget=budget,
+    )
     edits = await _edited_files(session, workspace)
     drafts = {row.path: row for row in await workspace_drafts(session, workspace)}
     skills = [
@@ -524,7 +575,7 @@ async def _list_prompts(
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
     tasks, legacy = await list_prompt_tasks(
-        session, storage, principal, base, drafts, budget=budget
+        session, storage, principal, members, drafts, budget=budget
     )
     listing = PromptListingRead(
         picked=repo.picked,
