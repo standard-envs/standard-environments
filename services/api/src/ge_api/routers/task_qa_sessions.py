@@ -194,7 +194,6 @@ async def start_session(
         github,
         candidate,
         context,
-        mode="update" if context.get("editable_paths") else "snapshot",
     )
     projected = await prompt_context(
         db,
@@ -236,7 +235,7 @@ async def read_session(
     projected = None
     try:
         discovery = await prepare_prompt_discovery(
-            db, storage, principal, github, row, row.context, mode="read"
+            db, storage, principal, github, row, row.context
         )
         async with db.begin_nested():
             projected = await prompt_context(
@@ -331,7 +330,7 @@ async def update_context(
     requested = await freeze_analyze_context(db, principal, row.benchmark_id, requested)
     requested = await authorize_context(db, principal, row.benchmark_id, requested)
     discovery = await prepare_prompt_discovery(
-        db, storage, principal, github, row, requested, mode="update"
+        db, storage, principal, github, row, requested
     )
     # Refresh under the lock so an intervening update replaces the identity-map row.
     await db.refresh(row, with_for_update=True)
@@ -389,7 +388,6 @@ async def send_message(
         github,
         row,
         row.context,
-        mode="snapshot",
     )
     refreshed = await db.get(
         TaskQaSession, session_id, with_for_update=True, populate_existing=True

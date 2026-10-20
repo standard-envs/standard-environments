@@ -41,6 +41,81 @@ async def conversation(client, benchmark):
     return response.json()
 
 
+@pytest.mark.parametrize("changed_upstream", [False, True])
+async def test_initial_prompt_selection_uses_only_enabled_skill_root_entrypoints(
+    client, session, qa, repo, changed_upstream
+):
+    """Nested support SKILL.md files stay unchecked in default proposal permissions."""
+    from prompt_workspace_helpers import PLUGIN_FILES, PROMPTS_MANIFEST, committed
+
+    nested = ORCHESTRATOR.removesuffix("SKILL.md") + "references/example/SKILL.md"
+    manifest = PROMPTS_MANIFEST.replace(
+        b'["src/plugin/skills"]', b'["src/plugin/skills/review-orchestrator"]'
+    )
+    benchmark, _ = await _linked(client, repo, manifest=manifest)
+    files = PLUGIN_FILES | {nested: b"# Supporting example skill\n"}
+    repo.install(committed(repo, files, manifest))
+    if changed_upstream:
+        saved = await _put(client, benchmark, ORCHESTRATOR, b"# Existing draft\n")
+        assert saved.status_code == 200, saved.text
+        files = files | {ORCHESTRATOR: b"# New imported entrypoint\n"}
+        repo.install(committed(repo, files, manifest))
+    listing = await _listing(client, benchmark, ADMIN)
+    assert listing.status_code == 200, listing.text
+    body = listing.json()
+    expected = (
+        [path for task in body["tasks"] for path in task["instruction_paths"]]
+        if changed_upstream
+        else [ORCHESTRATOR]
+    )
+    assert body["view"]["open_paths"] == expected
+    assert nested in {
+        file["path"] for skill in body["skills"] for file in skill["files"]
+    }
+    row = await conversation(client, benchmark)
+    assert row["context"]["editable_paths"] == expected
+
+
+@pytest.mark.parametrize("stored_baseline", [False, True])
+@pytest.mark.parametrize("operation", ["stale_edit", "evidence_update", "legacy_edit"])
+async def test_legacy_prompt_apply_uses_the_stored_conversation_baseline(
+    client, session, qa, repo, stored_baseline, operation
+):
+    """Legacy edits retain their snapshot fence and evidence-only saves follow ticks."""
+    benchmark, _ = await _linked(client, repo)
+    row = await conversation(client, benchmark)
+    original = row["context"]["editable_paths"]
+    if not stored_baseline:
+        stored = await session.get_one(TaskQaSession, UUID(row["session_id"]))
+        context = dict(stored.context)
+        context.pop("prompt_selection", None)
+        stored.context = context
+        await session.commit()
+    if operation != "legacy_edit":
+        saved = await _view(client, benchmark, {"open_paths": [REFERENCE]}, ADMIN)
+        assert saved.status_code == 200, saved.text
+    paths = original if operation == "evidence_update" else [REFERENCE]
+    if operation == "stale_edit":
+        paths = [ORCHESTRATOR]
+    response = await client.put(
+        f"/task-qa/sessions/{row['session_id']}/context",
+        headers=as_user(ADMIN),
+        json={
+            "expected_revision": row["context_revision"],
+            "context": {"editable_paths": paths},
+        },
+    )
+    assert response.status_code == (409 if operation == "stale_edit" else 200), (
+        response.text
+    )
+    assert (await _listing(client, benchmark, ADMIN)).json()["view"]["open_paths"] == [
+        REFERENCE
+    ]
+    if operation != "stale_edit":
+        assert response.json()["context"]["editable_paths"] == [REFERENCE]
+        assert response.json()["context"]["prompt_selection"] == [REFERENCE]
+
+
 @pytest.mark.parametrize("selected", [[ORCHESTRATOR, SECURITY], []])
 async def test_prompt_view_restores_existing_and_new_conversations(
     client, session, qa, repo, selected

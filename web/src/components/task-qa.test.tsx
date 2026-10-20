@@ -128,6 +128,33 @@ it("reloads prompt selection after a conflict at the same context revision", asy
   await waitFor(() => expect(screen.queryByText(/Prompt selection changed in Prompts; reload before editing/)).not.toBeInTheDocument());
 });
 
+/** A failed prompt read blocks messages until Retry fetches the current selection. */
+it("recovers Send after retrying a failed current prompt selection", async () => {
+  row = { ...row, turns: [], prompt_selection_error: "Workspace is temporarily unavailable" };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Review the current prompts");
+
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load current prompt selection: Workspace is temporarily unavailable");
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  const readsBeforeRetry = vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path === "/sessions/session").length;
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
+
+  row = { ...row, prompt_selection_error: null };
+  await user.click(screen.getByRole("button", { name: "Retry prompt selection" }));
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path === "/sessions/session")).toHaveLength(readsBeforeRetry + 1);
+  expect(screen.queryByRole("button", { name: "Retry prompt selection" })).not.toBeInTheDocument();
+  expect(input).toHaveValue("Review the current prompts");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/messages", "POST", expect.objectContaining({ message: "Review the current prompts" }),
+  ));
+});
+
 it("replays ordered text once and restores saved history when reopened", async () => {
   const user = userEvent.setup();
   mount();

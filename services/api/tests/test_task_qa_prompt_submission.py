@@ -230,12 +230,9 @@ async def test_send_resolves_before_lock_and_rechecks_racing_session_state(
         if "task_qa_sessions" in statement and "FOR UPDATE" in statement:
             order.append("lock")
 
-    async def resolve(
-        db, storage, principal, github, stored, context, *, mode, prepared
-    ):
+    async def resolve(db, storage, principal, github, stored, context, *, prepared):
         """Interleave a production-shaped update while the remote source is read."""
         order.append("resolve")
-        assert mode == "snapshot"
         if race == "revision":
             await db.execute(
                 sa.update(TaskQaSession)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from ge_api.services.prompt_discovery import WorkspaceBase, WorkspaceInvalid
 from ge_api.services.task_tree import (
     ManifestReadBudget,
     TaskTreeUnavailable,
+    _drain_reads,
     read_visible_task_manifests,
 )
 from ge_core.bundle import bundle_entries, is_instruction_path
@@ -54,9 +56,10 @@ async def instruction_paths(
             storage, config, max_bytes=MAX_TASK_TOML_BYTES
         )
     root = ManifestTree(entries, files).root
-    return sorted(
-        path.as_posix() for path in declared_instruction_paths(root) if path is not None
-    )
+    (paths,) = await _drain_reads([asyncio.to_thread(declared_instruction_paths, root)])
+    if isinstance(paths, BaseException):
+        raise paths
+    return sorted(path.as_posix() for path in paths if path is not None)
 
 
 async def workspace_drafts(
@@ -103,15 +106,10 @@ async def inspect_task_draft(
     storage: ObjectStorage,
     task_id: UUID,
     draft_id: UUID,
-    *,
-    base_entries: tuple[LayerEntry, ...] | None = None,
-    budget: ManifestReadBudget | None = None,
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision, and the files besides the instruction where its
     bundle differs from its task's."""
-    revision_id, changed = await task_draft_changes(
-        session, storage, task_id, draft_id, base_entries=base_entries, budget=budget
-    )
+    revision_id, changed = await task_draft_changes(session, storage, task_id, draft_id)
     # Keep the public non-root file list; QA recognizes step instructions itself.
     return revision_id, [path for path in changed if path != INSTRUCTION_FILE]
 
@@ -121,9 +119,6 @@ async def task_draft_changes(
     storage: ObjectStorage,
     task_id: UUID,
     draft_id: UUID,
-    *,
-    base_entries: tuple[LayerEntry, ...] | None = None,
-    budget: ManifestReadBudget | None = None,
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision and every changed file in its task bundle."""
     draft = await session.get(TaskDraft, draft_id)
@@ -131,15 +126,8 @@ async def task_draft_changes(
     assert draft is not None and task is not None and task.archive_digest is not None
     revision = await session.get(DraftRevision, draft.current_revision_id)
     assert revision is not None
-    if base_entries is None:
-        base_entries = await bundle_entries(storage, task.archive_digest)
-    revised = (
-        (await budget.read(storage, [revision.manifest_digest]))[
-            revision.manifest_digest
-        ]
-        if budget is not None
-        else await bundle_entries(storage, revision.manifest_digest)
-    )
+    base_entries = await bundle_entries(storage, task.archive_digest)
+    revised = await bundle_entries(storage, revision.manifest_digest)
     return revision.revision_id, _changed_files(base_entries, revised)
 
 

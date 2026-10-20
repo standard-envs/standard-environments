@@ -80,8 +80,9 @@ application uses the revision saved in its receipt and does not advance it again
 The revision migration test seeds existing workspaces through tables reflected at
 the old revision, so later ORM defaults cannot prevent the backfill assertion.
 
-Without a saved view, Prompts opens enabled skills' `SKILL.md` entrypoints, or current
-task instructions when no skill entrypoints exist; reference files start unchecked.
+Without a saved view, Prompts opens enabled skill roots' `SKILL.md` entrypoints, or
+current task instructions when no eligible root entrypoint exists. Support files,
+including nested `SKILL.md` files, start unchecked and remain available to select.
 An explicitly saved empty view remains empty. Task QA proposal access shares these
 per-user benchmark ticks. Its Apply selection changes only eligible prompt paths,
 preserving open templates and bulk task selection. Both save routes serialize on
@@ -109,7 +110,7 @@ unavailable or invalid task manifests return 409 through shared error translatio
 Complete prompt listings admit at most two requests per user and four per API
 process for prompt listings; excess concurrent work returns
 429 with `Retry-After: 30`. Admission is process-local; additional API processes
-would each enforce their own limits.
+would each enforce their own limits. Busy admission refuses before GitHub or manifest reads.
 Listing refuses with 409 above 1,000 member tasks, including members that share a
 manifest, or 128 MiB plus eight probe bytes of aggregate manifest/config transfer. The
 member query reads at most 1,001 rows to detect excess before authorizing or reading
@@ -122,18 +123,20 @@ batch reserves its maximum transfer before starting; later batches shrink to fit
 the remaining allowance. Over-budget bytes are refused before manifest decoding.
 These limits return no partial instruction selection and apply to every caller
 of the shared repository listing service. A cancelled listing retains admission until its active storage reads and
-manifest decoder threads finish, including repeated cancellation.
+manifest decoder and instruction-declaration threads finish, including repeated cancellation.
 Task configuration reads verify their content addresses, obey Harbor's 1 MiB
 per-file cap, and share the aggregate transfer budget and a digest cache. They run
 in batches of at most eight, reserving each file's size plus one probe byte before
 transfer and refunding unused probe bytes after verification.
+Harbor parses cached task configurations and resolves executable declarations off
+the API event loop.
 Base and draft-revision manifests share the same request budget and digest cache;
-draft inspection reuses the verified base entries instead of reading them again.
+listing rows compare cached entries without fetching the base manifest again.
 Listing fetches current draft revision metadata in one SQL query before storage
 reads, then prefetches revision manifests before task configurations.
 Listing rows use those cached objects, preserving folder order without concurrent
 operations on the SQLAlchemy session.
-The normal draft-inspection API retains its own fetch when no listing entries are supplied.
+The separate draft-inspection helpers fetch their task and revision manifests.
 The `prompt_discovery.py` service owns detached source reads and source identity.
 It also exposes workspace-facing repository reads and converts saved picks to
 executable prompts. `prompt_workspaces.py` retains compatible imports for existing
@@ -215,7 +218,9 @@ heading ticks each task with a declared root instruction or clears the selection
 half-ticked when only some eligible tasks are ticked. The edit form starts folded
 behind an "Edit selected instructions · N" toggle
 and opens on a paper card; text typed there survives closing it.
-The bulk route edits task roots, so the checkbox and saved selection include only
+The bulk route validates every selected task's declared root before synchronizing
+the workspace or editing any task; an absent or undeclared root returns 422 for the whole batch.
+The checkbox and saved selection include only
 tasks whose declared instruction paths contain the root path; step-only instructions stay
 available through their individual Open controls. Listings without `instruction_paths`
 keep the legacy root-only fallback.
