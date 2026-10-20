@@ -18,4 +18,4 @@
   kind: reread
   status: pass
   method: "Re-read the grok-build sentence against grok_build_projection.py snapshot (settled usage; carried total suppresses estimation) and native_tail._restore_raw_state (seeds only total_tokens), and publisher._tail passing model_name; the rest of the note was not re-read."
-  details: "Grok live usage (review round 4): restored tails carry tokens only; cost waits for end."
+  details: "Grok live usage (review round 4): restored tails carry tokens only; cost waits for a terminal end or error, and a partial cost is not shown."
