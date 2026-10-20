@@ -36,6 +36,8 @@ const SELF_HOSTED_ROUTE = new RegExp(`^openai/(?=${SELF_HOSTED_MODEL_PREFIX})`);
  * model alone; every other id is returned unchanged. Display only, never a key. */
 export function displayModelName<T>(name: T): T extends string ? string : T {
   type Label = T extends string ? string : T;
+  // Review (PR 1127): a routed name shows bare like an unrouted one; bare self-hosted names are
+  // the 2026-10-14 display choice, and stored values and leaderboard keys keep the full name.
   if (typeof name !== "string") return name as Label;
   const unrouted = name.replace(SELF_HOSTED_ROUTE, "");
   if (!unrouted.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name as Label;
