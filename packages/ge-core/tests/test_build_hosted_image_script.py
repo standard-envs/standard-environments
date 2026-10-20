@@ -851,10 +851,10 @@ def test_web_build_forwards_only_declared_public_build_arguments(
     )
 
 
-def test_web_shared_source_staging_excludes_the_zero_server(
+def test_web_stages_zero_sources_required_by_client_and_route_tests(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Client schema, queries and arguments ship together without the Zero server."""
+    """The web build context includes client and route-test Zero imports."""
     mod = _load()
     paths: list[str] = []
 
@@ -869,11 +869,14 @@ def test_web_shared_source_staging_excludes_the_zero_server(
         "services/zero/src/schema.ts",
         "services/zero/src/queries.ts",
         "services/zero/src/comparison.ts",
+        "services/zero/src/handler.ts",
+        "services/zero/src/body.ts",
     ]
     build = (WEB_IMAGE / "Dockerfile").read_text()
     assert (
         "COPY services/zero/src/schema.ts services/zero/src/queries.ts "
-        "services/zero/src/comparison.ts /repo/services/zero/src/" in build
+        "services/zero/src/comparison.ts services/zero/src/handler.ts "
+        "services/zero/src/body.ts /repo/services/zero/src/" in build
     )
     assert "ln -s /repo/web/node_modules /repo/services/zero/node_modules" in build
     assert build.index("COPY services/zero/") < build.index("RUN pnpm build")
