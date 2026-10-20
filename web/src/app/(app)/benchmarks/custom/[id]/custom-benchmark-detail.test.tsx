@@ -78,6 +78,9 @@ import {
   serve,
 } from "./custom-benchmark-detail.test-support";
 
+/** A batch page as the server sends it when it has no totals to report. */
+const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
+
 beforeEach(() => {
   synced.zero = undefined;
   // No repository keeps these benchmarks, so the repository panel stays empty.
@@ -1352,7 +1355,7 @@ it("expands a member's graded runs into the completed runs table", async () => {
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [gradedRun(first.task.id)],
-    hasMore: false,
+    ...NO_RUN_TOTALS, hasMore: false,
     limit: 20,
     offset: 0,
   }]]));
@@ -1386,7 +1389,7 @@ it("lists the runs of every version of a member, each marked with its version", 
   };
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }, earlier],
-    hasMore: false,
+    ...NO_RUN_TOTALS, hasMore: false,
     limit: 20,
     offset: 0,
   }]]));
@@ -1411,7 +1414,7 @@ it("keeps asking for every version on later pages", async () => {
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset = 0) => new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }],
-    hasMore: offset === 0,
+    ...NO_RUN_TOTALS, hasMore: offset === 0,
     limit: 20,
     offset,
   }]]));
@@ -1433,7 +1436,7 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
   serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
   );
   const user = userEvent.setup();
   renderDetail();
@@ -1449,7 +1452,7 @@ it("shows every graded task's runs from one batch read", async () => {
   const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
   );
   const user = userEvent.setup();
 

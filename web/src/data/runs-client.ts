@@ -245,6 +245,17 @@ const runPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
+const configurationTotalWireSchema = z.object({
+  task_id: z.string().uuid(),
+  configuration_digest: z.string(),
+  trial_count: z.number().int().nonnegative(),
+  graded_count: z.number().int().nonnegative(),
+  success_count: z.number().int().nonnegative(),
+  best_reward: z.number().nullable(),
+  best_trial_id: z.string().uuid().nullable(),
+  pass_at_k: z.record(z.string(), z.number()),
+});
+
 const taskRunBatchWireSchema = z.object({
   tasks: z.array(z.object({
     task_id: z.string().uuid(),
@@ -252,6 +263,10 @@ const taskRunBatchWireSchema = z.object({
     has_more: z.boolean(),
     limit: z.number().int().positive(),
     offset: z.number().int().nonnegative(),
+    configurations: z.array(configurationTotalWireSchema).default([]),
+    grade_counts: z.record(z.string(), z.number().int()).default({}),
+    scores_updating: z.boolean().default(false),
+    scores_stale: z.boolean().default(false),
   })),
 });
 
@@ -375,11 +390,34 @@ export interface RunPage {
   readonly offset: number;
 }
 
+/** One task version's configuration totalled by the server over every visible run. */
+export interface ConfigurationTotal {
+  readonly taskId: string;
+  readonly configurationDigest: string;
+  readonly trialCount: number;
+  readonly gradedCount: number;
+  readonly successCount: number;
+  readonly bestReward: number | null;
+  readonly bestTrialId: string | null;
+  /** Harbor's pass@k ladder, keyed by k. */
+  readonly passAtK: Readonly<Record<string, number>>;
+}
+
 export interface TaskRunBatchPage {
   readonly items: readonly Run[];
   readonly hasMore: boolean;
   readonly limit: number;
   readonly offset: number;
+  readonly configurations: readonly ConfigurationTotal[];
+  /** Trials on this page graded more than once. */
+  readonly gradeCounts: Readonly<Record<string, number>>;
+  readonly scoresUpdating: boolean;
+  readonly scoresStale: boolean;
+}
+
+/** The key a configuration total and a table group share. */
+export function configurationTotalKey(taskId: string, digest: string): string {
+  return `${taskId} ${digest}`;
 }
 
 export interface RunQuery {
@@ -609,6 +647,19 @@ export async function fetchTaskRunBatch(
       hasMore: page.has_more,
       limit: page.limit,
       offset: page.offset,
+      configurations: page.configurations.map((total) => ({
+        taskId: total.task_id,
+        configurationDigest: total.configuration_digest,
+        trialCount: total.trial_count,
+        gradedCount: total.graded_count,
+        successCount: total.success_count,
+        bestReward: total.best_reward,
+        bestTrialId: total.best_trial_id,
+        passAtK: total.pass_at_k,
+      })),
+      gradeCounts: page.grade_counts,
+      scoresUpdating: page.scores_updating,
+      scoresStale: page.scores_stale,
     }]),
   );
 }
