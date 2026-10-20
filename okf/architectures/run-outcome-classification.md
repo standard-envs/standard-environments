@@ -1608,6 +1608,32 @@ Completed Batch agent evidence supplies retained usage and identity even when
 the separate grader is incomplete. Verifier authority still controls rewards,
 details and validity; collecting agent usage does not make the grader complete.
 
+## Stored outcomes (2026-10-20)
+
+Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
+`job_outcomes`, and every grade a row in `trial_grades`, rebuilt per task family by the
+score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The rows are
+derived and never edited: `eligible` is the same expression the community leaderboard
+uses (`eligible_round_trials`, which includes `completed_graded_run` and
+`authoritative_trial`), and `outcome_class` follows the run-group precedence of failed,
+void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
+primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
+value the runs table shows. Each eligible row also stores its sample-order key and its
+agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`.
+
+A regrade adds a grade and never replaces a run: every trial in a regrade lineage keeps
+its outcome row with `root_trial_id` naming the run it grades, and `trial_grades` keeps
+one row per grade, failed ones included, with `authoritative` true only on the grade that
+is counted. A failed or errored regrade is stored but not counted, so the run keeps its
+last successful grade; among successful regrades the latest `submitted_at` (then
+`job_id`) counts, as `authoritative_trial` already decides. An agent rerun is a new run
+with its own root. The evaluation configuration and judge stay on `trials` and are read
+from there by trial id.
+
+No page reads these tables yet. The runs table, task inspector, leaderboards, comparison
+groups and catalog counters move to them in later layers, each switched only after
+`ge-ingest score-projection-check` reports no differences.
+
 ## Browser benchmark cache
 
 The authenticated layout persists benchmark lists, facets, detail reads, leaderboard

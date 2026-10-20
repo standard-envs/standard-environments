@@ -1108,7 +1108,29 @@ no display consumer. Raw task bundles and run artifacts remain in their original
 
 Focused display-consumer lifecycle tests cover control-only startup, unexpected completion or cancellation, and SIGINT/SIGTERM draining before resource cleanup.
 
-## Stall watchdog (2026-10-18)
+## Stored score projection (2026-10-20)
+
+A worker serving the `control` queue also runs `run_score_projection` from
+`ge_api/services/score_projection.py`. Statement triggers on `trials`, `trial_rewards`,
+`job_submissions`, `jobs`, `tasks`, `run_group_attempt_executions` and `cli_job_imports`
+append one `score_refresh_queue` row per changed task family (org and name) in the
+writing transaction. Writers only insert, so two ingests of one family never wait on
+each other; an UPDATE appends only when a column the projection reads changed, so lease
+and progress writes on `job_submissions` add nothing. The consumer leases the family
+queued longest in `score_refresh_state` for 300 seconds, records the queue ids it can
+see, rebuilds that family's `trial_outcomes`, `trial_grades` and `job_outcomes` in one
+transaction under a per-family advisory lock, and deletes exactly those ids; a change
+committed after the lease keeps its row and is projected on the next pass. A failure is
+logged with the family and backs off 2^n seconds; the fifth consumes the queued rows and
+marks the family failed in `score_refresh_state`, and its next source write re-queues it
+with the attempt count reset.
+
+The migration queues every family with a `harbor_run` job, so the first worker after the
+deploy fills the tables (measured read-only on Cloud SQL: 21 families, 695 trials, 6.7 s).
+`ge-ingest score-projection-check [--family ORG/NAME]` compares every stored field with
+a fresh projection, skips families still queued, and exits 1 on any difference. No page
+reads these tables yet; readers move to them in later layers, each after a clean check.
+
 
 `run()` in `ge_worker/main.py` wraps the worker in `ge_worker/watchdog.py`'s `LoopWatchdog`. A loop task stamps the time every tenth of `activity_heartbeat_seconds` (120 s by default), and a daemon thread checks the stamp. When the loop has been silent longer than that, the point at which Temporal already counts this process's activities lost, the thread logs CRITICAL `worker stalled: event loop silent for Ns`, writes every thread's stack to stderr with `faulthandler`, and exits 70. Compose's `restart: unless-stopped` starts a fresh worker, and the CRITICAL line reaches the production alert (`okf/runbooks/main-vm.md`, Alerts). The watchdog acts only on a silence that long: Temporal's `TMPRL1101` workflow deadlock (an activation not done within 2 s) arrives as an ERROR line instead, and the next section covers its usual cause. An exception escaping `main()` other than the fail-fast and restart faults is logged at CRITICAL as `worker crashed` before the process exits.
 

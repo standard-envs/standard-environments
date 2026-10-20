@@ -1,0 +1,149 @@
+"""Stored trial, grade and job outcomes, projected per task family from source rows."""
+
+from datetime import datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base, created_at
+
+OUTCOME_CLASSES = ("failed", "void", "scored", "unscored")
+
+
+class TrialOutcome(Base):
+    """One harbor_run trial as every scoring reader sees it: eligibility, outcome
+    class, both reward rules and the sample-order key, never edited by hand."""
+
+    __tablename__ = "trial_outcomes"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "outcome_class IN ('failed','void','scored','unscored')",
+            name="outcome_class",
+        ),
+        sa.Index("ix_trial_outcomes_family", "task_org", "task_name"),
+        sa.Index("ix_trial_outcomes_job", "job_id"),
+        sa.Index(
+            "ix_trial_outcomes_eligible_config",
+            "evaluation_config_digest",
+            postgresql_where=sa.text("eligible"),
+        ),
+    )
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
+    )
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    task_org: Mapped[str] = mapped_column(sa.Text)
+    task_name: Mapped[str] = mapped_column(sa.Text)
+    task_version: Mapped[int] = mapped_column(sa.Integer)
+    task_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: The regrade root: the run this trial's grade belongs to.
+    root_trial_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    authoritative: Mapped[bool] = mapped_column(sa.Boolean)
+    eligible: Mapped[bool] = mapped_column(sa.Boolean)
+    outcome_class: Mapped[str] = mapped_column(sa.Text)
+    no_answer: Mapped[bool] = mapped_column(sa.Boolean)
+    score_reward: Mapped[float | None] = mapped_column(sa.Float)
+    display_reward: Mapped[float | None] = mapped_column(sa.Float)
+    evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
+    contributor_user_id: Mapped[str | None] = mapped_column(sa.Text)
+    #: Sample order (eligible trials only): agent-root finish, root agent job, root
+    #: finish, then `root_trial_id`, exactly as `eligible_round_trials` ranks.
+    order_started_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    root_agent_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    root_finished_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    runtime_seconds: Mapped[float | None] = mapped_column(sa.Float)
+    is_imported: Mapped[bool | None] = mapped_column(sa.Boolean)
+    attempt_count: Mapped[int | None] = mapped_column(sa.Integer)
+    #: Retained usage of this run's agent lineage: one per RETAINED_METRIC_FIELDS.
+    retained_total_trajectories: Mapped[int | None] = mapped_column(sa.BigInteger)
+    retained_observed_trajectories: Mapped[int | None] = mapped_column(sa.BigInteger)
+    retained_estimated_trajectories: Mapped[int | None] = mapped_column(sa.BigInteger)
+    retained_estimated_cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    retained_known_prompt_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    retained_prompt_tokens_covered_trajectories: Mapped[int | None] = mapped_column(
+        sa.BigInteger
+    )
+    retained_known_cached_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    retained_cached_tokens_covered_trajectories: Mapped[int | None] = mapped_column(
+        sa.BigInteger
+    )
+    retained_known_completion_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    retained_completion_tokens_covered_trajectories: Mapped[int | None] = mapped_column(
+        sa.BigInteger
+    )
+    retained_known_cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    retained_cost_usd_covered_trajectories: Mapped[int | None] = mapped_column(
+        sa.BigInteger
+    )
+    projected_at: Mapped[datetime] = created_at()
+
+
+class TrialGrade(Base):
+    """One grade of one run. A regrade adds a row and keeps the earlier ones, failed
+    ones included; `authoritative` marks the grade that is counted."""
+
+    __tablename__ = "trial_grades"
+    __table_args__ = (sa.Index("ix_trial_grades_run", "run_trial_id"),)
+    grade_trial_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
+    )
+    run_trial_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    grading_job_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    reward: Mapped[float | None] = mapped_column(sa.Float)
+    status: Mapped[str] = mapped_column(sa.Text)
+    submitted_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    authoritative: Mapped[bool] = mapped_column(sa.Boolean)
+
+
+class JobOutcome(Base):
+    """One harbor_run job as run lists and catalog counts read it."""
+
+    __tablename__ = "job_outcomes"
+    job_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"), primary_key=True
+    )
+    task_org: Mapped[str] = mapped_column(sa.Text)
+    task_name: Mapped[str] = mapped_column(sa.Text)
+    eligible: Mapped[bool] = mapped_column(sa.Boolean)
+    best_display_reward: Mapped[float | None] = mapped_column(sa.Float)
+    trial_count: Mapped[int] = mapped_column(sa.Integer)
+    graded_count: Mapped[int] = mapped_column(sa.Integer)
+    projected_at: Mapped[datetime] = created_at()
+
+
+class ScoreRefreshQueue(Base):
+    """One source change to a task family, appended by triggers in the writing
+    transaction; writers only insert, so they never wait on each other."""
+
+    __tablename__ = "score_refresh_queue"
+    __table_args__ = (
+        sa.Index("ix_score_refresh_queue_family", "task_org", "task_name"),
+    )
+    queue_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    task_org: Mapped[str] = mapped_column(sa.Text)
+    task_name: Mapped[str] = mapped_column(sa.Text)
+    queued_at: Mapped[datetime] = created_at()
+
+
+class ScoreRefreshState(Base):
+    """The projector's lease, retry and failure record for one family; only the
+    projector writes it, and a failed family waits for its next queued change."""
+
+    __tablename__ = "score_refresh_state"
+    task_org: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    task_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    lease_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    available_at: Mapped[datetime] = created_at()
+    attempts: Mapped[int] = mapped_column(sa.Integer, default=0, server_default="0")
+    failed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(sa.Text)

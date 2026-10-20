@@ -209,10 +209,15 @@ from ge_api.db.tables.user_cli_models import UserCliModels
 __all__ = [
     "ComparisonRead",
     "ComparisonSourceVersion",
+    "JobOutcome",
+    "ScoreRefreshQueue",
+    "ScoreRefreshState",
     "SyncAuthorizationEpoch",
     "SyncReadGrant",
     "TaskDisplayProjection",
     "TrialDisplayProjection",
+    "TrialGrade",
+    "TrialOutcome",
     "TrialDisplayChunk",
     "DisplayProjectionJob",
     "SkillActivation",
@@ -411,6 +416,13 @@ from ge_api.db.tables.repo_sources import (
     RepoImport,
     RepoImportTask,
     RepoSource,
+)
+from ge_api.db.tables.score_projection import (
+    JobOutcome,
+    ScoreRefreshQueue,
+    ScoreRefreshState,
+    TrialGrade,
+    TrialOutcome,
 )
 from ge_api.db.tables.skill2env import (
     Skill2EnvGeneration,
