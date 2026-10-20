@@ -56,6 +56,8 @@ HIDDEN = "hidden-criteria.md"
 HAZARDS = "hazards"
 #: When a criterion applies, by its `applies` value, from what the case stages.
 APPLIES = ("always", "previous", "keyed", "multi_step")
+#: A criterion's kinds: a yes/no judgment, or a rubric graded on its `levels`.
+TYPES = ("binary", "rubric")
 #: A case's machine facts: its target, staged earlier analysis and recorded report.
 CASE = "case.toml"
 #: A case's own criteria rows, in the shared rubric's schema, from the principal's notes on its report.
@@ -132,6 +134,8 @@ def check_row(name: str, row: dict, dimensions: set[str]) -> None:
         raise GenerationError(f"criterion {name}: only a {HAZARDS} row has a negative weight, and every one does")
     if row["applies"] not in APPLIES:
         raise GenerationError(f"criterion {name}: applies {row['applies']!r} is not one of {APPLIES}")
+    if row["type"] not in TYPES:
+        raise GenerationError(f"criterion {name}: type {row['type']!r} is not one of {TYPES}")
     if (row["type"] == "rubric") != bool(row.get("levels")):
         raise GenerationError(f"criterion {name}: a rubric row needs levels, a binary row none")
 
@@ -168,7 +172,12 @@ def case_criteria(bundle: dict, folder: Path, rows: dict[str, dict]) -> dict[str
 def report_version(case: dict) -> str | None:
     """The skill version that wrote the case's recorded report (`report_producer`), or None."""
     producer = case.get("report_producer")
-    return producer.rsplit("@", 1)[1] if producer else None
+    if not producer:
+        return None
+    name, _, version = producer.partition("@")
+    if name != "run-analysis" or not version:
+        raise GenerationError(f"report_producer {producer!r} is not run-analysis: this eval grades its reports only")
+    return version
 
 
 def replays(folder: Path, case: dict, found: Plugin) -> bool:

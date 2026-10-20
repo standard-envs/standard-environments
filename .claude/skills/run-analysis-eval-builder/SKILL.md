@@ -36,7 +36,8 @@ holding a link to the root `.env` (`ln -s ../../.env .env`; it is gitignored). `
    --judge claude-code --model claude-sonnet-5-5 --work ~/.cache/run-analysis-evals/scores`. The
    judge is from another family than the analyst. Its token comes from the keychain at launch
    (`subscription-auth` skill); never write it to a file.
-5. **Regenerate.** `uv run python $E/generate.py`, bump `version` in `$E/bundle.toml`, then
+5. **Regenerate.** Bump `version` in `$E/bundle.toml` first (every task embeds it), then
+   `uv run python $E/generate.py`, then
    `uv run pytest packages/plugins/run-analysis/tests/test_eval_generator.py`; the staleness test
    proves the committed tasks match.
 6. **Prove the task.** Harbor's `nop` agent on `packages/plugins/run-analysis/evals/tasks/ra-<id8>` on

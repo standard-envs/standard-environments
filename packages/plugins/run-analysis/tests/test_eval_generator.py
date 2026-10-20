@@ -110,6 +110,14 @@ def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
     assert all(r["weight"] > 0 for n, r in ROWS.items() if n not in hazards)
 
 
+@pytest.mark.parametrize("producer", ["trace-to-skill@0.7.0", "0.7.0"])
+def test_a_report_another_producer_wrote_is_not_read_as_run_analysis(producer: str) -> None:
+    """Review (Codex, PR 1125): only a `run-analysis@` producer names a version of this skill, so
+    another plugin's report is never replayed or graded with this skill's checker."""
+    with pytest.raises(generate.GenerationError, match="not run-analysis"):
+        generate.report_version({"report_producer": producer})
+
+
 @pytest.mark.parametrize(
     ("row", "message"),
     [
@@ -414,6 +422,7 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
         (_row("own", "analysis", 1.0), "names no source"),
         (_row("cited", "analysis", 1.0, source="n"), "already a shared row"),
         (_row("own", "analysis", -1.0, source="n"), "negative"),
+        (_row("own", "analysis", 1.0, source="n").replace('type = "binary"', 'type = "rubirc"'), "rubirc"),
     ],
 )
 def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: str, message: str) -> None:

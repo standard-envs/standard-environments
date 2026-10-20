@@ -203,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     for analysis in args.analysis:
         try:
             reward = score(analysis, args.work.expanduser(), bundle, shared, rows, env, args.case)
-        except (subprocess.CalledProcessError, FileNotFoundError, SystemExit) as exc:
+        except (subprocess.CalledProcessError, FileNotFoundError, SystemExit, generate.GenerationError) as exc:
             print(analysis, f"not scored: {exc}", flush=True)
             continue
         print(analysis, " ".join(f"{k}={v:.2f}" for k, v in reward.items()), flush=True)
