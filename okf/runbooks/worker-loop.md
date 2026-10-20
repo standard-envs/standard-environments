@@ -1132,6 +1132,8 @@ a fresh projection, skips families still queued, and exits 1 on any difference. 
 reads these tables yet; readers move to them in later layers, each after a clean check.
 
 
+## Stall watchdog (2026-10-18)
+
 `run()` in `ge_worker/main.py` wraps the worker in `ge_worker/watchdog.py`'s `LoopWatchdog`. A loop task stamps the time every tenth of `activity_heartbeat_seconds` (120 s by default), and a daemon thread checks the stamp. When the loop has been silent longer than that, the point at which Temporal already counts this process's activities lost, the thread logs CRITICAL `worker stalled: event loop silent for Ns`, writes every thread's stack to stderr with `faulthandler`, and exits 70. Compose's `restart: unless-stopped` starts a fresh worker, and the CRITICAL line reaches the production alert (`okf/runbooks/main-vm.md`, Alerts). The watchdog acts only on a silence that long: Temporal's `TMPRL1101` workflow deadlock (an activation not done within 2 s) arrives as an ERROR line instead, and the next section covers its usual cause. An exception escaping `main()` other than the fail-fast and restart faults is logged at CRITICAL as `worker crashed` before the process exits.
 
 ## Workflow sandbox (2026-10-19)

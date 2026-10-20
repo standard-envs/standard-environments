@@ -161,7 +161,7 @@ def upgrade() -> None:
         sa.Column("reward", sa.Float(), nullable=True),
         sa.Column("status", sa.Text(), nullable=False),
         sa.Column("submitted_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("authoritative", sa.Boolean(), nullable=False),
+        sa.Column("counted", sa.Boolean(), nullable=False),
         sa.ForeignKeyConstraint(
             ["grade_trial_id"],
             ["trials.trial_id"],
@@ -232,11 +232,6 @@ def upgrade() -> None:
             "task_org", "task_name", name=op.f("pk_score_refresh_state")
         ),
     )
-    op.execute(
-        "INSERT INTO score_refresh_queue(task_org, task_name) "
-        "SELECT DISTINCT t.org, t.name FROM tasks t JOIN job_submissions j "
-        "ON j.task_id = t.task_id WHERE j.kind = 'harbor_run'"
-    )
     op.execute(QUEUE)
     for table, (families, watched) in SOURCES.items():
         argument = families.replace("'", "''")
@@ -253,6 +248,12 @@ def upgrade() -> None:
                 f"ON {table} REFERENCING {transition} FOR EACH STATEMENT "
                 f"EXECUTE FUNCTION queue_score_refresh('{argument}', '{watched}')"
             )
+    # After the triggers, so a family first written mid-migration is queued either way.
+    op.execute(
+        "INSERT INTO score_refresh_queue(task_org, task_name) "
+        "SELECT DISTINCT t.org, t.name FROM tasks t JOIN job_submissions j "
+        "ON j.task_id = t.task_id WHERE j.kind = 'harbor_run'"
+    )
 
 
 def downgrade() -> None:

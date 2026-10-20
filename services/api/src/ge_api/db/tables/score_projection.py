@@ -8,8 +8,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at
 
-OUTCOME_CLASSES = ("failed", "void", "scored", "unscored")
-
 
 class TrialOutcome(Base):
     """One harbor_run trial as every scoring reader sees it: eligibility, outcome
@@ -88,7 +86,7 @@ class TrialOutcome(Base):
 
 class TrialGrade(Base):
     """One grade of one run. A regrade adds a row and keeps the earlier ones, failed
-    ones included; `authoritative` marks the grade that is counted."""
+    ones included; `counted` marks the grade the run is scored by."""
 
     __tablename__ = "trial_grades"
     __table_args__ = (sa.Index("ix_trial_grades_run", "run_trial_id"),)
@@ -100,7 +98,7 @@ class TrialGrade(Base):
     reward: Mapped[float | None] = mapped_column(sa.Float)
     status: Mapped[str] = mapped_column(sa.Text)
     submitted_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
-    authoritative: Mapped[bool] = mapped_column(sa.Boolean)
+    counted: Mapped[bool] = mapped_column(sa.Boolean)
 
 
 class JobOutcome(Base):

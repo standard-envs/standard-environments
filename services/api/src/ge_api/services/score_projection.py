@@ -1,8 +1,5 @@
-"""Project stored trial, grade and job outcomes for queued task families.
-
-Triggers queue a task family in the transaction that changes its runs; this worker
-loop recomputes the whole family from source rows with the same eligibility and
-lineage expressions the live readers use, so stored and live eligibility agree."""
+"""Rebuild stored trial, grade and job outcomes per queued task family, using the
+live readers' own eligibility, lineage and outcome expressions so the two agree."""
 
 from __future__ import annotations
 
@@ -32,12 +29,12 @@ from ge_api.services.dataset_leaderboard import RoundScope, eligible_round_trial
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_core.harbor.attempt_outcome import (
-    ATTEMPT_OUTCOME_KEY,
-    NO_ANSWER,
-    SCORE_REASON_KEY,
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    completed_graded_run,
+    outcome_class,
 )
+from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
 
 logger = logging.getLogger(__name__)
@@ -98,16 +95,18 @@ def _family_scope(org: str, name: str) -> RoundScope:
     )
 
 
-def _outcome_class(trial: Any, statuses: set[str]) -> str:
-    """The run-group outcome precedence: failed, void, scored, then unscored."""
-    payload = trial.harbor_payload or {}
-    if payload.get(ATTEMPT_OUTCOME_KEY) == "failed":
-        return "failed"
-    if trial.exception_type is not None or RewardStatus.ERRORED in statuses:
-        return "void"
-    if RewardStatus.SCORED in statuses:
-        return "scored"
-    return "unscored"
+def _uuids(ids: Iterable[UUID]) -> Any:
+    """One array parameter for any number of ids (asyncpg binds at most 32767)."""
+    return sa.literal(list(ids), sa.ARRAY(sa.Uuid))
+
+
+def _has_reward(status: str) -> sa.ColumnElement[bool]:
+    """Whether the selected trial has any reward dimension in `status`."""
+    return (
+        sa.exists()
+        .where(TrialReward.trial_id == Trial.trial_id, TrialReward.status == status)
+        .correlate(Trial)
+    )
 
 
 def _root(trial_id: UUID, parents: dict[UUID, UUID | None]) -> UUID:
@@ -166,6 +165,11 @@ async def compute_family(
                 Trial.evaluation_config_digest,
                 duration.label("runtime_seconds"),
                 authoritative_trial(Trial).label("authoritative"),
+                outcome_class(
+                    Trial,
+                    errored=_has_reward(RewardStatus.ERRORED),
+                    scored=_has_reward(RewardStatus.SCORED),
+                ).label("outcome_class"),
                 Task.version.label("task_version"),
                 JobSubmission.retry_of_trial_id,
                 JobSubmission.submitted_at,
@@ -190,7 +194,7 @@ async def compute_family(
                     TrialReward.dimension,
                     TrialReward.value,
                     TrialReward.status,
-                ).where(TrialReward.trial_id.in_(trial_ids))
+                ).where(TrialReward.trial_id == sa.any_(_uuids(trial_ids)))
             )
         ).all():
             rewards[row.trial_id].append(row)
@@ -213,7 +217,6 @@ async def compute_family(
     grades: dict[UUID, dict[str, Any]] = {}
     for trial in trials:
         trial_rewards = rewards[trial.trial_id]
-        statuses = {str(row.status) for row in trial_rewards}
         score = next(
             (
                 row.value
@@ -237,7 +240,7 @@ async def compute_family(
             "root_trial_id": ranked.root_trial_id if ranked is not None else root,
             "authoritative": bool(trial.authoritative),
             "eligible": ranked is not None,
-            "outcome_class": _outcome_class(trial, statuses),
+            "outcome_class": trial.outcome_class,
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
             "score_reward": score,
@@ -272,7 +275,7 @@ async def compute_family(
                 "reward": score,
                 "status": _grade_status(trial_rewards),
                 "submitted_at": trial.submitted_at,
-                "authoritative": ranked is not None,
+                "counted": ranked is not None,
             }
     by_job: dict[UUID, list[Any]] = {}
     for trial in trials:
@@ -299,41 +302,6 @@ async def compute_family(
     return FamilyProjection(outcomes=outcomes, grades=grades, jobs=job_rows)
 
 
-async def _bump_comparisons(session: AsyncSession, org: str, name: str) -> None:
-    """Re-dirty prepared comparisons that read this family, after its rows changed,
-    so a rebuild never publishes numbers from before this projection."""
-    await session.execute(
-        sa.text(
-            """
-WITH family AS (
- SELECT task_id FROM tasks WHERE org = :org AND name = :name
-), dependencies AS (
- SELECT benchmark_id AS id FROM custom_benchmark_tasks
-  WHERE task_id IN (SELECT task_id FROM family)
- UNION SELECT g.custom_benchmark_id FROM run_groups g
-  JOIN run_group_tasks m USING (group_id)
-  WHERE m.task_id IN (SELECT task_id FROM family)
-), bumped AS (
- INSERT INTO comparison_source_versions(benchmark_id, version)
-  SELECT benchmark_id, 1 FROM custom_benchmarks
-  WHERE benchmark_id IN (SELECT id FROM dependencies)
-   AND EXISTS (SELECT 1 FROM sync_authorization_epoch WHERE id = 1 AND enabled)
-  ORDER BY benchmark_id
- ON CONFLICT (benchmark_id) DO UPDATE
-  SET version = comparison_source_versions.version + 1
- RETURNING benchmark_id
-)
-UPDATE comparison_reads SET generation = generation + 1, attempts = 0,
- available_at = CASE WHEN generation = published_generation
-  THEN clock_timestamp() ELSE available_at END,
- dirty_since = COALESCE(dirty_since, clock_timestamp())
-WHERE benchmark_id IN (SELECT benchmark_id FROM bumped)
-"""
-        ),
-        {"org": org, "name": name},
-    )
-
-
 async def project_family(
     session: AsyncSession, org: str, name: str
 ) -> FamilyProjection:
@@ -352,7 +320,7 @@ async def project_family(
         sa.delete(TrialGrade).where(
             sa.or_(
                 TrialGrade.grade_trial_id.in_(stored),
-                TrialGrade.grade_trial_id.in_(list(projection.grades)),
+                TrialGrade.grade_trial_id == sa.any_(_uuids(projection.grades)),
             )
         )
     )
@@ -361,7 +329,7 @@ async def project_family(
         sa.delete(TrialOutcome).where(
             sa.or_(
                 sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name),
-                TrialOutcome.trial_id.in_(list(projection.outcomes)),
+                TrialOutcome.trial_id == sa.any_(_uuids(projection.outcomes)),
             )
         )
     )
@@ -369,7 +337,7 @@ async def project_family(
         sa.delete(JobOutcome).where(
             sa.or_(
                 sa.and_(JobOutcome.task_org == org, JobOutcome.task_name == name),
-                JobOutcome.job_id.in_(list(projection.jobs)),
+                JobOutcome.job_id == sa.any_(_uuids(projection.jobs)),
             )
         )
     )
@@ -380,7 +348,6 @@ async def project_family(
     ):
         if rows:
             await session.execute(sa.insert(table), list(rows.values()))
-    await _bump_comparisons(session, org, name)
     return projection
 
 
@@ -433,7 +400,8 @@ RETURNING s.task_org, s.task_name, s.attempts
         ScoreRefreshState.lease_id == lease,
     )
     consumed = sa.delete(ScoreRefreshQueue).where(
-        ScoreRefreshQueue.queue_id.in_(queued)
+        ScoreRefreshQueue.queue_id
+        == sa.any_(sa.literal(queued, sa.ARRAY(sa.BigInteger)))
     )
     try:
         async with sessions() as session, session.begin():
@@ -560,9 +528,8 @@ async def projection_differences(
             row.grade_trial_id: {field: getattr(row, field) for field in GRADE_FIELDS}
             for row in await session.scalars(
                 sa.select(TrialGrade).where(
-                    TrialGrade.grade_trial_id.in_(
-                        list(outcomes) + list(expected.outcomes)
-                    )
+                    TrialGrade.grade_trial_id
+                    == sa.any_(_uuids([*outcomes, *expected.outcomes]))
                 )
             )
         }

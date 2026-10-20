@@ -1,28 +1,28 @@
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/stored-scores-l1"
-  at: "2026-10-20T20:30:31Z"
+  at: "2026-10-20T20:40:21Z"
   kind: reread
   status: pass
-  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff, comparison bump), the 20261020_score_projection migration (sources, watched columns, initial queue), schema_revision.py, worker main.py and trial_policy.py; did not re-read the rest of each note."
-  details: "Stored outcomes, the score projection consumer and its append-only queue, and the new Alembic head a7c3e9b14d20."
+  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff), trial_policy.outcome_class, the 20261020_score_projection migration (sources, watched columns, trigger-then-fill order), schema_revision.py and worker main.py; did not re-read the rest of each note."
+  details: "Stored outcomes, the score projection consumer and its append-only queue, the shared outcome_class rule, and the new Alembic head a7c3e9b14d20."
 - note: "okf/runbooks/worker-loop.md"
   by: "claude/stored-scores-l1"
-  at: "2026-10-20T20:30:31Z"
+  at: "2026-10-20T20:40:21Z"
   kind: reread
   status: pass
-  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff, comparison bump), the 20261020_score_projection migration (sources, watched columns, initial queue), schema_revision.py, worker main.py and trial_policy.py; did not re-read the rest of each note."
-  details: "Stored outcomes, the score projection consumer and its append-only queue, and the new Alembic head a7c3e9b14d20."
+  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff), trial_policy.outcome_class, the 20261020_score_projection migration (sources, watched columns, trigger-then-fill order), schema_revision.py and worker main.py; did not re-read the rest of each note."
+  details: "Stored outcomes, the score projection consumer and its append-only queue, the shared outcome_class rule, and the new Alembic head a7c3e9b14d20."
 - note: "okf/architectures/run-submission.md"
   by: "claude/stored-scores-l1"
-  at: "2026-10-20T20:30:31Z"
+  at: "2026-10-20T20:40:21Z"
   kind: reread
   status: pass
-  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff, comparison bump), the 20261020_score_projection migration (sources, watched columns, initial queue), schema_revision.py, worker main.py and trial_policy.py; did not re-read the rest of each note."
-  details: "Stored outcomes, the score projection consumer and its append-only queue, and the new Alembic head a7c3e9b14d20."
+  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff), trial_policy.outcome_class, the 20261020_score_projection migration (sources, watched columns, trigger-then-fill order), schema_revision.py and worker main.py; did not re-read the rest of each note."
+  details: "Stored outcomes, the score projection consumer and its append-only queue, the shared outcome_class rule, and the new Alembic head a7c3e9b14d20."
 - note: "okf/architectures/zero-display-sync.md"
   by: "claude/stored-scores-l1"
-  at: "2026-10-20T20:30:31Z"
+  at: "2026-10-20T20:40:21Z"
   kind: reread
   status: pass
-  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff, comparison bump), the 20261020_score_projection migration (sources, watched columns, initial queue), schema_revision.py, worker main.py and trial_policy.py; did not re-read the rest of each note."
-  details: "Stored outcomes, the score projection consumer and its append-only queue, and the new Alembic head a7c3e9b14d20."
+  method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease in score_refresh_state, id capture, backoff), trial_policy.outcome_class, the 20261020_score_projection migration (sources, watched columns, trigger-then-fill order), schema_revision.py and worker main.py; did not re-read the rest of each note."
+  details: "Stored outcomes, the score projection consumer and its append-only queue, the shared outcome_class rule, and the new Alembic head a7c3e9b14d20."

@@ -1623,8 +1623,8 @@ agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`.
 
 A regrade adds a grade and never replaces a run: every trial in a regrade lineage keeps
 its outcome row with `root_trial_id` naming the run it grades, and `trial_grades` keeps
-one row per grade, failed ones included, with `authoritative` true only on the grade that
-is counted. A failed or errored regrade is stored but not counted, so the run keeps its
+one row per grade, failed ones included, with `counted` true only on the grade the run
+is scored by. A failed or errored regrade is stored but not counted, so the run keeps its
 last successful grade; among successful regrades the latest `submitted_at` (then
 `job_id`) counts, as `authoritative_trial` already decides. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read

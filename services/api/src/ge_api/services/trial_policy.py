@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
@@ -68,6 +70,19 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         .correlate(trial)
     )
     return sa.and_(~superseded, ~outranked)
+
+
+def outcome_class(
+    trial: Any, *, errored: sa.ColumnElement[bool], scored: sa.ColumnElement[bool]
+) -> sa.ColumnElement[str]:
+    """A trial's outcome by precedence: failed attempt, void (exception or an errored
+    grade), scored, else unscored; run groups and stored outcomes share this rule."""
+    return sa.case(
+        (trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed", "failed"),
+        (sa.or_(trial.exception_type.is_not(None), errored), "void"),
+        (scored, "scored"),
+        else_="unscored",
+    )
 
 
 def counted_evidence(trial: type[Trial]) -> sa.ColumnElement[bool]:

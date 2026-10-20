@@ -3,16 +3,11 @@ from projector failures."""
 
 from datetime import UTC, datetime, timedelta
 
-import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
-from test_sync_reads import (
-    sync_enabled,  # noqa: F401 -- shared live replica identity fixture
-)
 
 from ge_api.db.tables import (
-    ComparisonSourceVersion,
     Job,
     JobOutcome,
     JobSubmission,
@@ -182,8 +177,8 @@ async def test_failed_regrade_is_stored_and_the_earlier_grade_still_counts(
     }
     assert set(grades) == {original.trial_id, failed.trial_id}
     assert grades[failed.trial_id].status == RewardStatus.ERRORED
-    assert grades[original.trial_id].authoritative
-    assert not grades[failed.trial_id].authoritative
+    assert grades[original.trial_id].counted
+    assert not grades[failed.trial_id].counted
 
 
 async def test_latest_successful_regrade_counts_and_earlier_grades_stay(session, users):
@@ -252,28 +247,19 @@ async def test_agent_rerun_is_its_own_run_and_purge_removes_eligibility(session,
     assert not (await _outcome(session, purged)).eligible
 
 
-@pytest.mark.usefixtures("sync_enabled")
-async def test_project_once_drains_the_queue_and_bumps_comparisons(session, users):
-    """The worker clears its family and re-dirties benchmarks that read it."""
-    benchmark, task, group = await _family(session)
+async def test_project_once_drains_the_queue(session, users):
+    """The worker projects every queued family and leaves no queue or state rows."""
+    _benchmark_row, task, group = await _family(session)
     _job, trial = await _trial(session, group, task, reward=0.5)
-    before = await session.scalar(
-        sa.select(ComparisonSourceVersion.version).where(
-            ComparisonSourceVersion.benchmark_id == benchmark.benchmark_id
-        )
-    )
     while await project_once(_sessions(session)):
         pass
     assert (
-        await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.task_name))) == 0
+        await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id))) == 0
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count(ScoreRefreshState.task_org))) == 0
     )
     assert (await _outcome(session, trial)).eligible
-    after = await session.scalar(
-        sa.select(ComparisonSourceVersion.version).where(
-            ComparisonSourceVersion.benchmark_id == benchmark.benchmark_id
-        )
-    )
-    assert after > (before or 0)
 
 
 async def test_failing_family_retries_then_waits_for_a_new_change(
