@@ -864,6 +864,36 @@ def test_the_replayed_report_passes_the_plugins_own_check(tmp_path: Path, case: 
     assert json.loads((tmp_path / "artifacts" / "check.json").read_text())["passed"] is True
 
 
+@pytest.mark.skipif(not (GENERATOR / "cases/ra-a0f36a11" / generate.LOCAL_INPUTS).is_dir(), reason="no local inputs")
+def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path) -> None:
+    """Trials on beast (2026-10-20): with `raw` linked into the copy, every cited run file resolved
+    outside it, so valid analyses read as invalid and the group check scored 0.0."""
+    from ge_core.run_plugins import copy_skill, plugin
+
+    case, found = GENERATOR / "cases/ra-a0f36a11", plugin("run-analysis", GENERATOR.parents[2])
+    bundle = json.loads(json.dumps(BUNDLE))
+    bundle["agent"] |= {
+        "home": str(tmp_path / "home"),
+        "skills_dir": str(tmp_path / "skills"),
+        "python": sys.executable,
+    }
+    copy_skill(found, tmp_path / "skills" / found.skill.name)
+    out = Path(generate.report_dir(bundle, found))
+    scripts = tmp_path / "skills" / found.skill.name / "scripts"
+    facts = generate.case_facts(case)
+    target = [
+        a for i in facts["target_ids"] for a in found.manifest.instruction.target[facts["target"]].format(id=i).split()
+    ]
+    subprocess.run([sys.executable, scripts / "ra_fetch.py", *target, "--recorded", case / generate.LOCAL_INPUTS,
+                    "--out", out, "--json"], check=True, capture_output=True)  # fmt: skip
+    with tarfile.open(case / generate.REPORT) as tar:
+        tar.extractall(out, filter="data")
+    logs = tmp_path / "logs"
+    script = generate.group_check_sh(bundle, found, "unclassified").replace("/logs/verifier", str(logs))
+    subprocess.run(["bash", "-c", script], check=True)
+    assert json.loads((logs / "reward.json").read_text()) == {"reward": 1.0}
+
+
 #: Cases with their inputs written locally by snapshot.py, whose plan can be run again here.
 STAGED = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.LOCAL_INPUTS}"))
 

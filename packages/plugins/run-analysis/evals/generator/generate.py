@@ -395,8 +395,9 @@ rm -rf "$copy" && mkdir -p "$copy"
 trap 'rm -rf "$copy"' EXIT
 for entry in {out}/* {out}/.[!.]*; do
   [ -e "$entry" ] || continue
-  # The downloaded run files are only read, so the copy links them rather than copying them.
-  if [ "$(basename "$entry")" = raw ]; then ln -s "$entry" "$copy/raw"; else cp -a "$entry" "$copy/"; fi
+  # The run files are hard-linked, not copied: cited evidence must resolve inside the copy, which a
+  # symbolic link would leave outside it, so every analysis would read as invalid.
+  if [ "$(basename "$entry")" = raw ]; then cp -al "$entry" "$copy/raw"; else cp -a "$entry" "$copy/"; fi
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
 {py} -E -s {s}/ra_plan.py --out "$copy" --capability {capability} --json > /logs/verifier/plan.json
