@@ -19,3 +19,17 @@
   status: pass
   method: "Read the changed sentence against db/schema_revision.py ALEMBIC_HEAD and the migration's revision and down_revision; test_runtime_schema_revision_is_the_single_alembic_head passes. The rest of the note was not re-read."
   details: "Schema readiness head moved to c4e81d27a9f5 (trial-metric-values migration)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-20T23:40:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against migration 20261020_trial_metric_values.py WIDENED, score_projection.requeue_families, cli --requeue, metric_registry TrialMetricInput.tool_counts and trace_tool_metrics COMMAND_CLASSES/has_tool_classes; test_columns_the_stored_metric_values_read_queue_on_update and test_requeue_queues_each_named_family_without_checking cover it. The rest of the note was not re-read."
+  details: "Review round: widened trials/job_submissions UPDATE triggers, score-projection-check --requeue, shell read/search reclassification, no shares for agents without rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-20T23:40:35Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against db/schema_revision.py ALEMBIC_HEAD (c4e81d27a9f5) and the run-submission note it points to. The rest of the note was not re-read."
+  details: "Schema-head sentence now says the constant tracks the single Alembic head instead of naming a past revision."
