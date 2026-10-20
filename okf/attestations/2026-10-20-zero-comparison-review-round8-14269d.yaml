@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T15:06:06Z"
+  kind: reread
+  status: pass
+  method: "Read activation and retry paragraphs plus infra bootstrap step against both migration diffs, source registry union, register_comparisons and exact deterministic exception classification; inspected focused race and retry outputs. Other architecture sections were not reverified."
+  details: "Activation waits on all comparison sources; mounted unavailable retries remain exhausted until input/authority changes; base migration helper default and downgrade behavior preserved."

@@ -168,3 +168,47 @@ test('streaming bodies stop at the byte limit and cancel without authorizing', a
   assert.ok(chunks <= 5, `read ${chunks} chunks before rejection`);
   assert.equal(calls, 0);
 });
+
+test('comparison page requires verified viewer, exact selection, grant and document epoch', async () => {
+  const args = {benchmarkId: taskId, candidateIds: ['row:b', 'row:a', 'row:a']};
+  const key = JSON.stringify([taskId, null, null, null, 0, ['row:a', 'row:b']]);
+  const response = await handleRequest(request('comparisons.page', args), 'https://api.example.test', async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.comparisons.length, 1);
+    assert.equal(body.comparisons[0].benchmarkId, taskId);
+    assert.deepEqual(body.resources, []);
+    return Response.json({user_id: 'verified-account', epoch: 7, allowed: [],
+      comparisons: [{request_key: key, snapshot_id: taskId}]});
+  });
+  assert.equal(response.status, 200);
+  const ast = (await response.json()).queries[0].ast;
+  requireScalar(ast, 'user_id', '=', 'verified-account');
+  requireScalar(ast, 'request_key', '=', key);
+  requireScalar(ast, 'request_key', 'IN', [key]);
+  requireScalar(ast, 'state', 'IN', ['ready', 'unavailable']);
+  const grant = requireExists(ast, 'sync_read_grants', ['snapshot_id'], ['resource_id']);
+  requireScalar(grant, 'user_id', '=', 'verified-account');
+  requireScalar(grant, 'resource_kind', '=', 'comparison');
+  const epoch = requireExists(ast, 'sync_authorization_epoch', ['authorization_epoch'], ['version']);
+  requireScalar(epoch, 'id', '=', 1);
+  requireScalar(epoch, 'enabled', '=', true);
+  requireExists(grant, 'sync_authorization_epoch', ['epoch'], ['version']);
+});
+
+test('comparison denial and unrelated authorization keys cannot broaden the selection', async () => {
+  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId}), 'https://api.example.test', async () =>
+    Response.json({user_id: 'verified-account', epoch: 7, allowed: [],
+      comparisons: [{request_key: 'unrequested', snapshot_id: taskId}]}));
+  const ast = (await response.json()).queries[0].ast;
+  requireScalar(ast, 'request_key', 'IN', []);
+});
+
+test('comparison work stays bounded before calling the authorization bridge', async () => {
+  let calls = 0;
+  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, candidateIds: Array(9).fill('row:a')}), 'https://api.example.test', async () => {
+    calls++;
+    throw new Error('oversized selection must not authorize');
+  });
+  assert.equal(response.status, 400);
+  assert.equal(calls, 0);
+});

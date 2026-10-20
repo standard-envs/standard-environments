@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T11:56:25Z"
+  kind: reread
+  status: pass
+  method: "Read the direct comparison and shared-client paragraphs against ZeroComparisonProvider/useZeroComparison, detail-page wiring, argument module and targeted frontend outputs; infrastructure sections were not reverified."
+  details: "Document one owner for a matching header/child viewport while distinct pages and selected Metrics keep separate subscriptions."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T11:56:26Z"
+  kind: reread
+  status: pass
+  method: "Read only queue-consumer supervision against worker serve completion/drain handling and the 18-case lifecycle output; other preparation and storage contracts were not reverified."
+  details: "Document symmetric preparation cancellation/failure handling and observation of both consumer outcomes during shutdown."

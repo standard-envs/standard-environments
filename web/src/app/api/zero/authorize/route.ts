@@ -1,12 +1,16 @@
 import { z } from "zod";
+import { comparisonArgs } from "../../../../../../services/zero/src/comparison";
 import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
 const MAX_BODY_BYTES = 256 * 1024;
-const requestSchema = z.object({ resources: z.array(z.object({ kind: z.enum(["task", "trial", "job", "run_group"]), id: z.uuid() })).max(100) }).strict();
+const requestSchema = z.object({
+  resources: z.array(z.object({ kind: z.enum(["task", "trial", "job", "run_group"]), id: z.uuid() }).strict()).max(100),
+  comparisons: z.array(comparisonArgs).max(8).optional(),
+}).strict();
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/** Forward only the dedicated sync token and bounded resource IDs to Python's authoritative verifier. */
+/** Forward only the dedicated sync token and bounded resource/comparison selections to Python's authoritative verifier. */
 export async function POST(request: Request): Promise<Response> {
   const authorization = request.headers.get("authorization");
   if (!authorization || authorization.length > 8192 || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization)) {

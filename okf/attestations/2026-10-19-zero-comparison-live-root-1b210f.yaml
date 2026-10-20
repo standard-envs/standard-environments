@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:39:24Z"
+  kind: reread
+  status: pass
+  method: "Read only the Overall leaderboard read/cache/selection paragraphs and Optional Zero pilot build paragraph against custom-benchmark-detail.tsx, leaderboard-group-bar.tsx, zero-comparison.ts, benchmark-analyze.tsx, images/web/Dockerfile and build_hosted_image._stage_web. The rest of both notes was not re-read. Focused frontend and staging checks passed; hosted image build and browser delivery remain unverified."
+  details: "Document direct Zero comparison reads, authorized REST fallback and remaining REST callers; stage comparison.ts with schema/query sources and distinguish application release from Zero image/publication upgrade."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-19T23:39:24Z"
+  kind: reread
+  status: pass
+  method: "Read only the Overall leaderboard read/cache/selection paragraphs and Optional Zero pilot build paragraph against custom-benchmark-detail.tsx, leaderboard-group-bar.tsx, zero-comparison.ts, benchmark-analyze.tsx, images/web/Dockerfile and build_hosted_image._stage_web. The rest of both notes was not re-read. Focused frontend and staging checks passed; hosted image build and browser delivery remain unverified."
+  details: "Document direct Zero comparison reads, authorized REST fallback and remaining REST callers; stage comparison.ts with schema/query sources and distinguish application release from Zero image/publication upgrade."

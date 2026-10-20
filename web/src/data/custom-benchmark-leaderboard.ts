@@ -23,7 +23,7 @@ const rowSchema = z.object({
 });
 
 export const partitionSchema = z.object({ partition_id: z.string(), label: z.string(), run_group_ids: z.array(z.string()), covered_tasks: z.number(), task_count: z.number(), eligible_trials: z.number() });
-const pageSchema = z.object({
+export const pageSchema = z.object({
   group_id: z.string().nullable().optional(), partition_id: z.string().nullable().optional(),
   partitions: z.array(partitionSchema).default([]), exclusions: z.record(z.string(), z.number()).default({}),
   items: z.array(rowSchema), total: z.number(), limit: z.number(), offset: z.number(),
@@ -88,7 +88,7 @@ export const comparisonGroupSchema = z.object({
   task_versions: z.enum(["combine", "separate"]), harnesses: z.enum(["combine", "separate"]),
   harness_version_mode: z.enum(["combine", "separate"]),
 });
-const groupsSchema = z.object({
+export const groupsSchema = z.object({
   version: z.string(), archived: z.boolean(), groups: z.array(comparisonGroupSchema),
   tasks: z.array(z.object({ task_id: z.string(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
   run_groups: z.array(z.object({ group_id: z.string(), created_at: z.string(), eligible_trials: z.number() })),

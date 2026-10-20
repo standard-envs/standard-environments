@@ -158,11 +158,12 @@ export async function fetchTrialSetObservability(id: string, trialIds: readonly 
 }
 
 /** Project an authorized snapshot; a round or trial set carries no run group or lineage. */
-async function snapshotReport(raw: unknown, groupId: string, kind: "run_group" | "round", signal: AbortSignal): Promise<MetricsReport> {
+export async function snapshotReport(raw: unknown, groupId: string, kind: "run_group" | "round", signal: AbortSignal): Promise<MetricsReport> {
   const snapshot = z.object({ group: z.unknown().nullable(), lineage: z.array(lineageWireSchema),
     projections: z.record(z.string(), z.unknown()).default({}),
     jobs: z.record(z.string(), z.unknown()), trials: z.record(z.string(), z.unknown()), tasks: z.record(z.string(), z.unknown()),
   }).parse(raw);
+  snapshot.jobs = { ...snapshot.jobs };
   const group = snapshot.group ? fromWire(groupWireSchema.parse(snapshot.group)) : { targets: [] };
   const rows = snapshot.lineage.map((row) => ({ jobId: row.job_id, taskId: row.task_id, targetOrdinal: row.target_ordinal,
     taskOrdinal: row.task_ordinal, sampleOrdinal: row.sample_ordinal, attemptNumber: row.attempt_number, failureReason: row.failure_reason, reasonCode: row.reason_code }));

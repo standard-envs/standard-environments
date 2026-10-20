@@ -38,8 +38,9 @@ AUTHORIZATION_SOURCES: dict[str, tuple[str, ...]] = {
 }
 
 
-def authorization_trigger_sql() -> str:
+def authorization_trigger_sql(additional_sources: tuple[str, ...] = ()) -> str:
     """Install statement invalidation only during explicit database activation."""
+    sources = tuple(dict.fromkeys((*AUTHORIZATION_SOURCES, *additional_sources)))
     statements = [
         """
 CREATE OR REPLACE FUNCTION invalidate_sync_authorization() RETURNS trigger
@@ -67,9 +68,7 @@ CREATE OR REPLACE FUNCTION set_sync_authorization_enabled(activate boolean) RETU
 LANGUAGE plpgsql AS $$
 BEGIN
 """,
-        "LOCK TABLE "
-        + ",".join(AUTHORIZATION_SOURCES)
-        + " IN SHARE ROW EXCLUSIVE MODE;",
+        "LOCK TABLE " + ",".join(sources) + " IN SHARE ROW EXCLUSIVE MODE;",
     ]
     for table, columns in AUTHORIZATION_SOURCES.items():
         arguments = ",".join(f"'{column}'" for column in columns)

@@ -9,13 +9,23 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
+const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
+const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});
 
 /** Mount an optional, memory-only metadata replica bound to the current verified identity. */
 export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const userId = identity.userId;
   const cacheURL = process.env.NEXT_PUBLIC_GE_ZERO_URL;
-  const [connection, setConnection] = useState<{ userId: string; zero: Zero<Schema> }>();
+  const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number }>({ generation: 0 });
+  const generation = connection.generation;
+  const revokedAt = connection.userId === userId ? connection.revokedAt : undefined;
+  /** Reject only the currently mounted client, then reauthorize a newly constructed replica. */
+  const invalidate = useCallback((client: Zero<Schema>) => {
+    const now = Date.now();
+    setConnection((current) => current.zero === client
+      ? { generation: current.generation + 1, userId: current.userId, revokedAt: now } : current);
+  }, []);
   useEffect(() => {
     if (!cacheURL || !userId) return;
     let active = true;
@@ -35,26 +45,30 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
           const { Zero } = await import("@rocicorp/zero");
           if (!active) return;
           zero = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem" });
-          setConnection({ userId, zero });
+          setConnection({ generation, userId, zero, revokedAt });
         }
+        if (!active) return;
         refresh = setTimeout(() => void connect(), 4 * 60_000);
       } catch {
         if (!active) return;
-        setConnection(undefined);
+        setConnection({ generation, userId, revokedAt });
         if (zero) await zero.close();
         zero = undefined;
         refresh = setTimeout(() => void connect(), 30_000);
       }
     };
-    void connect();
+    if (revokedAt !== undefined) refresh = setTimeout(() => void connect(), 30_000);
+    else void connect();
     return () => {
       active = false;
       controller.abort();
       if (refresh) clearTimeout(refresh);
       if (zero) void zero.close();
     };
-  }, [cacheURL, userId]);
-  return <ZeroReadContext.Provider value={connection?.userId === userId ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>;
+  }, [cacheURL, userId, generation, revokedAt]);
+  return <ZeroReadInvalidationContext.Provider value={invalidate}><ZeroReadRevocationContext.Provider value={revokedAt}>
+    <ZeroReadContext.Provider value={connection.userId === userId ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
+  </ZeroReadRevocationContext.Provider></ZeroReadInvalidationContext.Provider>;
 }
 
 type DisplayView = { addListener(listener: (row: unknown) => void): () => void; destroy(): void };
@@ -62,21 +76,25 @@ type DisplayView = { addListener(listener: (row: unknown) => void): () => void; 
 /** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean) {
   const zero = useContext(ZeroReadContext);
+  const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { identity } = useIdentity();
   const key = JSON.stringify([identity.userId, resourceKey]);
-  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; revokedAt?: number }>();
+  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; revokedAt?: number; providerRevokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !resourceKey) return;
     const view = materialize(zero);
+    let active = true;
     let hadRow = false;
     let revokedAt: number | undefined;
     const unsubscribe = view.addListener((row) => {
+      if (!active) return;
       if (row) { hadRow = true; revokedAt = undefined; }
       else if (hadRow && revokedAt === undefined) revokedAt = Date.now();
-      setSnapshot((previous) => ({ zero, key, row, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
+      setSnapshot((previous) => ({ zero, key, row, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
     });
-    return () => { unsubscribe(); view.destroy(); };
-  }, [zero, enabled, resourceKey, materialize, key]);
+    return () => { active = false; unsubscribe(); view.destroy(); };
+  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt]);
+  if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { zeroReadRevokedAt: providerRevokedAt };
   if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
   return enabled && zero && snapshot?.zero === zero && snapshot.key === key ? snapshot.row : undefined;
 }
@@ -91,6 +109,11 @@ export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: s
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);
   return useZeroDisplay(taskId, materialize, enabled);
+}
+
+/** Remove a freshly rejected client from every display lane before attempting new credentials. */
+export function useInvalidateZeroReadClient() {
+  return useContext(ZeroReadInvalidationContext);
 }
 
 /** Share named replica queries with the route's intent prefetch. */

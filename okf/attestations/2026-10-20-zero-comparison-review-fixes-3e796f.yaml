@@ -1,0 +1,21 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T11:06:40Z"
+  kind: reread
+  status: pass
+  method: "Read only Optional Zero pilot against ZeroReadProvider, useZeroDisplay and the actual-provider revocation regression; the earlier preparation sections were not reverified."
+  details: "Document shared task/trial/comparison revocation, fresh-client reauthorization and stale callback rejection."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T11:06:40Z"
+  kind: reread
+  status: pass
+  method: "Read only the direct Zero comparison paragraph and shared serializer against custom_benchmark_reads.benchmark_read and its router/preparation callers; other dataset contracts were not reverified."
+  details: "Move display serialization below the HTTP router so preparation and HTTP readers share it without a reverse dependency."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T11:10:04Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison and shared-provider paragraphs against the transition-trigger migration, source-counter model, register/renew/prepare/cleanup functions, frontend canonicalization and focused regression output; infrastructure sections were not reverified."
+  details: "Document statement-batched invalidation, private source counters and publication lock order, worker-only idempotent cleanup, denied-key 404 and canonical UUID subscriptions."

@@ -31,6 +31,7 @@ sources:
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "web/src/lib/leaderboard-group-selection.ts"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/custom_benchmark_reads.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
@@ -737,6 +738,20 @@ score refresh errors retain the last result with its timestamp and a retry actio
 A ranked configuration's Details shows its task grades by round with the header and
 first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19).
 
+When Zero is enabled, Leaderboard and Analyze render a ready viewer-scoped
+`comparisons.page` snapshot for the header, group summary, score page and supported
+selected-row Metrics. The worker reuses the existing scorer and numeric snapshot
+reader. HTTP responses and preparation share `custom_benchmark_reads.benchmark_read`
+for display serialization; the worker does not import the HTTP router.
+Ordinary updates retain the current page until its replacement arrives;
+revocation, identity changes and disconnects remove the replica result and require
+a fresh authorized REST fallback. Background detail reads still authorize editing.
+Cold or unavailable snapshots, off-page Metrics, CSV exports, analysis history,
+public catalogs and other lists retain their REST reads. The client replica is
+memory-only; this does not guarantee instant cold navigation or offline reloads.
+The [Zero contract](../architectures/zero-display-sync.md) records preparation bounds,
+retention and the separate publication/image rollout required before live use.
+
 
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
@@ -781,7 +796,7 @@ retained chats expose Update from Analyze without replacing evidence automatical
 The server resolves canonical row membership and refuses revision or attempt drift.
 Off-page unresolved selections remain selected and block handoff until resolved.
 Initial links and browser history restore both the selected group and partition.
-The first score read and display wait for initial URL restoration and for group
+The REST fallback's first score read and display wait for initial URL restoration and for group
 metadata to settle, including when default-group scores are cached. A metadata
 failure still permits the restored group/partition request, or the legacy view
 when no group is selected.
@@ -864,7 +879,8 @@ is refused instead of shrinking its required task set or disclosing private IDs.
 Group edits never change task membership, launches, grades, trials or retained files.
 
 
-The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
+The Leaderboard tab after Task QA uses the prepared Zero page when ready, otherwise
+`GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
 for the selected tasks under an identical evaluation configuration. Exact-version
 matching is the default; Any version combines published versions with the same

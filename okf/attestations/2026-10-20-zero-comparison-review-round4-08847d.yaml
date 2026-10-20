@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T14:02:06Z"
+  kind: reread
+  status: pass
+  method: "Read comparisonKey/pagesKey, viewedId, reportQuery evidence and authorization dimensions, and source-version page accumulation against the comparison paragraph; infrastructure and other sections were not reverified."
+  details: "Source generations reset accumulated pages while unchanged-evidence open reports and report cache scope remain stable."
