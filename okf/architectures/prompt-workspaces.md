@@ -126,6 +126,8 @@ Task configuration reads verify their content addresses, obey Harbor's 1 MiB
 per-file cap, and share the aggregate transfer budget and a digest cache. They run
 in batches of at most eight, reserving each file's size plus one probe byte before
 transfer and refunding unused probe bytes after verification.
+Corrupt stored `task.toml` bytes, including same-size corruption, return API 409
+without partial instruction paths; restoring the verified bytes restores the listing.
 Manifest indexing and Harbor declaration parsing run together off the API event loop.
 Cancellation drains that worker before releasing listing admission.
 Base and draft-revision manifests share the same request budget and digest cache;
