@@ -71,12 +71,12 @@ def check_projection_limits(document: dict[str, Any]) -> None:
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:
     """Bind a cache entry to retained evidence and its recorded completion state."""
-    return _revision(
+    return revision_of(
         trial.artifacts_digest, job.output_dir, trial.finished_at, trial.harbor_payload
     )
 
 
-def _revision(
+def revision_of(
     artifacts_digest: str | None,
     output_dir: str | None,
     finished_at: datetime | None,
@@ -490,7 +490,7 @@ async def trials_missing_metrics(
     missing: list[UUID] = []
     async for row in await session.stream(query):
         if row.extractor_version != EXTRACTOR_VERSION or row.source_revision != (
-            _revision(
+            revision_of(
                 row.artifacts_digest,
                 row.output_dir,
                 row.finished_at,

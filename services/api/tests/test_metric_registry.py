@@ -1,0 +1,359 @@
+"""The metric registry turns one trial's stored facts into per-metric values.
+
+Trace documents are built by `trace_metrics.compact_trajectory`, the writer of
+`trial_metric_projections.document`; criteria mirror the rows
+`results.criterion_row_values` stores; the payload follows Harbor's result.json
+timings and the gateway usage `results.GATEWAY_USAGE_KEY` records.
+"""
+
+from typing import Any
+
+import pytest
+
+from ge_api.services.metric_registry import (
+    STORED_METRICS,
+    CriterionInput,
+    RewardInput,
+    TrialMetricInput,
+    extract_metrics,
+    metric_row,
+)
+from ge_api.services.trace_metrics import compact_trajectory
+from ge_api.services.trace_tool_metrics import TOOL_CLASSES, tool_class
+
+
+def _trace(agent: str, *calls: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+    """The projection `compact_trajectory` writes for one ATIF step per call."""
+    steps = [
+        {
+            "step_id": i + 1,
+            "source": "agent",
+            "llm_call_count": 1,
+            "tool_calls": [
+                {"tool_call_id": f"c{i}", "function_name": name, "arguments": args}
+            ],
+            "metrics": {"prompt_tokens": 10, "completion_tokens": 2},
+        }
+        for i, (name, args) in enumerate(calls)
+    ]
+    return compact_trajectory(
+        {"schema_version": "ATIF-v1.6", "agent": {"name": agent}, "steps": steps}
+    )
+
+
+def _values(**fields: Any) -> dict[str, tuple[float, bool]]:
+    """Extract every stored metric of one trial built from `fields`."""
+    return {
+        key: (m.value, m.complete)
+        for key, m in extract_metrics(TrialMetricInput(**fields)).items()
+    }
+
+
+def test_registry_rows_are_unique_and_fully_described():
+    """Every row carries what the page renders: label, unit, direction, method."""
+    keys = [row.key for row in STORED_METRICS]
+    assert len(keys) == len(set(keys))
+    for row in STORED_METRICS:
+        assert row.label and row.unit and row.method
+        assert row.direction in {"higher", "lower", "neutral"}
+        assert row.group in {
+            "Quality",
+            "Reliability",
+            "Efficiency and cost",
+            "Behaviour",
+        }
+        assert row.needs == "stored"
+        assert row.task_aggregate == "mean"
+        assert row.config_aggregate in {"mean", "median"}
+        assert metric_row(row.key) is row
+
+
+def test_claude_code_counts_give_read_edit_ratio_and_class_shares():
+    """Read 6, Grep 2, Edit 2, Bash 3: (read + search) / edit is 4.0."""
+    calls = (
+        [("Read", {"file_path": f"f{i}.py"}) for i in range(6)]
+        + [("Grep", {"pattern": "x"})] * 2
+        + [("Edit", {"file_path": "a.py"})] * 2
+        + [("Bash", {"command": "pytest -q"})] * 3
+    )
+    values = _values(agent_name="claude-code", trace=_trace("claude-code", *calls))
+    assert values["read_edit_ratio"] == (4.0, True)
+    shares = {k: values[f"share_{k}"][0] for k in ("read", "search", "edit", "run")}
+    assert shares == pytest.approx(
+        {"read": 6 / 13, "search": 2 / 13, "edit": 2 / 13, "run": 3 / 13}
+    )
+    assert values["share_other"] == (0.0, True)
+    assert values["commands"] == (3.0, True)
+    assert values["tool_calls"] == (13.0, True)
+    assert values["turns"] == (13.0, True)
+    assert values["llm_calls"] == (13.0, True)
+
+
+def test_codex_exec_and_apply_patch_map_through_their_own_rows():
+    """Codex shell and patch tools are run and edit, not claude-code's names."""
+    calls = [
+        ("exec_command", {"cmd": "rg foo"}),
+        ("exec_command", {"cmd": "pytest"}),
+        ("apply_patch", {"input": "*** Begin Patch"}),
+    ]
+    values = _values(agent_name="codex", trace=_trace("codex", *calls))
+    assert values["share_run"][0] == pytest.approx(2 / 3)
+    assert values["share_edit"][0] == pytest.approx(1 / 3)
+    assert values["share_other"] == (0.0, True)
+    # The same names under claude-code are unknown there, so they count as other.
+    other = _values(agent_name="claude-code", trace=_trace("claude-code", *calls))
+    assert other["share_other"] == (1.0, True)
+
+
+def test_unknown_tool_counts_as_other_and_is_not_a_table_row():
+    """A name without a row is `other`, and the table can say it is unknown."""
+    assert tool_class("claude-code", "Read") == "read"
+    assert tool_class("claude-code", "BrandNewTool") == "other"
+    assert ("claude-code", "BrandNewTool") not in TOOL_CLASSES
+    values = _values(
+        agent_name="claude-code",
+        trace=_trace("claude-code", ("BrandNewTool", {}), ("Edit", {})),
+    )
+    assert values["share_other"] == (0.5, True)
+    assert "read_edit_ratio" in values  # edit is 1, read+search is 0
+
+
+def test_no_edit_leaves_the_ratio_unstored():
+    """A trial that never edited has no read:edit, not infinity."""
+    values = _values(
+        agent_name="claude-code", trace=_trace("claude-code", ("Read", {}))
+    )
+    assert "read_edit_ratio" not in values and values["share_read"] == (1.0, True)
+
+
+def test_a_trial_without_a_trace_stores_no_trace_metrics():
+    """No projection means no turns, tool calls or shares at all."""
+    values = _values(agent_name="claude-code", n_input_tokens=5)
+    assert values == {"input_tokens": (5.0, True)}
+
+
+def test_partial_trace_stores_no_counts_beyond_what_the_writer_kept():
+    """`compact_trajectory` keeps only unavailable counts when coverage is short."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "extra": {
+                "_ge_retained_metrics": {
+                    "total_trajectories": 2,
+                    "observed_trajectories": 1,
+                }
+            },
+            "steps": [
+                {"step_id": 1, "source": "agent", "tool_calls": [], "llm_call_count": 1}
+            ],
+        }
+    )
+    values = _values(agent_name="codex", trace=trace)
+    assert "turns" not in values and "share_run" not in values
+    assert "commands" not in values and "llm_calls" not in values
+
+
+def test_tokens_cost_time_and_cache_rate_come_from_the_trial():
+    """Tokens and cost are the trial's own; cached over input is the cache rate."""
+    values = _values(
+        n_input_tokens=1000,
+        n_cache_tokens=250,
+        n_output_tokens=40,
+        cost_usd=0.5,
+        runtime_seconds=90.0,
+    )
+    assert values == {
+        "input_tokens": (1000.0, True),
+        "cached_tokens": (250.0, True),
+        "output_tokens": (40.0, True),
+        "cost_usd": (0.5, True),
+        "wall_seconds": (90.0, True),
+        "cache_hit_rate": (0.25, True),
+    }
+
+
+def test_measured_zero_is_stored_and_missing_is_not():
+    """Zero cached tokens is a measurement; a null one is not recorded."""
+    zero = _values(n_input_tokens=100, n_cache_tokens=0)
+    assert zero["cached_tokens"] == (0.0, True) and zero["cache_hit_rate"] == (
+        0.0,
+        True,
+    )
+    missing = _values(n_input_tokens=100)
+    assert "cached_tokens" not in missing and "cache_hit_rate" not in missing
+    assert "cache_hit_rate" not in _values(n_input_tokens=0, n_cache_tokens=0)
+
+
+def _payload(**fields: Any) -> dict[str, Any]:
+    """Harbor result.json timings and gateway usage as ingest stores them."""
+    return fields
+
+
+def _phase(start: str, finish: str) -> dict[str, str]:
+    """One Harbor `TimingInfo`."""
+    return {"started_at": start, "finished_at": finish}
+
+
+def test_phase_times_come_from_the_payload():
+    """Agent, setup, agent setup and verifier seconds are read from timings."""
+    payload = _payload(
+        agent_execution=_phase(
+            "2026-10-20T10:00:00+00:00", "2026-10-20T10:01:30+00:00"
+        ),
+        environment_setup=_phase(
+            "2026-10-20T09:59:00+00:00", "2026-10-20T09:59:45+00:00"
+        ),
+        agent_setup=_phase("2026-10-20T09:59:45+00:00", "2026-10-20T10:00:00+00:00"),
+        verifier=_phase("2026-10-20T10:01:30+00:00", "2026-10-20T10:01:40+00:00"),
+    )
+    values = _values(harbor_payload=payload)
+    assert values == {
+        "agent_execution_seconds": (90.0, True),
+        "setup_seconds": (45.0, True),
+        "agent_setup_seconds": (15.0, True),
+        "verifier_seconds": (10.0, True),
+    }
+
+
+def test_step_phases_sum_and_a_short_step_makes_agent_time_incomplete():
+    """Without a whole-run timing, agent time sums the steps that recorded one."""
+    payload = _payload(
+        step_results=[
+            {"agent_execution": _phase("2026-10-20T10:00:00Z", "2026-10-20T10:00:30Z")},
+            {"agent_execution": None},
+        ]
+    )
+    values = _values(harbor_payload=payload)
+    assert values["agent_execution_seconds"] == (30.0, False)
+    # A verifier sum over only some steps is not the trial's verifier time.
+    assert "verifier_seconds" not in values
+
+
+def test_unordered_or_malformed_timings_stay_unrecorded():
+    """A finish before its start, or a non-timing value, records nothing."""
+    payload = _payload(
+        agent_execution=_phase("2026-10-20T10:01:00Z", "2026-10-20T10:00:00Z"),
+        verifier="not a timing",
+    )
+    assert _values(harbor_payload=payload) == {}
+    assert _values(harbor_payload=["not", "an", "object"]) == {}
+
+
+def test_gateway_counts_need_a_single_trial_job_when_job_scoped():
+    """Job-scoped usage is copied into every trial, so it is a trial's own only
+    when the job ran one trial."""
+    usage = {
+        "_ge_gateway_usage": {"scope": "job", "requests": 17, "failed_requests": 3}
+    }
+    shared = _values(harbor_payload=usage, job_trial_count=2)
+    assert "gateway_requests" not in shared
+    alone = _values(harbor_payload=usage, job_trial_count=1)
+    assert alone == {
+        "gateway_requests": (17.0, True),
+        "gateway_failed_requests": (3.0, True),
+    }
+    trial_scope = {"_ge_gateway_usage": {"scope": "trial", "requests": 4}}
+    scoped = _values(harbor_payload=trial_scope, job_trial_count=5)
+    assert scoped == {"gateway_requests": (4.0, True)}
+
+
+def _criterion(name: str, score: float | None, **fields: Any) -> CriterionInput:
+    """One `trial_criterion_results` row of a scored binary criterion."""
+    status = fields.pop("status", "scored")
+    return CriterionInput(
+        criterion_id=name,
+        dimension=fields.pop("dimension", "recall"),
+        score=score,
+        passed=None if score is None else score >= 1,
+        status=status,
+        error=fields.pop("error", None),
+    )
+
+
+def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:
+    """The scored `recall` and `findings` reward dimensions of a code review."""
+    return (
+        RewardInput("recall", recall, "scored"),
+        RewardInput("findings", findings, "scored"),
+    )
+
+
+def test_answer_key_metrics_for_three_of_four_matched_and_five_submitted():
+    """Count recall 0.75, precision 0.6 and F1 2pr/(p+r) over the key."""
+    criteria = tuple(_criterion(f"bug-{i}", 1.0 if i < 3 else 0.0) for i in range(4))
+    values = _values(rewards=_recall_rewards(0.5, 5), criteria=criteria)
+    assert values["key_recall"] == (0.75, True)
+    assert values["key_precision"] == (0.6, True)
+    assert values["key_f1"][0] == pytest.approx(2 * 0.6 * 0.75 / 1.35)
+    assert values["weighted_recall"] == (0.5, True)
+    assert values["weighted_key_f1"][0] == pytest.approx(2 * 0.6 * 0.5 / 1.1)
+    assert (values["known_bugs"][0], values["matched_bugs"][0]) == (4.0, 3.0)
+    assert values["submitted_findings"] == (5.0, True)
+
+
+def test_an_errored_criterion_leaves_recall_precision_and_f1_unstored():
+    """A grading error means the key was not fully scored."""
+    criteria = (
+        _criterion("bug-0", 1.0),
+        _criterion("bug-1", None, status="errored", error="judge timed out"),
+    )
+    values = _values(rewards=_recall_rewards(0.5, 5), criteria=criteria)
+    for key in ("key_recall", "key_precision", "key_f1", "weighted_key_f1"):
+        assert key not in values
+    assert values["weighted_recall"] == (0.5, True)
+
+
+def test_more_matches_than_findings_and_zero_findings_leave_precision_unstored():
+    """Precision needs at least as many submissions as matches."""
+    criteria = tuple(_criterion(f"bug-{i}", 1.0) for i in range(3))
+    over = _values(rewards=_recall_rewards(1.0, 2), criteria=criteria)
+    assert over["key_recall"] == (1.0, True) and "key_precision" not in over
+    none = _values(rewards=_recall_rewards(0.0, 0), criteria=criteria)
+    assert "key_precision" not in none and none["submitted_findings"] == (0.0, True)
+
+
+def test_namespaced_recall_criteria_count_only_when_one_step_owns_them():
+    """`<step>/recall` criteria are the key for exactly one namespace."""
+    one = tuple(_criterion(f"b{i}", 1.0, dimension="review/recall") for i in range(2))
+    assert _values(rewards=_recall_rewards(1.0, 2), criteria=one)["key_recall"] == (
+        1.0,
+        True,
+    )
+    two = one + (_criterion("c", 1.0, dimension="other/recall"),)
+    assert "key_recall" not in _values(rewards=_recall_rewards(1.0, 2), criteria=two)
+
+
+def test_criterion_fraction_and_all_pass_for_three_of_four():
+    """Three of four criteria passing is 0.75, and not all passed."""
+    criteria = tuple(
+        _criterion(f"c{i}", 1.0 if i < 3 else 0.0, dimension="reward") for i in range(4)
+    )
+    values = _values(criteria=criteria)
+    assert values["criterion_pass_fraction"] == (0.75, True)
+    assert values["criterion_all_pass"] == (0.0, True)
+
+
+def test_an_errored_criterion_makes_the_fraction_incomplete():
+    """Passed over scored criteria, flagged incomplete while one is unscored."""
+    criteria = (
+        _criterion("a", 1.0, dimension="reward"),
+        _criterion("b", None, dimension="reward", status="errored", error="boom"),
+    )
+    values = _values(criteria=criteria)
+    assert values["criterion_pass_fraction"] == (1.0, False)
+    assert "criterion_all_pass" not in values  # unknown while one is unscored
+
+
+def test_every_scored_reward_dimension_is_a_metric():
+    """Each recorded scored dimension is stored under `reward:<dimension>`."""
+    rewards = (
+        RewardInput("reward", 0.5, "scored"),
+        RewardInput("style", 0.9, "scored"),
+        RewardInput("broken", None, "errored"),
+    )
+    values = _values(rewards=rewards)
+    assert values == {"reward:reward": (0.5, True), "reward:style": (0.9, True)}
+    row = metric_row("reward:style")
+    assert row is not None and row.label == "style" and row.group == "Quality"
+    assert metric_row("reward:") is None and metric_row("nonsense") is None

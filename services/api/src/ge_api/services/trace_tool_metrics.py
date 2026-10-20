@@ -42,6 +42,50 @@ SHELL_TOOLS = {
     "exec_command": "cmd",
     "run_shell_command": "command",
 }
+#: Per harness (Trial.agent_name), the tool names of each class. A name with no row
+#: counts as "other" and `score-projection-check` lists it as a data gap.
+TOOL_CLASS_NAMES = ("read", "search", "edit", "run", "other")
+_TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
+    "claude-code": {
+        "read": ("Read",),
+        "search": ("Grep", "Glob", "LS"),
+        "edit": ("Edit", "MultiEdit", "Write", "NotebookEdit"),
+        "run": ("Bash", "BashOutput", "KillShell"),
+        "other": ("Task", "TodoWrite", "WebFetch", "WebSearch", "ExitPlanMode"),
+    },
+    "codex": {
+        "edit": ("apply_patch",),
+        "run": ("exec_command", "shell", "local_shell", "exec"),
+        "other": ("update_plan", "view_image", "write_stdin"),
+    },
+    "gemini-cli": {
+        "read": ("read_file", "read_many_files"),
+        "search": ("list_directory", "glob", "grep", "search_file_content"),
+        "edit": ("write_file", "replace"),
+        "run": ("run_shell_command",),
+        "other": ("web_fetch", "google_web_search", "save_memory", "write_todos"),
+    },
+    "opencode": {
+        "read": ("read",),
+        "search": ("grep", "glob", "list"),
+        "edit": ("edit", "write", "patch", "multiedit"),
+        "run": ("bash",),
+        "other": ("task", "todowrite", "todoread", "webfetch"),
+    },
+}
+TOOL_CLASSES: dict[tuple[str, str], str] = {
+    (harness, name): tool_class_name
+    for harness, classes in _TOOL_CLASS_ROWS.items()
+    for tool_class_name, names in classes.items()
+    for name in names
+}
+
+
+def tool_class(harness: str | None, name: str) -> str:
+    """The class of one tool under one harness; a name with no row is "other"."""
+    return TOOL_CLASSES.get((harness or "", name), "other")
+
+
 WRAPPERS = {
     "sudo": (["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"], 0),
     "timeout": (["-k", "-s", "--kill-after", "--signal"], 1),
