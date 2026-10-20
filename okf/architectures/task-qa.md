@@ -221,6 +221,8 @@ The final transaction validates the same source/import and normalized picked roo
 then locks the shared view before projecting current permissions. Source changes
 require a reload. Apply carries `prompt_selection` as its baseline: editing stale
 prompt ticks returns 409, while an evidence-only Apply preserves newer Prompts ticks.
+When refreshed ticks differ from a touched draft, Reload prompt selection replaces
+only the staged prompt choices and baseline, preserving other staged evidence for Apply.
 Send snapshots current permissions into its turn without rewriting older turns.
 Message retries compare content, context revision and optional intent before discovery;
 the default intent is `question` and accepted retries do not repeat source reads.

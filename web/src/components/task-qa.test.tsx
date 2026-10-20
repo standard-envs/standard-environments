@@ -64,6 +64,69 @@ it("refreshes mounted Task QA selections after a successful Prompts view save", 
   }
 });
 
+/** Reloading stale prompt ticks recovers Apply without losing independently staged evidence. */
+it("reloads prompt selection after a conflict at the same context revision", async () => {
+  const first = "first/SKILL.md";
+  const second = "second/SKILL.md";
+  const baseline = [first, second];
+  const latest = [first];
+  const evidence = {
+    group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial"],
+    evidence_filter: { comparison_id: "", model: "gpt-6-luna", harness: "codex", version: "1", run_id: "run", model_keys: ["row:high"] },
+  };
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], context: { ...context, ...evidence, editable_paths: baseline, prompt_selection: baseline } };
+  const requests: { expected_revision: number; context: qa.QaContext }[] = [];
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [row] };
+    if (path === "/sessions/session") return row;
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/refinement-targets")) return [];
+    if (path.endsWith("/prompts")) return [{ path: first }, { path: second }];
+    if (path === "/sessions/session/context" && method === "PUT") {
+      const request = body as { expected_revision: number; context: qa.QaContext };
+      requests.push(request);
+      const changed = JSON.stringify(request.context.editable_paths) !== JSON.stringify(request.context.prompt_selection);
+      if (changed && JSON.stringify(request.context.prompt_selection) !== JSON.stringify(latest)) {
+        row = { ...row, context: { ...row.context, editable_paths: latest, prompt_selection: latest } };
+        throw new Error("Prompt selection changed in Prompts; reload before editing");
+      }
+      row = { ...row, context: request.context, context_revision: row.context_revision + 1 };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText("Tasks (1 selected)"));
+  await user.click(screen.getByLabelText("Broken runtime task"));
+  await user.click(screen.getByText("Prompt proposal access (2 files)"));
+  await user.click(await screen.findByLabelText(first));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+
+  expect(await screen.findByText(/Prompt selection changed in Prompts; reload before editing/)).toBeInTheDocument();
+  expect(row.context_revision).toBe(1);
+  expect(requests[0]).toEqual(expect.objectContaining({ expected_revision: 1,
+    context: expect.objectContaining({ ...evidence, task_ids: ["task", "unrunnable"], editable_paths: [second], prompt_selection: baseline }),
+  }));
+  expect(screen.getByLabelText(first)).not.toBeChecked();
+  expect(screen.getByLabelText(second)).toBeChecked();
+  await user.click(await screen.findByRole("button", { name: "Reload prompt selection" }));
+  expect(screen.getByLabelText(first)).toBeChecked();
+  expect(screen.getByLabelText(second)).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+
+  await waitFor(() => expect(row.context_revision).toBe(2));
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(expect.objectContaining({ expected_revision: 1,
+    context: expect.objectContaining({ ...evidence, task_ids: ["task", "unrunnable"], editable_paths: latest, prompt_selection: latest }),
+  }));
+  await waitFor(() => expect(screen.queryByText(/Prompt selection changed in Prompts; reload before editing/)).not.toBeInTheDocument());
+});
+
 it("replays ordered text once and restores saved history when reopened", async () => {
   const user = userEvent.setup();
   mount();
