@@ -57,3 +57,9 @@ async def test_a_queued_family_fails_the_check(session, users, monkeypatch, caps
     await project_family(session, task.org, task.name)
     assert await _run(session, monkeypatch, "--family", f"{task.org}/{task.name}") == 1
     assert "skipped_queued_families 1" in capsys.readouterr().out
+
+
+async def test_an_unknown_family_is_a_usage_error(session, users, monkeypatch, capsys):
+    """A typoed family names no task, so the check refuses instead of passing."""
+    assert await _run(session, monkeypatch, "--family", "nobody/no-such-task") == 2
+    assert "nobody/no-such-task" in capsys.readouterr().err

@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the edited bullets on authoritative_trial, grading_retry_trial_id and run-facing projection, the stored-outcomes section, and the ui-lab-consoles regrade sentence against trial_policy.authoritative_trial and complete_grade, trial_projection.py's pointer query and score_projection.py; did not re-read the rest of either note."
   details: "A regrade replaces an earlier grade only with a complete grade (job succeeded, primary scored, nothing errored); the trial page's regrade pointer follows the same rule; job best reward comes from best_reward_summary."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l1"
+  at: "2026-10-20T21:10:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-projection-check sentences against _run_score_projection_check in cli.py; did not re-read the rest of the note."
+  details: "The check refuses a --family that names no task (exit 2)."

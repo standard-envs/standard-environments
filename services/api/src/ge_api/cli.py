@@ -3834,6 +3834,21 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 return 2
             families.append((org, name))
     async with session_scope() as session:
+        if families is not None:
+            known = set(
+                (
+                    await session.execute(
+                        sa.select(Task.org, Task.name)
+                        .where(sa.tuple_(Task.org, Task.name).in_(families))
+                        .distinct()
+                    )
+                ).all()
+            )
+            if unknown := [
+                f"{org}/{name}" for org, name in families if (org, name) not in known
+            ]:
+                print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
+                return 2
         differences, skipped = await projection_differences(session, families)
     for difference in differences:
         print(
