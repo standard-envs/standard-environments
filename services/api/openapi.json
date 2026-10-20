@@ -30389,6 +30389,9 @@
           "422": {
             "description": "The path or change is not one the workspace can take"
           },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
+          },
           "502": {
             "description": "GitHub did not answer"
           }

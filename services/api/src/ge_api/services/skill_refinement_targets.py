@@ -41,6 +41,18 @@ async def prompt_sources(
     }
 
 
+async def prompt_default_paths(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    sources: dict[str, str],
+) -> list[str]:
+    """Project the shared saved selection or entrypoint defaults onto skill paths."""
+    view = await workspace.read_view(db, principal, benchmark_id)
+    selected = set(workspace.effective_prompt_paths(view, list(sources.values()), []))
+    return [path for path, source in sources.items() if source in selected]
+
+
 async def prompt_workspace_baseline(
     db: AsyncSession,
     storage: ObjectStorage,

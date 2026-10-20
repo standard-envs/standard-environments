@@ -1,22 +1,146 @@
 """Prompt resolution preserves retry identity and keeps network reads unlocked."""
 
+from contextlib import ExitStack
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from test_plugin_runs_api import ADMIN
-from test_prompt_workspaces_api import ORCHESTRATOR, _linked, _view
+from test_prompt_workspaces_api import ORCHESTRATOR, _linked, _listing, _view
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_api import runtime
 from test_task_qa_prompt_selection import conversation
 
+from ge_api.db.tables import Task
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services import task_qa_proposals
 from ge_api.services.task_qa import submit_message
 from ge_api.task_qa_schemas import QaMessage
 from ge_api.testing import as_user
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "send"])
+@pytest.mark.parametrize(
+    "failure", ["no_archive", "corrupt_manifest", "capacity", "admission"]
+)
+async def test_prompt_discovery_failures_use_shared_conflict_response(
+    client, session, bundle_storage, qa, repo, monkeypatch, operation, failure
+):
+    """Actual unavailable sources refuse QA mutations without admitting any work."""
+    from ge_api import prompt_listing_limits
+
+    benchmark, _ = await _linked(client, repo)
+    row = await conversation(client, benchmark)
+    listing = await _listing(client, benchmark, ADMIN)
+    assert listing.status_code == 200, listing.text
+    task = await session.get_one(Task, UUID(listing.json()["tasks"][0]["task_id"]))
+    if failure == "capacity":
+        monkeypatch.setattr(prompt_listing_limits, "MAX_TASK_MANIFESTS", 0)
+    elif failure == "no_archive":
+        task.archive_digest = None
+    elif failure == "corrupt_manifest":
+        corrupt = await bundle_storage.put_bytes(b"not a layer manifest")
+        task.archive_digest = corrupt.digest
+    await session.commit()
+    count_before = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TaskQaSession)
+        .where(TaskQaSession.benchmark_id == UUID(benchmark))
+    )
+    route = f"/task-qa/sessions/{row['session_id']}"
+    with ExitStack() as slots:
+        if failure == "admission":
+            for _ in range(prompt_listing_limits.MAX_LISTINGS_PER_USER):
+                slots.enter_context(prompt_listing_limits.listing_slot(ADMIN))
+        if operation == "create":
+            response = await client.post(
+                "/task-qa/sessions",
+                headers=as_user(ADMIN),
+                json={"benchmark_id": benchmark},
+            )
+        elif operation == "update":
+            response = await client.put(
+                route + "/context",
+                headers=as_user(ADMIN),
+                json={"expected_revision": row["context_revision"], "context": {}},
+            )
+        else:
+            response = await client.post(
+                route + "/messages",
+                headers=as_user(ADMIN),
+                json={
+                    "request_id": str(uuid4()),
+                    "message": "Read current prompts",
+                    "context_revision": row["context_revision"],
+                },
+            )
+    assert response.status_code == (429 if failure == "admission" else 409), (
+        response.text
+    )
+    expected = {"capacity": "capacity", "admission": "busy"}.get(failure, "bundle")
+    assert expected in response.json()["detail"]
+    if failure == "admission":
+        assert response.headers["retry-after"] == "30"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskQaSession)
+            .where(TaskQaSession.benchmark_id == UUID(benchmark))
+        )
+        == count_before
+    )
+    stored = await session.get_one(
+        TaskQaSession, UUID(row["session_id"]), populate_existing=True
+    )
+    assert stored.context_revision == row["context_revision"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskQaTurn)
+            .where(TaskQaTurn.session_id == stored.session_id)
+        )
+        == 0
+    )
+
+
+async def test_busy_prompt_discovery_preserves_completed_history(
+    client, session, qa, repo
+):
+    """Busy discovery retains history with an explicit error that clears on retry."""
+    from ge_api import prompt_listing_limits
+
+    benchmark, _ = await _linked(client, repo)
+    row = await conversation(client, benchmark)
+    route = f"/task-qa/sessions/{row['session_id']}"
+    response = await client.post(
+        route + "/messages",
+        headers=as_user(ADMIN),
+        json={
+            "request_id": str(uuid4()),
+            "message": "Discuss current prompts",
+            "context_revision": row["context_revision"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    turn = await session.get_one(TaskQaTurn, UUID(response.json()["turn_id"]))
+    turn.status, turn.answer = "completed", "Retained answer"
+    await session.commit()
+    with ExitStack() as slots:
+        for _ in range(prompt_listing_limits.MAX_LISTINGS_PER_USER):
+            slots.enter_context(prompt_listing_limits.listing_slot(ADMIN))
+        busy = await client.get(route, headers=as_user(ADMIN))
+    assert busy.status_code == 200, busy.text
+    assert busy.json()["turns"][0]["answer"] == "Retained answer"
+    assert (
+        busy.json()["prompt_selection_error"] == "Prompt listing is busy; retry shortly"
+    )
+    retried = await client.get(route, headers=as_user(ADMIN))
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["prompt_selection_error"] is None
+    assert retried.json()["turns"] == busy.json()["turns"]
+    assert retried.json()["cursor"] == busy.json()["cursor"]
 
 
 @pytest.mark.parametrize("intent", [None, "question", "refine"])
@@ -106,9 +230,10 @@ async def test_send_resolves_before_lock_and_rechecks_racing_session_state(
         if "task_qa_sessions" in statement and "FOR UPDATE" in statement:
             order.append("lock")
 
-    async def resolve(db, storage, principal, github, stored, context):
+    async def resolve(db, storage, principal, github, stored, context, *, mode):
         """Interleave a production-shaped update while the remote source is read."""
         order.append("resolve")
+        assert mode == "snapshot"
         if race == "revision":
             await db.execute(
                 sa.update(TaskQaSession)

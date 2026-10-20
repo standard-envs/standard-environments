@@ -421,7 +421,7 @@ async def test_prompts_save_finishes_while_qa_lists_repository_files(
                 api_app.state.github_app,
                 stored,
                 {"editable_paths": [REFERENCE], "prompt_selection": [ORCHESTRATOR]},
-                save=True,
+                mode="update",
             )
             await db.commit()
 
@@ -491,7 +491,7 @@ async def test_qa_reads_view_after_concurrent_prompts_transaction_commits(
                 api_app.state.github_app,
                 stored,
                 {"editable_paths": [REFERENCE], "prompt_selection": [ORCHESTRATOR]},
-                save=True,
+                mode="update",
                 available=available,
             )
             await qa_db.commit()

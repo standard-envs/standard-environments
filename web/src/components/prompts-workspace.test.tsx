@@ -218,6 +218,7 @@ it("drops a remembered file the benchmark no longer lists", async () => {
   await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
 });
 
+/** Keep QA-selected step instructions available when Prompts opens or refreshes. */
 it.each([false, true])("retains a QA-selected step instruction and lets Prompts reopen it (already mounted: %s)", async (mounted) => {
   const user = userEvent.setup();
   const root = "evals/tasks/ge-001/instruction.md";

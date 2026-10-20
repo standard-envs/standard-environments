@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T13:39:08Z"
+  kind: reread
+  status: pass
+  method: "Read changed listing budget and admission paragraphs against prompt_listing_limits, list_prompts, _task_rows and the bounded task-manifest reader; checked shared effective_prompt_paths. Unchanged sections were not reverified."
+  details: "Complete listings refuse aggregate task/byte overages, share process-local admission across callers, and retain slots until cancelled reads and decoders finish."

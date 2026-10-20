@@ -27,6 +27,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import prompt_listing_limits as listing_limits
 from ge_api.db.tables import Task
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -149,18 +150,57 @@ def _decode_entries(
     return entries
 
 
+def _manifest_capacity_error() -> TaskTreeUnavailable:
+    """Explain aggregate refusal without returning an incomplete task selection."""
+    return TaskTreeUnavailable(
+        "Task manifest listing exceeds synchronous capacity "
+        f"({listing_limits.MAX_TASK_MANIFESTS} tasks or "
+        f"{listing_limits.MAX_MANIFEST_READ_BYTES} manifest bytes); "
+        "use a smaller benchmark"
+    )
+
+
+async def _read_manifest(
+    storage: ObjectStorage, digest: str, subject: str, max_bytes: int
+) -> tuple[tuple[LayerEntry, ...], int]:
+    """Read and validate one manifest within its reserved transfer allowance."""
+    try:
+        raw = await storage.get_prefix(digest, max_bytes + 1)
+    except (FileNotFoundError, OSError) as exc:
+        raise TaskTreeUnavailable(f"{subject} bundle is unavailable") from exc
+    if max_bytes < MAX_MANIFEST_BYTES and len(raw) > max_bytes:
+        raise _manifest_capacity_error()
+    entries = await asyncio.to_thread(_decode_entries, raw, digest, subject)
+    return entries, len(raw)
+
+
 async def read_manifest(
     storage: ObjectStorage, digest: str, *, subject: str = "task"
 ) -> tuple[LayerEntry, ...]:
     """The verified entries of the layer manifest at *digest*; *subject* names
     the tree in errors."""
+    entries, _ = await _read_manifest(storage, digest, subject, MAX_MANIFEST_BYTES)
+    return entries
+
+
+async def _read_manifest_batch(
+    storage: ObjectStorage, digests: list[str], max_bytes: int
+) -> list[tuple[tuple[LayerEntry, ...], int] | BaseException]:
+    """Drain immutable reads and decoder threads before cancellation frees admission."""
+    batch = asyncio.gather(
+        *(_read_manifest(storage, digest, "task", max_bytes) for digest in digests),
+        return_exceptions=True,
+    )
     try:
-        # One byte past the cap, so an oversized object is refused without
-        # transferring it whole (a legacy tarball digest included).
-        raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
-    except (FileNotFoundError, OSError) as exc:
-        raise TaskTreeUnavailable(f"{subject} bundle is unavailable") from exc
-    return await asyncio.to_thread(_decode_entries, raw, digest, subject)
+        return await asyncio.shield(batch)
+    except asyncio.CancelledError:
+        while not batch.done():
+            try:
+                await asyncio.shield(batch)
+            except asyncio.CancelledError:
+                continue
+        batch.result()
+        raise
 
 
 async def read_visible_task_manifest(
@@ -187,6 +227,8 @@ async def read_visible_task_manifests(
     task_ids: Sequence[UUID],
 ) -> dict[UUID, tuple[LayerEntry, ...]]:
     """Authorize tasks in one query, then read unique manifests in bounded batches."""
+    if len(task_ids) > listing_limits.MAX_TASK_MANIFESTS:
+        raise _manifest_capacity_error()
     if not task_ids:
         return {}
     rows = await session.execute(
@@ -205,16 +247,25 @@ async def read_visible_task_manifests(
     }
     unique = list(dict.fromkeys(valid_digests.values()))
     manifests = {}
-    for start in range(0, len(unique), MAX_CONCURRENT_MANIFEST_READS):
-        batch = unique[start : start + MAX_CONCURRENT_MANIFEST_READS]
-        results = await asyncio.gather(
-            *(read_manifest(storage, digest) for digest in batch),
-            return_exceptions=True,
+    remaining = listing_limits.MAX_MANIFEST_READ_BYTES
+    start = 0
+    while start < len(unique):
+        if remaining <= 1:
+            raise _manifest_capacity_error()
+        count = min(
+            MAX_CONCURRENT_MANIFEST_READS,
+            max(1, remaining // (MAX_MANIFEST_BYTES + 1)),
         )
-        for digest, entries in zip(batch, results, strict=True):
-            if isinstance(entries, BaseException):
-                raise entries
+        batch = unique[start : start + count]
+        allowance = min(MAX_MANIFEST_BYTES, remaining // len(batch) - 1)
+        results = await _read_manifest_batch(storage, batch, allowance)
+        for digest, result in zip(batch, results, strict=True):
+            if isinstance(result, BaseException):
+                raise result
+            entries, size = result
+            remaining -= size
             manifests[digest] = entries
+        start += len(batch)
     return {task_id: manifests[digest] for task_id, digest in valid_digests.items()}
 
 

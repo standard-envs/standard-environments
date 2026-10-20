@@ -8,6 +8,7 @@ import io
 import subprocess
 import sys
 import tarfile
+import threading
 import tracemalloc
 from datetime import UTC, datetime
 from uuid import UUID
@@ -1741,3 +1742,171 @@ async def test_listing_authorizes_all_tasks_before_reading_manifests(
     response = await _listing(client, benchmark_id)
     assert response.status_code == 404, response.text
     assert reads == []
+
+
+async def test_listing_member_budget_refuses_before_manifest_io(
+    client, session, users, repo, bundle_storage, monkeypatch
+) -> None:
+    """A complete listing refuses excess members, including duplicate manifests."""
+    from ge_api import prompt_listing_limits as limits
+
+    benchmark_id, _ = await _linked(client, repo)
+    tasks = list(await session.scalars(sa.select(Task)))
+    tasks[1].archive_digest = tasks[0].archive_digest
+    await session.commit()
+    original = bundle_storage.get_prefix
+    reads = []
+
+    async def record_read(key, max_bytes):
+        """Retain every requested manifest read."""
+        reads.append(key)
+        return await original(key, max_bytes)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
+    monkeypatch.setattr(limits, "MAX_TASK_MANIFESTS", 1)
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 409, response.text
+    assert "capacity" in response.json()["detail"]
+    assert reads == []
+    monkeypatch.setattr(limits, "MAX_TASK_MANIFESTS", 2)
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 200, response.text
+    assert len(response.json()["tasks"]) == 2
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize("extra_probe_byte", [0, 1])
+async def test_listing_manifest_bytes_are_bounded_before_decoding(
+    client, session, users, repo, bundle_storage, monkeypatch, extra_probe_byte
+) -> None:
+    """The aggregate cap bounds transferred bytes and refuses before excess decode."""
+    from ge_api import prompt_listing_limits as limits
+    from ge_api.services import task_tree
+
+    benchmark_id, _ = await _linked(client, repo)
+    digests = list(await session.scalars(sa.select(Task.archive_digest)))
+    original = bundle_storage.get_prefix
+    total = sum([len(await original(key, 16 * 1024 * 1024 + 1)) for key in digests])
+    budget = total + extra_probe_byte
+    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", budget)
+    decoded, transferred = [], []
+    decode = task_tree._decode_entries
+
+    async def record_read(key, max_bytes):
+        """Retain transfer sizes and enforce each reader's aggregate allowance."""
+        raw = await original(key, max_bytes)
+        transferred.append(len(raw))
+        assert sum(transferred) <= budget
+        return raw
+
+    def record_decode(raw, digest, subject):
+        """Record only payloads admitted to the authoritative decoder."""
+        decoded.append(digest)
+        return decode(raw, digest, subject)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
+    monkeypatch.setattr(task_tree, "_decode_entries", record_decode)
+    response = await _listing(client, benchmark_id)
+    if extra_probe_byte:
+        assert response.status_code == 200, response.text
+        assert len(response.json()["tasks"]) == len(decoded) == 2
+    else:
+        assert response.status_code == 409, response.text
+        assert "capacity" in response.json()["detail"]
+        assert len(decoded) == 1
+    assert sum(transferred) <= budget
+    assert limits._listings_in_flight == {}
+
+
+@pytest.mark.parametrize("scope", ["user", "process"])
+async def test_listing_admission_refuses_before_source_or_manifest_reads(
+    client, users, repo, bundle_storage, monkeypatch, scope
+) -> None:
+    """User and process admission reject concurrent listing work before any reads."""
+    from ge_api import prompt_listing_limits as limits
+
+    benchmark_id, _ = await _linked(client, repo)
+    held = (
+        {OWNER: limits.MAX_LISTINGS_PER_USER}
+        if scope == "user"
+        else {
+            "other-a": limits.MAX_LISTINGS_PER_USER,
+            "other-b": limits.MAX_LISTINGS_PER_USER,
+        }
+    )
+    monkeypatch.setattr(limits, "_listings_in_flight", held)
+    reads = []
+    original = bundle_storage.get_prefix
+
+    async def record_read(key, max_bytes):
+        """Record unexpected storage reads after admission refusal."""
+        reads.append(key)
+        return await original(key, max_bytes)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 429, response.text
+    assert response.headers["Retry-After"] == "30"
+    assert reads == []
+    held.clear()
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 200, response.text
+    assert limits._listings_in_flight == {}
+
+
+async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
+    client, users, repo, monkeypatch
+) -> None:
+    """Cancellation drains running manifest threads before releasing listing slots."""
+    from ge_api import prompt_listing_limits as limits
+    from ge_api.services import task_tree
+
+    benchmark_id, _ = await _linked(client, repo)
+    started, release = threading.Event(), threading.Event()
+    decode = task_tree._decode_entries
+
+    def blocked_decode(raw, digest, subject):
+        """Retain a real decoder thread until the cancellation assertion finishes."""
+        started.set()
+        assert release.wait(timeout=5)
+        return decode(raw, digest, subject)
+
+    monkeypatch.setattr(task_tree, "_decode_entries", blocked_decode)
+    request = asyncio.create_task(_listing(client, benchmark_id))
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        request.cancel()
+        await asyncio.sleep(0)
+        assert not request.done()
+        assert limits._listings_in_flight.get(OWNER) == 1
+        request.cancel()
+        await asyncio.sleep(0)
+        assert not request.done()
+        assert limits._listings_in_flight.get(OWNER) == 1
+    finally:
+        release.set()
+        await asyncio.gather(request, return_exceptions=True)
+    assert request.cancelled()
+    assert limits._listings_in_flight == {}
+
+
+@pytest.mark.parametrize(
+    ("saved", "open_paths", "skills", "expected"),
+    [
+        (True, [], [ORCHESTRATOR], []),
+        (True, ["stale.md", TEMPLATE], [ORCHESTRATOR], ["stale.md", TEMPLATE]),
+        (False, ["stale.md"], [ORCHESTRATOR, REFERENCE], [ORCHESTRATOR]),
+        (False, [], [REFERENCE], ["tasks/alpha/instruction.md"]),
+    ],
+)
+def test_effective_prompt_paths_preserves_saved_views_and_initial_defaults(
+    saved, open_paths, skills, expected
+) -> None:
+    """Prompts and QA share defaults while respecting saved empty or stale paths."""
+    from ge_api.prompt_workspace_schemas import PromptViewRead
+    from ge_api.services.prompt_workspaces import effective_prompt_paths
+
+    view = PromptViewRead(saved=saved, open_paths=open_paths)
+    assert (
+        effective_prompt_paths(view, skills, ["tasks/alpha/instruction.md"]) == expected
+    )

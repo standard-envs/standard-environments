@@ -26,6 +26,7 @@ related:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/prompt_listing_limits.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
   - "services/api/src/ge_api/services/skill_refinement_drafts.py"
@@ -97,6 +98,20 @@ imported bundle. Task QA uses the same instruction list, so opening Prompts reta
 step instructions selected in QA. Without `[prompts]` only instructions are listed.
 Listing uses the authorized task-manifest reader; missing tasks return 404 and
 unavailable or invalid task manifests return 409 through shared error translation.
+Complete prompt listings admit at most two requests per user and four per API
+process across Prompts and internal Task QA callers; excess concurrent work returns
+429 with `Retry-After: 30`. Admission is process-local; additional API processes
+would each enforce their own limits.
+Listing refuses with 409 above 1,000 member tasks, including members that share a
+manifest, or 128 MiB plus eight probe bytes of aggregate manifest transfer. The
+member query reads at most 1,001 rows to detect excess before authorizing or reading
+manifest objects. Unique digests are fetched once, at most eight at a time, and each
+batch reserves its maximum transfer before starting; later batches shrink to fit
+the remaining allowance. Over-budget bytes are refused before manifest decoding.
+These limits return no partial instruction selection and apply equally to Prompts,
+Task QA projection/submission and proposal approval through the shared listing
+service. A cancelled listing retains admission until its active storage reads and
+manifest decoder threads finish, including repeated cancellation.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.

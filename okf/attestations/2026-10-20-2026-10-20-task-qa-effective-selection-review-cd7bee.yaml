@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T13:40:34Z"
+  kind: reread
+  status: pass
+  method: "Read changed shared prompt selection, discovery error, mode, admission and refinement-default paragraphs against QA routes, prompt projection, effective_prompt_paths and refinement target projection; unchanged architecture sections were not reverified."
+  details: "Required read/update/snapshot operations preserve lock guarantees; refinement defaults share saved views and unsaved entrypoints with Prompts and QA; real missing/corrupt source, capacity and listing-busy cases exercise shared HTTP refusal without admitting work."

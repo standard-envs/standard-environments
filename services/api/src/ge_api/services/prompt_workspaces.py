@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import prompt_listing_limits as listing_limits
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -469,7 +470,9 @@ def _unlisted_read(
     )
 
 
-async def _task_rows(session: AsyncSession, base: WorkspaceBase):
+async def _task_rows(
+    session: AsyncSession, base: WorkspaceBase, *, limit: int | None = None
+):
     """The benchmark's members that the imported commit's folders became, by folder."""
     return (
         await session.execute(
@@ -487,6 +490,7 @@ async def _task_rows(session: AsyncSession, base: WorkspaceBase):
                 RepoImportTask.state == "done",
             )
             .order_by(RepoImportTask.path)
+            .limit(limit)
         )
     ).all()
 
@@ -524,6 +528,18 @@ async def list_prompts(
 ) -> PromptListingRead:
     """The prompts the benchmark's repository declares at its imported commit, grouped
     by skill folder and by task, each marked when the workspace edited it."""
+    with listing_limits.listing_slot(principal.user_id):
+        return await _list_prompts(session, storage, principal, benchmark_id, github)
+
+
+async def _list_prompts(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    benchmark_id: UUID,
+    github: GithubApp,
+) -> PromptListingRead:
+    """Collect a complete prompt selection under the caller's listing admission."""
     base = await load_base(session, principal, benchmark_id)
     repo = await open_repo(session, base, github)
     workspace = await synchronize_workspace(session, storage, principal, base)
@@ -540,7 +556,9 @@ async def list_prompts(
     templates = [_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)]
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
-    task_rows = await _task_rows(session, base)
+    task_rows = await _task_rows(
+        session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
+    )
     manifests = await read_visible_task_manifests(
         session, storage, principal, [row[1] for row in task_rows]
     )
@@ -557,16 +575,16 @@ async def list_prompts(
         for folder, task_id, org, name in task_rows
     ]
     view = await read_view(session, principal, benchmark_id)
-    if not view.saved:
-        view.open_paths = initial_prompt_paths(
-            [
-                file.path
-                for skill in skills
-                for file in skill.files
-                if not file.changed_upstream
-            ],
-            [task.path for task in tasks],
-        )
+    view.open_paths = effective_prompt_paths(
+        view,
+        [
+            file.path
+            for skill in skills
+            for file in skill.files
+            if not file.changed_upstream
+        ],
+        [task.path for task in tasks],
+    )
     return PromptListingRead(
         picked=repo.picked,
         pull_request=_pull_link(workspace),
@@ -596,6 +614,17 @@ def initial_prompt_paths(
     return [
         path for path in skill_paths if path.rsplit("/", 1)[-1] == SKILL_FILE
     ] or list(instruction_paths)
+
+
+def effective_prompt_paths(
+    view: PromptViewRead, skill_paths: Sequence[str], instruction_paths: Sequence[str]
+) -> list[str]:
+    """Honor saved selections, including empty views, before shared defaults."""
+    return (
+        list(view.open_paths)
+        if view.saved
+        else initial_prompt_paths(skill_paths, instruction_paths)
+    )
 
 
 async def read_view(

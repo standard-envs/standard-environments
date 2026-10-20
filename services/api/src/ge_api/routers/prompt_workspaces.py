@@ -83,7 +83,7 @@ async def _capped_body(request: Request) -> bytes:
 @router.get(
     "/{benchmark_id}/prompts",
     response_model=PromptListingRead,
-    responses=_ERRORS,
+    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
     summary="The prompts a repository benchmark's repository declares",
 )
 async def read_prompts(

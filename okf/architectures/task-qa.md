@@ -340,6 +340,11 @@ choices, while stale prompt edits return 409. Compare and partial save share the
 Prompts transaction lock, acquired after eligible-file listing so GitHub reads do not
 block other prompt-view saves. Source failures leave history readable with an explicit
 selection error and refuse new messages until current prompt scope is available.
+Unavailable task bundles and aggregate manifest capacity return the shared 409 on
+creation, context updates and new sends; busy listing admission returns 429 with
+Retry-After. These failures leave conversations, context revisions and turns unchanged.
+Read, update and snapshot modes declare whether prompt projection only reads,
+saves changed choices or serializes a selection through admission or approval.
 Session creation discovers eligible files before inserting the conversation.
 Context updates discover files before locking the session, then recheck ownership,
 revision and active-turn state before saving. Discovery can use a read transaction
@@ -612,7 +617,8 @@ that benchmark's enabled Prompts skill folders, using the imported eval set's
 `ge.toml` or saved Pick prompts selection. All eligible prose remains available,
 and the caller's database-backed Prompts view defines initial editable files through
 exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
-without a saved view, all eligible prose starts selected. Successful Prompts view saves
+without a saved view, defaults use the same skill entrypoints as Prompts and QA.
+Unchecked support files remain available for manual selection. Successful Prompts view saves
 start target invalidation without waiting for active refetches, so queued selection
 saves proceed. In-flight saves still refresh targets after the user leaves Prompts;
 returning from another browser tab also refreshes these defaults. Users can adjust

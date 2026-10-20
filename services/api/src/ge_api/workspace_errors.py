@@ -14,6 +14,7 @@ WORKSPACE_FAILURES = (
     WorkspaceNotFound,
     WorkspaceRefused,
     WorkspaceInvalid,
+    # TaskTreeUnavailable inherits this, including QA admission's missing bundles.
     TaskTreeError,
     httpx.HTTPError,
 )

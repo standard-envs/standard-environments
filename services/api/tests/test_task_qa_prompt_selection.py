@@ -301,6 +301,7 @@ async def test_prompt_context_uses_explicit_empty_listing(
         None,
         row,
         {"editable_paths": []},
+        mode="read",
         available=[],
     )
     assert context["editable_paths"] == []
@@ -475,9 +476,10 @@ async def test_read_resolves_prompt_io_before_lock_and_preserves_racing_context(
                 )
             )
 
-    async def resolve(db, storage, principal, github, stored, context):
+    async def resolve(db, storage, principal, github, stored, context, *, mode):
         """A context update lands while prompt sources are being resolved."""
         order.append("resolve")
+        assert mode == "read"
         if source_error:
             raise HTTPException(503, "Prompt source unavailable")
         return {

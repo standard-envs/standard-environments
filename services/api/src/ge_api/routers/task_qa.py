@@ -247,7 +247,7 @@ async def start_session(
         github,
         TaskQaSession(benchmark_id=body.benchmark_id),
         context,
-        save=bool(context.get("editable_paths")),
+        mode="update" if context.get("editable_paths") else "read",
     )
     await db.commit()
     row = await create_session(db, principal, body)
@@ -258,7 +258,7 @@ async def start_session(
         github,
         row,
         row.context,
-        save=bool(row.context.get("editable_paths")),
+        mode="update" if row.context.get("editable_paths") else "read",
         available=available,
         expected_import_id=import_id,
     )
@@ -284,7 +284,7 @@ async def read_session(
     try:
         async with db.begin_nested():
             projected = await prompt_context(
-                db, storage, principal, github, row, row.context
+                db, storage, principal, github, row, row.context, mode="read"
             )
     except WORKSPACE_FAILURES as exc:
         prompt_selection_error = str(workspace_error(exc).detail)
@@ -365,7 +365,7 @@ async def update_context(
     requested = await freeze_analyze_context(db, principal, row.benchmark_id, requested)
     requested = await authorize_context(db, principal, row.benchmark_id, requested)
     available, import_id = await prompt_context_files(
-        db, storage, principal, github, row, requested, save=True
+        db, storage, principal, github, row, requested, mode="update"
     )
     await db.commit()
     # Refresh under the lock so an intervening update replaces the identity-map row.
@@ -388,7 +388,7 @@ async def update_context(
         github,
         row,
         context,
-        save=True,
+        mode="update",
         available=available,
         expected_import_id=import_id,
     )
@@ -416,7 +416,7 @@ async def send_message(
     if existing is not None:
         return _turn(existing)
     available, import_id = await prompt_context_files(
-        db, storage, principal, github, row, row.context
+        db, storage, principal, github, row, row.context, mode="snapshot"
     )
     # Workspace synchronization must release its locks before admission locks chat.
     await db.commit()
@@ -436,8 +436,8 @@ async def send_message(
         github,
         row,
         row.context,
+        mode="snapshot",
         available=available,
-        lock_selection=True,
         expected_import_id=import_id,
     )
     return _turn(await submit_message(db, principal, row, body, context=context))
