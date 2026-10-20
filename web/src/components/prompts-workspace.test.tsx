@@ -231,20 +231,26 @@ it("opens a listed task step without offering or fetching its synthetic root", /
   expect(fileReads.some((call) => call.url.endsWith(`/prompts/files/${root}`))).toBe(false);
 });
 
-it("keeps both declared root and step instructions openable", /** Opens both declared instruction paths. */ async () => {
+it("keeps root-only and step-only task instructions openable", /** Opens declared instructions from both task kinds. */ async () => {
   const user = userEvent.setup();
   const root = "evals/tasks/ge-001/instruction.md";
-  const step = "evals/tasks/ge-001/steps/review/instruction.md";
+  const step = "evals/tasks/ge-002/steps/review/instruction.md";
   const data = twoTasks();
   fixture.state.listing = {
     ...data,
-    tasks: [{ ...data.tasks[0]!, instruction_paths: [root, step] }, ...data.tasks.slice(1)],
+    tasks: [data.tasks[0]!, { ...data.tasks[1]!, instruction_paths: [step], edited: true,
+      draft_id: "60d190f2-5161-43d9-a99f-b838288e71bb", revision_id: "7c2e4a91-3b5d-4f6e-8a1c-9d0b2e4f6a74",
+      other_changes: ["steps/review/instruction.md"] }],
   };
   renderWorkspace();
 
-  await user.click((await screen.findAllByRole("button", { name: "Open" }))[0]!);
+  const rootOpen = await screen.findByRole("button", { name: "Open" });
+  expect(rootOpen.closest("div")).toHaveTextContent("edited");
+  const stepOpen = screen.getByRole("button", { name: "Open steps/review/instruction.md" });
+  expect(stepOpen.closest("div")).toHaveTextContent("edited");
+  await user.click(rootOpen);
   expect(await screen.findByRole("textbox", { name: `Edit ${root}` })).toHaveValue("# Orchestrator\n");
-  await user.click(screen.getByRole("button", { name: "Open steps/review/instruction.md" }));
+  await user.click(stepOpen);
   expect(await screen.findByRole("textbox", { name: `Edit ${step}` })).toHaveValue("# Orchestrator\n");
 
   const fileReads = calls.filter((call) => call.method === "GET" && call.url.includes("/prompts/files/"));
@@ -266,13 +272,12 @@ it("drops a remembered file the benchmark no longer lists", async () => {
 /** Keep QA-selected step instructions available when Prompts opens or refreshes. */
 it.each([false, true])("retains a QA-selected step instruction and lets Prompts reopen it (already mounted: %s)", async (mounted) => {
   const user = userEvent.setup();
-  const root = "evals/tasks/ge-001/instruction.md";
   const step = "evals/tasks/ge-001/steps/review/instruction.md";
   const data = twoTasks();
   fixture.state.listing = {
     ...data,
     tasks: data.tasks.map((task) => task.task_id === TASK
-      ? { ...task, instruction_paths: [root, step] }
+      ? { ...task, instruction_paths: [step], other_changes: ["steps/review/instruction.md"] }
       : task),
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -52,6 +52,7 @@ covers:
   - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
   - "web/src/components/prompts-workspace.test.tsx"
+  - "web/src/components/prompts-workspace-pagination.test.tsx"
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
@@ -297,6 +298,11 @@ cannot write to …", and nothing points at the objects already written.
 read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` as
 well as the root instruction. The task rail offers root Open only when that root
 is listed; step-only tasks retain their individual step Open actions.
+The rail shows 25 tasks per page and 20 step instructions per visible task, with
+Previous/Next controls and displayed ranges. Paging changes neither saved file
+choices nor global bulk selection; open editors remain mounted across pages.
+Refreshed listings clamp task and instruction pages when their rows shrink.
+Step edit badges use the owning task's `other_changes`, without scanning other tasks.
 Resetting one path preserves the other step edits.
 Instruction saves and QA approvals compare every draft file with the committed
 bundle to detect a complete reset, including tasks with no root instruction.
