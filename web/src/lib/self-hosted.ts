@@ -28,8 +28,8 @@ function bareModel(id: string): string {
   return id.split("/").filter(Boolean).at(-1) ?? id;
 }
 
-/** A run's model name for display: `self-hosted/<server model id>`, bare or behind Harbor's
- * gateway route (`openai/self-hosted/...`), shows as the model alone; other ids are unchanged. */
+/** A run's model name for display. A `self-hosted/<server model id>` name shows as the model
+ * alone, also behind Harbor's gateway route (`openai/self-hosted/...`); other names pass through. */
 export function displayModelName<T>(name: T): T extends string ? string : T {
   type Label = T extends string ? string : T;
   if (typeof name !== "string") return name as Label;
