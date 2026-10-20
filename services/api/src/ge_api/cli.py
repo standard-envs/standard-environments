@@ -609,6 +609,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ORG/NAME",
         help="Check only this task family (repeatable); default every family.",
     )
+    score_check.add_argument(
+        "--requeue",
+        action="store_true",
+        help="Queue the families for re-projection instead of checking them.",
+    )
     pricing_backfill = sub.add_parser(
         "pricing-backfill",
         help="Price stored tokens of uncosted trials as their Harbor adapter does.",
@@ -3822,6 +3827,7 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
     on a difference or a family still queued, so a reader switch waits for both."""
     from ge_api.services.score_projection import (
         projection_differences,
+        requeue_families,
         unknown_tool_names,
     )
 
@@ -3852,6 +3858,9 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
             ]:
                 print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
                 return 2
+        if args.requeue:
+            print(f"requeued_families {await requeue_families(session, families)}")
+            return 0
         differences, skipped = await projection_differences(session, families)
         tool_gaps = await unknown_tool_names(session, families)
     for difference in differences:

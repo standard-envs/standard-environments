@@ -14,6 +14,7 @@ from typing import Any, Literal, NamedTuple
 from ge_api.services.results import GATEWAY_USAGE_KEY
 from ge_api.services.trace_tool_metrics import (
     COMMAND_CLASSES,
+    TOOL_CLASS_NAMES,
     has_tool_classes,
     tool_class,
 )
@@ -22,7 +23,17 @@ Direction = Literal["higher", "lower", "neutral"]
 Needs = Literal["stored", "trajectory", "k"]
 #: Prefix of the metric key of each scored reward dimension a trial recorded.
 REWARD_PREFIX = "reward:"
-_CLASSES = ("read", "search", "edit", "run", "other")
+#: Every metric `answer_key_metrics` returns; a row naming another fails at import.
+ANSWER_KEY_NAMES = (
+    "weighted_recall",
+    "key_recall",
+    "key_precision",
+    "key_f1",
+    "weighted_key_f1",
+    "known_bugs",
+    "matched_bugs",
+    "submitted_findings",
+)
 
 
 class Measured(NamedTuple):
@@ -280,16 +291,7 @@ def answer_key_criteria(criteria: Sequence[CriterionInput]) -> list[CriterionInp
 def answer_key_metrics(source: TrialMetricInput) -> dict[str, float | None]:
     """Recall, precision and F1 against the known-bug key, from explicit recall and
     finding counts and never a generic judge score; unrecorded parts stay None."""
-    keys = (
-        "weighted_recall",
-        "key_recall",
-        "key_precision",
-        "key_f1",
-        "weighted_key_f1",
-    )
-    result: dict[str, float | None] = dict.fromkeys(
-        (*keys, "known_bugs", "matched_bugs", "submitted_findings")
-    )
+    result: dict[str, float | None] = dict.fromkeys(ANSWER_KEY_NAMES)
     recall = _scored_reward(source, "recall")
     submitted = _scored_reward(source, "findings")
     if (
@@ -336,6 +338,8 @@ def answer_key_metrics(source: TrialMetricInput) -> dict[str, float | None]:
 
 def _answer_key(name: str) -> Callable[[TrialMetricInput], Measured | None]:
     """An extractor for one answer-key metric."""
+    if name not in ANSWER_KEY_NAMES:
+        raise ValueError(f"answer_key_metrics has no {name!r}")
 
     def extract(source: TrialMetricInput) -> Measured | None:
         """The named metric of this trial's answer key, when it can be computed."""
@@ -388,8 +392,9 @@ def _row(
 _QUALITY, _RELIABILITY = "Quality", "Reliability"
 _EFFICIENCY, _BEHAVIOUR = "Efficiency and cost", "Behaviour"
 _SHARE_METHOD = (
-    "Calls of this tool class divided by all tool calls, "
-    "classed by the harness's own tool names."
+    "Calls of this tool class divided by all tool calls, classed by the harness's "
+    "own tool names; a shell call running only cat, rg, ls and similar counts as "
+    "a read or search."
 )
 STORED_METRICS: tuple[MetricRow, ...] = (
     _row(
@@ -650,7 +655,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
             _SHARE_METHOD,
             _share(name),
         )
-        for name in _CLASSES
+        for name in TOOL_CLASS_NAMES
     ),
     _row(
         "read_edit_ratio",

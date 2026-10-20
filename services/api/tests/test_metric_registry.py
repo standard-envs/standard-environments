@@ -404,3 +404,11 @@ def test_every_scored_reward_dimension_is_a_metric():
     row = metric_row("reward:style")
     assert row is not None and row.label == "style" and row.group == "Quality"
     assert metric_row("reward:") is None and metric_row("nonsense") is None
+
+
+def test_an_answer_key_row_naming_an_unknown_metric_fails_at_definition():
+    """A typo fails at import, not inside the projector's transaction."""
+    from ge_api.services.metric_registry import _answer_key
+
+    with pytest.raises(ValueError, match="key_recal"):
+        _answer_key("key_recal")

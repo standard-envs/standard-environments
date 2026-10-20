@@ -704,6 +704,32 @@ async def projection_differences(
     return differences, skipped
 
 
+async def requeue_families(
+    session: AsyncSession, families: Sequence[tuple[str, str]] | None = None
+) -> int:
+    """Queue these families, or every family with a run, for re-projection; used
+    after a `TOOL_CLASSES` or registry edit, which changes no source row."""
+    tasks = sa.select(Task.org, Task.name).distinct()
+    if families is not None:
+        tasks = tasks.where(sa.tuple_(Task.org, Task.name).in_(families))
+    else:
+        tasks = tasks.where(
+            Task.task_id.in_(sa.select(Trial.task_id))
+            | Task.task_id.in_(
+                sa.select(JobSubmission.task_id).where(
+                    JobSubmission.kind == HARBOR_RUN_KIND
+                )
+            )
+        )
+    rows = (await session.execute(tasks)).all()
+    if rows:
+        await session.execute(
+            sa.insert(ScoreRefreshQueue),
+            [{"task_org": org, "task_name": name} for org, name in rows],
+        )
+    return len(rows)
+
+
 async def unknown_tool_names(
     session: AsyncSession, families: Sequence[tuple[str, str]] | None = None
 ) -> list[tuple[str, str, int]]:

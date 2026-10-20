@@ -22,6 +22,37 @@ SOURCES = {
         "trial_id, dimension, criterion_id, score, passed, status, error",
     ),
 }
+#: Existing sources whose UPDATE trigger now also watches what the values read: tool
+#: classes read agent_name, and a trace's revision reads the digest and output dir.
+WIDENED = {
+    "trials": (
+        "SELECT t.org, t.name FROM changed c JOIN tasks t ON t.task_id = c.task_id",
+        "trial_id, job_id, task_id, task_digest, exception_type, started_at,"
+        " finished_at, cost_usd, n_input_tokens, n_cache_tokens, n_output_tokens,"
+        " harbor_payload, evaluation_config, evaluation_config_digest",
+        ", agent_name, artifacts_digest",
+    ),
+    "job_submissions": (
+        "SELECT t.org, t.name FROM changed c JOIN tasks t ON t.task_id = c.task_id"
+        " UNION SELECT t.org, t.name FROM changed c"
+        " JOIN trials r ON r.job_id = c.job_id"
+        " JOIN tasks t ON t.task_id = r.task_id",
+        "job_id, kind, task_id, status, submitted_by, submitted_at, started_at,"
+        " purged_at, retry_of_job_id, retry_of_trial_id, source_agent_job_id",
+        ", output_dir",
+    ),
+}
+
+
+def _update_trigger(table: str, families: str, watched: str) -> None:
+    """Replace one source's UPDATE trigger with this watched column list."""
+    op.execute(f"DROP TRIGGER score_refresh_update ON {table}")
+    op.execute(
+        f"CREATE TRIGGER score_refresh_update AFTER UPDATE ON {table} REFERENCING"
+        " OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows FOR EACH STATEMENT"
+        " EXECUTE FUNCTION queue_score_refresh("
+        f"'{families.replace("'", "''")}', '{watched}')"
+    )
 
 
 def upgrade() -> None:
@@ -57,6 +88,8 @@ def upgrade() -> None:
                 f"ON {table} REFERENCING {transition} FOR EACH STATEMENT "
                 f"EXECUTE FUNCTION queue_score_refresh('{argument}', '{watched}')"
             )
+    for table, (families, watched, added) in WIDENED.items():
+        _update_trigger(table, families, watched + added)
     # After the triggers, so a family first written mid-migration is queued either way.
     op.execute(
         "INSERT INTO score_refresh_queue(task_org, task_name) "
@@ -70,6 +103,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop only the derived values and the two triggers that fed them."""
+    for table, (families, watched, _added) in WIDENED.items():
+        _update_trigger(table, families, watched)
     for table in SOURCES:
         for event in ("insert", "update", "delete"):
             op.execute(f"DROP TRIGGER score_refresh_{event} ON {table}")

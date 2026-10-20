@@ -164,3 +164,21 @@ async def test_tool_names_without_a_class_row_are_listed_but_do_not_fail(
     out = capsys.readouterr().out
     assert "unknown_tool harness=codex name=mystery_tool trials=1" in out
     assert "apply_patch" not in out
+
+
+async def test_requeue_queues_each_named_family_without_checking(
+    session, users, monkeypatch, capsys
+):
+    """After a TOOL_CLASSES or registry edit, `--requeue` re-projects the families."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    await _trial(session, await _group(session, benchmark, tasks), task, reward=0.5)
+    await project_family(session, task.org, task.name)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    family = f"{task.org}/{task.name}"
+    assert await _run(session, monkeypatch, "--family", family, "--requeue") == 0
+    assert "requeued_families 1" in capsys.readouterr().out
+    queued = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    assert set(queued.all()) == {(task.org, task.name)}

@@ -195,3 +195,25 @@ async def test_trace_projection_and_criterion_writes_queue_the_family(session, u
         sa.delete(TrialCriterionResult).where(TrialCriterionResult.criterion_id == "c1")
     )
     assert set(await _queued(session)) == {(task.org, task.name)}
+
+
+@pytest.mark.parametrize(
+    ("table", "values"),
+    [
+        (Trial, {"agent_name": "grok-build"}),
+        (Trial, {"artifacts_digest": "sha256:" + "a" * 64}),
+        (JobSubmission, {"output_dir": "gs://bucket/jobs/elsewhere"}),
+    ],
+)
+async def test_columns_the_stored_metric_values_read_queue_on_update(
+    session, users, table, values
+):
+    """Tool classes read agent_name and a trace's revision reads the digest and dir."""
+    task, _group_row, job, trial = await _seeded(session)
+    key = table.trial_id if table is Trial else table.job_id
+    await session.execute(
+        sa.update(table)
+        .where(key == (trial.trial_id if table is Trial else job.job_id))
+        .values(**values)
+    )
+    assert set(await _queued(session)) == {(task.org, task.name)}
