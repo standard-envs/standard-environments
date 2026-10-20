@@ -598,6 +598,17 @@ def build_parser() -> argparse.ArgumentParser:
     display_backfill.add_argument("--limit", type=int, default=100)
     display_backfill.add_argument("--drain", action="store_true")
     display_backfill.add_argument("--dry-run", action="store_true")
+    score_check = sub.add_parser(
+        "score-projection-check",
+        help="Compare stored trial and job outcomes with a fresh projection.",
+    )
+    score_check.add_argument(
+        "--family",
+        action="append",
+        default=None,
+        metavar="ORG/NAME",
+        help="Check only this task family (repeatable); default every family.",
+    )
     pricing_backfill = sub.add_parser(
         "pricing-backfill",
         help="Price stored tokens of uncosted trials as their Harbor adapter does.",
@@ -3806,6 +3817,48 @@ async def _run_display_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_score_projection_check(args: argparse.Namespace) -> int:
+    """Print every stored outcome field that differs from its source rows; exit 1
+    on a difference or a family still queued, so a reader switch waits for both."""
+    from ge_api.services.score_projection import projection_differences
+
+    families = None
+    if args.family:
+        families = []
+        for family in args.family:
+            org, slash, name = family.partition("/")
+            if not slash or not org or not name:
+                print(
+                    f"error: --family must be ORG/NAME, got {family}", file=sys.stderr
+                )
+                return 2
+            families.append((org, name))
+    async with session_scope() as session:
+        if families is not None:
+            known = set(
+                (
+                    await session.execute(
+                        sa.select(Task.org, Task.name)
+                        .where(sa.tuple_(Task.org, Task.name).in_(families))
+                        .distinct()
+                    )
+                ).all()
+            )
+            if unknown := [
+                f"{org}/{name}" for org, name in families if (org, name) not in known
+            ]:
+                print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
+                return 2
+        differences, skipped = await projection_differences(session, families)
+    for difference in differences:
+        print(
+            f"{difference.table} {difference.key} {difference.field}: "
+            f"stored={difference.stored!r} expected={difference.expected!r}"
+        )
+    print(f"differences {len(differences)} skipped_queued_families {skipped}")
+    return 1 if differences or skipped else 0
+
+
 async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
     """Save trace metrics for finished trials whose saved copy is missing or old."""
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
@@ -5057,6 +5110,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_display_backfill(args)
         if args.command == "trace-metrics-backfill":
             return await _run_trace_metrics_backfill(args)
+        if args.command == "score-projection-check":
+            return await _run_score_projection_check(args)
         if args.command == "pricing-backfill":
             return await _run_pricing_backfill(args)
         if args.command == "task-runtime-backfill":

@@ -424,7 +424,7 @@ covers:
 
 # Run Submission and Durable Run Groups
 
-Worker schema readiness now expects comparison-read migration `f62c8a1d93b0`; the runtime constant and single Alembic head are checked together before release.
+Worker schema readiness now expects stored-outcome migration `a7c3e9b14d20` (previously comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
 
 ## Inline launch presentation
 

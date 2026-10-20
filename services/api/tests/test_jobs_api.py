@@ -45,6 +45,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Task,
     Trial,
+    TrialReward,
     UserCredential,
 )
 from ge_api.deps import get_api_config, get_harness_registry
@@ -4252,6 +4253,9 @@ async def test_a_succeeded_regrade_names_the_trial_it_graded(
         finished_at=datetime.now(UTC),
     )
     session.add(regraded)
+    await session.flush()
+    # A succeeded regrade records its grade, as ingest does.
+    session.add(TrialReward(trial_id=regraded.trial_id, dimension="reward", value=0.5))
     replacement.status = RunStatus.SUCCEEDED
     replacement.finished_at = datetime.now(UTC)
     await session.flush()
@@ -4299,6 +4303,8 @@ async def test_a_succeeded_regrade_names_the_trial_it_graded(
         finished_at=regraded.finished_at,
     )
     session.add(newest)
+    await session.flush()
+    session.add(TrialReward(trial_id=newest.trial_id, dimension="reward", value=0.7))
     newer_job.status = RunStatus.SUCCEEDED
     newer_job.finished_at = replacement.finished_at
     # Separate requests in production; one test transaction gives both one now().
@@ -4316,6 +4322,50 @@ async def test_a_succeeded_regrade_names_the_trial_it_graded(
         f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
     )
     assert after_purge.json()["grading_retry_trial_id"] == str(regraded.trial_id)
+
+    # A regrade whose job succeeded but whose grader gave up replaces nothing: the
+    # page keeps the last complete grade, as the counts do (PR 1135).
+    errored = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    assert errored.status_code == 202, errored.text
+    errored_job = await session.get(JobSubmission, errored.json()["job_id"])
+    assert errored_job is not None
+    session.add(Job(job_id=errored_job.job_id, harbor_payload={}, n_total_trials=1))
+    gave_up = Trial(
+        trial_id=uuid4(),
+        job_id=errored_job.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+        finished_at=datetime.now(UTC),
+    )
+    session.add(gave_up)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=gave_up.trial_id,
+            dimension="reward",
+            value=None,
+            status="errored",
+            error="judge timed out",
+            kind="aggregate",
+            attempts=3,
+        )
+    )
+    errored_job.status = RunStatus.SUCCEEDED
+    errored_job.submitted_at = newer_job.submitted_at + timedelta(seconds=1)
+    await session.flush()
+    after_error = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert after_error.json()["grading_retry_trial_id"] == str(regraded.trial_id)
 
 
 async def test_a_nonretryable_grading_replacement_no_longer_blocks_a_new_regrade(
