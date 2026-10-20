@@ -5,7 +5,9 @@ description: "Editing a repository benchmark's skill, template and instruction p
 status: draft
 tags: [repo-sources, custom-benchmark, authoring, skill-overlay]
 sources:
+  - resource: "services/api/src/ge_api/services/prompt_discovery.py"
   - resource: "services/api/src/ge_api/services/prompt_workspaces.py"
+  - resource: "services/api/src/ge_api/services/prompt_task_listing.py"
   - resource: "services/api/src/ge_api/routers/prompt_workspaces.py"
   - resource: "web/src/components/prompts-workspace.tsx"
 verified:
@@ -25,7 +27,10 @@ related:
   - "okf/datasets/custom-benchmarks.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/services/prompt_discovery.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/services/prompt_task_listing.py"
+  - "services/api/src/ge_api/prompt_listing_limits.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
   - "services/api/src/ge_api/services/skill_refinement_drafts.py"
@@ -42,12 +47,16 @@ covers:
   - "services/api/tests/test_prompt_pull_requests_api.py"
   - "web/src/app/(app)/github/callback/page.tsx"
   - "services/api/tests/test_prompt_workspaces_api.py"
+  - "services/api/tests/test_prompt_instruction_saves_api.py"
+  - "services/api/tests/test_prompt_discovery.py"
+  - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
   - "web/src/components/prompts-workspace.test.tsx"
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
   - "web/src/data/prompt-workspaces-selection.ts"
+  - "web/src/components/prompts-workspace-view-hooks.ts"
   - "web/src/data/prompt-workspaces.test-support.ts"
 ---
 
@@ -79,7 +88,64 @@ set's `ge.toml`, the set its import came from (`repo-imports.md`), so two plugin
 one repository list their own prompts. `GET /custom-benchmarks/{id}/prompts` reads the
 tree at the benchmark's imported commit once, through the source's access check, and returns
 each skill folder with its files, the template files no skill folder holds, and each
-member task's `instruction.md`. Without `[prompts]` only the instructions are listed.
+member task's executable instructions from its imported bundle. Harbor's shared
+`declared_instruction_paths` helper uses the steps named in `task.toml`, or the root
+`instruction.md` when no steps are declared; other step-shaped files are excluded.
+Task QA uses the same declared instruction list. Without `[prompts]` only
+instructions are listed.
+Listing uses the authorized task-manifest reader; missing tasks return 404 and
+unavailable or invalid task manifests return 409 through shared error translation.
+Complete prompt listings admit at most two requests per user and four per API
+process for prompt listings; excess concurrent work returns
+429 with `Retry-After: 30`. Admission is process-local; additional API processes
+would each enforce their own limits.
+Listing refuses with 409 above 1,000 member tasks, including members that share a
+manifest, or 128 MiB plus eight probe bytes of aggregate manifest/config transfer. The
+member query reads at most 1,001 rows to detect excess before authorizing or reading
+manifest objects. The `prompt_task_listing.py` service owns member enumeration,
+instruction-path projection and draft inspection. It passes the prompt listing
+byte allowance to the generic task-manifest reader. By default, the generic reader
+has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
+Unique digests are fetched once, at most eight at a time, and each
+batch reserves its maximum transfer before starting; later batches shrink to fit
+the remaining allowance. Over-budget bytes are refused before manifest decoding.
+These limits return no partial instruction selection and apply to every caller
+of the shared repository listing service. A cancelled listing retains admission until its active storage reads and
+manifest decoder threads finish, including repeated cancellation.
+Task configuration reads verify their content addresses, obey Harbor's 1 MiB
+per-file cap, and share the aggregate transfer budget and a digest cache. They run
+in batches of at most eight, reserving each file's size plus one probe byte before
+transfer and refunding unused probe bytes after verification.
+Base and draft-revision manifests share the same request budget and digest cache;
+draft inspection reuses the verified base entries instead of reading them again.
+Listing fetches current draft revision metadata in one SQL query before storage
+reads, then prefetches revision manifests before task configurations.
+Listing rows use those cached objects, preserving folder order without concurrent
+operations on the SQLAlchemy session.
+The normal draft-inspection API retains its own fetch when no listing entries are supplied.
+The `prompt_discovery.py` service owns detached source reads and source identity.
+It also exposes workspace-facing repository reads and converts saved picks to
+executable prompts. `prompt_workspaces.py` retains compatible imports for existing
+callers.
+Prompts GET and PUT picks prepare detached source/import inputs,
+end their read transaction explicitly, then authorize and fetch GitHub reports and trees
+without a DB session. Database synchronization re-reads and validates those inputs,
+then applies authorized renames and legacy import naming in the caller's transaction.
+PUT picks takes its source advisory lock after GitHub completes, then holds a shared
+benchmark-link row lock while refreshing and validating the source/import and saving.
+A source or import changed during GitHub reads returns 409 without changing picks.
+`PUT picks` uses the same process and per-user admission as remote prompt discovery.
+It takes a slot before reading the GitHub tree or blobs. If no slot is available, it
+returns 429 with `Retry-After: 30` and leaves saved picks unchanged.
+Discovery returns its files with the exact import and normalized configured roots
+it applied. A benchmark source lock serializes picked-root changes before workspace
+locks. Shared helpers never commit caller-owned writes.
+Reads, saves and discards reject instruction paths absent from the imported task's
+declarations. Rebasing preserves only instructions declared by the replacement
+task; retaining a retired step file does not carry its old edit onto the new import.
+Listing authorizes all member tasks in one query before fetching manifests. It
+reads each unique digest once in batches of at most eight, retaining manifest
+validation and keeping database-session operations outside concurrent reads.
 
 The owner may pick the prompts instead (Pick prompts on the tab). `GET
 /custom-benchmarks/{id}/prompts/tree` lists the commit's folders and files; `PUT
@@ -134,9 +200,14 @@ or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
 the caller's upload slots, as the file and overlay routes do, because each task's
 bundle is read and rewritten. In the Prompts tab a checkbox on the "Task instructions"
-heading ticks every listed task or clears them all, half-ticked when only some are
-ticked. The edit form starts folded behind an "Edit selected instructions · N" toggle
+heading ticks each task with a declared root instruction or clears the selection,
+half-ticked when only some eligible tasks are ticked. The edit form starts folded
+behind an "Edit selected instructions · N" toggle
 and opens on a paper card; text typed there survives closing it.
+The bulk route edits task roots, so the checkbox and saved selection include only
+tasks whose declared instruction paths contain the root path; step-only instructions stay
+available through their individual Open controls. Listings without `instruction_paths`
+keep the legacy root-only fallback.
 
 ## Running the edits
 
@@ -154,7 +225,7 @@ prompts. An editor holding an unsaved draft says so when its file changes undern
 (a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
 pull-request redirect. The tab stays mounted (hidden) once opened, so switching to Tasks,
 Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
-save from another tab raises that warning before Save. Each user's ticks (the files open to edit and the tasks picked for a bulk edit) are kept per benchmark in `prompt_workspace_views`, keyed `(user_id, benchmark_id)`: the listing returns the caller's own `view`, and `PUT /custom-benchmarks/{id}/prompts/view` replaces it on every change, one save in flight at a time with only the latest state sent next, so the ticks come back in any browser or on any port. Ticks a browser kept in local storage before 2026-10-17 (`ge.prompts.open.<benchmark id>`) are not imported: that key names no user, so any identity on the same origin could have claimed them. A remembered file or task the benchmark no longer lists is dropped against the first listing fetched on that visit (not a cached one), and later listings leave open editors alone, so a refetch never unmounts an unsaved draft. The workspace remounts per benchmark, so no open file or draft carries into another one. The arms' key includes the imported commit, so a newer import
+save from another tab raises that warning before Save. Each user's ticks (the files open to edit and the tasks picked for a bulk edit) are kept per benchmark in `prompt_workspace_views`, keyed `(user_id, benchmark_id)`: the listing returns the caller's own `view`, and `PUT /custom-benchmarks/{id}/prompts/view` replaces it on every change, one save in flight at a time with only the latest state sent next, so the ticks come back in any browser or on any port. Ticks a browser kept in local storage before 2026-10-17 (`ge.prompts.open.<benchmark id>`) are not imported: that key names no user, so any identity on the same origin could have claimed them. Remembered files and tasks are checked against fresh listings, never the cache. A refreshed saved view replaces settled ticks, while any editor holding unsaved text remains mounted until saved or discarded. The workspace remounts per benchmark, so no open file or draft carries into another one. The arms' key includes the imported commit, so a newer import
 drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
 launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
 its reason, until a skill file or an instruction is edited and one task is included;
@@ -214,7 +285,13 @@ cannot write to …", and nothing points at the objects already written.
 
 [Task QA](task-qa.md) can propose selected prompt edits for admin review. Instruction
 read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` as
-well as the root instruction. Resetting one path preserves the other step edits.
+well as the root instruction. The task rail offers root Open only when that root
+is listed; step-only tasks retain their individual step Open actions.
+Resetting one path preserves the other step edits.
+Instruction saves and QA approvals compare every draft file with the committed
+bundle to detect a complete reset, including tasks with no root instruction.
+The listing's `other_changes` keeps its existing non-root file contract, so edited
+step instructions remain visible there until they are reset.
 Rebasing onto a newer import carries edits only to instruction paths still present;
 removed step instructions are dropped instead of blocking workspace synchronization.
 Approved QA comparisons freeze the exact draft revisions and show every prompt
@@ -223,8 +300,9 @@ Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
 and sanitized 502 transport errors; neither router imports the other.
 
 Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
-operations for import rebasing and revision/change inspection. Workspace routes
-use those same operations; synchronization and file comparison remain in one place.
+operations for import rebasing and revision/change inspection. Draft inspection
+lives in `prompt_task_listing.py`; `prompt_workspaces.py` retains its public import.
+Workspace routes use the same synchronization and file comparison operations.
 Refinement provenance snapshots also synchronize through this public operation.
 Reviewed skill handoffs batch declared file edits from the authorized repository
 snapshot while keeping the workspace lock through validation and persistence.

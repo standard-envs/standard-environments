@@ -38,8 +38,10 @@ from ge_api.services.prompt_workspaces import (
     clear_picks,
     discard_prompt_file,
     edit_instructions,
+    fetch_repo_read,
     list_prompts,
     load_base,
+    prepare_repo_read,
     prompt_tree,
     push_pull_request,
     read_prompt_file,
@@ -83,7 +85,7 @@ async def _capped_body(request: Request) -> bytes:
 @router.get(
     "/{benchmark_id}/prompts",
     response_model=PromptListingRead,
-    responses=_ERRORS,
+    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
     summary="The prompts a repository benchmark's repository declares",
 )
 async def read_prompts(
@@ -96,7 +98,12 @@ async def read_prompts(
     """Skill folders and template files at the imported commit, and each task's
     instruction, with the workspace's edits marked."""
     try:
-        listing = await list_prompts(session, storage, principal, benchmark_id, github)
+        prepared = await prepare_repo_read(session, principal, benchmark_id)
+        await session.commit()
+        fetched = await fetch_repo_read(prepared, github)
+        listing = await list_prompts(
+            session, storage, principal, benchmark_id, github, prepared=fetched
+        )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
@@ -290,7 +297,7 @@ async def read_tree(
 @router.put(
     "/{benchmark_id}/prompts/picks",
     response_model=PromptPicks,
-    responses=_ERRORS,
+    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
     summary="Pick the prompts this benchmark edits, in place of ge.toml",
 )
 async def put_picks(
@@ -303,7 +310,14 @@ async def put_picks(
 ) -> PromptPicks:
     """Skill folders and files of the imported commit; each must exist there."""
     try:
-        await set_picks(session, storage, principal, benchmark_id, github, body)
+        prepared = await prepare_repo_read(
+            session, principal, benchmark_id, writable=True
+        )
+        await session.commit()
+        fetched = await fetch_repo_read(prepared, github)
+        await set_picks(
+            session, storage, principal, benchmark_id, github, body, prepared=fetched
+        )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()

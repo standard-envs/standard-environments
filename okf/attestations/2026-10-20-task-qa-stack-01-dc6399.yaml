@@ -1,0 +1,64 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: reread
+  status: pass
+  method: "Read the changed instruction discovery, repository authorization, listing budgets, prompt UI, and QA compatibility code against the changed sections; no runtime approval, shared QA selection, or comparison changes are claimed."
+  details: "Document declared executable instructions, detached Prompts discovery, bounded task manifest reads, and refreshed editor ticks."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: reread
+  status: pass
+  method: "Read the changed instruction discovery, repository authorization, listing budgets, prompt UI, and QA compatibility code against the changed sections; no runtime approval, shared QA selection, or comparison changes are claimed."
+  details: "Document declared executable instructions, detached Prompts discovery, bounded task manifest reads, and refreshed editor ticks."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: reread
+  status: pass
+  method: "Read the changed instruction discovery, repository authorization, listing budgets, prompt UI, and QA compatibility code against the changed sections; no runtime approval, shared QA selection, or comparison changes are claimed."
+  details: "Document declared executable instructions, detached Prompts discovery, bounded task manifest reads, and refreshed editor ticks."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: reread
+  status: pass
+  method: "Read the changed instruction discovery, repository authorization, listing budgets, prompt UI, and QA compatibility code against the changed sections; no runtime approval, shared QA selection, or comparison changes are claimed."
+  details: "Document declared executable instructions, detached Prompts discovery, bounded task manifest reads, and refreshed editor ticks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff: it adds instruction_paths and prompt listing 429 responses only; these dependent notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff: it adds instruction_paths and prompt listing 429 responses only; these dependent notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff: it adds instruction_paths and prompt listing 429 responses only; these dependent notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff: it adds instruction_paths and prompt listing 429 responses only; these dependent notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff: it adds instruction_paths and prompt listing 429 responses only; these dependent notes were not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-20T19:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff: it adds instruction_paths and prompt listing 429 responses only; these dependent notes were not re-read."

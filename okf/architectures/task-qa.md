@@ -514,6 +514,12 @@ draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
 
+Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
+in the imported `task.toml`, or the root instruction when no steps are declared.
+Repository and My Tasks pickers exclude undeclared step-shaped files. Repository
+discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
+the generic task-manifest reader retains its per-object cap without that listing policy.
+
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.

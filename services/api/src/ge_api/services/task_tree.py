@@ -19,7 +19,8 @@ of a request that takes a minute and looks like a hang.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from uuid import UUID
 
@@ -41,6 +42,9 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import read_entry
+
+MAX_CONCURRENT_MANIFEST_READS = 8
 
 
 class TaskTreeError(Exception):
@@ -146,18 +150,58 @@ def _decode_entries(
     return entries
 
 
+def _manifest_capacity_error() -> TaskTreeUnavailable:
+    """Refuse an aggregate transfer without returning partial manifests."""
+    return TaskTreeUnavailable(
+        "Task manifest reads exceed synchronous transfer capacity"
+    )
+
+
+async def _read_manifest(
+    storage: ObjectStorage, digest: str, subject: str, max_bytes: int
+) -> tuple[tuple[LayerEntry, ...], int]:
+    """Read and validate one manifest within its reserved transfer allowance."""
+    try:
+        raw = await storage.get_prefix(digest, max_bytes + 1)
+    except (FileNotFoundError, OSError) as exc:
+        raise TaskTreeUnavailable(f"{subject} bundle is unavailable") from exc
+    if max_bytes < MAX_MANIFEST_BYTES and len(raw) > max_bytes:
+        raise _manifest_capacity_error()
+    entries = await asyncio.to_thread(_decode_entries, raw, digest, subject)
+    return entries, len(raw)
+
+
 async def read_manifest(
     storage: ObjectStorage, digest: str, *, subject: str = "task"
 ) -> tuple[LayerEntry, ...]:
     """The verified entries of the layer manifest at *digest*; *subject* names
     the tree in errors."""
+    entries, _ = await _read_manifest(storage, digest, subject, MAX_MANIFEST_BYTES)
+    return entries
+
+
+async def _read_manifest_batch(
+    storage: ObjectStorage, digests: list[str], max_bytes: int
+) -> list[tuple[tuple[LayerEntry, ...], int] | BaseException]:
+    """Read one bounded batch of immutable manifests and drain its decoder threads."""
+    return await _drain_reads(
+        [_read_manifest(storage, digest, "task", max_bytes) for digest in digests]
+    )
+
+
+async def _drain_reads[T](reads: Sequence[Awaitable[T]]) -> list[T | BaseException]:
+    """Drain active reads before cancellation frees admission, even if repeated."""
+    batch = asyncio.gather(*reads, return_exceptions=True)
     try:
-        # One byte past the cap, so an oversized object is refused without
-        # transferring it whole (a legacy tarball digest included).
-        raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
-    except (FileNotFoundError, OSError) as exc:
-        raise TaskTreeUnavailable(f"{subject} bundle is unavailable") from exc
-    return await asyncio.to_thread(_decode_entries, raw, digest, subject)
+        return await asyncio.shield(batch)
+    except asyncio.CancelledError:
+        while not batch.done():
+            try:
+                await asyncio.shield(batch)
+            except asyncio.CancelledError:
+                continue
+        batch.result()
+        raise
 
 
 async def read_visible_task_manifest(
@@ -175,6 +219,136 @@ async def read_visible_task_manifest(
     if task.archive_digest is None:
         raise TaskTreeUnavailable("task bundle is indexed but absent from storage")
     return await read_manifest(storage, task.archive_digest)
+
+
+@dataclass
+class ManifestReadBudget:
+    """Cache verified manifests and files within an optional transfer allowance."""
+
+    remaining: int | None = None
+    manifests: dict[str, tuple[LayerEntry, ...]] = field(default_factory=dict)
+    files: dict[str, bytes] = field(default_factory=dict)
+
+    async def read_file(
+        self, storage: ObjectStorage, entry: LayerEntry, *, max_bytes: int
+    ) -> bytes:
+        """Read and cache verified file bytes within this transfer allowance."""
+        assert entry.digest is not None and entry.size is not None
+        if entry.size > max_bytes:
+            raise TaskTreeUnavailable(f"task file {entry.path} exceeds its size cap")
+        if entry.digest not in self.files:
+            if self.remaining is not None and entry.size + 1 > self.remaining:
+                raise _manifest_capacity_error()
+            if self.remaining is not None:
+                self.remaining -= entry.size + 1
+            try:
+                raw = await read_entry(storage, entry, cap=max_bytes)
+            except (OSError, ValueError) as exc:
+                raise TaskTreeUnavailable(
+                    f"task file {entry.path} is unavailable or corrupt"
+                ) from exc
+            if self.remaining is not None:
+                self.remaining += entry.size + 1 - len(raw)
+            self.files[entry.digest] = raw
+        raw = self.files[entry.digest]
+        if len(raw) > max_bytes:
+            raise TaskTreeUnavailable(f"task file {entry.path} exceeds its size cap")
+        if len(raw) != entry.size:
+            raise TaskTreeUnavailable(
+                f"task file {entry.path} does not match its recorded size"
+            )
+        return raw
+
+    async def read_files(
+        self,
+        storage: ObjectStorage,
+        entries: Sequence[LayerEntry],
+        *,
+        max_bytes: int,
+    ) -> None:
+        """Prefetch unique files in batches that fit the reserved transfer allowance."""
+        unique = {
+            entry.digest: entry for entry in entries if entry.digest not in self.files
+        }
+        pending = list(unique.values())
+        start = 0
+        while start < len(pending):
+            batch = pending[start : start + MAX_CONCURRENT_MANIFEST_READS]
+            if self.remaining is not None:
+                while (
+                    len(batch) > 1
+                    and sum((entry.size or 0) + 1 for entry in batch) > self.remaining
+                ):
+                    batch.pop()
+            results = await _drain_reads(
+                [self.read_file(storage, entry, max_bytes=max_bytes) for entry in batch]
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+            start += len(batch)
+        for entry in entries:
+            await self.read_file(storage, entry, max_bytes=max_bytes)
+
+    async def read(
+        self, storage: ObjectStorage, digests: Sequence[str]
+    ) -> dict[str, tuple[LayerEntry, ...]]:
+        """Read uncached digests within the remaining aggregate transfer allowance."""
+        unique = [
+            digest for digest in dict.fromkeys(digests) if digest not in self.manifests
+        ]
+        start = 0
+        while start < len(unique):
+            count = MAX_CONCURRENT_MANIFEST_READS
+            if self.remaining is not None:
+                if self.remaining <= 1:
+                    raise _manifest_capacity_error()
+                count = min(count, max(1, self.remaining // (MAX_MANIFEST_BYTES + 1)))
+            batch = unique[start : start + count]
+            allowance = MAX_MANIFEST_BYTES
+            if self.remaining is not None:
+                allowance = min(allowance, self.remaining // len(batch) - 1)
+            results = await _read_manifest_batch(storage, batch, allowance)
+            for digest, result in zip(batch, results, strict=True):
+                if isinstance(result, BaseException):
+                    raise result
+                entries, size = result
+                if self.remaining is not None:
+                    self.remaining -= size
+                self.manifests[digest] = entries
+            start += len(batch)
+        return {digest: self.manifests[digest] for digest in digests}
+
+
+async def read_visible_task_manifests(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> dict[UUID, tuple[LayerEntry, ...]]:
+    """Authorize tasks in one query, then read unique manifests in bounded batches."""
+    if not task_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(Task.task_id, Task.archive_digest).where(
+            Task.task_id.in_(task_ids), visible_to(principal)
+        )
+    )
+    digests = {task_id: digest for task_id, digest in rows}
+    for task_id in task_ids:
+        if task_id not in digests:
+            raise TaskTreeNotFound(f"no task {task_id}")
+        if digests[task_id] is None:
+            raise TaskTreeUnavailable("task bundle is indexed but absent from storage")
+    valid_digests = {
+        task_id: digest for task_id, digest in digests.items() if digest is not None
+    }
+    manifests = await (budget or ManifestReadBudget()).read(
+        storage, list(valid_digests.values())
+    )
+    return {task_id: manifests[digest] for task_id, digest in valid_digests.items()}
 
 
 async def read_task_tree(

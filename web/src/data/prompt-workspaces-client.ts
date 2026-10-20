@@ -35,6 +35,7 @@ const listingWireSchema = z.object({
       name: z.string(),
       folder: z.string(),
       path: z.string(),
+      instruction_paths: z.array(z.string()).optional(),
       edited: z.boolean(),
       draft_id: z.string().uuid().nullable(),
       revision_id: z.string().uuid().nullable(),
@@ -78,12 +79,19 @@ export interface PromptTask {
   readonly name: string;
   readonly folder: string;
   readonly path: string;
+  /** Executable root and single-step instruction files in the imported bundle. */
+  readonly instructionPaths: readonly string[];
   readonly edited: boolean;
   readonly draftId: string | null;
   /** The draft's current revision, which a launch names to run it. */
   readonly revisionId: string | null;
   /** Files besides the instruction that the draft changes, such as its grader. */
   readonly otherChanges: readonly string[];
+}
+
+/** Whether a task declares its root instruction as an executable path. */
+export function hasDeclaredRootInstruction(task: PromptTask): boolean {
+  return task.instructionPaths.includes(task.path);
 }
 
 /** What a benchmark's repository declares as prompts at the imported commit. */
@@ -198,6 +206,7 @@ export async function fetchPromptListing(
       name: task.name,
       folder: task.folder,
       path: task.path,
+      instructionPaths: task.instruction_paths ?? [task.path],
       edited: task.edited,
       draftId: task.draft_id,
       revisionId: task.revision_id,

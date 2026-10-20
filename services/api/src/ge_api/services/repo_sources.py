@@ -24,6 +24,7 @@ from ge_core.github_app import (
     GithubFileMissing,
     GithubInstallationGone,
     GithubRepositoryUnavailable,
+    Repository,
     TreeEntry,
 )
 from ge_core.ports.identity import Principal
@@ -44,6 +45,7 @@ __all__ = [
     "RepoSourceRefused",
     "add_repo_source",
     "authorize_source",
+    "authorize_source_access",
     "connect_github",
     "delete_repo_source",
     "list_repo_sources",
@@ -254,11 +256,10 @@ class SourceUnavailable(RuntimeError):
         self.status = status
 
 
-async def authorize_source(
-    session: AsyncSession, source: RepoSource, github: GithubApp
-) -> str:
-    """A read token for *source* once GitHub confirms its owner may still read it, with
-    a rename or new default branch since refreshed; `SourceUnavailable` otherwise."""
+async def authorize_source_access(
+    source: RepoSource, github: GithubApp
+) -> tuple[str, Repository]:
+    """Authorize the repository owner through GitHub without database access."""
     try:
         token = await github.installation_token(
             source.installation_id, source.github_repo_id
@@ -273,6 +274,14 @@ async def authorize_source(
             "no-access",
             f"the owner no longer has access to {source.full_name} on GitHub",
         )
+    return token, repository
+
+
+async def authorize_source(
+    session: AsyncSession, source: RepoSource, github: GithubApp
+) -> str:
+    """Authorize source access and persist an authorized rename in this transaction."""
+    token, repository = await authorize_source_access(source, github)
     if (repository.full_name, repository.default_branch) != (
         source.full_name,
         source.default_branch,

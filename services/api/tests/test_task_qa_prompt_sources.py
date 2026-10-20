@@ -88,6 +88,9 @@ async def test_draft_prompt_citation_survives_edit_or_approval(
     )
     file = tmp_path / "cited-prompt" / relative
     file.parent.mkdir(parents=True, exist_ok=True)
+    if relative.startswith("steps/"):
+        config = tmp_path / "cited-prompt" / "task.toml"
+        config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
     secret = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
     file.write_text("Retained private prompt " + secret)
     task.archive_digest = (

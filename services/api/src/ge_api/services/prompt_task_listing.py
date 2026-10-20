@@ -1,0 +1,292 @@
+"""Project imported members and draft instructions into prompt listing rows."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Row
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api import prompt_listing_limits as listing_limits
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    DraftRevision,
+    PromptWorkspace,
+    PromptWorkspaceDraft,
+    RepoImportTask,
+    Task,
+    TaskDraft,
+)
+from ge_api.prompt_workspace_schemas import PromptTaskRead
+from ge_api.services.prompt_discovery import WorkspaceBase, WorkspaceInvalid
+from ge_api.services.task_tree import (
+    ManifestReadBudget,
+    TaskTreeUnavailable,
+    read_visible_task_manifests,
+)
+from ge_core.bundle import bundle_entries, is_instruction_path
+from ge_core.harbor.task_instruction import (
+    MAX_TASK_TOML_BYTES,
+    declared_instruction_paths,
+)
+from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import ManifestTree
+
+#: The root instruction used when a task declares no steps.
+INSTRUCTION_FILE = "instruction.md"
+
+
+async def instruction_paths(
+    storage: ObjectStorage,
+    entries: tuple[LayerEntry, ...],
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> list[str]:
+    """The executable instructions declared by this verified task manifest."""
+    files = {}
+    config = next((entry for entry in entries if entry.path == "task.toml"), None)
+    if config is not None and not config.directory:
+        files[config.path] = await (budget or ManifestReadBudget()).read_file(
+            storage, config, max_bytes=MAX_TASK_TOML_BYTES
+        )
+    root = ManifestTree(entries, files).root
+    return sorted(
+        path.as_posix() for path in declared_instruction_paths(root) if path is not None
+    )
+
+
+async def workspace_drafts(
+    session: AsyncSession, workspace: PromptWorkspace | None
+) -> list[PromptWorkspaceDraft]:
+    """The tasks whose instruction the workspace edited, by folder."""
+    if workspace is None:
+        return []
+    rows = await session.scalars(
+        sa.select(PromptWorkspaceDraft)
+        .where(PromptWorkspaceDraft.workspace_id == workspace.workspace_id)
+        .order_by(PromptWorkspaceDraft.path)
+    )
+    return list(rows)
+
+
+async def task_rows(
+    session: AsyncSession, base: WorkspaceBase, *, limit: int | None = None
+) -> Sequence[Row[tuple[str, UUID, str, str]]]:
+    """The benchmark's members that the imported commit's folders became, by folder."""
+    return (
+        await session.execute(
+            sa.select(RepoImportTask.path, Task.task_id, Task.org, Task.name)
+            .join(Task, Task.task_id == RepoImportTask.task_id)
+            .join(
+                CustomBenchmarkTask,
+                sa.and_(
+                    CustomBenchmarkTask.task_id == Task.task_id,
+                    CustomBenchmarkTask.benchmark_id == base.benchmark.benchmark_id,
+                ),
+            )
+            .where(
+                RepoImportTask.import_id == base.imported.import_id,
+                RepoImportTask.state == "done",
+            )
+            .order_by(RepoImportTask.path)
+            .limit(limit)
+        )
+    ).all()
+
+
+async def inspect_task_draft(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task_id: UUID,
+    draft_id: UUID,
+    *,
+    base_entries: tuple[LayerEntry, ...] | None = None,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[UUID, list[str]]:
+    """A draft's current revision, and the files besides the instruction where its
+    bundle differs from its task's."""
+    revision_id, changed = await task_draft_changes(
+        session, storage, task_id, draft_id, base_entries=base_entries, budget=budget
+    )
+    # Keep the public non-root file list; QA recognizes step instructions itself.
+    return revision_id, [path for path in changed if path != INSTRUCTION_FILE]
+
+
+async def task_draft_changes(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task_id: UUID,
+    draft_id: UUID,
+    *,
+    base_entries: tuple[LayerEntry, ...] | None = None,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[UUID, list[str]]:
+    """A draft's current revision and every changed file in its task bundle."""
+    draft = await session.get(TaskDraft, draft_id)
+    task = await session.get(Task, task_id)
+    assert draft is not None and task is not None and task.archive_digest is not None
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    assert revision is not None
+    if base_entries is None:
+        base_entries = await bundle_entries(storage, task.archive_digest)
+    revised = (
+        (await budget.read(storage, [revision.manifest_digest]))[
+            revision.manifest_digest
+        ]
+        if budget is not None
+        else await bundle_entries(storage, revision.manifest_digest)
+    )
+    return revision.revision_id, _changed_files(base_entries, revised)
+
+
+def _changed_files(
+    base_entries: tuple[LayerEntry, ...], revised: tuple[LayerEntry, ...]
+) -> list[str]:
+    """Compare verified task entries without fetching either manifest again."""
+    before = {entry.path: entry for entry in base_entries}
+    after = {entry.path: entry for entry in revised}
+    return sorted(
+        path
+        for path in before.keys() | after.keys()
+        if before.get(path) != after.get(path)
+        and not (before.get(path) or after[path]).directory
+    )
+
+
+async def _task_read(
+    storage: ObjectStorage,
+    folder: str,
+    task_id: UUID,
+    name: str,
+    drafts: dict[str, PromptWorkspaceDraft],
+    entries: tuple[LayerEntry, ...],
+    budget: ManifestReadBudget,
+    revisions: dict[UUID, tuple[UUID, str]],
+) -> PromptTaskRead:
+    """One member's listing row, with its draft's revision and other changes."""
+    row = drafts.get(folder)
+    revision_id = None
+    other_changes = []
+    if row is not None:
+        revision_id, digest = revisions[row.draft_id]
+        other_changes = [
+            path
+            for path in _changed_files(entries, budget.manifests[digest])
+            if path != INSTRUCTION_FILE
+        ]
+    paths = await instruction_paths(storage, entries, budget=budget)
+    return PromptTaskRead(
+        task_id=task_id,
+        name=name,
+        folder=folder,
+        path=f"{folder}/{INSTRUCTION_FILE}",
+        instruction_paths=[f"{folder}/{path}" for path in paths],
+        edited=row is not None,
+        draft_id=row.draft_id if row is not None else None,
+        revision_id=revision_id,
+        other_changes=other_changes,
+    )
+
+
+async def instruction_location(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    base: WorkspaceBase,
+    path: str,
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[str, UUID, str] | None:
+    """The folder and task id when *path* is an imported task's instruction file."""
+    folder, _, name = path.rpartition("/")
+    if name != INSTRUCTION_FILE:
+        return None
+    for found, task_id, _, _ in await task_rows(session, base):
+        relative = path.removeprefix(found + "/")
+        if path.startswith(found + "/") and is_instruction_path(relative):
+            manifests = await read_visible_task_manifests(
+                session, storage, principal, [task_id], budget=budget
+            )
+            if relative not in await instruction_paths(
+                storage, manifests[task_id], budget=budget
+            ):
+                raise WorkspaceInvalid(
+                    f"{path} is not an instruction this task declares"
+                )
+            return found, task_id, relative
+    return None
+
+
+async def list_prompt_tasks(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    base: WorkspaceBase,
+    drafts: dict[str, PromptWorkspaceDraft],
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> list[PromptTaskRead]:
+    """List authorized instructions within one shared base/draft manifest budget."""
+    members = await task_rows(
+        session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
+    )
+    if len(members) > listing_limits.MAX_TASK_MANIFESTS:
+        raise TaskTreeUnavailable(
+            "Task manifest listing exceeds synchronous capacity "
+            f"({listing_limits.MAX_TASK_MANIFESTS} tasks); use a smaller benchmark"
+        )
+    budget = budget or ManifestReadBudget(
+        remaining=listing_limits.MAX_MANIFEST_READ_BYTES
+    )
+    draft_ids = [drafts[row[0]].draft_id for row in members if row[0] in drafts]
+    revisions = {
+        draft_id: (revision_id, digest)
+        for draft_id, revision_id, digest in (
+            await session.execute(
+                sa.select(
+                    TaskDraft.draft_id,
+                    DraftRevision.revision_id,
+                    DraftRevision.manifest_digest,
+                )
+                .join(
+                    DraftRevision,
+                    DraftRevision.revision_id == TaskDraft.current_revision_id,
+                )
+                .where(TaskDraft.draft_id.in_(draft_ids))
+            )
+            if draft_ids
+            else []
+        )
+    }
+    assert len(revisions) == len(set(draft_ids))
+    manifests = await read_visible_task_manifests(
+        session, storage, principal, [row[1] for row in members], budget=budget
+    )
+    await budget.read(storage, [digest for _, digest in revisions.values()])
+    await budget.read_files(
+        storage,
+        [
+            entry
+            for entries in manifests.values()
+            for entry in entries
+            if entry.path == "task.toml" and not entry.directory
+        ],
+        max_bytes=MAX_TASK_TOML_BYTES,
+    )
+    return [
+        await _task_read(
+            storage,
+            folder,
+            task_id,
+            f"{org}/{name}",
+            drafts,
+            manifests[task_id],
+            budget,
+            revisions,
+        )
+        for folder, task_id, org, name in members
+    ]

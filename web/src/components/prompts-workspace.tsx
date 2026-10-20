@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
 import {
@@ -9,10 +9,10 @@ import {
   clearPromptPicks,
   discardPromptFile,
   editInstructions,
+  hasDeclaredRootInstruction,
   PromptFileNotText,
   savePromptFile,
   savePromptPicks,
-  savePromptView,
   startPullRequest,
   type InstructionOutcome,
   type PromptFile,
@@ -29,76 +29,10 @@ import {
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
+import { usePromptViewReconciliation, useViewSaver, viewKey } from "./prompts-workspace-view-hooks";
 
 const PANEL = "border-b border-border-soft p-4 text-[13px]";
 
-/** A view as one comparable string, to tell a change from the saved state. */
-const viewKey = (view: PromptView) => JSON.stringify([view.openPaths, view.selectedTaskIds]);
-
-/** Saves the caller's ticks in order: one PUT in flight, then only the latest state, so
- * quick clicks cannot land out of order. Reports the last failure until a save succeeds. */
-function useViewSaver(benchmarkId: string, devUserId: string) {
-  const queryClient = useQueryClient();
-  const pending = useRef<PromptView | null>(null);
-  const inFlight = useRef(false);
-  const mounted = useRef(true);
-  const saved = useRef<PromptView | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  /** Puts *view* in the cached listing, which the next visit seeds from before its fetch. */
-  const cache = useCallback(
-    (view: PromptView) =>
-      queryClient.setQueryData<PromptListing>(
-        promptWorkspaceKeys.listing(devUserId, benchmarkId),
-        (listing) => listing && { ...listing, view: { ...view, saved: true } },
-      ),
-    [benchmarkId, devUserId, queryClient],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    // Written on leaving, not per save: a cache write mid-visit counts as this visit's
-    // fetch and would prune against the cached listing.
-    return () => {
-      mounted.current = false;
-      if (saved.current) cache(saved.current);
-    };
-  }, [cache]);
-  const save = useCallback(
-    (view: PromptView) => {
-      pending.current = view;
-      if (inFlight.current) return;
-      inFlight.current = true;
-      void (async () => {
-        try {
-          for (let next = pending.current; next !== null; next = pending.current) {
-            pending.current = null;
-            try {
-              await savePromptView(benchmarkId, next);
-              setFailure(null);
-              saved.current = next;
-              if (!mounted.current) cache(next);
-              void queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
-            } catch (error) {
-              setFailure(error instanceof Error ? error.message : String(error));
-            }
-          }
-        } finally {
-          inFlight.current = false;
-        }
-      })();
-    },
-    [benchmarkId, cache, queryClient],
-  );
-  return { save, failure };
-}
-
-/** Every path the listing lets an editor open: skill files, templates and instructions. */
-function openablePaths(listing: PromptListing): Set<string> {
-  return new Set([
-    ...listing.skills.flatMap((skill) => skill.files.map((file) => file.path)),
-    ...listing.files.map((file) => file.path),
-    ...listing.tasks.map((task) => task.path),
-  ]);
-}
 const BUTTON =
   "rounded border border-border-soft px-2 py-1 text-[12px] text-muted hover:bg-elev disabled:opacity-50";
 /** A card's one primary action while it can act: the accent fill. */
@@ -134,10 +68,6 @@ function BenchmarkPromptsWorkspace({
   // browser or port. Seeded from the first listing on screen (cached or fresh).
   const [open, setOpen] = useState<readonly string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  /** The server's copy as last seen, so seeding alone never sends a save. */
-  const [baseline, setBaseline] = useState<string | null>(null);
-  /** The user ticked something this visit, so a later listing must not replace it. */
-  const [touched, setTouched] = useState(false);
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
   const markDirty = useCallback((path: string, unsaved: boolean) => {
@@ -150,48 +80,33 @@ function BenchmarkPromptsWorkspace({
     });
   }, []);
   const [picking, setPicking] = useState(false);
-  if (listing.data && baseline === null) {
-    setBaseline(viewKey(listing.data.view));
-    setOpen(listing.data.view.openPaths);
-    setSelected(new Set(listing.data.view.selectedTaskIds));
-  }
-  // The first listing fetched this visit drops ticks it no longer lists; untouched ticks
-  // take its view when saved there, and a failed fetch or an unsaved view changes nothing.
-  const [pruned, setPruned] = useState(false);
-  // Not while fetching: the last visit's saver can write the cache first, which already
-  // counts as fetched after mount.
-  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && !pruned) {
-    const fresh = listing.data;
-    const listed = openablePaths(fresh);
-    const tasks = new Set(fresh.tasks.map((task) => task.taskId));
-    const reseed = !touched && fresh.view.saved ? fresh.view : null;
-    setPruned(true);
-    if (reseed) setBaseline(viewKey(fresh.view));
-    setOpen(
-      /** Keeps the ticks the fresh listing still has, and any editor holding a draft. */
-      (paths) => {
-        const base = reseed
-          ? [...reseed.openPaths, ...paths.filter((p) => dirty.has(p) && !reseed.openPaths.includes(p))]
-          : paths;
-        return base.filter((path) => listed.has(path) || dirty.has(path));
-      },
-    );
-    setSelected((ids) => new Set([...(reseed ? reseed.selectedTaskIds : ids)].filter((id) => tasks.has(id))));
-  }
   const viewSaver = useViewSaver(benchmarkId, devUserId);
   const saveView = viewSaver.save;
+  const rebaseView = viewSaver.rebase;
+  const currentKey = viewKey({ openPaths: open, selectedTaskIds: [...selected] });
+  const { baseline, touch: touchView } = usePromptViewReconciliation({
+    listing,
+    currentKey,
+    viewSaver,
+    setOpen,
+    setSelected,
+  });
   const lastSent = useRef<string | null>(null);
+  useEffect(() => {
+    if (currentKey === baseline) rebaseView({ openPaths: open, selectedTaskIds: [...selected] });
+  }, [baseline, currentKey, open, rebaseView, selected]);
   useEffect(
     /** Saves the ticks whenever they differ from what the server last had. */
     () => {
       if (baseline === null) return;
       const view: PromptView = { openPaths: open, selectedTaskIds: [...selected] };
       const key = viewKey(view);
+      if (key === baseline && !viewSaver.saving) { lastSent.current = key; return; }
       if (key === (lastSent.current ?? baseline)) return;
       lastSent.current = key;
       saveView(view);
     },
-    [baseline, open, saveView, selected],
+    [baseline, open, saveView, selected, viewSaver.saving],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
@@ -203,25 +118,30 @@ function BenchmarkPromptsWorkspace({
   ) : null;
   if (!listing.data) return failed;
   const data = listing.data;
+  const bulkTaskIds = new Set(
+    data.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
+  );
+  const editorPaths = [...new Set([...open, ...dirty])];
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
-    setTouched(true);
+    touchView();
     setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
   };
   /** Adds or removes a task from the bulk edit's selection. */
   const toggleSelected = (taskId: string) => {
-    setTouched(true);
+    if (!bulkTaskIds.has(taskId)) return;
+    touchView();
     setSelected((ids) => {
       const next = new Set(ids);
       if (!next.delete(taskId)) next.add(taskId);
       return next;
     });
   };
-  /** Ticks every listed task for the bulk edit, or clears them all. */
+  /** Ticks every task with a declared root instruction, or clears them all. */
   const selectAllTasks = (ticked: boolean) => {
-    setTouched(true);
-    setSelected(new Set(ticked ? (listing.data?.tasks ?? []).map(/** The task's id. */ (task) => task.taskId) : []));
+    touchView();
+    setSelected(new Set(ticked ? bulkTaskIds : []));
   };
 
   return (
@@ -262,17 +182,18 @@ function BenchmarkPromptsWorkspace({
           listing={data}
           open={open}
           selected={selected}
+          bulkTaskIds={bulkTaskIds}
           onToggleOpen={toggleOpen}
           onToggleSelected={toggleSelected}
           onSelectAll={selectAllTasks}
         />
         <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
-          {open.length === 0 ? (
+          {editorPaths.length === 0 ? (
             <p className="text-[13px] text-muted">
               Tick a file, or Open a task&apos;s instruction, to edit it here.
             </p>
           ) : (
-            open.map((path) => (
+            editorPaths.map((path) => (
               <PromptEditor
                 key={path}
                 benchmarkId={benchmarkId}
@@ -300,9 +221,9 @@ function BenchmarkPromptsWorkspace({
           <BulkInstructionBar
             benchmarkId={benchmarkId}
             devUserId={devUserId}
-            tasks={data.tasks.filter((task) => selected.has(task.taskId))}
+            tasks={data.tasks.filter((task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId))}
             onOpen={(path) => {
-              setTouched(true);
+              touchView();
               setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]));
             }}
           />
@@ -323,7 +244,10 @@ function isEdited(listing: PromptListing, path: string): boolean {
   const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files];
   return (
     files.some((file) => file.path === path && file.edited) ||
-    listing.tasks.some((task) => task.path === path && task.edited)
+    listing.tasks.some((task) =>
+      (task.path === path && task.edited) ||
+      (task.instructionPaths.includes(path) && task.otherChanges.includes(path.slice(task.folder.length + 1))),
+    )
   );
 }
 
@@ -332,6 +256,7 @@ function PromptTree({
   listing,
   open,
   selected,
+  bulkTaskIds,
   onToggleOpen,
   onToggleSelected,
   onSelectAll,
@@ -339,13 +264,17 @@ function PromptTree({
   readonly listing: PromptListing;
   readonly open: readonly string[];
   readonly selected: ReadonlySet<string>;
+  readonly bulkTaskIds: ReadonlySet<string>;
   readonly onToggleOpen: (path: string) => void;
   readonly onToggleSelected: (taskId: string) => void;
   readonly onSelectAll: (ticked: boolean) => void;
 }) {
   const total = listing.tasks.length;
-  const ticked = listing.tasks.filter(/** Ticked for the bulk edit. */ (task) => selected.has(task.taskId)).length;
-  const some = ticked > 0 && ticked < total;
+  const selectable = bulkTaskIds.size;
+  const ticked = listing.tasks.filter(
+    /** Ticked for the bulk edit. */ (task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId),
+  ).length;
+  const some = ticked > 0 && ticked < selectable;
   return (
     <nav aria-label="Prompts" className="border-r border-border-soft p-4 text-[13px]">
       {listing.skills.map((skill) => (
@@ -369,39 +298,61 @@ function PromptTree({
           <input
             type="checkbox"
             className="accent-accent"
-            aria-label={`Select all ${total} task instructions`}
-            aria-checked={some ? "mixed" : total > 0 && ticked === total}
+            aria-label={`Select all ${selectable} task instructions`}
+            aria-checked={some ? "mixed" : selectable > 0 && ticked === selectable}
             ref={/** Shows the half-tick, which only the DOM property can set. */ (node) => {
               if (node) node.indeterminate = some;
             }}
-            checked={total > 0 && ticked === total}
-            disabled={total === 0}
-            onChange={/** Ticks every listed task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
+            checked={selectable > 0 && ticked === selectable}
+            disabled={selectable === 0}
+            onChange={/** Ticks every eligible task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
           />
           <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
         </div>
         {listing.tasks.map((task) => (
-          <div key={task.taskId} className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
-            <input
-              type="checkbox"
-              className="accent-accent"
-              aria-label={`Select ${task.name}`}
-              checked={selected.has(task.taskId)}
-              onChange={() => onToggleSelected(task.taskId)}
-            />
-            <span className="min-w-0 flex-1 truncate" title={task.path}>
-              {task.name}
-            </span>
-            {task.edited ? <span className="text-accent">edited</span> : null}
-            <button
-              type="button"
-              className="text-accent underline-offset-2 hover:underline"
-              aria-pressed={open.includes(task.path)}
-              onClick={() => onToggleOpen(task.path)}
-            >
-              Open
-            </button>
-          </div>
+          <Fragment key={task.taskId}>
+            <div className={railRow((bulkTaskIds.has(task.taskId) && selected.has(task.taskId)) || open.includes(task.path))}>
+              <input
+                type="checkbox"
+                className="accent-accent"
+                aria-label={`Select ${task.name}`}
+                checked={bulkTaskIds.has(task.taskId) && selected.has(task.taskId)}
+                disabled={!bulkTaskIds.has(task.taskId)}
+                onChange={() => onToggleSelected(task.taskId)}
+              />
+              <span className="min-w-0 flex-1 truncate" title={task.path}>
+                {task.name}
+              </span>
+              {task.edited ? <span className="text-accent">edited</span> : null}
+              {task.instructionPaths.includes(task.path) ? (
+                <button
+                  type="button"
+                  className="text-accent underline-offset-2 hover:underline"
+                  aria-pressed={open.includes(task.path)}
+                  onClick={() => onToggleOpen(task.path)}
+                >
+                  Open
+                </button>
+              ) : null}
+            </div>
+            {task.instructionPaths.filter((path) => path !== task.path).map((path) => (
+              <div key={path} className={cn(railRow(open.includes(path)), "ml-5")}>
+                <span className="min-w-0 flex-1 truncate" title={path}>
+                  {path.slice(task.folder.length + 1)}
+                </span>
+                {isEdited(listing, path) ? <span className="text-accent">edited</span> : null}
+                <button
+                  type="button"
+                  className="text-accent underline-offset-2 hover:underline"
+                  aria-label={`Open ${path.slice(task.folder.length + 1)}`}
+                  aria-pressed={open.includes(path)}
+                  onClick={() => onToggleOpen(path)}
+                >
+                  Open
+                </button>
+              </div>
+            ))}
+          </Fragment>
         ))}
       </section>
     </nav>

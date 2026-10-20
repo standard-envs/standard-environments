@@ -13,23 +13,39 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain importable
+    MARKER,
+    ORCHESTRATOR,
+    PLUGIN_FILES,
+    PROMPTS_MANIFEST,
+    REFERENCE,
+    SECURITY,
+    SKILLS,
+    TEMPLATE,
+    _files,
+    _linked,
+    _listing,
+    _many_tasks,
+    _picks,
+    _put,
+    committed,
+)
+from prompt_workspace_helpers import (
+    repo as repo,
+)
 from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import (
     COMMIT,
     REPO,
     SET_B,
-    FakeRepo,
     _import,
     _source,
-    task_folder,
     two_sets,
 )
-from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixture
 from test_repo_sources_api import (
     OWNER,
     PERMISSION,
     STRANGER,
-    VALID_MANIFEST,
     recorded,
 )
 
@@ -55,99 +71,6 @@ from ge_api.testing import as_user
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import decode_layer_manifest
 from ge_core.repo_manifest import Prompts
-
-SKILLS = "src/plugin/skills"
-ORCHESTRATOR = f"{SKILLS}/review-orchestrator/SKILL.md"
-REFERENCE = f"{SKILLS}/review-orchestrator/references/checklist.md"
-SECURITY = f"{SKILLS}/review-security/SKILL.md"
-TEMPLATE = "scripts/templates/instruction.md.tmpl"
-PROMPTS_MANIFEST = (
-    VALID_MANIFEST.replace(b'"build/tasks"', b'"evals"')
-    + b'[prompts]\nskills = ["src/plugin/skills"]\n'
-    + b'files = ["scripts/templates/*.tmpl"]\n'
-)
-#: The plugin's files as the code-review repo commits them.
-PLUGIN_FILES = {
-    ORCHESTRATOR: b"---\nname: review-orchestrator\n---\n# Orchestrator\n",
-    REFERENCE: b"# Checklist\n- read the diff\n",
-    SECURITY: b"---\nname: review-security\n---\n# Security\n",
-    TEMPLATE: b"Review {{ repo }} carefully.\n",
-    "README.md": b"# plugin\n",
-}
-
-
-@pytest.fixture
-def repo(repo_fixture):  # noqa: F811 -- the imported fixture, by name
-    """The stand-in repository `test_repo_imports_api` builds, installed on the app."""
-    return repo_fixture
-
-
-def committed(
-    repo: FakeRepo, files: dict[str, bytes] | None = None, manifest: bytes | None = None
-) -> dict:
-    """Routes that add *files* to the repository's tree at `COMMIT` and serve *manifest*
-    as its `ge.toml`, for `repo.install(...)` once the folders are imported."""
-    base = repo.routes()[f"GET {REPO}/git/trees/{COMMIT}"][1]["tree"]
-    entries, routes = list(base), {}
-    for path, data in (PLUGIN_FILES if files is None else files).items():
-        parts = path.split("/")
-        for depth in range(1, len(parts)):
-            ancestor = "/".join(parts[:depth])
-            if not any(entry["path"] == ancestor for entry in entries):
-                entries.append(
-                    {
-                        "path": ancestor,
-                        "mode": "040000",
-                        "type": "tree",
-                        "sha": "t" + ancestor,
-                    }
-                )
-        sha = FakeRepo._blob_sha(data)
-        entries.append(
-            {
-                "path": path,
-                "mode": "100644",
-                "type": "blob",
-                "sha": sha,
-                "size": len(data),
-            }
-        )
-        routes[f"GET {REPO}/git/blobs/{sha}"] = (200, data)
-    routes[f"GET {REPO}/git/trees/{COMMIT}"] = (
-        200,
-        {"sha": COMMIT, "tree": entries, "truncated": False},
-    )
-    routes[f"GET {REPO}/commits/{COMMIT}"] = (200, recorded("commit_head"))
-    if manifest is not None:
-        routes[f"GET {REPO}/contents/ge.toml"] = (200, manifest)
-    return routes
-
-
-async def _linked(client, repo, *, manifest: bytes | None = PROMPTS_MANIFEST):
-    """Import the repository, keep a benchmark on it, and show the plugin's files in
-    the tree: (benchmark id, source id)."""
-    source_id = await _source(client)
-    created = await client.post(
-        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
-    )
-    assert created.status_code == 201, created.text
-    benchmark_id = created.json()["benchmark_id"]
-    linked = await client.put(
-        f"/repo-sources/{source_id}/benchmark",
-        json={"benchmark_id": benchmark_id},
-        headers=as_user(OWNER),
-    )
-    assert linked.status_code == 200, linked.text
-    assert (await _import(client, source_id)).status_code == 202
-    repo.install(committed(repo, manifest=manifest))
-    return benchmark_id, source_id
-
-
-async def _listing(client, benchmark_id: str, user: str = OWNER):
-    """GET the benchmark's prompt listing as *user*."""
-    return await client.get(
-        f"/custom-benchmarks/{benchmark_id}/prompts", headers=as_user(user)
-    )
 
 
 async def test_the_listing_names_skill_folders_templates_and_task_instructions(
@@ -366,20 +289,6 @@ async def test_a_benchmark_with_no_repository_has_no_prompts(
     listed = await _listing(client, created.json()["benchmark_id"])
     assert listed.status_code == 404
     assert "repository" in listed.json()["detail"]
-
-
-def _files(benchmark_id: str, path: str) -> str:
-    """The URL of one prompt file of the benchmark's workspace."""
-    return f"/custom-benchmarks/{benchmark_id}/prompts/files/{path}"
-
-
-async def _put(client, benchmark_id: str, path: str, body: bytes, user: str = OWNER):
-    """Save *body* as the workspace's content of *path*, as *user*."""
-    return await client.put(
-        _files(benchmark_id, path),
-        content=body,
-        headers={**as_user(user), "content-type": "text/plain"},
-    )
 
 
 async def _get(client, benchmark_id: str, path: str, user: str = OWNER):
@@ -765,24 +674,6 @@ async def test_a_file_that_is_not_the_size_its_tree_says_is_refused() -> None:
 
 
 SENTENCE = "Review with `review-orchestrator`."
-MARKER = "Review the diff."
-
-
-async def _many_tasks(client, repo, tmp_path, *, count: int = 16):
-    """Import *count* task folders, the first ten holding `MARKER` in their
-    instruction, and keep a benchmark on them: (benchmark id, source id)."""
-    folders = {}
-    for index in range(count - len(repo.folders)):
-        name = f"task{index:02d}"
-        folders[f"evals/tasks/{name}"] = task_folder(tmp_path / name, name, gate=None)
-    repo.folders.update(folders)
-    for index, folder in enumerate(repo.folders.values()):
-        text = (folder / "instruction.md").read_text()
-        (folder / "instruction.md").write_text(
-            text + (f"\n{MARKER}\n" if index < 10 else "\n")
-        )
-    repo.install()
-    return await _linked(client, repo)
 
 
 async def _bulk(client, benchmark_id: str, body: dict, user: str = OWNER):
@@ -1073,14 +964,6 @@ async def test_the_listing_names_each_drafts_revision_and_other_changes(
     assert by_draft[first]["revision_id"] == first_draft["current"]["revision_id"]
 
 
-async def _picks(client, benchmark_id: str, body: dict | None, user: str = OWNER):
-    """PUT the benchmark's picked prompts as *user*, or DELETE them with no *body*."""
-    url = f"/custom-benchmarks/{benchmark_id}/prompts/picks"
-    if body is None:
-        return await client.delete(url, headers=as_user(user))
-    return await client.put(url, json=body, headers=as_user(user))
-
-
 async def test_picked_prompts_replace_the_manifest_and_reach_edits_and_overlays(
     client, session, bundle_storage, users, repo
 ) -> None:
@@ -1328,14 +1211,22 @@ def test_an_append_is_sized_in_encoded_bytes() -> None:
 async def test_step_instruction_uses_the_executed_draft_and_reverts_independently(
     client, session, users, repo
 ) -> None:
-    """Step text reaches the draft bundle; reverting the root preserves step edits."""
-    step = repo.folders["evals/tasks/alpha"] / "steps/review/instruction.md"
+    """Declared step text reaches the draft bundle and resets independently."""
+    folder = repo.folders["evals/tasks/alpha"]
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
+    step = folder / "steps/review/instruction.md"
     step.parent.mkdir(parents=True)
     step.write_text("Read this step carefully.\n")
     repo.install()
     benchmark_id, _ = await _linked(client, repo)
-    root = "evals/tasks/alpha/instruction.md"
     path = "evals/tasks/alpha/steps/review/instruction.md"
+    alpha = next(
+        task
+        for task in (await _listing(client, benchmark_id)).json()["tasks"]
+        if task["folder"] == "evals/tasks/alpha"
+    )
+    assert alpha["instruction_paths"] == [path]
     assert (
         await _get(client, benchmark_id, path)
     ).text == "Read this step carefully.\n"
@@ -1348,8 +1239,6 @@ async def test_step_instruction_uses_the_executed_draft_and_reverts_independentl
         f"/drafts/{draft_id}/files/steps/review/instruction.md", headers=as_user(OWNER)
     )
     assert from_draft.json()["content"] == "Output findings.json for this step.\n"
-    await _put(client, benchmark_id, root, b"Temporary root prompt.\n")
-    await _discard(client, benchmark_id, root)
     listed = (await _listing(client, benchmark_id)).json()
     alpha = next(
         task for task in listed["tasks"] if task["folder"] == "evals/tasks/alpha"
@@ -1367,11 +1256,73 @@ async def test_step_instruction_uses_the_executed_draft_and_reverts_independentl
     )["edited"]
 
 
+async def test_listing_exposes_only_executable_bundle_instructions(
+    client, session, users, repo
+) -> None:
+    """The shared listing includes executable steps and excludes other Markdown."""
+    folder = repo.folders["evals/tasks/alpha"]
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
+    paths = (
+        "steps/review/instruction.md",
+        "steps/old/instruction.md",
+        "steps/review/references/instruction.md",
+        "notes/instruction.md",
+        "steps/review/README.md",
+    )
+    for path in paths:
+        file = folder / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("Prompt-related text.\n")
+    repo.install()
+    benchmark_id, _ = await _linked(client, repo, manifest=None)
+    listing = (await _listing(client, benchmark_id)).json()
+    alpha = next(task for task in listing["tasks"] if task["folder"].endswith("alpha"))
+    assert alpha["instruction_paths"] == [
+        "evals/tasks/alpha/steps/review/instruction.md",
+    ]
+
+
+@pytest.mark.parametrize("failure", ["missing", "legacy", "unreadable", "corrupt"])
+async def test_listing_refuses_unavailable_instruction_manifests(
+    client, session, users, repo, bundle_storage, monkeypatch, failure
+) -> None:
+    """Prompt listing refuses unavailable or unverifiable instruction manifests."""
+    benchmark_id, _ = await _linked(client, repo)
+    listed = (await _listing(client, benchmark_id)).json()
+    task = await session.get_one(Task, UUID(listed["tasks"][0]["task_id"]))
+    if failure == "missing":
+        task.archive_digest = None
+    elif failure == "legacy":
+        task.archive_digest = (await bundle_storage.put_bytes(b"legacy tarball")).digest
+    else:
+        original = bundle_storage.get_prefix
+        digest = task.archive_digest
+
+        async def unavailable_manifest(key, max_bytes):
+            """Fail only this task's manifest read through the real reader."""
+            if key == digest:
+                if failure == "unreadable":
+                    raise OSError("storage unavailable")
+                return b"mismatched content"
+            return await original(key, max_bytes)
+
+        monkeypatch.setattr(bundle_storage, "get_prefix", unavailable_manifest)
+    await session.commit()
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 409, response.text
+    assert "task" in response.json()["detail"]
+
+
 async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
     client, session, users, repo
 ) -> None:
     """A removed step cannot block rebasing the surviving instruction edits."""
     folder = repo.folders["evals/tasks/alpha"]
+    config = folder / "task.toml"
+    config.write_text(
+        config.read_text() + '\n[[steps]]\nname = "removed"\n[[steps]]\nname = "kept"\n'
+    )
     removed = folder / "steps/removed/instruction.md"
     kept = folder / "steps/kept/instruction.md"
     for path in (removed, kept):
@@ -1380,7 +1331,6 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
     repo.install()
     benchmark_id, source_id = await _linked(client, repo)
     for path in (
-        "instruction.md",
         "steps/removed/instruction.md",
         "steps/kept/instruction.md",
     ):
@@ -1393,6 +1343,7 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
         assert saved.status_code == 200, saved.text
     old_draft = saved.json()["draft_id"]
     removed.unlink()
+    config.write_text(config.read_text().replace('[[steps]]\nname = "removed"\n', ""))
     kept.write_text("Upstream kept step.\n")
     repo.install(committed(repo, manifest=PROMPTS_MANIFEST))
     assert (await _import(client, source_id)).status_code == 202
@@ -1402,7 +1353,7 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
         task for task in listed.json()["tasks"] if task["folder"] == "evals/tasks/alpha"
     )
     assert alpha["draft_id"] != old_draft
-    for path in ("instruction.md", "steps/kept/instruction.md"):
+    for path in ("steps/kept/instruction.md",):
         assert (
             await _get(client, benchmark_id, f"evals/tasks/alpha/{path}")
         ).text == f"Edited {path}.\n"
