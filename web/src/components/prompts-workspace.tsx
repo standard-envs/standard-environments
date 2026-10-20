@@ -32,6 +32,8 @@ import { cn } from "@/lib/utils";
 import { usePromptViewReconciliation, useViewSaver, viewKey } from "./prompts-workspace-view-hooks";
 
 const PANEL = "border-b border-border-soft p-4 text-[13px]";
+const TASKS_PER_PAGE = 25;
+const INSTRUCTIONS_PER_PAGE = 20;
 
 const BUTTON =
   "rounded border border-border-soft px-2 py-1 text-[12px] text-muted hover:bg-elev disabled:opacity-50";
@@ -270,6 +272,10 @@ function PromptTree({
   readonly onSelectAll: (ticked: boolean) => void;
 }) {
   const total = listing.tasks.length;
+  const [taskPage, setTaskPage] = useState(0);
+  const page = Math.min(taskPage, Math.max(0, Math.ceil(total / TASKS_PER_PAGE) - 1));
+  if (page !== taskPage) setTaskPage(page);
+  const offset = page * TASKS_PER_PAGE;
   const selectable = bulkTaskIds.size;
   const ticked = listing.tasks.filter(
     /** Ticked for the bulk edit. */ (task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId),
@@ -309,7 +315,12 @@ function PromptTree({
           />
           <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
         </div>
-        {listing.tasks.map((task) => (
+        {total > TASKS_PER_PAGE ? <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          <button className={BUTTON} disabled={page === 0} onClick={() => setTaskPage(page - 1)}>Previous tasks</button>
+          <span role="status">Tasks {offset + 1}–{Math.min(offset + TASKS_PER_PAGE, total)} of {total}</span>
+          <button className={BUTTON} disabled={offset + TASKS_PER_PAGE >= total} onClick={() => setTaskPage(page + 1)}>Next tasks</button>
+        </div> : null}
+        {listing.tasks.slice(offset, offset + TASKS_PER_PAGE).map((task) => (
           <Fragment key={task.taskId}>
             <div className={railRow((bulkTaskIds.has(task.taskId) && selected.has(task.taskId)) || open.includes(task.path))}>
               <input
@@ -335,28 +346,44 @@ function PromptTree({
                 </button>
               ) : null}
             </div>
-            {task.instructionPaths.filter((path) => path !== task.path).map((path) => (
-              <div key={path} className={cn(railRow(open.includes(path)), "ml-5")}>
-                <span className="min-w-0 flex-1 truncate" title={path}>
-                  {path.slice(task.folder.length + 1)}
-                </span>
-                {isEdited(listing, path) ? <span className="text-accent">edited</span> : null}
-                <button
-                  type="button"
-                  className="text-accent underline-offset-2 hover:underline"
-                  aria-label={`Open ${path.slice(task.folder.length + 1)}`}
-                  aria-pressed={open.includes(path)}
-                  onClick={() => onToggleOpen(path)}
-                >
-                  Open
-                </button>
-              </div>
-            ))}
+            <TaskInstructions task={task} open={open} onToggleOpen={onToggleOpen} />
           </Fragment>
         ))}
       </section>
     </nav>
   );
+}
+
+/** Page a task's declared steps while keeping edit checks within that task. */
+function TaskInstructions({ task, open, onToggleOpen }: {
+  readonly task: PromptTask;
+  readonly open: readonly string[];
+  readonly onToggleOpen: (path: string) => void;
+}) {
+  const paths = task.instructionPaths.filter((path) => path !== task.path);
+  const [instructionPage, setInstructionPage] = useState(0);
+  const page = Math.min(instructionPage, Math.max(0, Math.ceil(paths.length / INSTRUCTIONS_PER_PAGE) - 1));
+  if (page !== instructionPage) setInstructionPage(page);
+  const offset = page * INSTRUCTIONS_PER_PAGE;
+  const edited = new Set(task.otherChanges);
+  return <>
+    {paths.length > INSTRUCTIONS_PER_PAGE ? <div className="mb-1 ml-5 flex flex-wrap items-center gap-2 text-xs">
+      <button className={BUTTON} aria-label={`Previous instructions for ${task.name}`} disabled={page === 0}
+        onClick={() => setInstructionPage(page - 1)}>Previous instructions</button>
+      <span role="status">Instructions {offset + 1}–{Math.min(offset + INSTRUCTIONS_PER_PAGE, paths.length)} of {paths.length}</span>
+      <button className={BUTTON} aria-label={`Next instructions for ${task.name}`} disabled={offset + INSTRUCTIONS_PER_PAGE >= paths.length}
+        onClick={() => setInstructionPage(page + 1)}>Next instructions</button>
+    </div> : null}
+    {paths.slice(offset, offset + INSTRUCTIONS_PER_PAGE).map((path) => (
+      <div key={path} className={cn(railRow(open.includes(path)), "ml-5")}>
+        <span className="min-w-0 flex-1 truncate" title={path}>{path.slice(task.folder.length + 1)}</span>
+        {edited.has(path.slice(task.folder.length + 1)) ? <span className="text-accent">edited</span> : null}
+        <button type="button" className="text-accent underline-offset-2 hover:underline"
+          aria-label={`Open ${path.slice(task.folder.length + 1)}`} aria-pressed={open.includes(path)}
+          onClick={() => onToggleOpen(path)}>Open</button>
+      </div>
+    ))}
+  </>;
 }
 
 /** A rail section's label: small caps in the faint chrome text. */
