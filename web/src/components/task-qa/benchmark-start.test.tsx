@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { mount, setupTaskQaTest } from "./test-setup";
 import * as qa from "@/data/task-qa-client";
+import * as leaderboard from "@/data/custom-benchmark-leaderboard";
 
 let row: qa.QaSession;
 
@@ -93,5 +94,35 @@ it.each([true, false])("starts from benchmark tasks without runs (tasks availabl
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
     context: expect.objectContaining({ task_ids: hasTasks ? ["benchmark-task"] : [] }),
   })));
+  if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
+});
+
+/** An empty saved-group catalog keeps benchmark tasks and avoids evidence reads before creation. */
+it.each([true, false])("starts with an empty saved-group catalog (tasks available: %s)", async (hasTasks) => {
+  vi.mocked(leaderboard.fetchLeaderboardGroupsSummary).mockResolvedValue({ archived: false, groups: [] });
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let evidenceChoicesRequests = 0;
+  let evidenceChoicesBeforePost: number | undefined;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) {
+      evidenceChoicesRequests += 1;
+      return { groups: [], executions: [] };
+    }
+    if (path === "/sessions" && method === "POST") {
+      evidenceChoicesBeforePost = evidenceChoicesRequests;
+      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark", hasTasks ? [{ id: "benchmark-task", title: "Current task" }] : []);
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ task_ids: hasTasks ? ["benchmark-task"] : [] }),
+  })));
+  expect(evidenceChoicesBeforePost).toBe(0);
   if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
 });

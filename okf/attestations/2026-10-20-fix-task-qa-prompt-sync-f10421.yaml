@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the changed PUT picks admission paragraph against put_picks, fetch_repo_read, listing_slot and the user/process busy-picks regression. Mutation bypass of fetch_repo_read admission made both busy cases return 200 with remote reads; restored test_prompt_discovery.py passed (29 tests). Other note sections and UI behavior were not reverified."
   details: "PUT picks returns 429 Retry-After 30 before GitHub tree/blob reads on a full user or process slot and leaves prior picks unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T17:46:01Z"
+  kind: reread
+  status: pass
+  method: "Read the new benchmark-start behavior against benchmarkEvidenceContext, TaskQaWorkspace.create and the empty-catalog tests; other note sections were not reread."
+  details: "An empty saved-group catalog preserves task IDs and skips evidence choices before session creation; the no-task case shows the prompt-discussion notice."

@@ -208,9 +208,11 @@ New benchmark conversations use an explicit Analyze handoff when present; otherw
 they freeze the current shared group's eligible jobs, trials and tasks through the
 existing evidence-choices contract. Missing or unavailable groups and evidence over
 the published limits refuse creation visibly. A group without eligible runs starts
-with the available benchmark tasks; when neither tasks nor runs are available, a
-notice explains that the selected Prompts files can still be discussed. Existing
-conversations retain their saved evidence until the user applies a changed selection.
+with the available benchmark tasks; an empty saved-group catalog also starts with
+those task IDs without an evidence-choices request during creation. When no tasks or
+completed runs are available, a notice explains that selected Prompts files can still
+be discussed. Existing conversations retain their saved evidence until the user
+applies a changed selection.
 The benchmark evidence resolver selects or refuses evidence before session creation.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. The skill-file list shows six
