@@ -405,6 +405,10 @@ RETURNING s.task_org, s.task_name, s.attempts
     )
     try:
         async with sessions() as session, session.begin():
+            # No lease re-check here: an overrun worker deletes only ids it read before
+            # projecting, so its rows cover them; a second leaseholder waits on the
+            # family's advisory lock and re-projects after this commits. One control
+            # worker runs this, at about 0.3 s per family against a 300 s lease.
             await project_family(session, org, name)
             await session.execute(consumed)
             await session.execute(sa.delete(ScoreRefreshState).where(*state))
