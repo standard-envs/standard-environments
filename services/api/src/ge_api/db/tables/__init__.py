@@ -217,6 +217,7 @@ __all__ = [
     "TaskDisplayProjection",
     "TrialDisplayProjection",
     "TrialGrade",
+    "TrialMetricValue",
     "TrialOutcome",
     "TrialDisplayChunk",
     "DisplayProjectionJob",
@@ -422,6 +423,7 @@ from ge_api.db.tables.score_projection import (
     ScoreRefreshQueue,
     ScoreRefreshState,
     TrialGrade,
+    TrialMetricValue,
     TrialOutcome,
 )
 from ge_api.db.tables.skill2env import (

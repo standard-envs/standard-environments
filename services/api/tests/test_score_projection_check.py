@@ -6,8 +6,18 @@ from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 
 from ge_api import cli as api_cli
 from ge_api.cli import build_parser
-from ge_api.db.tables import ScoreRefreshQueue, TrialOutcome
+from ge_api.db.tables import (
+    ScoreRefreshQueue,
+    TrialMetricProjection,
+    TrialMetricValue,
+    TrialOutcome,
+)
 from ge_api.services.score_projection import project_family
+from ge_api.services.trace_metrics import (
+    EXTRACTOR_VERSION,
+    compact_trajectory,
+    source_revision,
+)
 
 
 async def _run(session, monkeypatch, *argv: str) -> int:
@@ -63,3 +73,94 @@ async def test_an_unknown_family_is_a_usage_error(session, users, monkeypatch, c
     """A typoed family names no task, so the check refuses instead of passing."""
     assert await _run(session, monkeypatch, "--family", "nobody/no-such-task") == 2
     assert "nobody/no-such-task" in capsys.readouterr().err
+
+
+async def test_a_stored_metric_value_that_disagrees_or_is_missing_fails_the_check(
+    session, users, monkeypatch, capsys
+):
+    """Stored metric values are compared with a fresh projection, row by row."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    _job, trial = await _trial(
+        session,
+        await _group(session, benchmark, tasks),
+        task,
+        reward=0.5,
+        cost=1.0,
+        tokens=(10, 2, 3),
+    )
+    await project_family(session, task.org, task.name)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    family = f"{task.org}/{task.name}"
+    assert await _run(session, monkeypatch, "--family", family) == 0
+    capsys.readouterr()
+    await session.execute(
+        sa.update(TrialMetricValue)
+        .where(
+            TrialMetricValue.trial_id == trial.trial_id,
+            TrialMetricValue.metric_key == "cost_usd",
+        )
+        .values(value=9.0)
+    )
+    await session.execute(
+        sa.delete(TrialMetricValue).where(
+            TrialMetricValue.trial_id == trial.trial_id,
+            TrialMetricValue.metric_key == "input_tokens",
+        )
+    )
+    assert await _run(session, monkeypatch, "--family", family) == 1
+    out = capsys.readouterr().out
+    assert (
+        f"trial_metric_values {trial.trial_id}:cost_usd value: stored=9.0 expected=1.0"
+        in out
+    )
+    assert (
+        f"trial_metric_values {trial.trial_id}:input_tokens <row>: "
+        "stored=False expected=True" in out
+    )
+
+
+async def test_tool_names_without_a_class_row_are_listed_but_do_not_fail(
+    session, users, monkeypatch, capsys
+):
+    """A new harness's tools show up as a data gap, counted by trials."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    job, trial = await _trial(
+        session, await _group(session, benchmark, tasks), task, reward=0.5
+    )
+    document = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": i,
+                    "source": "agent",
+                    "tool_calls": [
+                        {
+                            "tool_call_id": f"c{i}",
+                            "function_name": name,
+                            "arguments": {},
+                        }
+                    ],
+                }
+                for i, name in enumerate(["apply_patch", "mystery_tool"], start=1)
+            ],
+        }
+    )
+    session.add(
+        TrialMetricProjection(
+            trial_id=trial.trial_id,
+            source_revision=source_revision(trial, job),
+            extractor_version=EXTRACTOR_VERSION,
+            document=document,
+        )
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    assert await _run(session, monkeypatch, "--family", f"{task.org}/{task.name}") == 0
+    out = capsys.readouterr().out
+    assert "unknown_tool harness=codex name=mystery_tool trials=1" in out
+    assert "apply_patch" not in out

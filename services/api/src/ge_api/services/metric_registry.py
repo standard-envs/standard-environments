@@ -338,7 +338,7 @@ def _criterion_pass_fraction(source: TrialMetricInput) -> Measured | None:
 
 
 def _criterion_all_pass(source: TrialMetricInput) -> Measured | None:
-    """1 when every criterion passed, 0 once one failed, unknown while one is unscored."""
+    """1 when every criterion passed, 0 once one failed; unscored leaves it unknown."""
     scored = [c for c in source.criteria if c.status == "scored"]
     if any(not c.passed for c in scored):
         return Measured(0.0)
@@ -370,7 +370,10 @@ def _row(
 
 _QUALITY, _RELIABILITY = "Quality", "Reliability"
 _EFFICIENCY, _BEHAVIOUR = "Efficiency and cost", "Behaviour"
-_SHARE_METHOD = "Calls of this tool class divided by all tool calls, classed by the harness's own tool names."
+_SHARE_METHOD = (
+    "Calls of this tool class divided by all tool calls, "
+    "classed by the harness's own tool names."
+)
 STORED_METRICS: tuple[MetricRow, ...] = (
     _row(
         "criterion_pass_fraction",
@@ -387,7 +390,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "fraction",
         "higher",
         _QUALITY,
-        "1 when every criterion passed and 0 once one failed; unknown while a criterion is unscored.",
+        "1 when every criterion passed and 0 once one failed; unknown while a "
+        "criterion is unscored.",
         _criterion_all_pass,
     ),
     _row(
@@ -396,7 +400,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "fraction",
         "higher",
         _QUALITY,
-        "Recorded recall reward: importance-weighted known-bug coverage. This is not a generic LLM judge score.",
+        "Recorded recall reward: importance-weighted known-bug coverage. This is not a"
+        " generic LLM judge score.",
         _answer_key("weighted_recall"),
     ),
     _row(
@@ -405,7 +410,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "fraction",
         "higher",
         _QUALITY,
-        "Binary known-bug matches divided by known bugs. Every bug counts equally, independently of its importance weight.",
+        "Binary known-bug matches divided by known bugs. Every bug counts equally, "
+        "independently of its importance weight.",
         _answer_key("key_recall"),
     ),
     _row(
@@ -414,7 +420,9 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "fraction",
         "higher",
         _QUALITY,
-        "Binary known-bug matches divided by submitted findings. This is an answer-key proxy, not overall finding validity; novel valid findings can be unmatched. Zero submissions or more matches than findings are unavailable.",
+        "Binary known-bug matches divided by submitted findings. This is an answer-key"
+        " proxy, not overall finding validity; novel valid findings can be unmatched. "
+        "Zero submissions or more matches than findings are unavailable.",
         _answer_key("key_precision"),
     ),
     _row(
@@ -423,7 +431,9 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "fraction",
         "higher",
         _QUALITY,
-        "2 × key precision × count recall / (key precision + count recall). Count recall is matched bugs / known bugs. Both inputs zero yields zero; missing inputs stay unavailable.",
+        "2 × key precision × count recall / (key precision + count recall). Count "
+        "recall is matched bugs / known bugs. Both inputs zero yields zero; missing "
+        "inputs stay unavailable.",
         _answer_key("key_f1"),
     ),
     _row(
@@ -432,7 +442,9 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "fraction",
         "higher",
         _QUALITY,
-        "2 × key precision × weighted recall / (key precision + weighted recall). This mixes count precision with importance-weighted recall, so it differs from conventional count-based F1.",
+        "2 × key precision × weighted recall / (key precision + weighted recall). This"
+        " mixes count precision with importance-weighted recall, so it differs from "
+        "conventional count-based F1.",
         _answer_key("weighted_key_f1"),
     ),
     _row(
@@ -468,7 +480,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "neutral",
         _RELIABILITY,
-        "Model requests the gateway logged for this trial; unrecorded when a job's usage is shared by several trials.",
+        "Model requests the gateway logged for this trial; unrecorded when a job's "
+        "usage is shared by several trials.",
         _gateway("requests"),
     ),
     _row(
@@ -477,7 +490,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "lower",
         _RELIABILITY,
-        "Gateway requests that failed; unrecorded when a job's usage is shared by several trials.",
+        "Gateway requests that failed; unrecorded when a job's usage is shared by "
+        "several trials.",
         _gateway("failed_requests"),
     ),
     _row(
