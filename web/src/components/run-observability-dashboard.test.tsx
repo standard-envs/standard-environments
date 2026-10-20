@@ -38,7 +38,7 @@ it("compares shared scored tasks without counting execution failures as zeros", 
   mount();
   await user.click(screen.getByRole("tab", { name: "Compare runs" }));
   expect(screen.getByText(/1 shared scored tasks · 1 improved · 0 regressed · mean paired change 0.5/, { selector: "p" })).toBeInTheDocument();
-  expect(screen.getByRole("img", { name: "reward across selected runs" })).toBeInTheDocument();
+  expect(within(screen.getByRole("heading", { name: /^By run group/ }).closest("section")!).getByRole("group", { name: /^m · codex.* 0\.5 · 1\/1 scored$/ })).toBeInTheDocument();
 });
 
 it("automatically enriches every selected run and exposes token lines and subcent costs", async () => {
@@ -109,7 +109,7 @@ it.each([
   { rewards: [-2, -2], name: "constant negative rewards" },
   { rewards: [-2, null, 2], name: "missing reward gap" },
   { rewards: [0, 0], name: "zero rewards" },
-])("keeps reward trend points and connectors visible for $name", async ({ rewards }) => {
+])("keeps signed run group reward bars inside the track for $name", async ({ rewards }) => {
   const runs: ObservedRun[] = rewards.map((reward, i) => ({
     id: `run-${i}`, label: `Model ${i}`, date: `2026-10-${10 + i}T12:00:00Z`,
     report: { schema: 1, extractor_version: 1, scope: "test", executions: [{ ...row(`trial-${i}`, reward),
@@ -118,32 +118,22 @@ it.each([
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="run-0" /></QueryClientProvider>);
   expect(screen.queryByRole("heading", { name: /^Task performance/ })).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
-  const rewardBars = screen.getByRole("heading", { name: /^Mean reward by run/ }).closest("section")!;
-  const bars = [...rewardBars.querySelectorAll('[role="group"][title] span[style*="background"]')] as HTMLElement[];
-  const measuredRewards = rewards.filter((r) => r != null);
-  expect(bars).toHaveLength(measuredRewards.length);
-  bars.forEach((bar, i) => {
+  const rewardBars = screen.getByRole("heading", { name: /^By run group/ }).closest("section")!;
+  const groups = within(rewardBars).getAllByRole("group");
+  expect(groups).toHaveLength(rewards.length);
+  groups.forEach((group, i) => {
+    const bar = group.querySelector('span[style*="background"]') as HTMLElement;
     const width = parseFloat(bar.style.width);
     const left = parseFloat(bar.style.left);
     expect(Number.isFinite(width + left)).toBe(true);
     expect(left).toBeGreaterThanOrEqual(0);
     expect(left + width).toBeLessThanOrEqual(100.000001);
-    if (measuredRewards[i] === 0) expect(width).toBe(0);
+    if (rewards[i] == null) expect(group.getAttribute("aria-label")).toMatch(/ No data$/);
+    if (!rewards[i]) expect(width).toBe(0);
     else expect(width).toBeGreaterThan(0);
   });
-  const chart = screen.getByRole("img", { name: "reward across selected runs" });
-  const points = [...chart.querySelectorAll("circle")];
-  expect(points).toHaveLength(rewards.filter((r) => r != null).length);
-  const connectors = [...chart.querySelectorAll('line[stroke-width="2"]')];
-  expect(connectors).toHaveLength(rewards.filter((r, i) => i > 0 && r != null && rewards[i - 1] != null).length);
-  for (const position of [...points.map((point) => Number(point.getAttribute("cy"))), ...connectors.flatMap((line) => [Number(line.getAttribute("y1")), Number(line.getAttribute("y2"))])]) {
-    expect(Number.isFinite(position)).toBe(true);
-    expect(position).toBeGreaterThanOrEqual(35);
-    expect(position).toBeLessThanOrEqual(185);
-  }
-  if (rewards.includes(-2)) expect(chart.querySelector('text[x="35"]')).toHaveTextContent("-2");
-  if (rewards.includes(null)) expect(chart).toHaveTextContent("No data");
-  expect(screen.queryByRole("img", { name: "weighted_recall across selected runs" })).not.toBeInTheDocument();
+  if (rewards.includes(-2)) expect(within(rewardBars).getAllByRole("group")[0]).toHaveAccessibleName(/ -2 · 1\/1 scored$/);
+  expect(screen.queryByRole("img", { name: /across selected runs/ })).not.toBeInTheDocument();
 });
 
 it("preselects the only requested configuration when a failed launch slot sits beside scored trials", async () => {
@@ -239,7 +229,7 @@ it("keeps comparisons generic even when a run has recall and findings rewards", 
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   expect(screen.queryByRole("heading", { name: /^Review accuracy/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: /^Mean reward by run/ })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /^By run group/ })).toBeInTheDocument();
 });
 
 it("shows a self-hosted trace model by its bare name in the Harbor metadata", () => {
@@ -521,6 +511,30 @@ it("labels model rows, which have no submission time, by name instead of an inva
   ];
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="row:high" /></QueryClientProvider>);
   await user.click(screen.getByRole("tab", { name: "Compare runs" }));
-  expect(screen.getByRole("img", { name: "reward across selected runs" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /^By run group/ })).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/Invalid Date/);
+});
+
+it("shows each run group once per bar, baseline first, with no date ordering or token-history duplicates", async () => {
+  const user = userEvent.setup();
+  // benchmark-analyze.tsx model rows pool runs and carry date "".
+  const runs: ObservedRun[] = [
+    { id: "row:luna", label: "gpt-6-luna · codex@0.162.1 · xhigh", date: "", report: { schema: 1, extractor_version: 1, scope: "test", executions: [{ ...row("one", .2), model: "gpt-6-luna", metrics: { input_tokens: { value: 1200, source: "indexed", covered: 1, eligible: 1 } } }] } },
+    { id: "row:haiku", label: "claude-haiku-5-5 · claude-code@2.1.0 · high", date: "", report: { schema: 1, extractor_version: 1, scope: "test", executions: [{ ...row("two", .3), harness: "claude-code", model: "claude-haiku-5-5" }] } },
+  ];
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="row:haiku" /></QueryClientProvider>);
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const panel = screen.getByRole("heading", { name: /^By run group/ }).closest("section")!;
+  expect(within(panel).queryByRole("img")).not.toBeInTheDocument();
+  const bars = within(panel).getAllByRole("group").map((g) => g.getAttribute("aria-label"));
+  expect(bars).toHaveLength(2);
+  expect(bars[0]).toMatch(/^claude-haiku-5-5 · claude-code.* 0\.3 · 1\/1 scored$/);
+  expect(bars[1]).toMatch(/^gpt-6-luna · codex.* 0\.2 · 1\/1 scored$/);
+  expect(within(panel).getAllByText("gpt-6-luna")).toHaveLength(1);
+  await user.selectOptions(within(panel).getByRole("combobox", { name: "Plot" }), "input_tokens");
+  expect(within(panel).getByRole("group", { name: /gpt-6-luna.* 1,200 · 1\/1 complete$/ })).toBeInTheDocument();
+  const empty = within(panel).getByRole("group", { name: /claude-haiku-5-5.* No data$/ });
+  expect(empty.getAttribute("title")).toMatch(/^claude-haiku-5-5.*: no data$/);
+  expect(screen.queryByRole("heading", { name: /history|^Mean reward by run/ })).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/submission order|by run date/);
 });

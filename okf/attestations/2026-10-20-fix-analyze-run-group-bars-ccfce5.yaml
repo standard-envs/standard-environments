@@ -1,0 +1,7 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-analyze-run-group-bars"
+  at: "2026-10-20T16:42:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Compare runs paragraph against RunGroupBars, RUN_GROUP_METRICS and the Compare tab in run-observability-dashboard.tsx. Other note sections were not re-read."
+  details: "Compare runs draws one bar per run group, baseline first then selection order, with no date axis."
