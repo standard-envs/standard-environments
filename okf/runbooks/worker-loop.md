@@ -1128,7 +1128,8 @@ with the attempt count reset.
 The migration queues every family with a `harbor_run` job, so the first worker after the
 deploy fills the tables (measured read-only on Cloud SQL: 21 families, 695 trials, 6.7 s).
 `ge-ingest score-projection-check [--family ORG/NAME]` compares every stored field with
-a fresh projection, skips families still queued, and exits 1 on any difference. No page
+a fresh projection and skips families still queued; it exits 1 on any difference or any
+skipped family, so a reader switch waits until the queue has drained. No page
 reads these tables yet; readers move to them in later layers, each after a clean check.
 
 

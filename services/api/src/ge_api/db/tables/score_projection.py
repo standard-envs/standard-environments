@@ -102,14 +102,15 @@ class TrialGrade(Base):
 
 
 class JobOutcome(Base):
-    """One harbor_run job as run lists and catalog counts read it."""
+    """One harbor_run job within one task family, as run lists and catalog counts
+    read it; an imported job holding several tasks has a row per family."""
 
     __tablename__ = "job_outcomes"
     job_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"), primary_key=True
     )
-    task_org: Mapped[str] = mapped_column(sa.Text)
-    task_name: Mapped[str] = mapped_column(sa.Text)
+    task_org: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    task_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     eligible: Mapped[bool] = mapped_column(sa.Boolean)
     best_display_reward: Mapped[float | None] = mapped_column(sa.Float)
     trial_count: Mapped[int] = mapped_column(sa.Integer)

@@ -100,7 +100,7 @@ async def test_succeeded_graded_job_is_stored_eligible_with_both_rewards(
     assert (outcome.score_reward, outcome.display_reward) == (0.25, 0.25)
     assert outcome.root_trial_id == trial.trial_id
     assert outcome.order_started_at is not None
-    stored_job = await session.get(JobOutcome, job.job_id)
+    stored_job = await session.get(JobOutcome, (job.job_id, task.org, task.name))
     assert stored_job.eligible and stored_job.best_display_reward == 0.25
     assert (stored_job.trial_count, stored_job.graded_count) == (1, 1)
 
@@ -121,7 +121,9 @@ async def test_running_job_and_short_inventory_are_not_eligible(session, users):
     await project_family(session, task.org, task.name)
     for trial, job in ((running_trial, running), (short_trial, short)):
         assert not (await _outcome(session, trial)).eligible
-        assert not (await session.get(JobOutcome, job.job_id)).eligible
+        assert not (
+            await session.get(JobOutcome, (job.job_id, task.org, task.name))
+        ).eligible
 
 
 async def test_errored_grade_is_void_and_no_answer_is_flagged(session, users):
@@ -349,3 +351,62 @@ def test_stored_retained_columns_are_the_aggregated_fields():
         if column.name.startswith("retained_")
     ]
     assert stored == list(RETAINED_METRIC_FIELDS)
+
+
+async def test_purged_job_is_not_stored_eligible(session, users):
+    """A purge removes the job from counts, as the live readers already decide."""
+    _benchmark_row, task, group = await _family(session)
+    job, _trial_row = await _trial(session, group, task, reward=1.0)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(purged_at=sa.func.now())
+    )
+    await project_family(session, task.org, task.name)
+    stored = await session.scalar(
+        sa.select(JobOutcome).where(JobOutcome.job_id == job.job_id)
+    )
+    assert not stored.eligible
+
+
+async def test_imported_job_without_task_id_is_stored_per_family(session, users):
+    """An imported job carries no task_id and may hold several tasks' trials; each
+    family stores its own row for the job, and a job change queues every one."""
+    _benchmark_row, tasks = await _benchmark(session, 2)
+    group = await _group(session, _benchmark_row, tasks)
+    job, first = await _trial(session, group, tasks[0], reward=1.0)
+    _other_job, second = await _trial(session, group, tasks[1], reward=0.5)
+    second.job_id = job.job_id
+    await session.flush()
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(task_id=None)
+    )
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(status=RunStatus.FAILED)
+    )
+    queued = set(
+        (
+            await session.execute(
+                sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+            )
+        ).all()
+    )
+    assert queued == {(task.org, task.name) for task in tasks}
+    for task in tasks:
+        await project_family(session, task.org, task.name)
+    rows = (
+        await session.scalars(
+            sa.select(JobOutcome).where(JobOutcome.job_id == job.job_id)
+        )
+    ).all()
+    assert sorted((row.task_name, row.trial_count) for row in rows) == sorted(
+        (task.name, 1) for task in tasks
+    )

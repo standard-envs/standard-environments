@@ -1611,11 +1611,12 @@ details and validity; collecting agent usage does not make the grader complete.
 ## Stored outcomes (2026-10-20)
 
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
-`job_outcomes`, and every grade a row in `trial_grades`, rebuilt per task family by the
+`job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
+families through its trials), and every grade a row in `trial_grades`, rebuilt per task family by the
 score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The rows are
 derived and never edited: `eligible` is the same expression the community leaderboard
 uses (`eligible_round_trials`, which includes `completed_graded_run` and
-`authoritative_trial`), and `outcome_class` follows the run-group precedence of failed,
+`authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
 value the runs table shows. Each eligible row also stores its sample-order key and its

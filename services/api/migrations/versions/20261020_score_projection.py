@@ -22,14 +22,21 @@ SOURCES = {
         " JOIN tasks t ON t.task_id = r.task_id",
         "trial_id, dimension, value, status",
     ),
+    # A job reaches its families through task_id or, for imports with none, its trials.
     "job_submissions": (
-        "SELECT t.org, t.name FROM changed c JOIN tasks t ON t.task_id = c.task_id",
+        "SELECT t.org, t.name FROM changed c JOIN tasks t ON t.task_id = c.task_id"
+        " UNION SELECT t.org, t.name FROM changed c"
+        " JOIN trials r ON r.job_id = c.job_id"
+        " JOIN tasks t ON t.task_id = r.task_id",
         "job_id, kind, task_id, status, submitted_by, submitted_at, started_at,"
         " purged_at, retry_of_job_id, retry_of_trial_id, source_agent_job_id",
     ),
     "jobs": (
         "SELECT t.org, t.name FROM changed c JOIN job_submissions j"
-        " ON j.job_id = c.job_id JOIN tasks t ON t.task_id = j.task_id",
+        " ON j.job_id = c.job_id JOIN tasks t ON t.task_id = j.task_id"
+        " UNION SELECT t.org, t.name FROM changed c"
+        " JOIN trials r ON r.job_id = c.job_id"
+        " JOIN tasks t ON t.task_id = r.task_id",
         "job_id, n_total_trials",
     ),
     "tasks": ("SELECT c.org, c.name FROM changed c", "task_id, org, name, version"),
@@ -192,7 +199,9 @@ def upgrade() -> None:
             name=op.f("fk_job_outcomes_job_id"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("job_id", name=op.f("pk_job_outcomes")),
+        sa.PrimaryKeyConstraint(
+            "job_id", "task_org", "task_name", name=op.f("pk_job_outcomes")
+        ),
     )
     op.create_table(
         "score_refresh_queue",
@@ -251,8 +260,11 @@ def upgrade() -> None:
     # After the triggers, so a family first written mid-migration is queued either way.
     op.execute(
         "INSERT INTO score_refresh_queue(task_org, task_name) "
-        "SELECT DISTINCT t.org, t.name FROM tasks t JOIN job_submissions j "
-        "ON j.task_id = t.task_id WHERE j.kind = 'harbor_run'"
+        "SELECT t.org, t.name FROM tasks t JOIN job_submissions j "
+        "ON j.task_id = t.task_id WHERE j.kind = 'harbor_run' "
+        "UNION SELECT t.org, t.name FROM tasks t "
+        "JOIN trials r ON r.task_id = t.task_id "
+        "JOIN job_submissions j ON j.job_id = r.job_id WHERE j.kind = 'harbor_run'"
     )
 
 

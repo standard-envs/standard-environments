@@ -3819,7 +3819,7 @@ async def _run_display_backfill(args: argparse.Namespace) -> int:
 
 async def _run_score_projection_check(args: argparse.Namespace) -> int:
     """Print every stored outcome field that differs from its source rows; exit 1
-    when any does, so a reader switch waits for a clean check."""
+    on a difference or a family still queued, so a reader switch waits for both."""
     from ge_api.services.score_projection import projection_differences
 
     families = None
@@ -3841,7 +3841,7 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
             f"stored={difference.stored!r} expected={difference.expected!r}"
         )
     print(f"differences {len(differences)} skipped_queued_families {skipped}")
-    return 1 if differences else 0
+    return 1 if differences or skipped else 0
 
 
 async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:

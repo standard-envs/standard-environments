@@ -198,17 +198,20 @@ async def compute_family(
             )
         ).all():
             rewards[row.trial_id].append(row)
+    family_tasks = sa.select(Task.task_id).where(Task.org == org, Task.name == name)
     jobs = (
         await session.execute(
             sa.select(
                 JobSubmission.job_id,
-                completed_graded_run().label("eligible"),
-            )
-            .join(Task, Task.task_id == JobSubmission.task_id)
-            .where(
-                Task.org == org,
-                Task.name == name,
+                sa.and_(
+                    completed_graded_run(), JobSubmission.purged_at.is_(None)
+                ).label("eligible"),
+            ).where(
                 JobSubmission.kind == HARBOR_RUN_KIND,
+                sa.or_(
+                    JobSubmission.task_id.in_(family_tasks),
+                    JobSubmission.job_id == sa.any_(_uuids({t.job_id for t in trials})),
+                ),
             )
         )
     ).all()
@@ -335,10 +338,7 @@ async def project_family(
     )
     await session.execute(
         sa.delete(JobOutcome).where(
-            sa.or_(
-                sa.and_(JobOutcome.task_org == org, JobOutcome.task_name == name),
-                JobOutcome.job_id == sa.any_(_uuids(projection.jobs)),
-            )
+            JobOutcome.task_org == org, JobOutcome.task_name == name
         )
     )
     for table, rows in (
@@ -501,16 +501,22 @@ async def projection_differences(
         ).all()
     )
     if families is None:
+        by_job = sa.select(Task.org, Task.name).join(
+            JobSubmission, JobSubmission.task_id == Task.task_id
+        )
+        by_trial = (
+            sa.select(Task.org, Task.name)
+            .join(Trial, Trial.task_id == Task.task_id)
+            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        )
+        union = sa.union(
+            by_job.where(JobSubmission.kind == HARBOR_RUN_KIND),
+            by_trial.where(JobSubmission.kind == HARBOR_RUN_KIND),
+        ).subquery()
         families = [
             tuple(row)
             for row in (
-                await session.execute(
-                    sa.select(Task.org, Task.name)
-                    .join(JobSubmission, JobSubmission.task_id == Task.task_id)
-                    .where(JobSubmission.kind == HARBOR_RUN_KIND)
-                    .distinct()
-                    .order_by(Task.org, Task.name)
-                )
+                await session.execute(sa.select(union).order_by(*union.c))
             ).all()
         ]
     differences: list[ProjectionDifference] = []

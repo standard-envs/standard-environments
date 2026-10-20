@@ -47,3 +47,13 @@ async def test_malformed_family_is_a_usage_error(session, monkeypatch, capsys):
     """A family must name both its org and its name."""
     assert await _run(session, monkeypatch, "--family", "no-slash") == 2
     assert "ORG/NAME" in capsys.readouterr().err
+
+
+async def test_a_queued_family_fails_the_check(session, users, monkeypatch, capsys):
+    """A family still waiting in the queue was not checked, so the gate fails."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    await _trial(session, await _group(session, benchmark, tasks), task, reward=0.5)
+    await project_family(session, task.org, task.name)
+    assert await _run(session, monkeypatch, "--family", f"{task.org}/{task.name}") == 1
+    assert "skipped_queued_families 1" in capsys.readouterr().out
