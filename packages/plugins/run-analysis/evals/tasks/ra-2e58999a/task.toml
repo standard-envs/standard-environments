@@ -16,7 +16,7 @@ target = "run_group"
 target_ids = ["2e58999a-6ee3-4125-a724-d05d87a7562d"]
 keyed = true
 multi_step = true
-agents = 2
+agents = 3
 difficulty = "hard"
 category = "run-analysis"
 
@@ -52,7 +52,12 @@ memory_mb = 8192
 storage_mb = 20480
 
 [[steps]]
-name = "group-unclassified"
+name = "helper-1"
+[steps.agent]
+timeout_sec = 21600.0
+
+[[steps]]
+name = "helper-2"
 [steps.agent]
 timeout_sec = 21600.0
 

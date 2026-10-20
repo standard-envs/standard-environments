@@ -38,11 +38,11 @@ Python 3.12 or later, standard library only.
 
 The skill runs the scripts below in order, shows how much was downloaded and how many agents
 it would start, and waits for a yes before starting any.
-The plan cuts each capability group's pending tasks into briefs of at most 12 and starts one
-agent per brief, each analyzing its tasks one at a time; the group's last agent writes the
-group's reports, and, except for one job, one more agent writes the master summary. The plan's
-agent count is final:
-a task left without a valid analysis is named in the report, never handed to another agent.
+The plan shares the pending tasks among helper agents, one per 3 tasks and at most 6, evenly by
+attempt count and in capability-group order; each helper analyzes its tasks one at a time, the
+helper holding a group's last task writes that group's reports, and, except for one job, one
+more agent writes the master summary. A helper that stops early is resumed on its remaining tasks, so the plan's
+agent count is final.
 
 | Script | What it does | Exit codes |
 |---|---|---|

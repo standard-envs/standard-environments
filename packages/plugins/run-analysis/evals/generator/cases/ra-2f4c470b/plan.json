@@ -1,107 +1,4 @@
 {
- "agents": [
-  {
-   "brief": "tasks-data_analysis_modeling-1.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-2.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-3.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-4.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-5.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-6.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-7.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-8.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-9.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-10.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-11.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-12.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-data_analysis_modeling-13.md",
-   "capability": "data_analysis_modeling"
-  },
-  {
-   "brief": "tasks-analysis_reasoning-1.md",
-   "capability": "analysis_reasoning"
-  },
-  {
-   "brief": "tasks-analysis_reasoning-2.md",
-   "capability": "analysis_reasoning"
-  },
-  {
-   "brief": "tasks-analysis_reasoning-3.md",
-   "capability": "analysis_reasoning"
-  },
-  {
-   "brief": "tasks-analysis_reasoning-4.md",
-   "capability": "analysis_reasoning"
-  },
-  {
-   "brief": "tasks-analysis_reasoning-5.md",
-   "capability": "analysis_reasoning"
-  },
-  {
-   "brief": "tasks-analysis_reasoning-6.md",
-   "capability": "analysis_reasoning"
-  },
-  {
-   "brief": "tasks-analysis_reasoning-7.md",
-   "capability": "analysis_reasoning"
-  },
-  {
-   "brief": "tasks-research_information_retrieval.md",
-   "capability": "research_information_retrieval"
-  },
-  {
-   "brief": "tasks-knowledge_question_answering.md",
-   "capability": "knowledge_question_answering"
-  },
-  {
-   "brief": "tasks-content_transformation.md",
-   "capability": "content_transformation"
-  },
-  {
-   "brief": "tasks-communication_support.md",
-   "capability": "communication_support"
-  },
-  {
-   "brief": "tasks-safety_robustness.md",
-   "capability": "safety_robustness"
-  }
- ],
- "capability_group_agents": 25,
  "groups": [
   "data_analysis_modeling",
   "analysis_reasoning",
@@ -111,9 +8,81 @@
   "communication_support",
   "safety_robustness"
  ],
+ "helper_agents": 6,
+ "helpers": [
+  {
+   "attempts": 40,
+   "brief": "helper-1.md",
+   "capabilities": [
+    "data_analysis_modeling"
+   ],
+   "reports": [],
+   "tasks": 40
+  },
+  {
+   "attempts": 40,
+   "brief": "helper-2.md",
+   "capabilities": [
+    "data_analysis_modeling"
+   ],
+   "reports": [],
+   "tasks": 40
+  },
+  {
+   "attempts": 40,
+   "brief": "helper-3.md",
+   "capabilities": [
+    "data_analysis_modeling"
+   ],
+   "reports": [],
+   "tasks": 40
+  },
+  {
+   "attempts": 40,
+   "brief": "helper-4.md",
+   "capabilities": [
+    "data_analysis_modeling",
+    "analysis_reasoning"
+   ],
+   "reports": [
+    "data_analysis_modeling"
+   ],
+   "tasks": 40
+  },
+  {
+   "attempts": 40,
+   "brief": "helper-5.md",
+   "capabilities": [
+    "analysis_reasoning"
+   ],
+   "reports": [],
+   "tasks": 40
+  },
+  {
+   "attempts": 40,
+   "brief": "helper-6.md",
+   "capabilities": [
+    "analysis_reasoning",
+    "research_information_retrieval",
+    "knowledge_question_answering",
+    "content_transformation",
+    "communication_support",
+    "safety_robustness"
+   ],
+   "reports": [
+    "analysis_reasoning",
+    "research_information_retrieval",
+    "knowledge_question_answering",
+    "content_transformation",
+    "communication_support",
+    "safety_robustness"
+   ],
+   "tasks": 40
+  }
+ ],
  "master_agents": 1,
  "mode": "round",
  "plan_inputs": "sha256:015b3becfe7bf7413ee20149a4ced1e75f4fd96272ed612fcd6531c0eb5fa448",
  "plan_producer": "run-analysis@0.8.0",
- "total_agents": 26
+ "total_agents": 7
 }

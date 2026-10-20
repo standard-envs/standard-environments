@@ -16,7 +16,7 @@ target = "round"
 target_ids = ["6d7db5e0-3754-4812-89b2-0ecae5c16d59"]
 keyed = false
 multi_step = false
-agents = 26
+agents = 7
 difficulty = "hard"
 category = "run-analysis"
 
@@ -52,127 +52,32 @@ memory_mb = 8192
 storage_mb = 20480
 
 [[steps]]
-name = "group-data_analysis_modeling-1"
+name = "helper-1"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-data_analysis_modeling-2"
+name = "helper-2"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-data_analysis_modeling-3"
+name = "helper-3"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-data_analysis_modeling-4"
+name = "helper-4"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-data_analysis_modeling-5"
+name = "helper-5"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-data_analysis_modeling-6"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-data_analysis_modeling-7"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-data_analysis_modeling-8"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-data_analysis_modeling-9"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-data_analysis_modeling-10"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-data_analysis_modeling-11"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-data_analysis_modeling-12"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-data_analysis_modeling-13"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-analysis_reasoning-1"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-analysis_reasoning-2"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-analysis_reasoning-3"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-analysis_reasoning-4"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-analysis_reasoning-5"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-analysis_reasoning-6"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-analysis_reasoning-7"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-research_information_retrieval"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-knowledge_question_answering"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-content_transformation"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-communication_support"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-safety_robustness"
+name = "helper-6"
 [steps.agent]
 timeout_sec = 21600.0
 

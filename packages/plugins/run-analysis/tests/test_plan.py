@@ -71,7 +71,7 @@ def test_task_whose_only_job_was_cancelled_never_ran_and_gets_no_brief(api, out,
     assert ra_common.rounds(index)[TASK_NEVER_PASSED] == []
     assert (printed["tasks_never_ran"], printed["tasks_to_analyze"], printed["executions"]) == (1, 1, 1)
     assert not (out / "facts" / f"{index['tasks'][TASK_NEVER_PASSED]['slug']}.json").exists()
-    assert TASK_NEVER_PASSED not in "".join(brief.read_text() for brief in (out / "briefs").glob("tasks-*.md"))
+    assert TASK_NEVER_PASSED not in "".join(brief.read_text() for brief in (out / "briefs").glob("helper-*.md"))
 
 
 def test_two_executions_in_one_run_group_order_by_attempt_number(api, out, capsys):
@@ -124,41 +124,72 @@ def test_capability_group_sizes_match_the_recorded_task_labels(api, out, capsys)
     assert {c: len(ids) for c, ids in ra_report.Run(out).capabilities().items()} == expected
 
 
-def test_each_capability_group_gets_one_brief_holding_all_its_tasks_in_name_order(api, out, capsys):
-    """Each capability group gets one brief holding all its tasks in name order."""
+def written(brief):
+    """The analysis paths a helper brief names, in order."""
+    return [line.split("`")[1] for line in Path(brief).read_text().splitlines() if line.startswith("- write: `")]
+
+
+def test_a_groups_tasks_stay_together_in_name_order_in_one_helpers_brief(api, out, capsys):
+    """A capability group's tasks sit next to each other in name order, in one helper's brief."""
     shared = WORLD[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"]
     api.world[f"/tasks/{TASK_THREE_FAILURES}"]["capabilities"] = shared
     index = fetch(out, EARLY, RERUN)
     printed = plan(out, capsys)
     capability = index["tasks"][TASK_PASSED_ONCE]["capability_key"]
-    groups = ra_report.Run(out).capabilities()
-    assert len(groups[capability]) == 2
-    assert len(printed["briefs"]) == len(groups) == printed["capability_group_agents"]
-    (brief,) = [b for b in printed["briefs"] if b.endswith(f"tasks-{capability}.md")]
-    text = Path(brief).read_text()
-    names = sorted(index["tasks"][t]["name"] for t in groups[capability])
-    assert text.index(f"### {names[0]}") < text.index(f"### {names[1]}")
-    assert "one at a time" in text
+    names = sorted(index["tasks"][t]["name"] for t in ra_report.Run(out).capabilities()[capability])
+    (text,) = [Path(b).read_text() for b in printed["briefs"] if f"### {names[0]}" in Path(b).read_text()]
+    assert f"### {names[1]}" in text and text.index(f"### {names[0]}") < text.index(f"### {names[1]}")
+    assert "one at a time" in text and "never stop to save context" in text
 
 
-def test_a_group_larger_than_one_agent_takes_is_cut_into_briefs_one_agent_each(api, out, capsys, monkeypatch):
-    """Principal, 2026-10-20: the plan, not how far an agent got, decides the agents; a group over
-    TASKS_PER_AGENT pending tasks gets one brief and one agent per slice, in name order."""
-    shared = WORLD[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"]
-    api.world[f"/tasks/{TASK_THREE_FAILURES}"]["capabilities"] = shared
+def test_pending_tasks_are_shared_evenly_by_attempts_among_at_most_max_helpers(api, out, capsys, monkeypatch):
+    """Principal, 2026-10-20: at most 6 helpers per analysis, each a fair share of the attempts; a
+    run larger than that gives each helper more tasks, never more helpers."""
     index = fetch(out, EARLY, RERUN)
-    monkeypatch.setattr(ra_plan, "TASKS_PER_AGENT", 1)
+    monkeypatch.setattr(ra_plan, "MAX_HELPERS", 2)
+    monkeypatch.setattr(ra_plan, "MIN_TASKS_PER_HELPER", 1)
     printed = plan(out, capsys)
-    capability = index["tasks"][TASK_PASSED_ONCE]["capability_key"]
-    groups = ra_report.Run(out).capabilities()
-    mine = [a["brief"] for a in printed["agents"] if a["capability"] == capability]
-    assert mine == [f"tasks-{capability}-1.md", f"tasks-{capability}-2.md"]
-    assert printed["capability_group_agents"] == len(groups) + 1 == len(printed["agents"])
-    names = sorted(index["tasks"][t]["name"] for t in groups[capability])
-    for brief, name in zip(mine, names, strict=True):
-        text = (out / "briefs" / brief).read_text()
-        assert text.count("\n### ") == 1 and f"### {name}" in text
-    assert not (out / "briefs" / f"tasks-{capability}.md").exists()
+    assert printed["helper_agents"] == len(printed["helpers"]) == len(printed["briefs"]) == 2
+    assert [h["brief"] for h in printed["helpers"]] == ["helper-1.md", "helper-2.md"]
+    rounds = ra_common.rounds(index)
+    pending = [t for t, executions in rounds.items() if executions]
+    paths = [path for brief in printed["briefs"] for path in written(brief)]
+    expected = [str(ra_common.draft(out / ra_common.analysis_path(index, t))) for t in pending]
+    assert sorted(paths) == sorted(expected) and len(paths) == len(set(paths))
+    attempts = [h["attempts"] for h in printed["helpers"]]
+    assert sum(attempts) == sum(len(rounds[t]) for t in pending)
+    assert max(attempts) - min(attempts) <= max(len(rounds[t]) for t in pending)
+
+
+def test_share_cuts_tasks_in_order_into_even_runs_and_never_an_empty_one():
+    """12 tasks of 7 attempts each make 6 helpers of 2 tasks; one heavy task keeps its run whole."""
+    tasks = [f"t{n:02d}" for n in range(12)]
+    assert ra_plan.share(tasks, dict.fromkeys(tasks, 7), 6) == [tasks[i : i + 2] for i in range(0, 12, 2)]
+    heavy = {"a": 10, "b": 1, "c": 1}
+    assert ra_plan.share(list(heavy), heavy, 3) == [["a"], ["b", "c"]]
+
+
+def test_a_small_run_gets_few_helpers_and_a_large_one_at_most_six():
+    """Principal, 2026-10-20: "say 3 or 4" helpers for a 10-task group, never more than 6."""
+    assert [ra_plan.helper_count(n) for n in (1, 2, 6, 10, 18, 240)] == [1, 1, 2, 3, 6, 6]
+
+
+def test_the_helper_holding_a_groups_last_task_writes_its_reports(api, out, capsys, monkeypatch):
+    """Each group's reports go to exactly one helper: the one whose brief ends that group's tasks."""
+    index = fetch(out, EARLY, RERUN)
+    monkeypatch.setattr(ra_plan, "MAX_HELPERS", 2)
+    monkeypatch.setattr(ra_plan, "MIN_TASKS_PER_HELPER", 1)
+    printed = plan(out, capsys)
+    reports = [c for h in printed["helpers"] for c in h["reports"]]
+    assert sorted(reports) == sorted(printed["groups"]) and len(reports) == len(set(reports))
+    for helper in printed["helpers"]:
+        text = (out / "briefs" / helper["brief"]).read_text()
+        for capability in helper["reports"]:
+            last = max(
+                (t for t in ra_report.Run(out).capabilities()[capability] if ra_common.rounds(index)[t]),
+                key=lambda t: index["tasks"][t]["name"],
+            )
+            assert f"`{last}`" in text
 
 
 def test_rerun_plans_only_tasks_without_a_valid_analysis_and_one_that_gained_an_execution(api, out, capsys):
@@ -174,33 +205,12 @@ def test_rerun_plans_only_tasks_without_a_valid_analysis_and_one_that_gained_an_
     fetch(out, LATE)
     printed = plan(out, capsys)
     assert (printed["tasks_to_analyze"], printed["tasks_reused"]) == (1, 3)
-    # Only one group has task work; all four still owe their (never written) group reports.
-    assert printed["capability_group_agents"] == len(ra_report.Run(out).capabilities())
+    # One task to analyze makes one helper, and it owes all four groups' (never written) reports.
+    (helper,) = printed["helpers"]
+    assert sorted(helper["reports"]) == sorted(ra_report.Run(out).capabilities())
     (brief,) = printed["briefs"]
     text = Path(brief).read_text()
     assert TASK_THREE_FAILURES in text and TASK_PASSED_ONCE not in text and text.count("round 3") == 1
-
-
-def test_a_capability_replan_briefs_only_that_groups_unfinished_tasks(api, out, capsys):
-    """An app job's fresh agent for one group gets only that group's unfinished tasks;
-    the whole run's plan.json and every other group's brief stay as they were."""
-    shared = WORLD[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"]
-    api.world[f"/tasks/{TASK_THREE_FAILURES}"]["capabilities"] = shared
-    index = fetch(out, EARLY, RERUN)
-    whole = plan(out, capsys)
-    capability = index["tasks"][TASK_PASSED_ONCE]["capability_key"]
-    others = sorted(b for b in whole["briefs"] if not b.endswith(f"tasks-{capability}.md"))
-    write_analysis(out, index, TASK_PASSED_ONCE)
-
-    printed = plan(out, capsys, "--capability", capability)
-
-    (brief,) = printed["briefs"]
-    text = Path(brief).read_text()
-    assert TASK_THREE_FAILURES in text and TASK_PASSED_ONCE not in text
-    assert printed["tasks_to_analyze"] == 1 and printed["groups"] == [capability]
-    assert json.loads((out / "briefs" / f"plan-{capability}.json").read_text()) == printed
-    assert json.loads((out / "briefs" / "plan.json").read_text()) == whole
-    assert sorted(str(p) for p in (out / "briefs").glob("tasks-*.md") if p.name != Path(brief).name) == others
 
 
 def test_a_refused_task_is_rebriefed_with_the_checks_reason(api, out, capsys):
@@ -236,17 +246,14 @@ def test_a_refused_tasks_reasons_reach_the_next_brief_on_one_line(api, out, caps
     assert "made_up" in line and "New orders" in line
 
 
-def test_agent_total_is_one_per_capability_group_plus_the_master(api, out, capsys):
-    """Agent total is one per capability group plus the master."""
+def test_agent_total_is_the_helpers_plus_the_master(api, out, capsys):
+    """Agent total is the helpers, one brief each, plus the master."""
     fetch(out, EARLY, RERUN)
     printed = plan(out, capsys)
-    groups = len(ra_report.Run(out).capabilities())
-    assert len(printed["briefs"]) == len(list((out / "briefs").glob("tasks-*.md"))) == groups
-    assert (printed["capability_group_agents"], printed["master_agents"], printed["total_agents"]) == (
-        groups,
-        1,
-        groups + 1,
-    )
+    helpers = printed["helper_agents"]
+    assert len(printed["briefs"]) == len(list((out / "briefs").glob("helper-*.md"))) == helpers
+    assert 1 <= helpers <= ra_plan.MAX_HELPERS
+    assert (printed["master_agents"], printed["total_agents"]) == (1, helpers + 1)
     assert "task_agents" not in printed
     assert json.loads((out / "briefs" / "plan.json").read_text()) == printed
 
@@ -257,7 +264,7 @@ def test_single_job_needs_only_its_task_agent(api, out, capsys):
     printed = plan(out, capsys)
     assert (
         len(printed["briefs"]),
-        printed["capability_group_agents"],
+        printed["helper_agents"],
         printed["master_agents"],
         printed["total_agents"],
     ) == (1, 1, 0, 1)
@@ -374,7 +381,8 @@ def test_the_plan_names_every_group_that_gets_an_agent_including_report_only_gro
     printed = plan(out, capsys)
     ran = {index["tasks"][t]["capability_key"] for t, executions in ra_common.rounds(index).items() if executions}
     assert printed["briefs"] == [] and sorted(printed["groups"]) == sorted(ran) == sorted(set(printed["groups"]))
-    assert printed["capability_group_agents"] == len(printed["groups"])
+    (helper,) = printed["helpers"]
+    assert helper["brief"] is None and sorted(helper["reports"]) == sorted(printed["groups"])
 
 
 def test_the_skill_passes_the_chosen_pass_bar_to_every_fetch_command():
@@ -450,5 +458,5 @@ def test_a_run_of_a_draft_names_its_revision_in_the_index_and_the_brief(api, out
     ran = next(e for e in index["executions"] if e["trial_id"] == TRIAL_PASSED_ONCE)
     assert ran["draft_revision_id"] == revision
     assert index["tasks"][ran["task_id"]]["draft_revisions"] == [revision]
-    briefs = "".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md"))
+    briefs = "".join(p.read_text() for p in (out / "briefs").glob("helper-*.md"))
     assert f"`{ran['execution_id']}`" in briefs and "(ran draft revision 5d1e0c8a)" in briefs

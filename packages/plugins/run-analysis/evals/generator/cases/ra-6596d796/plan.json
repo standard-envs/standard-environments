@@ -1,13 +1,20 @@
 {
- "agents": [
-  {
-   "brief": "tasks-unclassified.md",
-   "capability": "unclassified"
-  }
- ],
- "capability_group_agents": 1,
  "groups": [
   "unclassified"
+ ],
+ "helper_agents": 1,
+ "helpers": [
+  {
+   "attempts": 2,
+   "brief": "helper-1.md",
+   "capabilities": [
+    "unclassified"
+   ],
+   "reports": [
+    "unclassified"
+   ],
+   "tasks": 2
+  }
  ],
  "master_agents": 1,
  "mode": "groups",

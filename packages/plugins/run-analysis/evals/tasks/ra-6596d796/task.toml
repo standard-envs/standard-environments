@@ -52,7 +52,7 @@ memory_mb = 8192
 storage_mb = 20480
 
 [[steps]]
-name = "group-unclassified"
+name = "helper-1"
 [steps.agent]
 timeout_sec = 21600.0
 

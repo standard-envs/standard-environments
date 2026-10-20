@@ -562,7 +562,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
     plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else {}
     agents = (
         f"{plan.get('total_agents', 'unknown')} agents in the last plan"
-        f" ({plan.get('capability_group_agents', '?')} capability-group, {plan.get('master_agents', '?')} master)."
+        f" ({plan.get('helper_agents', '?')} helper, {plan.get('master_agents', '?')} master)."
     )
     brief = run.out / "briefs" / "master.md"
     ra_common.write_text(
