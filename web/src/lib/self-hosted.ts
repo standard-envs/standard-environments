@@ -28,12 +28,19 @@ function bareModel(id: string): string {
   return id.split("/").filter(Boolean).at(-1) ?? id;
 }
 
-/** A run's model name for display: `self-hosted/<server model id>` shows as the model alone;
- * every other id is returned unchanged. Display only, never a key. */
+/** A run's model name for display: `self-hosted/<server model id>`, bare or behind Harbor's
+ * gateway route (`openai/self-hosted/...`), shows as the model alone; other ids are unchanged. */
 export function displayModelName<T>(name: T): T extends string ? string : T {
   type Label = T extends string ? string : T;
-  if (typeof name !== "string" || !name.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name as Label;
-  return bareModel(name.slice(SELF_HOSTED_MODEL_PREFIX.length)) as Label;
+  if (typeof name !== "string") return name as Label;
+  const route = name.indexOf("/");
+  const selfHosted = name.startsWith(SELF_HOSTED_MODEL_PREFIX)
+    ? name
+    : name.slice(route + 1).startsWith(SELF_HOSTED_MODEL_PREFIX) && route > 0
+      ? name.slice(route + 1)
+      : null;
+  if (selfHosted === null) return name as Label;
+  return bareModel(selfHosted.slice(SELF_HOSTED_MODEL_PREFIX.length)) as Label;
 }
 
 /** `provider/name` for a frozen configuration; only a self-hosted provider's shows the model alone. */

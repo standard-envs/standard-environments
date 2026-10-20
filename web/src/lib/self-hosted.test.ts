@@ -279,6 +279,11 @@ describe("displayModelName", () => {
     expect(displayModelName(`self-hosted/models/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
   });
 
+  it("drops the gateway route Harbor puts before a self-hosted model", () => {
+    // Harbor's `model_name` for a gateway-routed self-hosted run (test_self_hosted_run_api.py).
+    expect(displayModelName(`openai/self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+  });
+
   it("leaves every other id alone so distinct models stay distinct", () => {
     for (const id of ["openrouter/anthropic/claude-x", "anthropic/claude-x", "sh-1a2b3c4d-qwen"]) {
       expect(displayModelName(id)).toBe(id);

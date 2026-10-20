@@ -360,12 +360,12 @@ function CustomBenchmarkDetailView({
             {(
               [
                 ["tasks", `Tasks · ${data.taskCount}`],
+                ["leaderboard", "Leaderboard"],
                 ["runs", "Runs"],
             ["analyze", "Analyze"],
                 ["scores", "Run scores"],
                 ...(keptByRepository ? ([["prompts", "Prompts"]] as const) : []),
                 ...(capabilities.isAdmin ? ([["qa", "Task QA"]] as const) : []),
-                ["leaderboard", "Leaderboard"],
               ] as const
             ).map(([id, text]) => (
               <button

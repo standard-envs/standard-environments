@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
@@ -76,6 +76,12 @@ export function runModelLabel(run: Run): string {
 /** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6": its
     recorded parameters, else the route's sampling, then load settings and lanes. */
 export function runSamplingLabel(run: Run): string | null {
+  const values = runSamplingValues(run);
+  return values.length > 0 ? values.join(" · ") : null;
+}
+
+/** The frozen settings `runSamplingLabel` joins, one entry each. */
+function runSamplingValues(run: Run): string[] {
   const recorded = (run.evaluationConfigurations ?? []).find(
     (configuration) => configuration.modelParameters,
   )?.modelParameters;
@@ -85,12 +91,11 @@ export function runSamplingLabel(run: Run): string | null {
       ([name]) => name !== REASONING,
     ),
   );
-  const labels = [
+  return [
     ...frozenValuesLabel(sampling),
     ...frozenValuesLabel(run.modelLoadSettings ?? {}),
     ...(run.modelParallelSlots ? [`lanes ${run.modelParallelSlots}`] : []),
   ];
-  return labels.length > 0 ? labels.join(" · ") : null;
 }
 
 export function runHarnessLabel(run: Run): string {
@@ -135,6 +140,30 @@ function elapsedLabel(start: string | null, finish: string | null): string | nul
   return formatDuration(ms);
 }
 
+/** A cell that shows one line and opens to more on a click, marked by a chevron. */
+function CellDisclosure({ summary, title, className, children }: { summary: ReactNode; title?: string; className?: string; children: ReactNode }) {
+  return (
+    <details className={`group ${className ?? ""}`} title={title}>
+      <summary className="flex cursor-pointer list-none items-start gap-1 [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={12} aria-hidden className="mt-0.5 shrink-0 transition-transform group-open:rotate-90" />
+        <span>{summary}</span>
+      </summary>
+      <div className="pl-4">{children}</div>
+    </details>
+  );
+}
+
+/** The run's model by name; its frozen settings open beneath it, one per line. */
+function RunModel({ run }: { run: Run }) {
+  const settings = runSamplingValues(run);
+  if (settings.length === 0) return runModelLabel(run);
+  return (
+    <CellDisclosure className="min-w-40 max-w-72" summary={runModelLabel(run)}>
+      {settings.map((setting) => <div key={setting}>{setting}</div>)}
+    </CellDisclosure>
+  );
+}
+
 /** Each subtotal keeps its own coverage; cache and reasoning are not added again. */
 function RunTokens({ metrics, counters = [] }: { metrics?: RetainedMetrics | null; counters?: readonly Pick<Run, "retainedMetrics" | "inputTokens" | "cachedTokens" | "outputTokens">[] }) {
   const counts = retainedRunTokenCounts(metrics, counters);
@@ -143,10 +172,10 @@ function RunTokens({ metrics, counters = [] }: { metrics?: RetainedMetrics | nul
   const total = input.value !== null && output.value !== null ? input.value + output.value : null;
   const partial = input.partial || output.partial;
   return (
-    <details className="min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output.">
-      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${partial ? " · partial" : ""}`}</summary>
+    <CellDisclosure className="min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output."
+      summary={total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${partial ? " · partial" : ""}`}>
       {counts.map(({ label, text }) => <div key={label} className="text-muted">{label}: {text}</div>)}
-    </details>
+    </CellDisclosure>
   );
 }
 
@@ -346,8 +375,7 @@ export function CompletedRunsTable({
                   {(!grouped || child) && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">
-                  {child ? row.model ?? "—" : runModelLabel(row)}
-                  {!child && runSamplingLabel(row) ? <div>{runSamplingLabel(row)}</div> : null}
+                  {child ? row.model ?? "—" : <RunModel run={row} />}
                 </td>
                 <td className="px-3 py-2 text-muted">
                   {child ? row.agent ?? "—" : runHarnessLabel(row)}

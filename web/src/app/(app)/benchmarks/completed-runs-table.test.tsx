@@ -67,6 +67,29 @@ describe("runModelLabel", () => {
       named,
     );
   });
+  it("names a gateway-routed self-hosted model once", () => {
+    const nemotron = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
+    const configuration = {
+      digest: "sha256:" + "b".repeat(64),
+      modelProvider: "self-hosted",
+      modelName: `unsloth/${nemotron}`,
+      modelQuantization: "UD-Q4_K_XL",
+      harness: "codex",
+      harnessVersion: "0.163.0",
+      reasoningEffort: "on",
+      agentOptions: {},
+      judge: { backend: "none", model: "", effort: "", modelQuantization: null },
+    } as unknown as NonNullable<Run["evaluationConfigurations"]>[number];
+    expect(
+      runModelLabel(
+        run({
+          model: `openai/self-hosted/unsloth/${nemotron}`,
+          modelQuantization: "UD-Q4_K_XL",
+          evaluationConfigurations: [configuration],
+        }),
+      ),
+    ).toBe(`${nemotron} · UD-Q4_K_XL`);
+  });
 });
 
 describe("runReasoningLabel", () => {
@@ -929,4 +952,16 @@ it("breaks equal-score ties by trial ID and reports fractional grades as non-pas
   expect(screen.getByText("120 total")).toBeInTheDocument();
   expect(screen.getByText("$0.20")).toBeInTheDocument();
   expect(screen.getAllByText("0.00%")).toHaveLength(3);
+});
+
+/** The model's name shows alone; its frozen settings open on a click, one per line. */
+it("folds a run's frozen settings under its model name", async () => {
+  const user = userEvent.setup();
+  renderTable(<CompletedRunsTable ariaLabel="Settings" runs={[run({ modelSampling: { temperature: 0.6, top_p: 0.95 }, modelParallelSlots: 1 })]} />);
+  const details = screen.getByText("temperature 0.6").closest("details")!;
+  expect(details).not.toHaveAttribute("open");
+  expect(screen.getByText("top_p 0.95").closest("details")).toBe(details);
+  expect(screen.getByText("lanes 1").closest("details")).toBe(details);
+  await user.click(within(details).getByText(LEGACY));
+  expect(details).toHaveAttribute("open");
 });
