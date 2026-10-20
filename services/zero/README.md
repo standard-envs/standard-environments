@@ -39,7 +39,7 @@ npm test
 
 For isolated local development, export `ZERO_UPSTREAM_DB` naming a loopback `ge_test*` database with `wal_level=logical`, `GE_ZERO_AUTHORIZE_URL=http://127.0.0.1:8001/sync/authorize`, and `ZERO_REPLICA_FILE` inside a repository-owned local data directory. `npm start` launches query port 4870 on loopback and Zero port 4848. Production requires `GE_API_CLOUD_SQL_INSTANCE`, `GE_ZERO_DATABASE_USER`, `GE_ZERO_DATABASE_NAME`, `GE_ZERO_AUTHORIZE_URL`, and `ZERO_ADMIN_PASSWORD`; see `infra/zero/env.example`.
 
-Local web development also needs `npm ci --prefix services/zero` to resolve shared-source imports. The hosted web image stages only `schema.ts`, `queries.ts` and `comparison.ts`, using its own pinned Zero/Zod packages to compile them.
+Local web development also needs `npm ci --prefix services/zero` to resolve shared-source imports. The hosted web image stages the shared Zero sources declared in [`images/web/Dockerfile`](../../images/web/Dockerfile), using its pinned Zero/Zod packages to compile them.
 
 Build from the repository root with `docker build -f services/zero/Dockerfile -t IMAGE .`. The base is the official Zero 1.9.0 image so its SQLite native runtime matches the cache version. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
 
