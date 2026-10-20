@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.deps import (
     Admin,
     ApiConfig,
@@ -192,7 +192,7 @@ async def runtime_tool(
 
         state = _runtime_prompt_state(row, turn)
         await authorize_context(db, principal, row.benchmark_id, turn.context)
-        paths = _runtime_prompt_paths(body)
+        paths = await _runtime_prompt_paths(db, body)
         source_identity = (
             await workspace.read_prompt_source_identity(db, row.benchmark_id)
             if row.benchmark_id is not None
@@ -276,16 +276,24 @@ async def runtime_tool(
     return result
 
 
-def _runtime_prompt_paths(body: QaToolCall) -> set[str]:
-    """Select prompt bases while keeping invalid tool arguments at the API boundary."""
+async def _runtime_prompt_paths(db: AsyncSession, body: QaToolCall) -> set[str]:
+    """Skip known request bases; prompt_tool rechecks payload and access."""
     try:
         if body.name == "read_prompt":
             return {body.arguments["path"]}
         if body.name == "prepare_proposal":
-            return {
-                change.path
-                for change in QaPropose.model_validate(body.arguments).changes
-            }
+            request = QaPropose.model_validate(body.arguments)
+            existing = await db.scalar(
+                sa.select(TaskQaProposal.proposal_id).where(
+                    TaskQaProposal.turn_id == body.turn_id,
+                    TaskQaProposal.request_id == request.request_id,
+                )
+            )
+            return (
+                set()
+                if existing is not None
+                else {change.path for change in request.changes}
+            )
         return set()
     except (KeyError, ValueError, TypeError) as exc:
         raise HTTPException(422, "Invalid evidence tool arguments") from exc
