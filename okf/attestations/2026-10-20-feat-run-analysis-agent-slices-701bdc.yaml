@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/feat-run-analysis-agent-slices"
+  at: "2026-10-20T20:03:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against generate.steps/step_instruction/group_check_sh, ra_plan.py's TASKS_PER_AGENT split and SKILL.md step 4 on this branch; did not re-read sections unrelated to planning or steps."
+  details: "Group steps are one per plan agents entry (group-<capability>-<n>), each checked against its own brief; 0.8.0 paragraph records the up-front split, the removed re-plan loop and the brief reframing."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-agent-slices"
+  at: "2026-10-20T20:03:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against generate.steps/step_instruction/group_check_sh, ra_plan.py's TASKS_PER_AGENT split and SKILL.md step 4 on this branch; did not re-read sections unrelated to planning or steps."
+  details: "Group steps are one per plan agents entry (group-<capability>-<n>), each checked against its own brief; 0.8.0 paragraph records the up-front split, the removed re-plan loop and the brief reframing."
