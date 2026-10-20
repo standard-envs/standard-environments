@@ -69,6 +69,33 @@ describe("runModelLabel", () => {
   });
 });
 
+describe("self-hosted model cell", () => {
+  const NEMOTRON = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
+  // Shapes the `/runs` rows carry for a codex run and its resolved configuration.
+  const codex = () => run({
+    agent: "codex",
+    model: `openai/self-hosted/unsloth/${NEMOTRON}`,
+    modelQuantization: "UD-Q4_K_XL",
+    modelSampling: { temperature: 0.65, top_p: 0.95 },
+    evaluationConfigurations: [{
+      digest: "sha256:" + "b".repeat(64), modelProvider: "self-hosted", modelName: `unsloth/${NEMOTRON}`,
+      modelQuantization: "UD-Q4_K_XL", harness: "codex", harnessVersion: "0.163.0", reasoningEffort: "provider_default",
+      agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null },
+    }],
+  });
+
+  it("names a routed self-hosted model once", () => {
+    expect(runModelLabel(codex())).toBe(`${NEMOTRON} · UD-Q4_K_XL`);
+  });
+
+  it("keeps the frozen settings behind a toggle", async () => {
+    renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[codex()]} />);
+    expect(screen.queryByText("temperature 0.65 · top_p 0.95")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: `${NEMOTRON} · UD-Q4_K_XL` }));
+    expect(screen.getByText("temperature 0.65 · top_p 0.95")).toBeInTheDocument();
+  });
+});
+
 describe("runReasoningLabel", () => {
   it("shows the model's derived reasoning instead of provider default", () => {
     const label = (modelReasoning: Run["modelReasoning"]) =>

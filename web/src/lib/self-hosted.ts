@@ -28,12 +28,20 @@ function bareModel(id: string): string {
   return id.split("/").filter(Boolean).at(-1) ?? id;
 }
 
-/** A run's model name for display: `self-hosted/<server model id>` shows as the model alone;
- * every other id is returned unchanged. Display only, never a key. */
+/** The gateway's OpenAI-compatible route (`harbor_model_name=f"openai/{...}"` in the API) that
+ * codex and other OpenAI-protocol harnesses carry in front of a self-hosted name. */
+const SELF_HOSTED_ROUTE = new RegExp(`^openai/(?=${SELF_HOSTED_MODEL_PREFIX})`);
+
+/** A run's model name for display: `self-hosted/<server model id>`, routed or not, shows as the
+ * model alone; every other id is returned unchanged. Display only, never a key. */
 export function displayModelName<T>(name: T): T extends string ? string : T {
   type Label = T extends string ? string : T;
-  if (typeof name !== "string" || !name.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name as Label;
-  return bareModel(name.slice(SELF_HOSTED_MODEL_PREFIX.length)) as Label;
+  // Review (PR 1127): a routed name shows bare like an unrouted one; bare self-hosted names are
+  // the 2026-10-14 display choice, and stored values and leaderboard keys keep the full name.
+  if (typeof name !== "string") return name as Label;
+  const unrouted = name.replace(SELF_HOSTED_ROUTE, "");
+  if (!unrouted.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name as Label;
+  return bareModel(unrouted.slice(SELF_HOSTED_MODEL_PREFIX.length)) as Label;
 }
 
 /** `provider/name` for a frozen configuration; only a self-hosted provider's shows the model alone. */

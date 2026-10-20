@@ -400,8 +400,11 @@ rows are never rewritten.
   200 under the name and 403 under the alias. `self-hosted/` is no provider's
   namespace, so a server cannot claim a platform model's name. The web shows that
   name as the bare model (`displayModelName` in `web/src/lib/self-hosted.ts` keeps the
-  last segment of the server's model id, so `self-hosted/unsloth/<model>` reads `<model>`;
-  `EntityChip` and the run tables apply it, the full name stays in the badge title); stored
+  last segment of the server's model id, so `self-hosted/unsloth/<model>` reads `<model>`,
+  and so does a codex run's routed `openai/self-hosted/unsloth/<model>`;
+  `EntityChip` and the run tables apply it, the full name stays in the badge title). The
+  completed-runs table names a run's model and quant once and keeps its frozen sampling and
+  load settings behind an arrow in the Model cell; stored
   values, keys, URLs and exports keep it whole. Code that needs the
   entry reads `JobGatewayRoute.entry_model` (`coalesce(deployment_alias, model)`),
   which also resolves a route admitted before the change, whose model is the alias.

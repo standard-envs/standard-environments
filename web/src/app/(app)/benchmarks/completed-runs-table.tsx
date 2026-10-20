@@ -93,6 +93,19 @@ export function runSamplingLabel(run: Run): string | null {
   return labels.length > 0 ? labels.join(" · ") : null;
 }
 
+/** The model and quant; the frozen settings open from its arrow so the row stays one line. */
+function ModelCell({ model, settings, shown, onToggle }: {
+  model: string; settings: string | null; shown: boolean; onToggle: () => void;
+}) {
+  if (!settings) return <>{model}</>;
+  return <>
+    <button type="button" className="inline-flex items-start gap-1 text-left" aria-expanded={shown} onClick={onToggle}>
+      {shown ? <ChevronDown size={12} className="mt-1 shrink-0" aria-hidden /> : <ChevronRight size={12} className="mt-1 shrink-0" aria-hidden />}{model}
+    </button>
+    {shown ? <div>{settings}</div> : null}
+  </>;
+}
+
 export function runHarnessLabel(run: Run): string {
   return targetLabel(
     run.evaluationConfigurations ?? [],
@@ -215,6 +228,7 @@ export function CompletedRunsTable({
   active?: boolean;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [settingsShown, setSettingsShown] = useState<Set<string>>(() => new Set());
   const [passRateStart, setPassRateStart] = useState(0);
   const { identity } = useIdentity();
   const groups = completedRunGroups(runs, groupRounds);
@@ -346,8 +360,12 @@ export function CompletedRunsTable({
                   {(!grouped || child) && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">
-                  {child ? row.model ?? "—" : runModelLabel(row)}
-                  {!child && runSamplingLabel(row) ? <div>{runSamplingLabel(row)}</div> : null}
+                  {child ? row.model ?? "—" : <ModelCell model={runModelLabel(row)} settings={runSamplingLabel(row)}
+                    shown={settingsShown.has(groupKey)} onToggle={() => setSettingsShown((current) => {
+                      const next = new Set(current);
+                      if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);
+                      return next;
+                    })} />}
                 </td>
                 <td className="px-3 py-2 text-muted">
                   {child ? row.agent ?? "—" : runHarnessLabel(row)}
