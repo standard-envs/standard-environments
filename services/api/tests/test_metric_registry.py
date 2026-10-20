@@ -118,11 +118,35 @@ def test_shell_reads_and_searches_count_by_program_for_every_harness():
     assert values["read_edit_ratio"] == (2.0, True)
 
 
+@pytest.mark.parametrize(
+    ("harness", "name", "expected"),
+    [
+        # Names and agents from production trial_metric_projections, 2026-10-20.
+        ("antigravity-cli", "view_file", "read"),
+        ("antigravity-cli", "grep_search", "search"),
+        ("antigravity-cli", "replace_file_content", "edit"),
+        ("antigravity-cli", "run_command", "run"),
+        ("claude-code", "bash", "run"),
+        ("goose", "shell", "run"),
+        ("goose", "edit", "edit"),
+        ("grok-build", "read_file", "read"),
+        ("grok-build", "search_replace", "edit"),
+        ("grok-build", "run_terminal_command", "run"),
+        ("opencode", "apply_patch", "edit"),
+        ("terminus-2", "bash_command", "run"),
+        ("trae-agent", "str_replace_based_edit_tool", "edit"),
+    ],
+)
+def test_every_agent_seen_in_production_has_tool_class_rows(harness, name, expected):
+    """Each agent with stored traces classifies its own tool names."""
+    assert tool_class(harness, name) == expected
+
+
 def test_a_harness_without_tool_class_rows_stores_no_class_shares():
     """With no rows for its tools, shares would all read "other": none are stored."""
     values = _values(
-        agent_name="grok-build",
-        trace=_trace("grok-build", ("bash", {"command": "cat a.py"}), ("edit", {})),
+        agent_name="new-agent",
+        trace=_trace("new-agent", ("bash", {"command": "cat a.py"}), ("edit", {})),
     )
     assert values["tool_calls"] == (2.0, True)
     assert not {k for k in values if k.startswith("share_") or k == "read_edit_ratio"}

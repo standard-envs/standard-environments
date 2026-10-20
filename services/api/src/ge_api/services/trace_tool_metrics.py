@@ -46,11 +46,17 @@ SHELL_TOOLS = {
 #: counts as "other" and `score-projection-check` lists it as a data gap.
 TOOL_CLASS_NAMES = ("read", "search", "edit", "run", "other")
 _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
+    "antigravity-cli": {
+        "read": ("view_file",),
+        "search": ("grep_search", "list_dir", "find_by_name"),
+        "edit": ("write_to_file", "replace_file_content", "multi_replace_file_content"),
+        "run": ("run_command",),
+    },
     "claude-code": {
         "read": ("Read",),
         "search": ("Grep", "Glob", "LS"),
         "edit": ("Edit", "MultiEdit", "Write", "NotebookEdit"),
-        "run": ("Bash", "BashOutput", "KillShell"),
+        "run": ("Bash", "bash", "BashOutput", "KillShell"),
         "other": ("Task", "TodoWrite", "WebFetch", "WebSearch", "ExitPlanMode"),
     },
     "codex": {
@@ -65,12 +71,27 @@ _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
         "run": ("run_shell_command",),
         "other": ("web_fetch", "google_web_search", "save_memory", "write_todos"),
     },
+    "goose": {
+        "edit": ("write", "edit"),
+        "run": ("shell",),
+    },
+    "grok-build": {
+        "read": ("read_file",),
+        "search": ("grep", "list_dir"),
+        "edit": ("write", "search_replace"),
+        "run": ("run_terminal_command",),
+    },
     "opencode": {
         "read": ("read",),
         "search": ("grep", "glob", "list"),
-        "edit": ("edit", "write", "patch", "multiedit"),
+        "edit": ("edit", "write", "patch", "multiedit", "apply_patch"),
         "run": ("bash",),
         "other": ("task", "todowrite", "todoread", "webfetch"),
+    },
+    "terminus-2": {"run": ("bash_command",)},
+    "trae-agent": {
+        "edit": ("str_replace_based_edit_tool",),
+        "run": ("bash",),
     },
 }
 TOOL_CLASSES: dict[tuple[str, str], str] = {
