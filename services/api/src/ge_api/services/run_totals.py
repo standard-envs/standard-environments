@@ -74,7 +74,10 @@ def _uuids(ids: Sequence[UUID]) -> sa.BindParameter[list[UUID]]:
 
 
 async def _configuration_totals(
-    session: AsyncSession, principal: Principal, task_ids: Sequence[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    families: Sequence[tuple[str, str]],
 ) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
     """Totals per task version and public digest over eligible visible outcomes."""
     best = sa.func.array_agg(
@@ -99,6 +102,8 @@ async def _configuration_totals(
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .where(
             TrialOutcome.eligible,
+            # The family names the indexed rows; the version narrows within them.
+            sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(families),
             TrialOutcome.task_id == sa.any_(_uuids(task_ids)),
             TrialOutcome.evaluation_config_digest.is_not(None),
             job_visible_to(principal),
@@ -192,8 +197,9 @@ async def task_run_totals(
     if not rows:
         return {task_id: TaskRunTotals([], {}, False, False) for task_id in pages}
     versions = list({row.task.task_id for row in rows if row.task is not None})
+    families = list({(row.task.org, row.task.name) for row in rows if row.task})
     trial_ids = [trial_id for row in rows for trial_id in row.trial_ids]
-    totals = await _configuration_totals(session, principal, versions)
+    totals = await _configuration_totals(session, principal, versions, families)
     grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     states = await _family_states(
         session, [task_id for task_id in pages if pages[task_id]]
