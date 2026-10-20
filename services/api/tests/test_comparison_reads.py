@@ -67,6 +67,13 @@ async def _ready(session, benchmark):
     """Publish an already authorized consistent page before a source change."""
     selection, row = await _registered(session, benchmark)
     row.document = {"version": 1, "marker": "published"}
+    from ge_api.db.tables import ComparisonSourceVersion
+
+    row.source_version = await session.scalar(
+        sa.select(ComparisonSourceVersion.version).where(
+            ComparisonSourceVersion.benchmark_id == benchmark.benchmark_id
+        )
+    )
     row.published_generation = row.generation
     row.state = "ready"
     row.dirty_since = None

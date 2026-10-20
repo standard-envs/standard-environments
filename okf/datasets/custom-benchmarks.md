@@ -31,6 +31,7 @@ sources:
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "web/src/lib/leaderboard-group-selection.ts"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/custom_benchmark_reads.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
@@ -740,7 +741,9 @@ first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19).
 When Zero is enabled, Leaderboard and Analyze render a ready viewer-scoped
 `comparisons.page` snapshot for the header, group summary, score page and supported
 selected-row Metrics. The worker reuses the existing scorer and numeric snapshot
-reader. Ordinary updates retain the current page until its replacement arrives;
+reader. HTTP responses and preparation share `custom_benchmark_reads.benchmark_read`
+for display serialization; the worker does not import the HTTP router.
+Ordinary updates retain the current page until its replacement arrives;
 revocation, identity changes and disconnects remove the replica result and require
 a fresh authorized REST fallback. Background detail reads still authorize editing.
 Cold or unavailable snapshots, off-page Metrics, CSV exports, analysis history,

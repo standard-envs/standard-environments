@@ -153,9 +153,15 @@ interface ComparisonReport {
   comparable: boolean;
 }
 
+interface ReportOptions {
+  mode?: "metrics" | "analysis" | "saved";
+  picked?: string;
+  freshAfter?: number;
+}
+
 /** Load live metrics or saved analysis; explicit size refusals never use stale fallback.
     It shows the *picked* analysis when that is a ready one of this target, else the newest ready. */
-async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, mode: "metrics" | "analysis" | "saved" = "analysis", picked?: string, freshAfter = 0): Promise<ComparisonReport> {
+async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, { mode = "analysis", picked, freshAfter = 0 }: ReportOptions = {}): Promise<ComparisonReport> {
   const target = candidate.target;
   if (mode === "metrics" && candidate.trialIds) {
     const query = trialObservability(userId, candidate, freshAfter);
@@ -167,7 +173,7 @@ async function report(candidate: Candidate, signal: AbortSignal, client: QueryCl
     const query = indexedObservability(userId, target, freshAfter);
     let metrics: MetricsReport;
     try { metrics = await client.fetchQuery(query); }
-    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(candidate, signal, client, userId, "saved", picked, freshAfter); }
+    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(candidate, signal, client, userId, { mode: "saved", picked, freshAfter }); }
     return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
   const analyses = (await client.fetchQuery(analysesQuery(userId ?? undefined, target))).filter((a) => analyzedTarget(a, target) && a.agent != null && a.targetKind !== "comparison" && a.producer.startsWith("run-analysis@"));
@@ -702,7 +708,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
         const metrics = candidateMetrics(c, await snapshotReport(raw, c.id, "round", signal));
         return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: group.live.revision, comparable: false };
       }
-      return report(c, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", pickedFor(picked, c.id), group.live.freshAfter);
+      return report(c, signal, client, identity.userId, { mode: workspace === "metrics" ? "metrics" : "analysis", picked: pickedFor(picked, c.id), freshAfter: group.live.freshAfter });
     },
     enabled: workspace !== "metrics" || group.live.document?.metrics[c.id] !== undefined || group.live.fallbackReady,
     // A row's trial set is fixed, so its metrics never go stale; its analyses do, since a launch adds one.

@@ -1,7 +1,8 @@
-"""The control worker owns and supervises display preparation until shutdown."""
+"""The control worker owns and supervises preparation consumers until shutdown."""
 
 import asyncio
 import signal
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -18,8 +19,8 @@ from ge_worker.settings import WorkerSettings
 async def lifecycle(monkeypatch, tmp_path):
     """Keep the real worker lifecycle and replace its external startup services."""
     events = []
-    signals = {}
-    settings = WorkerSettings(_env_file=None, serves=["control"])
+    signals: dict[signal.Signals, Callable[[], None]] = {}
+    settings = WorkerSettings(_env_file=None, serves=["control"])  # type: ignore[call-arg]
     core = SimpleNamespace(
         runner_work_dir=tmp_path,
         job_temporal=TemporalSettings().for_deployment("test"),
@@ -30,6 +31,7 @@ async def lifecycle(monkeypatch, tmp_path):
         runners={},
         storage=object(),
         secrets=object(),
+        identity=SimpleNamespace(principal_for=AsyncMock()),
         settings=SimpleNamespace(
             identity=SimpleNamespace(api_key_prefix="test"), deployment="test"
         ),
@@ -46,18 +48,22 @@ async def lifecycle(monkeypatch, tmp_path):
     api.cloud_sql_impersonate = None
     state = SimpleNamespace(
         settings=settings,
+        api=api,
         started=asyncio.Event(),
         draining=asyncio.Event(),
         drained=asyncio.Event(),
         entered=asyncio.Event(),
         mode="stop",
         failure=RuntimeError("display storage unavailable"),
+        comparison_failure=RuntimeError("comparison storage unavailable"),
+        comparison_mode="wait",
         events=events,
         signals=signals,
         sessionmaker=object(),
         services=services,
         service=service,
         private_storage=object(),
+        comparison_started=asyncio.Event(),
     )
     state.drained.set()
 
@@ -91,6 +97,21 @@ async def lifecycle(monkeypatch, tmp_path):
             events.append("worker exited")
 
     state.consumer = AsyncMock(side_effect=prepare)
+
+    async def prepare_comparison(_factory, _resolve, stop):
+        """Expose normal completion, failure and shutdown for comparison reads."""
+        events.append("comparison consumer started")
+        state.comparison_started.set()
+        try:
+            if state.comparison_mode == "return":
+                return
+            if state.comparison_mode == "error":
+                raise state.comparison_failure
+            await stop.wait()
+        finally:
+            events.append("comparison consumer stopped")
+
+    state.comparison_consumer = AsyncMock(side_effect=prepare_comparison)
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
@@ -138,6 +159,10 @@ async def lifecycle(monkeypatch, tmp_path):
         "ge_api.services.display_preparation.run_display_preparation", state.consumer
     )
     monkeypatch.setattr(
+        "ge_api.services.comparison_reads.run_comparison_preparation",
+        state.comparison_consumer,
+    )
+    monkeypatch.setattr(
         "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
         lambda *_: state.private_storage,
     )
@@ -147,6 +172,64 @@ async def lifecycle(monkeypatch, tmp_path):
         lambda sig, handler: signals.__setitem__(sig, handler),
     )
     return state
+
+
+@pytest.mark.parametrize(
+    ("scope", "zero_enabled", "starts_comparison"),
+    [("control", True, True), ("control", False, False), ("shared", True, False)],
+)
+async def test_comparison_consumer_requires_enabled_control_queue(
+    lifecycle, scope, zero_enabled, starts_comparison
+):
+    """Only an enabled control worker owns the comparison preparation consumer."""
+    lifecycle.settings.serves = [scope]
+    lifecycle.api.zero_enabled = zero_enabled
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        if starts_comparison:
+            await asyncio.wait_for(lifecycle.comparison_started.wait(), 2)
+            lifecycle.comparison_consumer.assert_awaited_once_with(
+                lifecycle.sessionmaker,
+                lifecycle.services.identity.principal_for,
+                lifecycle.stop,
+            )
+        else:
+            lifecycle.comparison_consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize("mode", ["return", "error"])
+async def test_unexpected_comparison_consumer_exit_stops_worker(lifecycle, mode):
+    """A completed or failed comparison consumer cannot leave polling alive."""
+    lifecycle.api.zero_enabled = True
+    lifecycle.comparison_mode = mode
+    expected = WorkerFailFast if mode == "return" else RuntimeError
+    message = (
+        "comparison preparation consumer stopped unexpectedly"
+        if mode == "return"
+        else "comparison storage unavailable"
+    )
+    with pytest.raises(expected, match=message) as stopped:
+        await asyncio.wait_for(main.run(), 2)
+    if mode == "error":
+        assert stopped.value is lifecycle.comparison_failure
+    assert lifecycle.stop.is_set()
+    assert lifecycle.events.index(
+        "comparison consumer stopped"
+    ) < lifecycle.events.index("worker exited")
+    assert lifecycle.events[-5:] == [
+        "worker exited",
+        "service closed",
+        "engine disposed",
+        "lease released",
+        "locks released",
+    ]
 
 
 @pytest.mark.parametrize("scope", ["control", "shared", "host", "imports"])

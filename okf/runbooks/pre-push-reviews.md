@@ -74,16 +74,16 @@ them together and rejects blank instructions on new runs and receipts while
 retaining compatibility with legacy receipts that omit the field.
 Check the transcript for the plugin reads before claiming a toolkit review.
 
-The first push runs the hook's changed-surface selector once: owning test suites,
-relevant contract targets and the selected language's static checks.
-Changed source selects its owning suites alongside explicit touched tests;
-shared Python runtime inputs select concrete reader and guard tests rather than
-all Python suites. Relevant dependency, lock, schema and static checks remain.
-Selected Python suites run serially. Unmapped source refuses the push with its
-paths so an owning test surface can be added; a missing PR base requires fetching
-it. Repository-wide test runs are disabled, including `GE_PRE_PUSH_FULL=1` and
-missing-classifier fallbacks.
-Review-round fixes keep the focused checks and `--no-verify` exception in CLAUDE.md.
+Verification covers changed files and directly affected behavior, plus relevant
+shared contracts and static checks. Package ownership alone does not authorize
+running every API, worker or web test. The current hook can select entire owning
+suites, so inspect its selection before execution; when it exceeds the affected
+surface, run the relevant commands explicitly and push with `--no-verify`, recording
+the exact commands, results and omitted scope. This also applies to the first push.
+Necessary language checks such as `tsc` may still require project context; state
+that scope separately from test selection. Run tests serially and do not repeat
+explicit verification through the hook. Review-round fixes cover their affected
+surface. Repository-wide test runs remain disabled.
 
 ## Quiet Codex PR watcher
 

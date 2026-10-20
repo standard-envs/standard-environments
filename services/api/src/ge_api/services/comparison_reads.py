@@ -19,7 +19,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api import leaderboard_admission
-from ge_api.db.tables import ComparisonRead, SyncAuthorizationEpoch, SyncReadGrant
+from ge_api.db.tables import (
+    ComparisonRead,
+    ComparisonSourceVersion,
+    CustomBenchmark,
+    SyncAuthorizationEpoch,
+    SyncReadGrant,
+)
 from ge_api.schemas import ObservabilitySnapshotRead
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import (
@@ -38,6 +44,7 @@ MAX_REQUESTS_PER_USER = 32
 MAX_ACTIVE_REQUESTS = 256
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 MAX_ATTEMPTS = 5
+CLEANUP_SECONDS = 60
 
 
 class ComparisonSelection(BaseModel):
@@ -73,9 +80,20 @@ class ComparisonSelection(BaseModel):
 
 async def _clean_requests(session: AsyncSession, now: datetime) -> None:
     """Remove inactive payloads and their otherwise orphaned derived grants."""
-    expired = sa.select(ComparisonRead.snapshot_id).where(
-        ComparisonRead.renewed_at < now - REQUEST_TTL
+    expired = list(
+        await session.scalars(
+            sa.select(ComparisonRead.snapshot_id)
+            .where(ComparisonRead.renewed_at < now - REQUEST_TTL)
+            .order_by(ComparisonRead.snapshot_id)
+            .with_for_update(skip_locked=True)
+        )
     )
+    await session.execute(
+        sa.delete(ComparisonRead).where(ComparisonRead.snapshot_id.in_(expired))
+    )
+    # MVCC hides an uncommitted grant from this DELETE; its absent source row
+    # cannot cause cleanup to delete a concurrently inserted uncommitted grant.
+
     await session.execute(
         sa.delete(SyncReadGrant).where(
             SyncReadGrant.resource_kind == "comparison",
@@ -87,15 +105,21 @@ async def _clean_requests(session: AsyncSession, now: datetime) -> None:
             ),
         )
     )
-    await session.execute(
-        sa.delete(ComparisonRead).where(ComparisonRead.renewed_at < now - REQUEST_TTL)
+    stale = list(
+        await session.scalars(
+            sa.select(ComparisonRead.snapshot_id)
+            .where(
+                ComparisonRead.generation > ComparisonRead.published_generation,
+                ComparisonRead.dirty_since < now - REQUEST_TTL,
+                ComparisonRead.document.is_not(None),
+            )
+            .order_by(ComparisonRead.snapshot_id)
+            .with_for_update(skip_locked=True)
+        )
     )
     await session.execute(
         sa.update(ComparisonRead)
-        .where(
-            ComparisonRead.generation > ComparisonRead.published_generation,
-            ComparisonRead.dirty_since < now - REQUEST_TTL,
-        )
+        .where(ComparisonRead.snapshot_id.in_(stale))
         .values(document=None, state="pending")
     )
 
@@ -109,11 +133,7 @@ async def register_comparisons(
     """Admit viewer-owned work without scoring or changing the caller's read
     policies."""
     now = datetime.now(UTC)
-    await _clean_requests(session, now)
-    # Serialize per-viewer admission; global admission remains bounded by a shared
-    # transaction lock.
-    await session.execute(sa.text("SELECT pg_advisory_xact_lock(68231341)"))
-    allowed = []
+    readable = []
     for selection in selections:
         if selection.candidate_ids is not None and any(
             not value or len(value) > 256 for value in selection.candidate_ids
@@ -125,8 +145,15 @@ async def register_comparisons(
             )
         except CustomBenchmarkNotFound:
             continue
-        if benchmark.deletion_started_at is not None:
-            continue
+        if benchmark.deletion_started_at is None:
+            readable.append(selection)
+    if not readable:
+        return []
+    # Only admission/count/grant writes share this lock; policy reads precede it.
+    # The authorization router's epoch check rejects intervening policy changes.
+    await session.execute(sa.text("SELECT pg_advisory_xact_lock(68231341)"))
+    allowed = []
+    for selection in readable:
         key = selection.request_key()
         row = await session.scalar(
             sa.select(ComparisonRead)
@@ -136,7 +163,8 @@ async def register_comparisons(
             )
             .with_for_update()
         )
-        if row is None:
+        inactive = row is not None and row.renewed_at < now - REQUEST_TTL
+        if row is None or inactive:
             counts = (
                 await session.execute(
                     sa.select(
@@ -144,11 +172,14 @@ async def register_comparisons(
                         sa.func.count().filter(
                             ComparisonRead.user_id == principal.user_id
                         ),
-                    ).select_from(ComparisonRead)
+                    )
+                    .select_from(ComparisonRead)
+                    .where(ComparisonRead.renewed_at >= now - REQUEST_TTL)
                 )
             ).one()
             if counts[0] >= MAX_ACTIVE_REQUESTS or counts[1] >= MAX_REQUESTS_PER_USER:
                 continue
+        if row is None:
             row = ComparisonRead(
                 user_id=principal.user_id,
                 benchmark_id=selection.benchmark_id,
@@ -162,7 +193,7 @@ async def register_comparisons(
             )
             session.add(row)
             await session.flush()
-        elif row.authorization_epoch != epoch:
+        elif row.authorization_epoch != epoch or inactive:
             row.authorization_epoch = epoch
             row.generation += 1
             row.document = None
@@ -175,6 +206,7 @@ async def register_comparisons(
             row.available_at = now
             row.state = "ready" if row.document is not None else "pending"
         row.renewed_at = now
+        await session.flush()
         statement = insert(SyncReadGrant).values(
             user_id=principal.user_id,
             resource_kind="comparison",
@@ -222,7 +254,7 @@ async def comparison_document(
 ) -> dict[str, Any]:
     """Compute exactly the existing visible page and supported row observation
     inputs."""
-    from ge_api.routers.custom_benchmarks import benchmark_read
+    from ge_api.services.custom_benchmark_reads import benchmark_read
 
     detail = await owned_detail(session, principal, selection.benchmark_id)
     if detail.benchmark.deletion_started_at is not None:
@@ -303,20 +335,44 @@ async def prepare_comparison_once(
     now = datetime.now(UTC)
     lease = uuid4()
     async with sessions() as session, session.begin():
-        await _clean_requests(session, now)
-        row = await session.scalar(
-            sa.select(ComparisonRead)
-            .where(
-                ComparisonRead.generation > ComparisonRead.published_generation,
-                ComparisonRead.available_at <= now,
-                ComparisonRead.attempts < MAX_ATTEMPTS,
+        source_changed = (
+            ComparisonSourceVersion.version != ComparisonRead.source_version
+        )
+        eligible = sa.and_(
+            ComparisonRead.available_at <= now,
+            sa.or_(source_changed, ComparisonRead.attempts < MAX_ATTEMPTS),
+        )
+        selected = await session.execute(
+            sa.select(ComparisonRead, ComparisonSourceVersion.version)
+            .join(
+                ComparisonSourceVersion,
+                ComparisonSourceVersion.benchmark_id == ComparisonRead.benchmark_id,
             )
-            .order_by(ComparisonRead.available_at)
-            .with_for_update(skip_locked=True)
+            .where(
+                sa.or_(
+                    ComparisonRead.generation > ComparisonRead.published_generation,
+                    source_changed,
+                ),
+                ComparisonRead.renewed_at >= now - REQUEST_TTL,
+                eligible,
+            )
+            # Pending writes keep queue position; every completed attempt moves
+            # availability behind older eligible work, including after failure.
+            # New source versions reset retry admission, never its backoff.
+            .order_by(ComparisonRead.available_at, ComparisonRead.snapshot_id)
+            .with_for_update(of=ComparisonRead, skip_locked=True)
             .limit(1)
         )
-        if row is None:
+        result = selected.first()
+        if result is None:
             return False
+        row, source_version = result
+        if source_version != row.source_version:
+            row.attempts = 0
+            row.source_version = source_version
+            if row.generation == row.published_generation:
+                row.generation += 1
+                row.dirty_since = now
         row.lease_id = lease
         row.available_at = now + timedelta(seconds=LEASE_SECONDS)
         row.attempts += 1
@@ -351,6 +407,20 @@ async def prepare_comparison_once(
         failure = "failed"
         logger.warning("comparison preparation failed type=%s", type(exc).__name__)
     async with sessions() as session, session.begin():
+        # Source writes lock counter then snapshot; parent deletion must finish
+        # before either publication lock, or wait until publication commits.
+        benchmark_id = await session.scalar(
+            sa.select(CustomBenchmark.benchmark_id)
+            .where(CustomBenchmark.benchmark_id == selection.benchmark_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        if benchmark_id is None:
+            return True
+        current_source_version = await session.scalar(
+            sa.select(ComparisonSourceVersion.version)
+            .where(ComparisonSourceVersion.benchmark_id == benchmark_id)
+            .with_for_update(read=True)
+        )
         row = await session.scalar(
             sa.select(ComparisonRead)
             .where(
@@ -367,7 +437,8 @@ async def prepare_comparison_once(
             )
         )
         if (
-            row.generation == generation
+            current_source_version == source_version
+            and row.generation == generation
             and row.authorization_epoch == epoch
             and current_epoch == epoch
         ):
@@ -392,8 +463,14 @@ async def run_comparison_preparation(
     stop: asyncio.Event,
 ) -> None:
     """Keep one aggregate computation in flight and expire inactive derived payloads."""
+    last_cleanup = float("-inf")
     while not stop.is_set():
         try:
+            clock = asyncio.get_running_loop().time()
+            if clock - last_cleanup >= CLEANUP_SECONDS:
+                last_cleanup = clock
+                async with sessions() as session, session.begin():
+                    await _clean_requests(session, datetime.now(UTC))
             worked = await prepare_comparison_once(sessions, resolve)
         except Exception as exc:
             logger.warning(

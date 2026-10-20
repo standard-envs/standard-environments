@@ -87,4 +87,7 @@ async def renew_comparison_reads(
     if await authorization_epoch(session, lock=True) != before:
         raise HTTPException(503, "authorization changed; retry the read")
     response.headers["Cache-Control"] = "no-store"
+    if {row["request_key"] for row in renewed} != set(body.requestKeys):
+        response.status_code = 404
+        return {"detail": "comparison no longer available"}
     return {"renewed": [row["request_key"] for row in renewed]}

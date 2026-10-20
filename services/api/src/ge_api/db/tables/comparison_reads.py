@@ -37,6 +37,9 @@ class ComparisonRead(Base):
     revision: Mapped[str | None] = mapped_column(sa.Text)
     offset: Mapped[int] = mapped_column(sa.Integer)
     candidate_ids: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    source_version: Mapped[int] = mapped_column(
+        sa.BigInteger, default=0, server_default="0"
+    )
     generation: Mapped[int] = mapped_column(
         sa.BigInteger, default=1, server_default="1"
     )
@@ -56,3 +59,14 @@ class ComparisonRead(Base):
     )
     lease_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     attempts: Mapped[int] = mapped_column(sa.Integer, default=0, server_default="0")
+
+
+class ComparisonSourceVersion(Base):
+    """Private source counters survive the absence of any registered replica request."""
+
+    __tablename__ = "comparison_source_versions"
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    version: Mapped[int] = mapped_column(sa.BigInteger, default=0, server_default="0")

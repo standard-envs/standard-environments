@@ -12,8 +12,8 @@ vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: con
 vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => context.invalidate, useZeroReadClient: () => context.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
 
 /** Display the actual parsed hook output and its fallback boundary. */
-function Probe({ benchmarkId = COMPARISON_BENCHMARK, candidateIds = null, enabled = true }: { benchmarkId?: string; candidateIds?: string[] | null; enabled?: boolean }) {
-  const value = useZeroComparison({ benchmarkId, candidateIds }, enabled);
+function Probe({ benchmarkId = COMPARISON_BENCHMARK, candidateIds = null, groupId = null, enabled = true }: { benchmarkId?: string; candidateIds?: string[] | null; groupId?: string | null; enabled?: boolean }) {
+  const value = useZeroComparison({ benchmarkId, groupId, candidateIds }, enabled);
   return <output>{JSON.stringify(value)}</output>;
 }
 beforeEach(() => { context.userId = "alice"; context.zero = undefined; vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 }))); });
@@ -117,4 +117,19 @@ it.each(["removed", "offline replacement"])("enables fresh authorized REST after
   expect(Number.isFinite(state.freshAfter)).toBe(true);
   expect(state.freshAfter).toBeGreaterThan(0);
   expect(detail).toHaveBeenCalledTimes(2);
+});
+
+it("renders canonical ready rows for uppercase benchmark and group UUID routes without REST fallback", () => {
+  const benchmarkId = "abcdef12-ab34-4cd5-8ef6-123456abcdef";
+  const groupId = "fedcba12-ba43-4dc5-8fe6-fedcba654321";
+  const replica = comparisonReplica((args) => comparisonRow({ ...args, benchmarkId: args.benchmarkId.toLowerCase() }));
+  context.zero = replica;
+  const view = render(<Probe benchmarkId={benchmarkId.toUpperCase()} groupId={groupId.toUpperCase()} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Synced private benchmark");
+  expect(replica.requests).toHaveLength(1);
+  expect(replica.requests[0]).toMatchObject({ benchmarkId, groupId });
+  expect(fetch).not.toHaveBeenCalled();
+  view.rerender(<Probe benchmarkId={benchmarkId} groupId={groupId} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Synced private benchmark");
+  expect(replica.requests).toHaveLength(1);
 });

@@ -30,7 +30,11 @@ export function useZeroComparison(input: ComparisonArgs, enabled = true) {
   const valid = comparisonArgs.safeParse(input);
   const requestKey = valid.success ? comparisonRequestKey(valid.data) : "";
   const key = JSON.stringify([identity.userId, requestKey]);
-  const args = useMemo(() => requestKey ? comparisonArgs.parse(input) : undefined, [requestKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const args = useMemo(() => {
+    if (!requestKey) return undefined;
+    const parsed = comparisonArgs.parse(input);
+    return { ...parsed, benchmarkId: parsed.benchmarkId.toLowerCase(), groupId: parsed.groupId?.toLowerCase() ?? null };
+  }, [requestKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
   const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: ComparisonRow; removedAt: number }>();
