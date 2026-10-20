@@ -1638,9 +1638,9 @@ decides. A job's `best_display_reward` is the runs table's own `best_reward_summ
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 
-No page reads these tables yet. The runs table, task inspector, leaderboards, comparison
-groups and catalog counters move to them in later layers, each switched only after
-`ge-ingest score-projection-check` reports no differences.
+The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-10-20, PR
+1137). Leaderboards, comparison groups, rounds and catalog counters move to them in later
+layers, each switched only after `ge-ingest score-projection-check` reports no differences.
 
 ## Browser benchmark cache
 

@@ -195,10 +195,10 @@ function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Ru
   const groups = new Map<string, Run[]>();
   for (const run of runs) {
     const configs = run.evaluationConfigurations ?? [];
-    // Eligible singletons keep this identity as siblings load. The configuration
-    // digest includes skill content; owner-only overlay metadata cannot define grouping.
+    // The public digest is the configuration the server totals: it carries skill content,
+    // frozen sampling and the continuation class, so rows and totals share one identity.
     const key = enabled && run.taskId && run.taskVersion !== null && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
-      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.continuation, run.modelSampling])
+      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest])
       : run.jobId;
     const group = groups.get(key) ?? [];
     group.push(run);

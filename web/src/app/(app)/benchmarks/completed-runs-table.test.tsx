@@ -553,7 +553,8 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
   ];
   const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={members} />);
   const table = screen.getByRole("table", { name: "Grouped runs" });
-  expect(within(table).getAllByRole("row")).toHaveLength(6);
+  // Job e differs only in recorded sampling, which the shared digest already covers.
+  expect(within(table).getAllByRole("row")).toHaveLength(5);
   expect(within(table).getByText("3 rounds")).toBeInTheDocument();
   expect(within(table).getByText("0.50")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "3 trials" }));
@@ -920,4 +921,14 @@ it("does not wait on usage a loaded run never recorded", () => {
   renderTable(<CompletedRunsTable ariaLabel="No summary" runs={[run({ trialIds: ["best"], trialRewards: { best: 1 }, trialSummaries: {} })]} />);
   expect(screen.queryByText("Loading usage…")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Token usage not recorded")).toBeInTheDocument();
+});
+
+/** Rows group on the configuration identity the server totals, so one total backs one row. */
+it("groups runs the server totals as one configuration into one row", () => {
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: { task_continuation: true }, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 1, jobId: "a", trialIds: ["a1"], trialRewards: { a1: 1 }, evaluationConfigurations: [config], continuation: { applied: ["codex"], unsupported: [] } });
+  renderTable(<CompletedRunsTable ariaLabel="One configuration" groupRounds totals={totals("task", "same", { trialCount: 2 })} runs={[first,
+    { ...first, jobId: "b", trialIds: ["b1"], continuation: { applied: [], unsupported: ["codex"] } }]} />);
+  expect(within(screen.getByRole("table", { name: "One configuration" })).getAllByRole("row")).toHaveLength(2);
+  expect(screen.getByText("2 rounds")).toBeInTheDocument();
 });

@@ -636,7 +636,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   the leaderboards. A run with several configurations, or an unresolved one, has no
   total and shows no pass@k. A regraded trial shows its grade count ("· 2 grades").
   "Scores are still updating" or "may be stale" appears when the family's stored
-  outcomes are queued or their last update failed. Mixed or unresolved
+  outcomes are queued or their last update failed. A group is one task version and one
+  public configuration digest, the same key the totals use; the digest carries frozen
+  sampling and whether the run continued, so neither splits a group on its own. Mixed or unresolved
   configurations stay separate; speed-only load settings and lane counts do not split rounds.
   Skill content identity comes from the public configuration digest; owner-only upload
   metadata does not split groups, and upload labels remain on individual rounds.
