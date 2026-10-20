@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import nullcontext
 from typing import Any
 
 from fastapi import HTTPException
@@ -31,9 +32,13 @@ async def prepare_prompt_inputs(
     source_identity: workspace.PromptSourceIdentity | None = None,
 ) -> PromptInputs:
     """Discard discovery writes and fetch immutable bases without caller locks."""
-    with prompt_listing_limits.listing_slot(principal.user_id):
-        candidate = TaskQaSession(benchmark_id=row.benchmark_id)
-        source = await discovery_service.prepare_prompt_sources(db, principal, row)
+    candidate = TaskQaSession(benchmark_id=row.benchmark_id)
+    source = await discovery_service.prepare_prompt_sources(db, principal, row)
+    with (
+        prompt_listing_limits.listing_slot(principal.user_id)
+        if source is not None
+        else nullcontext()
+    ):
         await db.commit()
         prepared = await discovery_service.fetch_prompt_sources(
             source, github, admitted=True

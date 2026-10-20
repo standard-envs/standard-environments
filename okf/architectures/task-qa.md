@@ -584,7 +584,15 @@ frozen context; approval refreshes and locks the session and displayed proposal.
 Both bind fetched data to the current import and picked roots before reading drafts
 or applying changes. Approval keeps current prompt permissions locked through its
 base checks and atomic draft writes; a concurrent manual edit refuses the candidate.
-Prompt reads release source/workspace locks before the final lease and Stop check.
+Prompt reads roll back speculative source/workspace writes before the final lease,
+Stop and context checks. The final broker holds its session row lock through commit,
+serializing concurrent citation merges. Successful reads revalidate the prepared
+source/import and picked roots under that lock, then bind source metadata without
+repeating GitHub or prompt-content reads. Refused reads cannot commit those metadata changes.
+Repository listing admission applies only to repository-backed prompt inputs;
+My Tasks and ordinary collections retain local manifest budgets without taking a
+GitHub listing slot. Workspace conflicts keep their shared 409 response, while
+invalid tool arguments remain 422.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.

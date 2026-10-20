@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-runtime-fence-review"
+  at: "2026-10-20T20:56:54Z"
+  kind: reread
+  status: pass
+  method: "Read runtime_tool final transaction/fences and exception mapping, broker_session lock default, conditional prompt-input admission, actual concurrency/API regressions and the changed Task QA prompt contract."
+  details: "Document discarded speculative read writes, fenced prepared metadata binding, serialized citation merges and repository-only listing admission; retain shared 409 workspace conflicts and 422 argument refusals."
