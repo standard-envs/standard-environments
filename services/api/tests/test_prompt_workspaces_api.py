@@ -1408,10 +1408,14 @@ async def test_the_listing_brings_back_the_callers_ticks_from_any_browser(
     client, session, users, repo
 ) -> None:
     """2026-10-17: the Prompts tab's ticks live in the database, not one browser's
-    storage. The listing starts unsaved and empty, then returns what was put."""
+    storage. The listing starts with skill entrypoints, then returns what was put."""
     benchmark_id, _ = await _linked(client, repo)
     first = (await _listing(client, benchmark_id)).json()
-    assert first["view"] == {"open_paths": [], "selected_task_ids": [], "saved": False}
+    assert first["view"] == {
+        "open_paths": [ORCHESTRATOR, SECURITY],
+        "selected_task_ids": [],
+        "saved": False,
+    }
     beta = first["tasks"][1]["task_id"]
 
     put = await _view(
@@ -1448,7 +1452,11 @@ async def test_each_user_keeps_their_own_ticks(client, session, users, repo) -> 
     ).status_code == 200
 
     admin = (await _listing(client, benchmark_id, "dev-admin")).json()["view"]
-    assert admin == {"open_paths": [], "selected_task_ids": [], "saved": False}
+    assert admin == {
+        "open_paths": [ORCHESTRATOR, SECURITY],
+        "selected_task_ids": [],
+        "saved": False,
+    }
     saved = await _view(client, benchmark_id, {"open_paths": [TEMPLATE]}, "dev-admin")
     assert saved.status_code == 200, saved.text
 

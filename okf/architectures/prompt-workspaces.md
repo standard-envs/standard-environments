@@ -79,6 +79,16 @@ application uses the revision saved in its receipt and does not advance it again
 The revision migration test seeds existing workspaces through tables reflected at
 the old revision, so later ORM defaults cannot prevent the backfill assertion.
 
+Without a saved view, Prompts opens enabled skills' `SKILL.md` entrypoints, or current
+task instructions when no skill entrypoints exist; reference files start unchecked.
+An explicitly saved empty view remains empty. Task QA proposal access shares these
+per-user benchmark ticks. Its Apply selection changes only eligible prompt paths,
+preserving open templates and bulk task selection. Both save routes serialize on
+the same per-user benchmark transaction lock. Successful Prompts saves refresh
+open Task QA conversations, and QA Apply refreshes Prompts and refinement targets.
+Mounted editors reconcile refreshed saved ticks after local saves settle and keep
+unsaved text mounted independently of proposal permissions.
+
 ## What is listed
 
 `ge.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are
@@ -127,7 +137,7 @@ The `prompt_discovery.py` service owns detached source reads and source identity
 It also exposes workspace-facing repository reads and converts saved picks to
 executable prompts. `prompt_workspaces.py` retains compatible imports for existing
 callers.
-Prompts GET and PUT picks prepare detached source/import inputs,
+Prompts GET, PUT picks, and Task QA session discovery prepare detached source/import inputs,
 end their read transaction explicitly, then authorize and fetch GitHub reports and trees
 without a DB session. Database synchronization re-reads and validates those inputs,
 then applies authorized renames and legacy import naming in the caller's transaction.
@@ -314,8 +324,8 @@ can supply prior feedback while preserving the current draft baseline.
 Its editable-file defaults follow the files checked in Prompts,
 using the caller's persisted `PromptWorkspaceView.open_paths` and the API's exact
 source-to-overlay path mapping. The former browser-local selection helper is removed. An explicit empty saved selection stays empty;
-without a saved view it selects all eligible prose. Successful view saves invalidate
-refinement targets without waiting for active refetches, so queued selection saves
+without a saved view it selects skill entrypoints. Successful view saves invalidate
+refinement targets and Task QA conversations without waiting for active refetches, so queued selection saves
 can proceed. In-flight saves still invalidate targets after the workspace unmounts.
 Returning from another browser tab refetches these defaults. Users can adjust the files in refinement before preparation; whole
 enabled folders, including unchecked support files, stay in the frozen bundle. Other standalone prompt

@@ -1,136 +1,67 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
+import {
+  analyzePreview,
+  context,
+  mount,
+  queryClient,
+  setupTaskQaTest,
+} from "./task-qa/test-setup";
 import * as qa from "@/data/task-qa-client";
-import { TaskQa } from "./task-qa";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
-import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import { PromptsWorkspace } from "./prompts-workspace";
+import { createPromptWorkspaceTestFixture, SKILL } from "./prompts-workspace.test-support";
 
-/** The server's canonical two-row preview, including a baseline and exact trial membership. */
-async function analyzePreview() {
-  const selection = { group_id: "comparison", partition_id: "partition", revision: "revision", candidate_ids: ["row:high", "row:medium"], baseline_id: "row:high", analysis_ids: [] };
-  await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-high", "trial-medium"]);
-  const saved = JSON.parse(localStorage.getItem("ge.task-qa-analyze:admin:benchmark")!);
-  return {
-    ...context, group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial-high", "trial-medium"], analyze_selection: saved,
-    analyze_snapshot: { group_name: "Shared comparison", rows: ["high", "medium"].map((effort) => ({ id: `row:${effort}`, configuration: { model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: effort, harness: "codex", harness_version: "1" }, run_ids: ["run"], trial_ids: [`trial-${effort}`] })) },
-  } satisfies qa.QaContext;
-}
-
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: vi.fn(async () => ({ groups: [{ group_id: "comparison" }] })), fetchBenchmarkLeaderboard: vi.fn(async () => ({ partition_id: "partition" })) }));
-
-vi.mock("@/lib/identity", () => ({
-  useIdentity: () => ({
-    identity: { userId: "admin" },
-    capabilities: { isAdmin: true },
-  }),
-}));
-vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: () => null,
-}));
-vi.mock("@/app/(app)/tasks/selection-run", () => ({
-  SelectionRun: () => null,
-}));
-vi.mock("@/data/plugin-settings-client", () => ({
-  fetchPluginSettings: vi.fn().mockResolvedValue([]),
-}));
-vi.mock("@/data/task-qa-client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/data/task-qa-client")>(),
-  qaRequest: vi.fn(),
-  qaStream: vi.fn(),
-}));
-vi.mock("@/data/dataset-client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/data/dataset-client")>(),
-  fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
-}));
-vi.mock("@/data/analyses-client", () => ({
-  fetchAnalyses: vi.fn().mockResolvedValue([]),
-}));
-
-const context = {
-  task_ids: ["task"],
-  group_ids: [],
-  job_ids: [],
-  analysis_ids: [],
-  editable_paths: [],
-};
 let row: qa.QaSession;
-let queryClient: QueryClient;
 let notify: Parameters<typeof qa.qaStream>[2];
 
-afterEach(() => vi.restoreAllMocks());
+setupTaskQaTest(() => row, (value) => { row = value; }, (value) => { notify = value; });
 
-/** Render real assistant-ui primitives against retained server state. */
-function mount(benchmarkId?: string) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+/** A completed Prompts save refreshes the mounted chat scope and refinement defaults. */
+it("refreshes mounted Task QA selections after a successful Prompts view save", async () => {
+  const fixture = createPromptWorkspaceTestFixture();
+  fixture.reset();
+  fixture.remember([SKILL], "benchmark");
+  let releaseSave!: () => void;
+  fixture.state.viewGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], context: { ...context, editable_paths: [SKILL], prompt_selection: [SKILL] } };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    const selected = fixture.savedOpen("benchmark");
+    if (path.startsWith("/sessions?")) return { items: [row] };
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path === "/sessions/session") return { ...row, context: { ...row.context, editable_paths: selected, prompt_selection: selected } };
+    if (path.endsWith("/prompts")) return [{ path: SKILL }];
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: [SKILL], default_paths: selected, label: "Prompts" }];
+    return previous(path, ...args);
   });
-  queryClient = client;
-  return render(
-    <QueryClientProvider client={client}>
-      <TaskQa
-        benchmarkId={benchmarkId}
-        availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
-      />
-    </QueryClientProvider>,
-  );
-}
-
-beforeEach(() => {
-  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
-    value: vi.fn(),
-    configurable: true,
-  });
-  localStorage.clear();
-  window.history.replaceState(null, "", "/");
-  localStorage.setItem("ge.task-qa:admin:my-tasks", "session");
-  row = {
-    session_id: "session",
-    title: "Question",
-    context,
-    context_revision: 1,
-    status: "idle",
-    model: "codex",
-    error: null,
-    turns: [
-      {
-        turn_id: "turn",
-        message: "Why?",
-        answer: "",
-        status: "running",
-        context_revision: 1,
-        usage: {},
-        evidence: [],
-        feedback: null,
-      },
-    ],
-    proposals: [],
-    cursor: 3,
-    artifacts: [],
-  };
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
-    if (path === "/sessions") return { items: [row] };
-    if (path.endsWith("/prompts")) return [];
-    if (path.includes("/task-runs")) return { items: [], next_offset: null };
-    if (path.endsWith("/messages")) return { turn_id: "accepted", message: (body as { message: string }).message, answer: "", status: "queued", context_revision: row.context_revision, usage: {}, evidence: [], feedback: null };
-    if (method === "PUT") {
-      row = {
-        ...row,
-        context: (body as { context: qa.QaContext }).context,
-        context_revision: 2,
-      };
-      return row;
-    }
-    return row;
-  });
-  vi.mocked(qa.qaStream).mockImplementation(
-    (_id, _cursor, onEvent, onConnection) => {
-      notify = onEvent;
-      onConnection(true);
-      return vi.fn();
-    },
-  );
+  const user = userEvent.setup();
+  try {
+    mount("benchmark");
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+    const controls = screen.getByRole("complementary", { name: "Task QA controls" });
+    await waitFor(() => expect(within(controls).getAllByLabelText(SKILL)).toHaveLength(2));
+    expect(within(controls).getAllByLabelText(SKILL).every((input) => (input as HTMLInputElement).checked)).toBe(true);
+    expect(screen.getByText("Saved sources for future messages · 1 files allow prompt proposals")).toBeInTheDocument();
+    const workspace = render(<QueryClientProvider client={queryClient}>
+      <PromptsWorkspace benchmarkId="benchmark" devUserId="admin" onLaunched={vi.fn()} />
+    </QueryClientProvider>);
+    await user.click(await within(workspace.container).findByRole("checkbox", { name: SKILL }));
+    await waitFor(() => expect(fixture.state.calls.some((call) => call.url.endsWith("/prompts/view"))).toBe(true));
+    expect(fixture.savedOpen("benchmark")).toEqual([SKILL]);
+    expect(within(controls).getAllByLabelText(SKILL).every((input) => (input as HTMLInputElement).checked)).toBe(true);
+    await act(async () => { releaseSave(); });
+    await waitFor(() => expect(fixture.savedOpen("benchmark")).toEqual([]));
+    await waitFor(() => expect(within(controls).getAllByLabelText(SKILL).every((input) => !(input as HTMLInputElement).checked)).toBe(true));
+    expect(screen.getByText("Saved sources for future messages · 0 files allow prompt proposals")).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("replays ordered text once and restores saved history when reopened", async () => {

@@ -16592,6 +16592,20 @@
             "title": "Job Ids",
             "type": "array"
           },
+          "prompt_selection": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Selection"
+          },
           "selected_jobs": {
             "anyOf": [
               {
@@ -16987,6 +17001,15 @@
             "minimum": 1.0,
             "title": "Context Revision",
             "type": "integer"
+          },
+          "intent": {
+            "default": "question",
+            "enum": [
+              "question",
+              "refine"
+            ],
+            "title": "Intent",
+            "type": "string"
           },
           "message": {
             "maxLength": 64000,

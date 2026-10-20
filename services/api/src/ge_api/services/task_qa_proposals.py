@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from difflib import unified_diff
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DraftRevision, RepoBenchmark, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -27,23 +28,171 @@ from ge_api.services.task_qa import (
     digest,
     record_evidence,
 )
-from ge_api.services.task_tree import read_manifest_file, read_visible_task_manifest
-from ge_api.task_qa_schemas import QaPropose
+from ge_api.services.task_qa_prompt_discovery import (
+    PROMPT_SUFFIXES,
+    discover_prompt_files,
+    repository_benchmark,
+)
+from ge_api.services.task_qa_prompt_discovery import (
+    fetch_prompt_sources as fetch_prompt_sources,
+)
+from ge_api.services.task_qa_prompt_discovery import (
+    prepare_prompt_sources as prepare_prompt_sources,
+)
+from ge_api.services.task_qa_prompt_types import PromptDiscovery
+from ge_api.services.task_tree import read_manifest_file
+from ge_api.task_qa_schemas import MAX_EDITABLE_PROMPT_PATHS, QaPropose
 from ge_core.bundle import bundle_entries
 from ge_core.conversation_tools import PROMPT_TOOLS
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
-PROMPT_SUFFIXES = (".md", ".txt")
+PromptContextMode = Literal["read", "update", "snapshot"]
 
 
-async def repository_benchmark(db: AsyncSession, row: TaskQaSession) -> UUID | None:
-    """Only repository imports have GitHub prompt workspaces; collections use drafts."""
-    if row.benchmark_id is None:
-        return None
-    repository = await db.get(RepoBenchmark, row.benchmark_id)
-    return row.benchmark_id if repository is not None else None
+def _require_prompt_paths(paths: list[str], eligible: set[str]) -> None:
+    """Reject selected files outside the current executable prompt listing."""
+    if not set(paths).issubset(eligible):
+        raise HTTPException(
+            422, "One or more selected files are not executable prompt text"
+        )
+
+
+async def prompt_context_files(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+    *,
+    mode: PromptContextMode,
+    prepared: workspace.RepoRead | None = None,
+) -> PromptDiscovery:
+    """Discover eligible files and their import before conversation or view locks."""
+    repository = (
+        await db.get(RepoBenchmark, row.benchmark_id)
+        if row.benchmark_id is not None
+        else None
+    )
+    if repository is None and not context.get("editable_paths"):
+        return PromptDiscovery([])
+    return await discover_prompt_files(
+        db, storage, principal, github, row, context, prepared=prepared
+    )
+
+
+async def prepare_prompt_discovery(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+    *,
+    mode: PromptContextMode,
+) -> PromptDiscovery:
+    """End read and discovery transactions around remote IO before route mutations."""
+    source = await prepare_prompt_sources(db, principal, row)
+    await db.commit()
+    prepared = await fetch_prompt_sources(source, github)
+    async with db.begin_nested():
+        discovery = await prompt_context_files(
+            db, storage, principal, github, row, context, mode=mode, prepared=prepared
+        )
+    await db.commit()
+    return discovery
+
+
+async def prompt_context(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+    *,
+    mode: PromptContextMode,
+    discovery: PromptDiscovery | None = None,
+) -> dict[str, Any]:
+    """Apply shared Prompts choices and reject edits based on an older selection."""
+    benchmark_id = await repository_benchmark(db, row)
+    paths = context.get("editable_paths", [])
+    if (
+        benchmark_id is None
+        and not paths
+        and (discovery is None or discovery.source is None)
+    ):
+        return context
+    if discovery is None:
+        discovery = await discover_prompt_files(
+            db, storage, principal, github, row, context
+        )
+    available = discovery.files
+    eligible = {item["path"] for item in available}
+    if benchmark_id is not None and mode != "read":
+        await workspace.lock_source(db, benchmark_id)
+        # The row lock blocks finish_import and make_current until admission commits.
+        await workspace.lock_source_import(db, benchmark_id)
+        await workspace.lock_view(db, principal, benchmark_id)
+    if discovery.source is not None:
+        current = (
+            await workspace.read_prompt_source_identity(db, row.benchmark_id)
+            if row.benchmark_id is not None
+            else None
+        )
+        if current != discovery.source:
+            detail = (
+                "Repository import changed; reload before continuing"
+                if current is None or current.import_id != discovery.source.import_id
+                else "Repository picked prompts changed; reload before continuing"
+            )
+            raise HTTPException(409, detail)
+    if benchmark_id is None:
+        _require_prompt_paths(paths, eligible)
+        return context
+    view = await workspace.read_view(db, principal, benchmark_id)
+    selected = [
+        path
+        for path in workspace.effective_prompt_paths(
+            view,
+            [item["path"] for item in available if item["kind"] == "skill"],
+            [item["path"] for item in available if item["kind"] == "instruction"],
+        )
+        if path in eligible
+    ]
+    baseline = context.get("prompt_selection")
+    if mode == "update" and (baseline is None or paths != baseline):
+        if baseline is not None and set(baseline) != set(selected):
+            raise HTTPException(
+                409, "Prompt selection changed in Prompts; reload before editing"
+            )
+        _require_prompt_paths(paths, eligible)
+        _require_prompt_capacity(paths)
+        await workspace.save_view(
+            db,
+            principal,
+            benchmark_id,
+            PromptViewWrite(
+                open_paths=[path for path in view.open_paths if path not in eligible]
+                + paths,
+                selected_task_ids=view.selected_task_ids,
+            ),
+        )
+        selected = list(paths)
+    _require_prompt_capacity(selected)
+    return {**context, "editable_paths": selected, "prompt_selection": selected}
+
+
+def _require_prompt_capacity(paths: list[str]) -> None:
+    """Refuse oversized QA scope while preserving the caller's full Prompts view."""
+    if len(paths) > MAX_EDITABLE_PROMPT_PATHS:
+        raise HTTPException(
+            409,
+            f"Task QA supports at most {MAX_EDITABLE_PROMPT_PATHS} prompt files; "
+            "narrow the selection in Prompts and retry",
+        )
 
 
 async def editable_prompts(
@@ -54,47 +203,10 @@ async def editable_prompts(
     row: TaskQaSession,
     context: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Expose executable instruction and skill prose, excluding templates and code."""
-    benchmark_id = await repository_benchmark(db, row)
-    items: list[dict[str, Any]] = []
-    if benchmark_id:
-        if github is None:
-            raise HTTPException(503, "GitHub repositories are not configured")
-        listing = await workspace.list_prompts(
-            db, storage, principal, benchmark_id, github
-        )
-        for skill in listing.skills:
-            for file in skill.files:
-                if file.path.endswith(PROMPT_SUFFIXES) and not file.changed_upstream:
-                    items.append(
-                        {"path": file.path, "kind": "skill", "commit": listing.commit}
-                    )
-        for task in listing.tasks:
-            for path in task.instruction_paths:
-                items.append(
-                    {
-                        "path": path,
-                        "task_id": str(task.task_id),
-                        "relative_path": path.removeprefix(task.folder + "/"),
-                        "kind": "instruction",
-                        "commit": listing.commit,
-                    }
-                )
-        return items
-    else:
-        tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
-    for task_id, folder in tasks:
-        entries = await read_visible_task_manifest(db, storage, principal, task_id)
-        for path in await workspace.instruction_paths(storage, entries):
-            items.append(
-                {
-                    "path": f"{folder}/{path}",
-                    "task_id": str(task_id),
-                    "relative_path": path,
-                    "kind": "instruction",
-                }
-            )
-    return items
+    """Keep existing proposal callers on the shared executable prompt discovery."""
+    return (
+        await discover_prompt_files(db, storage, principal, github, row, context)
+    ).files
 
 
 async def prompt_bytes(
@@ -275,15 +387,23 @@ async def approve_proposal(
     if benchmark_id is not None:
         base = await workspace.load_base(db, principal, benchmark_id, writable=True)
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
-    available = {
-        item["path"]: item
-        for item in await editable_prompts(
-            db, storage, principal, github, row, row.context
-        )
-    }
+    discovery = await discover_prompt_files(
+        db, storage, principal, github, row, row.context
+    )
+    context = await prompt_context(
+        db,
+        storage,
+        principal,
+        github,
+        row,
+        row.context,
+        mode="snapshot",
+        discovery=discovery,
+    )
+    available = {item["path"]: item for item in discovery.files}
     for change in proposal.changes:
         item = available.get(change["path"])
-        if item != change["target"] or change["path"] not in row.context.get(
+        if item != change["target"] or change["path"] not in context.get(
             "editable_paths", []
         ):
             raise HTTPException(409, "Prompt selection or imported revision changed")

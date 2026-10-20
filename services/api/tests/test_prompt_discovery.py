@@ -10,6 +10,7 @@ import pytest
 import sqlalchemy as sa
 from prompt_workspace_helpers import (
     ORCHESTRATOR,
+    REFERENCE,
     SKILLS,
     TEMPLATE,
     _linked,
@@ -578,6 +579,28 @@ async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
     assert limits._listings_in_flight == {}
 
 
+@pytest.mark.parametrize(
+    ("saved", "open_paths", "skills", "expected"),
+    [
+        (True, [], [ORCHESTRATOR], []),
+        (True, ["stale.md", TEMPLATE], [ORCHESTRATOR], ["stale.md", TEMPLATE]),
+        (False, ["stale.md"], [ORCHESTRATOR, REFERENCE], [ORCHESTRATOR]),
+        (False, [], [REFERENCE], ["tasks/alpha/instruction.md"]),
+    ],
+)
+def test_effective_prompt_paths_preserves_saved_views_and_initial_defaults(
+    saved, open_paths, skills, expected
+) -> None:
+    """Prompts and QA share defaults while respecting saved empty or stale paths."""
+    from ge_api.prompt_workspace_schemas import PromptViewRead
+    from ge_api.services.prompt_workspaces import effective_prompt_paths
+
+    view = PromptViewRead(saved=saved, open_paths=open_paths)
+    assert (
+        effective_prompt_paths(view, skills, ["tasks/alpha/instruction.md"]) == expected
+    )
+
+
 async def test_listing_releases_database_transaction_during_github_reads(
     client, session, users, repo, api_app, monkeypatch
 ) -> None:
@@ -735,6 +758,29 @@ async def test_open_repo_flushes_authorized_rename_without_committing_caller(
         sa.event.remove(session.sync_session, "after_commit", record_commit)
     assert name == "davidbzyk/Ollama"
     assert commits == []
+
+
+async def test_listing_unsaved_defaults_include_step_only_task_instructions(
+    client, session, users, repo, bundle_storage
+) -> None:
+    """A task without root instructions defaults to its real executable step prompt."""
+    benchmark_id, _ = await _linked(client, repo, manifest=None)
+    folder = repo.folders["evals/tasks/alpha"]
+    (folder / "instruction.md").unlink()
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
+    step = folder / "steps/review/instruction.md"
+    step.parent.mkdir(parents=True)
+    step.write_text("Review this step.\n")
+    task = await session.scalar(sa.select(Task).where(Task.name == "alpha"))
+    task.archive_digest = (await bundle_storage.put_dir_layered(folder)).digest
+    await session.commit()
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 200, response.text
+    assert response.json()["view"]["open_paths"] == [
+        "evals/tasks/alpha/steps/review/instruction.md",
+        "evals/tasks/beta/instruction.md",
+    ]
 
 
 async def test_phased_listing_revalidates_source_and_preserves_caller_transaction(

@@ -38,6 +38,14 @@ export function EvidencePicker({
 }) {
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
+  const [promptTouched, setPromptTouched] = useState(false);
+  // Explicit [] is truthy; same-revision clears are tested. Successful Apply remounts this picker.
+  // Until then, touched prompt baselines stay frozen so the API can refuse conflicts.
+  if (row.context.prompt_selection &&
+      JSON.stringify(row.context.prompt_selection) !== JSON.stringify(draft.prompt_selection) &&
+      !promptTouched) {
+    setDraft({ ...draft, editable_paths: row.context.editable_paths, prompt_selection: row.context.prompt_selection });
+  }
   const [offset, setOffset] = useState(0);
   const taskRuns = useQuery({
     queryKey: [
@@ -114,6 +122,7 @@ export function EvidencePicker({
       | "editable_paths",
     value: string,
   ) {
+    if (field === "editable_paths") setPromptTouched(true);
     setDraft((current) => {
       const values = current[field].includes(value)
         ? current[field].filter((id) => id !== value)
@@ -138,7 +147,8 @@ export function EvidencePicker({
         {analyze?.data && selectionKey(analyze.data) !== selectionKey(row.context) ? <div className="space-y-2 rounded border border-border-soft p-3">
           <p>Current Analyze selection · updates future messages.</p>
           <AnalyzeSelection context={analyze.data} />
-          <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids) })}>Update from Analyze</button>
+          {/* taskScope preserves saved editable_paths when prompt_selection is present; the Analyze regression covers both values. */}
+          <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids), prompt_selection: row.context.prompt_selection })}>Update from Analyze</button>
         </div> : null}
         {analyze?.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
         {benchmarkId ? (
@@ -221,7 +231,7 @@ export function EvidencePicker({
           <summary>
             Prompt proposal access ({draft.editable_paths.length} files)
           </summary>
-          <p className="py-2 text-xs text-muted">Separate from attached evidence: allow proposals for these prompt files. Skill refinements use the skill files below.</p>
+          <p className="py-2 text-xs text-muted">{benchmarkId ? "Uses your Prompts selections. Apply selection saves these choices for future messages and conversations." : "Allow proposals for these prompt files."} Skill refinements use the skill files below.</p>
           {prompts.data?.map((prompt) => (
             <label key={prompt.path} className="flex gap-2 py-1 text-xs">
               <input
@@ -233,6 +243,7 @@ export function EvidencePicker({
             </label>
           ))}
           {prompts.error ? <p role="alert">{prompts.error.message}</p> : null}
+          {prompts.data?.length === 0 ? <p>No executable prompt files are available for this selection.</p> : null}
         </details>
         {oversized && (
           <p role="alert">
@@ -261,6 +272,7 @@ export function EvidencePicker({
               job_ids: draft.job_ids,
               group_ids: draft.group_ids,
               editable_paths: draft.editable_paths,
+              ...(draft.prompt_selection === undefined ? {} : { prompt_selection: draft.prompt_selection }),
               analysis_ids: draft.analysis_ids.filter((id) =>
                 analyses.data?.some((analysis) => analysis.analysisId === id),
               ),

@@ -63,6 +63,7 @@ export function useViewSaver(benchmarkId: string, devUserId: string) {
               setAcknowledged(viewKey(next));
               if (!mounted.current) cache(next);
               void queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
+              void queryClient.invalidateQueries({ queryKey: ["task-qa", devUserId] });
             } catch (error) {
               setFailure(error instanceof Error ? error.message : String(error));
             }
@@ -73,7 +74,7 @@ export function useViewSaver(benchmarkId: string, devUserId: string) {
         }
       })();
     },
-    [benchmarkId, cache, queryClient],
+    [benchmarkId, cache, devUserId, queryClient],
   );
   return { save, failure, saving, acknowledged, rebase };
 }

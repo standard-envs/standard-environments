@@ -80,6 +80,8 @@ def selected_context(context: dict[str, Any]) -> dict[str, Any]:
     selected = {name: context.get(name, default) for name, default in defaults.items()}
     if context.get("analyze_snapshot") is not None:
         selected["analyze_snapshot"] = context["analyze_snapshot"]
+    if context.get("intent") in {"question", "refine"}:
+        selected["intent"] = context["intent"]
     return selected
 
 
@@ -650,26 +652,41 @@ async def create_session(
     return row
 
 
-async def submit_message(
-    db: AsyncSession, principal: Principal, row: TaskQaSession, request: QaMessage
-) -> TaskQaTurn:
-    """Queue exactly one turn, preserving the evidence revision the sender saw."""
+async def existing_message(
+    db: AsyncSession, row: TaskQaSession, request: QaMessage
+) -> TaskQaTurn | None:
+    """Return an accepted request only when its original content matches."""
     existing = await db.scalar(
         sa.select(TaskQaTurn).where(
             TaskQaTurn.session_id == row.session_id,
             TaskQaTurn.request_id == request.request_id,
         )
     )
+    if existing is not None and (
+        existing.message != request.message
+        or existing.context_revision != request.context_revision
+        or existing.context.get("intent", "question") != request.intent
+    ):
+        raise HTTPException(
+            409, "This message ID was already used for different content"
+        )
+    return existing
+
+
+async def submit_message(
+    db: AsyncSession,
+    principal: Principal,
+    row: TaskQaSession,
+    request: QaMessage,
+    *,
+    context: dict[str, Any] | None = None,
+) -> TaskQaTurn:
+    """Queue exactly one turn, preserving the evidence revision the sender saw."""
+    existing = await existing_message(db, row, request)
     if existing is not None:
-        if (
-            existing.message != request.message
-            or existing.context_revision != request.context_revision
-        ):
-            raise HTTPException(
-                409, "This message ID was already used for different content"
-            )
         return existing
-    await validate_execution_capacity(db, row.context, principal)
+    context = row.context if context is None else context
+    await validate_execution_capacity(db, context, principal)
     await runtime_allowed(db, row, principal)
     if row.context_revision != request.context_revision:
         raise HTTPException(409, "Evidence selection changed; review it before sending")
@@ -679,7 +696,7 @@ async def submit_message(
         )
     ):
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
-    context = await authorize_context(db, principal, row.benchmark_id, row.context)
+    context = await authorize_context(db, principal, row.benchmark_id, context)
     await validate_execution_capacity(db, context, principal)
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)
@@ -691,7 +708,7 @@ async def submit_message(
         session_id=row.session_id,
         request_id=request.request_id,
         message=request.message,
-        context=context,
+        context={**context, "intent": request.intent},
         context_revision=row.context_revision,
     )
     db.add(turn)

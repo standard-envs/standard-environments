@@ -507,6 +507,17 @@ async def _list_prompts(
     tasks = await list_prompt_tasks(
         session, storage, principal, base, drafts, budget=budget
     )
+    view = await read_view(session, principal, benchmark_id)
+    view.open_paths = effective_prompt_paths(
+        view,
+        [
+            file.path
+            for skill in skills
+            for file in skill.files
+            if not file.changed_upstream
+        ],
+        [path for task in tasks for path in task.instruction_paths],
+    )
     listing = PromptListingRead(
         picked=repo.picked,
         pull_request=_pull_link(workspace),
@@ -525,23 +536,55 @@ async def _list_prompts(
             if path not in listed
         ],
         tasks=tasks,
-        view=await read_view(session, principal, benchmark_id),
+        view=view,
     )
 
     return listing, identity
+
+
+def initial_prompt_paths(
+    skill_paths: Sequence[str], instruction_paths: Sequence[str]
+) -> list[str]:
+    """Start with enabled skill entrypoints, or task instructions without skills."""
+    return [
+        path for path in skill_paths if path.rsplit("/", 1)[-1] == SKILL_FILE
+    ] or list(instruction_paths)
+
+
+def effective_prompt_paths(
+    view: PromptViewRead, skill_paths: Sequence[str], instruction_paths: Sequence[str]
+) -> list[str]:
+    """Honor saved selections, including empty views, before shared defaults."""
+    return (
+        list(view.open_paths)
+        if view.saved
+        else initial_prompt_paths(skill_paths, instruction_paths)
+    )
 
 
 async def read_view(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> PromptViewRead:
     """The caller's remembered ticks here; empty and unsaved without a row."""
-    row = await session.get(PromptWorkspaceView, (principal.user_id, benchmark_id))
+    row = await session.get(
+        PromptWorkspaceView, (principal.user_id, benchmark_id), populate_existing=True
+    )
     if row is None:
         return PromptViewRead()
     return PromptViewRead(
         open_paths=list(row.open_paths),
         selected_task_ids=list(row.selected_task_ids),
         saved=True,
+    )
+
+
+async def lock_view(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> None:
+    """Serialize Prompts saves with QA's partial view updates."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"prompt-view:{principal.user_id}:{benchmark_id}"},
     )
 
 
@@ -553,6 +596,7 @@ async def save_view(
 ) -> PromptViewRead:
     """Replace the caller's ticks on a benchmark they can read; never shared."""
     await load_base(session, principal, benchmark_id)
+    await lock_view(session, principal, benchmark_id)
     values = {
         "user_id": principal.user_id,
         "benchmark_id": benchmark_id,

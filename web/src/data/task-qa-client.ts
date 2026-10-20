@@ -29,6 +29,7 @@ export interface QaContext {
   job_ids: string[];
   analysis_ids: string[];
   editable_paths: string[];
+  prompt_selection?: string[] | null;
 }
 
 /** Send explicit request fields; server-owned snapshots never return as client provenance. */
@@ -36,6 +37,7 @@ export function qaContextRequest(context: QaContext): QaContext {
   return {
     task_ids: context.task_ids, group_ids: context.group_ids, job_ids: context.job_ids,
     analysis_ids: context.analysis_ids, editable_paths: context.editable_paths,
+    ...(context.prompt_selection === undefined ? {} : { prompt_selection: context.prompt_selection }),
     selected_jobs: context.selected_jobs, trial_ids: context.trial_ids,
     evidence_filter: context.evidence_filter,
     ...(context.analyze_selection === undefined ? {} : { analyze_selection: context.analyze_selection }),
@@ -61,6 +63,7 @@ export interface QaProposal {
   result: { group_ids?: string[]; benchmark_id?: string };
 }
 export interface QaSession {
+  prompt_selection_error?: string | null;
   session_id: string;
   title: string;
   context: QaContext;
