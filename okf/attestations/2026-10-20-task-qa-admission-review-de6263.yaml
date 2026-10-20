@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T13:13:37Z"
+  kind: reread
+  status: pass
+  method: "Read changed selection, admission, approval, manifest listing and discussion paragraphs against the router, prompt projection, batch task reader and extracted discussion module; unchanged architecture sections were not reverified."
+  details: "Discovery precedes conversation writes and session locks; admission and approval serialize shared selection; import drift refuses cached scope; manifests are authorized and fetched in bounded batches."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T13:13:37Z"
+  kind: reread
+  status: pass
+  method: "Read changed selection, admission, approval, manifest listing and discussion paragraphs against the router, prompt projection, batch task reader and extracted discussion module; unchanged architecture sections were not reverified."
+  details: "Discovery precedes conversation writes and session locks; admission and approval serialize shared selection; import drift refuses cached scope; manifests are authorized and fetched in bounded batches."

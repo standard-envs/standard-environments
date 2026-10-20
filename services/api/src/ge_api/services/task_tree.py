@@ -19,6 +19,7 @@ of a request that takes a minute and looks like a hang.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from uuid import UUID
@@ -41,6 +42,8 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+
+MAX_CONCURRENT_MANIFEST_READS = 8
 
 
 class TaskTreeError(Exception):
@@ -175,6 +178,44 @@ async def read_visible_task_manifest(
     if task.archive_digest is None:
         raise TaskTreeUnavailable("task bundle is indexed but absent from storage")
     return await read_manifest(storage, task.archive_digest)
+
+
+async def read_visible_task_manifests(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+) -> dict[UUID, tuple[LayerEntry, ...]]:
+    """Authorize tasks in one query, then read unique manifests in bounded batches."""
+    if not task_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(Task.task_id, Task.archive_digest).where(
+            Task.task_id.in_(task_ids), visible_to(principal)
+        )
+    )
+    digests = {task_id: digest for task_id, digest in rows}
+    for task_id in task_ids:
+        if task_id not in digests:
+            raise TaskTreeNotFound(f"no task {task_id}")
+        if digests[task_id] is None:
+            raise TaskTreeUnavailable("task bundle is indexed but absent from storage")
+    valid_digests = {
+        task_id: digest for task_id, digest in digests.items() if digest is not None
+    }
+    unique = list(dict.fromkeys(valid_digests.values()))
+    manifests = {}
+    for start in range(0, len(unique), MAX_CONCURRENT_MANIFEST_READS):
+        batch = unique[start : start + MAX_CONCURRENT_MANIFEST_READS]
+        results = await asyncio.gather(
+            *(read_manifest(storage, digest) for digest in batch),
+            return_exceptions=True,
+        )
+        for digest, entries in zip(batch, results, strict=True):
+            if isinstance(entries, BaseException):
+                raise entries
+            manifests[digest] = entries
+    return {task_id: manifests[digest] for task_id, digest in valid_digests.items()}
 
 
 async def read_task_tree(

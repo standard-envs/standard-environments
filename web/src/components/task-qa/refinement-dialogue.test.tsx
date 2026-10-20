@@ -29,6 +29,71 @@ it("sends refinement discussion through QA while retaining the user's exact word
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/refinements"))).toBe(false);
 });
 
+/** Changing intent after a transport failure starts a distinct request for the same text. */
+it("uses a fresh request id when the same failed message changes intent", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  const requests: { request_id: string; message: string; intent?: string }[] = [];
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets") || path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/messages")) {
+      requests.push(body as { request_id: string; message: string; intent?: string });
+      if (requests.length === 1) throw new Error("Service unavailable");
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep the prompt advice focused");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+  await waitFor(() => expect(input).toHaveValue("Keep the prompt advice focused"));
+
+  await user.selectOptions(screen.getByLabelText("Message action"), "refine");
+  expect(input).toHaveValue("Keep the prompt advice focused");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests.map(({ message, intent }) => ({ message, intent }))).toEqual([
+    { message: "Keep the prompt advice focused", intent: undefined },
+    { message: "Keep the prompt advice focused", intent: "refine" },
+  ]);
+  expect(requests[1].request_id).not.toBe(requests[0].request_id);
+});
+
+/** Retry prompt selection clears a restored session error and re-enables the composer. */
+it("restores sending after retrying a failed prompt-selection load", async () => {
+  row = { ...row, turns: [], prompt_selection_error: "The saved prompt selection is unavailable." };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let sessionReads = 0;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets") || path.includes("/refinements/refresh")) return [];
+    if (path === "/sessions/session" && method === "GET" && ++sessionReads > 1) {
+      row = { ...row, prompt_selection_error: null };
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("The saved prompt selection is unavailable.");
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
+
+  await user.click(screen.getByRole("button", { name: "Retry prompt selection" }));
+
+  await waitFor(() => expect(screen.queryByText(/Could not load current prompt selection:/)).not.toBeInTheDocument());
+  expect(sessionReads).toBe(2);
+  await user.type(input, "Try again after refreshing");
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/messages", "POST",
+    expect.objectContaining({ message: "Try again after refreshing" })));
+});
+
 /** A returned proposal stays reviewable while older refinement history is still loading. */
 it("shows a prepared proposal in chat before history refresh and keeps its objective", async () => {
   row = { ...row, turns: [] };

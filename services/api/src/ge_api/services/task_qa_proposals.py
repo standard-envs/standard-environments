@@ -107,6 +107,28 @@ def _require_prompt_paths(paths: list[str], eligible: set[str]) -> None:
         )
 
 
+async def prompt_context_files(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp | None,
+    row: TaskQaSession,
+    context: dict[str, Any],
+    *,
+    save: bool = False,
+) -> tuple[list[dict[str, Any]], UUID | None]:
+    """Discover eligible files and their import before conversation or view locks."""
+    repository = (
+        await db.get(RepoBenchmark, row.benchmark_id)
+        if row.benchmark_id is not None
+        else None
+    )
+    if repository is None and (not save or not context.get("editable_paths")):
+        return [], None
+    available = await editable_prompts(db, storage, principal, github, row, context)
+    return available, repository.import_id if repository is not None else None
+
+
 async def prompt_context(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -117,20 +139,28 @@ async def prompt_context(
     *,
     save: bool = False,
     available: list[dict[str, Any]] | None = None,
+    lock_selection: bool = False,
+    expected_import_id: UUID | None = None,
 ) -> dict[str, Any]:
     """Apply shared Prompts choices and reject edits based on an older selection."""
     benchmark_id = await repository_benchmark(db, row)
     paths = context.get("editable_paths", [])
-    if benchmark_id is None and (not save or not paths):
+    if benchmark_id is None and (not save or not paths) and expected_import_id is None:
         return context
     if available is None:
         available = await editable_prompts(db, storage, principal, github, row, context)
     eligible = {item["path"] for item in available}
+    if benchmark_id is not None and (save or lock_selection):
+        await workspace.lock_view(db, principal, benchmark_id)
+    if expected_import_id is not None and expected_import_id != await db.scalar(
+        sa.select(RepoBenchmark.import_id).where(
+            RepoBenchmark.benchmark_id == row.benchmark_id
+        )
+    ):
+        raise HTTPException(409, "Repository import changed; reload before continuing")
     if benchmark_id is None:
         _require_prompt_paths(paths, eligible)
         return context
-    if save:
-        await workspace.lock_view(db, principal, benchmark_id)
     view = await workspace.read_view(db, principal, benchmark_id)
     selected = (
         [path for path in view.open_paths if path in eligible]
@@ -345,7 +375,14 @@ async def approve_proposal(
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
     listing = await editable_prompts(db, storage, principal, github, row, row.context)
     context = await prompt_context(
-        db, storage, principal, github, row, row.context, available=listing
+        db,
+        storage,
+        principal,
+        github,
+        row,
+        row.context,
+        available=listing,
+        lock_selection=True,
     )
     available = {item["path"]: item for item in listing}
     for change in proposal.changes:

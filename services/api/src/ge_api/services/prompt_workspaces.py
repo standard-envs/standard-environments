@@ -85,7 +85,7 @@ from ge_api.services.repo_sources import (
     manifest_at,
 )
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_api.services.task_tree import read_visible_task_manifest
+from ge_api.services.task_tree import read_visible_task_manifests
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -95,6 +95,7 @@ from ge_core.github_app import (
     GithubWriteRefused,
     TreeEntry,
 )
+from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_manifest import Prompts
@@ -539,11 +540,21 @@ async def list_prompts(
     templates = [_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)]
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
+    task_rows = await _task_rows(session, base)
+    manifests = await read_visible_task_manifests(
+        session, storage, principal, [row[1] for row in task_rows]
+    )
     tasks = [
         await _task_read(
-            session, storage, principal, folder, task_id, f"{org}/{name}", drafts
+            session,
+            storage,
+            folder,
+            task_id,
+            f"{org}/{name}",
+            drafts,
+            manifests[task_id],
         )
-        for folder, task_id, org, name in await _task_rows(session, base)
+        for folder, task_id, org, name in task_rows
     ]
     view = await read_view(session, principal, benchmark_id)
     if not view.saved:
@@ -646,11 +657,11 @@ async def save_view(
 async def _task_read(
     session: AsyncSession,
     storage: ObjectStorage,
-    principal: Principal,
     folder: str,
     task_id: UUID,
     name: str,
     drafts: dict[str, PromptWorkspaceDraft],
+    entries: tuple[LayerEntry, ...],
 ) -> PromptTaskRead:
     """One member's listing row, with its draft's revision and other changes."""
     row = drafts.get(folder)
@@ -661,9 +672,7 @@ async def _task_read(
     )
     instruction_paths = sorted(
         f"{folder}/{entry.path}"
-        for entry in await read_visible_task_manifest(
-            session, storage, principal, task_id
-        )
+        for entry in entries
         if not entry.directory and is_instruction_path(entry.path)
     )
     return PromptTaskRead(

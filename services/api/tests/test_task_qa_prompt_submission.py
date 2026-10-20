@@ -70,7 +70,7 @@ async def test_accepted_message_retries_do_not_resolve_prompt_sources(
         calls.append("source")
         raise HTTPException(503, "Prompt source unavailable")
 
-    monkeypatch.setattr(task_qa_proposals, "prompt_context", unavailable)
+    monkeypatch.setattr(task_qa_proposals, "prompt_context_files", unavailable)
     repeated = await client.post(route, headers=as_user(ADMIN), json=body)
     assert repeated.status_code == 200, repeated.text
     assert repeated.json()["turn_id"] == accepted.json()["turn_id"]
@@ -141,9 +141,9 @@ async def test_send_resolves_before_lock_and_rechecks_racing_session_state(
             )
             turn = await submit_message(db, principal, stored, request)
             accepted.append(str(turn.turn_id))
-        return context
+        return [], None
 
-    monkeypatch.setattr(task_qa_proposals, "prompt_context", resolve)
+    monkeypatch.setattr(task_qa_proposals, "prompt_context_files", resolve)
     sa.event.listen(engine.sync_engine, "before_cursor_execute", record_lock)
     try:
         response = await client.post(

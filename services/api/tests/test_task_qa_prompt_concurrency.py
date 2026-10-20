@@ -4,6 +4,7 @@ import asyncio
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_plugin_runs_api import ADMIN
@@ -21,12 +22,13 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_selection import conversation
 from test_task_qa_prompt_sources import read_selected
 
+from ge_api.db.tables import RepoBenchmark, RepoImport
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.routers import task_qa as routes
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import task_qa_proposals
-from ge_api.task_qa_schemas import QaContext, QaContextUpdate, QaMessage
+from ge_api.task_qa_schemas import QaContext, QaContextUpdate, QaCreate, QaMessage
 from ge_core.ports.identity import Principal, Role
 
 
@@ -57,6 +59,337 @@ async def saved_prompt_view(client, session, qa, repo):
         UUID(task_id),
         Principal(user_id=ADMIN, role=Role.ADMIN),
     )
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+async def test_prompt_discovery_precedes_session_write_locks(
+    isolated_engine, bundle_storage, api_app, saved_prompt_view, monkeypatch, operation
+):
+    """Another transaction can lock the conversation while discovery is paused."""
+    benchmark, row, _, principal = saved_prompt_view
+    started, release = asyncio.Event(), asyncio.Event()
+    original = task_qa_proposals.editable_prompts
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+
+    async def delayed_listing(*args, **kwargs):
+        """Pause the real source discovery before the final context projection."""
+        listing = await original(*args, **kwargs)
+        started.set()
+        await release.wait()
+        return listing
+
+    async def mutate():
+        """Run the production mutation with a committed independent connection."""
+        async with factory() as db:
+            if operation == "create":
+                result = await routes.start_session(
+                    QaCreate(benchmark_id=benchmark),
+                    principal,
+                    db,
+                    api_app.state.github_app,
+                    bundle_storage,
+                )
+            else:
+                result = await routes.update_context(
+                    UUID(row["session_id"]),
+                    QaContextUpdate(
+                        expected_revision=row["context_revision"],
+                        context=QaContext(
+                            editable_paths=row["context"]["editable_paths"],
+                            prompt_selection=row["context"]["prompt_selection"],
+                        ),
+                    ),
+                    principal,
+                    db,
+                    api_app.state.github_app,
+                    bundle_storage,
+                )
+            await db.commit()
+            return result
+
+    monkeypatch.setattr(task_qa_proposals, "editable_prompts", delayed_listing)
+    pending = asyncio.create_task(mutate())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        async with factory() as db:
+            await db.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+            if operation == "create":
+                await db.execute(sa.text("LOCK TABLE task_qa_sessions IN SHARE MODE"))
+            else:
+                await db.get_one(
+                    TaskQaSession, UUID(row["session_id"]), with_for_update=True
+                )
+            await db.commit()
+        release.set()
+        assert isinstance(await asyncio.wait_for(pending, timeout=5), dict)
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+async def test_send_reads_prompts_save_committed_after_discovery(
+    isolated_engine, bundle_storage, api_app, saved_prompt_view, monkeypatch
+):
+    """A committed view change before admission replaces the discovered selection."""
+    benchmark, row, _, principal = saved_prompt_view
+    discovered, release = asyncio.Event(), asyncio.Event()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    original_commit = AsyncSession.commit
+    async with factory() as send_db:
+
+        async def delayed_commit(db):
+            """Pause after discovery releases workspace locks and before admission."""
+            await original_commit(db)
+            if db is send_db and not discovered.is_set():
+                discovered.set()
+                await release.wait()
+
+        async def send():
+            """Queue the production message, then inspect its retained context."""
+            result = await routes.send_message(
+                UUID(row["session_id"]),
+                QaMessage(
+                    request_id=uuid4(),
+                    message="Use current prompts",
+                    context_revision=row["context_revision"],
+                ),
+                principal,
+                send_db,
+                api_app.state.github_app,
+                bundle_storage,
+            )
+            await send_db.commit()
+            return result
+
+        monkeypatch.setattr(AsyncSession, "commit", delayed_commit)
+        pending = asyncio.create_task(send())
+        try:
+            await asyncio.wait_for(discovered.wait(), timeout=5)
+            async with factory() as db:
+                await workspace.save_view(
+                    db, principal, benchmark, PromptViewWrite(open_paths=[REFERENCE])
+                )
+                await db.commit()
+            release.set()
+            result = await asyncio.wait_for(pending, timeout=5)
+            async with factory() as db:
+                turn = await db.get_one(TaskQaTurn, UUID(str(result["turn_id"])))
+                assert turn.context["editable_paths"] == [REFERENCE]
+        finally:
+            release.set()
+            if not pending.done():
+                pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "send"])
+@pytest.mark.parametrize("empty_listing", [False, True])
+async def test_prompt_import_switch_after_discovery_requires_reload(
+    isolated_engine,
+    bundle_storage,
+    api_app,
+    saved_prompt_view,
+    monkeypatch,
+    operation,
+    empty_listing,
+):
+    """A final write cannot combine cached files with a newer repository import."""
+    benchmark, row, _, principal = saved_prompt_view
+    discovered, release = asyncio.Event(), asyncio.Event()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    original_commit, original_listing = (
+        AsyncSession.commit,
+        task_qa_proposals.editable_prompts,
+    )
+
+    async def listing(*args, **kwargs):
+        """Retain import identity even when the authorized listing has no files."""
+        available = await original_listing(*args, **kwargs)
+        return [] if empty_listing else available
+
+    async with factory() as request_db:
+
+        async def delayed_commit(db):
+            """Pause between source discovery and the final independent write phase."""
+            await original_commit(db)
+            if db is request_db and not discovered.is_set():
+                discovered.set()
+                await release.wait()
+
+        async def mutate():
+            """Run each production mutation against the cached discovery result."""
+            args = (principal, request_db, api_app.state.github_app, bundle_storage)
+            if operation == "create":
+                return await routes.start_session(
+                    QaCreate(benchmark_id=benchmark), *args
+                )
+            if operation == "update":
+                return await routes.update_context(
+                    UUID(row["session_id"]),
+                    QaContextUpdate(
+                        expected_revision=row["context_revision"],
+                        context=QaContext(
+                            prompt_selection=row["context"]["prompt_selection"],
+                            editable_paths=row["context"]["editable_paths"],
+                        ),
+                    ),
+                    *args,
+                )
+            return await routes.send_message(
+                UUID(row["session_id"]),
+                QaMessage(
+                    request_id=uuid4(),
+                    message="Use current import",
+                    context_revision=row["context_revision"],
+                ),
+                *args,
+            )
+
+        monkeypatch.setattr(AsyncSession, "commit", delayed_commit)
+        monkeypatch.setattr(task_qa_proposals, "editable_prompts", listing)
+        pending = asyncio.create_task(mutate())
+        try:
+            await asyncio.wait_for(discovered.wait(), timeout=5)
+            async with factory() as db:
+                linked = await db.get_one(RepoBenchmark, benchmark)
+                current = await db.get_one(RepoImport, linked.import_id)
+                imported = RepoImport(
+                    source_id=linked.source_id,
+                    commit_sha="b" * 40,
+                    manifest_path=current.manifest_path,
+                    gate_evidence=current.gate_evidence,
+                    state="done",
+                )
+                db.add(imported)
+                await db.flush()
+                linked.import_id = imported.import_id
+                await db.commit()
+            release.set()
+            with pytest.raises(HTTPException, match="Repository import changed") as exc:
+                await asyncio.wait_for(pending, timeout=5)
+            assert exc.value.status_code == 409
+            await request_db.rollback()
+        finally:
+            release.set()
+            if not pending.done():
+                pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+async def test_prompt_revocation_waits_for_approval_permission_read_and_apply(
+    client,
+    session,
+    isolated_engine,
+    bundle_storage,
+    api_app,
+    saved_prompt_view,
+    monkeypatch,
+):
+    """Revocation cannot commit between approval's permission read and apply."""
+    benchmark, row, _, principal = saved_prompt_view
+    turn, route, headers, value = await read_selected(
+        client, session, row, ORCHESTRATOR
+    )
+    response = await client.post(
+        route + "/tools",
+        headers=headers,
+        json={
+            "turn_id": turn["turn_id"],
+            "name": "prepare_proposal",
+            "arguments": {
+                "request_id": str(uuid4()),
+                "rationale": "Clarify prompt",
+                "changes": [
+                    {
+                        "path": ORCHESTRATOR,
+                        "base_digest": value["digest"],
+                        "content": "# Inspect the current diff carefully.\n",
+                    }
+                ],
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    await session.commit()
+    proposal_id = UUID(response.json()["proposal_id"])
+    selected, release, revoking = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    original_context, original_lock = (
+        task_qa_proposals.prompt_context,
+        workspace.lock_view,
+    )
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as approval_db, factory() as revoke_db:
+
+        async def paused_projection(db, *args, **kwargs):
+            """Pause approval immediately after its real selection permission read."""
+            context = await original_context(db, *args, **kwargs)
+            if db is approval_db:
+                selected.set()
+                await release.wait()
+            return context
+
+        async def observed_lock(db, *args):
+            """Observe the independent Prompts save attempting the shared view lock."""
+            if db is revoke_db:
+                revoking.set()
+            await original_lock(db, *args)
+
+        async def approve():
+            """Apply and commit the real candidate using the production route."""
+            result = await routes.approve(
+                UUID(row["session_id"]),
+                proposal_id,
+                principal,
+                approval_db,
+                bundle_storage,
+                api_app.state.github_app,
+            )
+            await approval_db.commit()
+            return result
+
+        async def revoke():
+            """Remove the approved path through an independently committed view save."""
+            await workspace.save_view(
+                revoke_db, principal, benchmark, PromptViewWrite(open_paths=[])
+            )
+            await revoke_db.commit()
+
+        monkeypatch.setattr(task_qa_proposals, "prompt_context", paused_projection)
+        monkeypatch.setattr(workspace, "lock_view", observed_lock)
+        pending, saving = asyncio.create_task(approve()), None
+        try:
+            await asyncio.wait_for(selected.wait(), timeout=5)
+            saving = asyncio.create_task(revoke())
+            await asyncio.wait_for(revoking.wait(), timeout=5)
+            finished, _ = await asyncio.wait([saving], timeout=0.25)
+            assert not finished, (
+                "Revocation committed before approval applied its candidate"
+            )
+            release.set()
+            approved, _ = await asyncio.wait_for(
+                asyncio.gather(pending, saving), timeout=8
+            )
+            assert approved["status"] == "approved"
+            assert (
+                await workspace.read_view(revoke_db, principal, benchmark)
+            ).open_paths == []
+        finally:
+            release.set()
+            tasks = [task for task in (pending, saving) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_prompts_save_finishes_while_qa_lists_repository_files(
@@ -244,11 +577,23 @@ async def test_prompt_projection_releases_workspace_before_session_lock(
         asyncio.Event(),
         asyncio.Event(),
     )
-    original_context = task_qa_proposals.prompt_context
+    projection_method = (
+        "prompt_context" if operation == "restore" else "prompt_context_files"
+    )
+    original_context = getattr(task_qa_proposals, projection_method)
     async with factory() as projection_db, factory() as writer_db:
+        writer_finished = asyncio.Event()
+        original_commit = projection_db.commit
+
+        async def released_commit():
+            """Let the writer finish once discovery has released workspace locks."""
+            await original_commit()
+            await writer_finished.wait()
+
+        monkeypatch.setattr(projection_db, "commit", released_commit)
 
         async def delayed_projection(db, *args, **kwargs):
-            """Pause after the real workspace lock and projection have completed."""
+            """Pause after source work has acquired its real workspace lock."""
             context = await original_context(db, *args, **kwargs)
             if db is projection_db:
                 projected.set()
@@ -282,7 +627,7 @@ async def test_prompt_projection_releases_workspace_before_session_lock(
             return result
 
         async def write():
-            """Keep the router's session-first lock while entering prompt writes."""
+            """Race a real context update or approval against source projection."""
             await writer_db.get_one(TaskQaSession, session_id, with_for_update=True)
             writer_waiting.set()
             if writer == "update":
@@ -311,8 +656,9 @@ async def test_prompt_projection_releases_workspace_before_session_lock(
                     api_app.state.github_app,
                 )
             await writer_db.commit()
+            writer_finished.set()
 
-        monkeypatch.setattr(task_qa_proposals, "prompt_context", delayed_projection)
+        monkeypatch.setattr(task_qa_proposals, projection_method, delayed_projection)
         pending = asyncio.create_task(project())
         writing = None
         try:

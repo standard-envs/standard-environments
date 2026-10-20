@@ -76,11 +76,23 @@ export function SelectorDivider({ ref, controlsId, hidden, width, maximum, resiz
       onPointerCancel={() => { drag.current = null; }}
       onLostPointerCapture={() => { drag.current = null; }}
       onKeyDown={(event) => {
-        const next = event.key === "Home" ? MIN_WIDTH
-          : event.key === "End" ? maximum
-            : event.key === "ArrowLeft" ? width - 24
-              : event.key === "ArrowRight" ? width + 24 : undefined;
-        if (next === undefined) return;
+        let next: number;
+        switch (event.key) {
+          case "Home":
+            next = MIN_WIDTH;
+            break;
+          case "End":
+            next = maximum;
+            break;
+          case "ArrowLeft":
+            next = width - 24;
+            break;
+          case "ArrowRight":
+            next = width + 24;
+            break;
+          default:
+            return;
+        }
         event.preventDefault();
         resize(next);
       }}

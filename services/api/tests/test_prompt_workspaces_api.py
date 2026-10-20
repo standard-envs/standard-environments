@@ -3,6 +3,7 @@ its imported commit and edited on the platform, in GitHub's 2026-10-10 body shap
 
 from __future__ import annotations
 
+import asyncio
 import io
 import subprocess
 import sys
@@ -54,6 +55,7 @@ from ge_api.services.prompt_workspaces import (
 from ge_api.testing import as_user
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import decode_layer_manifest
+from ge_core.models.task import TaskVisibility
 from ge_core.repo_manifest import Prompts
 
 SKILLS = "src/plugin/skills"
@@ -1656,3 +1658,86 @@ def test_a_bulk_edit_never_names_more_tasks_than_a_benchmark_can_hold() -> None:
         adapter.validate_python(
             {"op": "replace", "task_ids": ids, "old": "a", "new": "b"}
         )
+
+
+async def test_listing_batches_authorization_and_bounds_manifest_reads(
+    client, session, engine, users, repo, tmp_path, bundle_storage, monkeypatch
+) -> None:
+    """A large listing authorizes once and reads eight immutable manifests at a time."""
+    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=17)
+    tasks = list(await session.scalars(sa.select(Task).order_by(Task.name)))
+    tasks[-1].archive_digest = tasks[-2].archive_digest
+    await session.commit()
+    digests = {task.archive_digest for task in tasks}
+    original = bundle_storage.get_prefix
+    active = peak = queries = 0
+    reads = []
+    first_batch = asyncio.Event()
+
+    async def read_manifest(key, max_bytes):
+        """Hold the first reads until the bounded batch starts together."""
+        nonlocal active, peak
+        assert key in digests
+        reads.append(key)
+        active += 1
+        peak = max(peak, active)
+        if active == 8:
+            first_batch.set()
+        try:
+            await asyncio.wait_for(first_batch.wait(), timeout=2)
+            return await original(key, max_bytes)
+        finally:
+            active -= 1
+
+    def count_queries(connection, cursor, statement, parameters, context, many):
+        """Count direct task lookups and reject SQL during concurrent object reads."""
+        nonlocal queries
+        assert active == 0
+        query = context.compiled.statement if context.compiled else None
+        if isinstance(query, sa.sql.Select) and any(
+            getattr(item, "name", None) == "tasks" for item in query.get_final_froms()
+        ):
+            queries += 1
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", read_manifest)
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", count_queries)
+    try:
+        response = await _listing(client, benchmark_id)
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", count_queries)
+    assert response.status_code == 200, response.text
+    assert queries == 1
+    assert len(reads) == len(set(reads)) == 16
+    assert peak == 8
+    assert active == 0
+    listed = response.json()["tasks"]
+    assert [task["folder"] for task in listed] == sorted(repo.folders)
+    assert len(listed) == 17
+    assert all(
+        task["instruction_paths"] == [f"{task['folder']}/instruction.md"]
+        for task in listed
+    )
+
+
+async def test_listing_authorizes_all_tasks_before_reading_manifests(
+    client, session, users, repo, bundle_storage, monkeypatch
+) -> None:
+    """An unreadable member refuses the listing before any manifest I/O starts."""
+    benchmark_id, _ = await _linked(client, repo)
+    task = await session.scalar(sa.select(Task).where(Task.name == "beta"))
+    assert task is not None
+    task.contributor_id = STRANGER
+    task.visibility = TaskVisibility.PRIVATE
+    await session.commit()
+    original = bundle_storage.get_prefix
+    reads = []
+
+    async def record_read(key, max_bytes):
+        """Record any manifest I/O attempted before authorization completes."""
+        reads.append(key)
+        return await original(key, max_bytes)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
+    response = await _listing(client, benchmark_id)
+    assert response.status_code == 404, response.text
+    assert reads == []

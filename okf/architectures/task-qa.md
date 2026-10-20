@@ -21,6 +21,7 @@ covers:
   - "packages/plugins/trace-to-skill/src/app/instruction.md"
   - "packages/plugins/trace-to-skill/src/config/fetch-rules.toml"
   - "services/api/src/ge_api/services/skill_refinement.py"
+  - "services/api/src/ge_api/services/skill_refinement_discussion.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
   - "services/api/tests/test_skill_refinement_prompt_scope.py"
   - "services/api/src/ge_api/refinement_schemas.py"
@@ -339,11 +340,20 @@ choices, while stale prompt edits return 409. Compare and partial save share the
 Prompts transaction lock, acquired after eligible-file listing so GitHub reads do not
 block other prompt-view saves. Source failures leave history readable with an explicit
 selection error and refuse new messages until current prompt scope is available.
+Session creation discovers eligible files before inserting the conversation.
+Context updates discover files before locking the session, then recheck ownership,
+revision and active-turn state before saving. Discovery can use a read transaction
+and synchronize the workspace; it does not hold the session write lock.
 Accepted message retries return their original turn without rereading prompt sources;
 reusing a request ID with changed content still returns 409. New sends resolve
 prompt sources and commit workspace synchronization before locking the session,
 then refresh ownership, context revision
-and active-turn state before admission. Creation and selection updates validate
+and active-turn state before admission. Under the session lock, send takes the
+shared prompt-view lock and reads the latest saved selection using the discovered
+file list; concurrent Prompts saves cannot replace it before the turn is frozen.
+Creation, context updates and send recheck the discovered import identity, including
+empty file lists, and return 409 if the benchmark import changed during discovery.
+Creation and selection updates validate
 editable paths against that same eligible-file listing once in both repository
 benchmarks and My Tasks; a client-supplied baseline grants no file permissions.
 The latest prompt selection is applied only to the new turn's snapshot; sends
@@ -569,6 +579,8 @@ creation and repeated approvals cannot silently rewrite a manual edit.
 Approval rechecks current Prompts permissions using one eligible-file listing for
 scope and target validation; a newly selected file can be approved
 without saving evidence again, while a removed permission still blocks approval.
+It holds the shared prompt-view lock from that permission read through draft apply
+and commit, serializing approval with concurrent Prompts revocations.
 An empty eligible-file listing rejects approval without a second listing or a draft write.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
@@ -684,7 +696,8 @@ New preparations freeze the conversation's latest 24 completed discussion turns,
 up to 128 KiB of message text with each assistant response limited to 16 KiB. The
 newest human input receives space first. Excerpts report omitted bytes; the prepared
 record and packet coverage source report omissions when discussion is truncated.
-Snapshot packing separates per-message UTF-8 excerpts from chronological source
+`skill_refinement_discussion.py` owns snapshot packing and its limits.
+Packing separates per-message UTF-8 excerpts from chronological source
 and coverage assembly, retaining user-before-assistant order within each turn.
 User messages become chronological human requirement
 sources, while assistant messages remain suggestions rather than verified evidence

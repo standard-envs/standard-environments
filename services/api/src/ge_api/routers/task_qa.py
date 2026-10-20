@@ -232,8 +232,24 @@ async def start_session(
     storage: Storage,
 ) -> dict[str, Any]:
     """Start a conversation without launching compute until its first message."""
-    from ge_api.services.task_qa_proposals import prompt_context
+    from ge_api.services.task_qa_proposals import prompt_context, prompt_context_files
 
+    await validate_execution_capacity(
+        db, body.context.model_dump(mode="json"), principal
+    )
+    context = await authorize_context(
+        db, principal, body.benchmark_id, body.context.model_dump(mode="json")
+    )
+    available, import_id = await prompt_context_files(
+        db,
+        storage,
+        principal,
+        github,
+        TaskQaSession(benchmark_id=body.benchmark_id),
+        context,
+        save=bool(context.get("editable_paths")),
+    )
+    await db.commit()
     row = await create_session(db, principal, body)
     row.context = await prompt_context(
         db,
@@ -243,6 +259,8 @@ async def start_session(
         row,
         row.context,
         save=bool(row.context.get("editable_paths")),
+        available=available,
+        expected_import_id=import_id,
     )
     await db.commit()
     return _session(row)
@@ -333,7 +351,7 @@ async def update_context(
         freeze_analyze_context,
         retain_analyze_snapshot,
     )
-    from ge_api.services.task_qa_proposals import prompt_context
+    from ge_api.services.task_qa_proposals import prompt_context, prompt_context_files
 
     row = await owned_session(db, principal, session_id)
     await validate_execution_capacity(
@@ -345,6 +363,11 @@ async def update_context(
         body.context.model_dump(mode="json"), row.context
     )
     requested = await freeze_analyze_context(db, principal, row.benchmark_id, requested)
+    requested = await authorize_context(db, principal, row.benchmark_id, requested)
+    available, import_id = await prompt_context_files(
+        db, storage, principal, github, row, requested, save=True
+    )
+    await db.commit()
     # Refresh under the lock so an intervening update replaces the identity-map row.
     await db.refresh(row, with_for_update=True)
     row = await session_for(db, principal, session_id)
@@ -359,7 +382,15 @@ async def update_context(
     context = await authorize_context(db, principal, row.benchmark_id, requested)
     await validate_execution_capacity(db, context, principal)
     context = await prompt_context(
-        db, storage, principal, github, row, context, save=True
+        db,
+        storage,
+        principal,
+        github,
+        row,
+        context,
+        save=True,
+        available=available,
+        expected_import_id=import_id,
     )
     row.context, row.context_revision = context, row.context_revision + 1
     await append_event(
@@ -378,14 +409,15 @@ async def send_message(
     storage: Storage,
 ) -> dict[str, Any]:
     """Queue an idempotent turn for the deployment's durable dispatcher."""
-    from ge_api.services.task_qa_proposals import prompt_context
+    from ge_api.services.task_qa_proposals import prompt_context, prompt_context_files
 
     row = await session_for(db, principal, session_id)
     existing = await existing_message(db, row, body)
     if existing is not None:
         return _turn(existing)
-    projected_revision = row.context_revision
-    projected = await prompt_context(db, storage, principal, github, row, row.context)
+    available, import_id = await prompt_context_files(
+        db, storage, principal, github, row, row.context
+    )
     # Workspace synchronization must release its locks before admission locks chat.
     await db.commit()
     refreshed = await db.get(
@@ -397,16 +429,17 @@ async def send_message(
     existing = await existing_message(db, row, body)
     if existing is not None:
         return _turn(existing)
-    context = row.context
-    if (
-        projected.get("prompt_selection") is not None
-        and row.context_revision == projected_revision
-    ):
-        context = {
-            **context,
-            "editable_paths": projected["editable_paths"],
-            "prompt_selection": projected["prompt_selection"],
-        }
+    context = await prompt_context(
+        db,
+        storage,
+        principal,
+        github,
+        row,
+        row.context,
+        available=available,
+        lock_selection=True,
+        expected_import_id=import_id,
+    )
     return _turn(await submit_message(db, principal, row, body, context=context))
 
 
