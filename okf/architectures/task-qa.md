@@ -626,8 +626,9 @@ usage head `b955d610a015`; runtime expects this single head with all histories r
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. Version `0.2.1` includes frozen authenticated discussion beside the objective
-and existing evidence. Human messages are requirements, with later corrections taking
-precedence; prior assistant messages remain hypotheses. Discussion grants no permission
+and existing evidence. User messages with saved refine intent are requirements, with later
+corrections taking precedence; ordinary questions remain discussion and prior assistant
+messages remain hypotheses. Discussion grants no permission
 to edit outside the selected files, launch, or apply a candidate.
 The snapshot includes at most 24 recent terminal turns and 128 KiB of dialogue.
 Completed, failed and interrupted turns retain their authenticated user messages;
@@ -640,8 +641,14 @@ omitted turns/bytes; byte totals include eligible messages outside the 24-turn w
 using a database byte aggregate without loading those older messages. Incomplete
 assistant answers are outside that eligible byte total. The UI reports this coverage
 beside the proposal. Later conversation
-changes do not change an existing packet; a new explicit preparation gets a new snapshot. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
-there is no separate standalone service or database. The initial scope is private
+changes do not change an existing packet; a new explicit preparation gets a new snapshot.
+Retained assistant answer excerpts carry their original frozen evidence contexts; every
+refinement read or restaging reauthorizes those contexts as well as the current proposal
+scope. Legacy packets resolve their retained answer turn IDs within the same conversation
+and refuse missing or foreign references. Human-only requirements remain recoverable
+when unrelated historical evidence becomes unavailable. Refinement uses the shared plugin
+settings, harness runner, Cloud SQL and CAS; there is no separate standalone service or
+database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
 `ge.toml` or saved Pick prompts selection. All eligible prose remains available,
