@@ -26,6 +26,7 @@ covers:
   - "services/api/tests/test_task_qa_prompt_discovery_concurrency.py"
   - "services/api/tests/test_task_qa_prompt_session_concurrency.py"
   - "web/src/components/task-qa/benchmark-start.test.tsx"
+  - "web/src/components/task-qa/evidence-selection.ts"
   - "web/src/components/task-qa/evidence-picker.test.tsx"
   - "web/src/components/task-qa/test-setup.tsx"
   - "images/plugin-run/Dockerfile"
@@ -227,8 +228,15 @@ from the last delivered event; older history responses cannot rewind streamed te
 each turn. Changing the task, run, report or editable-file selection requires Apply.
 
 New benchmark conversations use the active shared leaderboard group and available
-tasks when no Analyze selection is staged. An unavailable or oversized group blocks
-creation with narrowing guidance; an empty benchmark can discuss selected Prompts files.
+tasks when no Analyze selection is staged. An unavailable group blocks creation;
+an oversized group opens the existing evidence picker before any session is created.
+All group sources stay staged locally with their actual run and job-plus-trial counts
+and limits; an explicit nonempty selection within capacity enables creation.
+Model-only narrowing preserves the current task scope; explicit task filters replace
+that scope and All tasks restores it. Prompt permissions stay selected. Neither changes
+changes saved group or execution settings. Creation waits for benchmark member
+discovery when those tasks supply the fallback; failures expose Retry benchmark tasks.
+An empty benchmark can discuss selected Prompts files.
 Repository proposal permissions use the caller's saved Prompts selection, including
 an explicit empty selection. Without a saved view, enabled skill roots' `SKILL.md`
 entrypoints start selected,
@@ -242,6 +250,8 @@ The final transaction validates the same source/import and normalized picked roo
 then locks the shared view before projecting current permissions. Source changes
 require a reload. Apply carries `prompt_selection` as its baseline: editing stale
 prompt ticks returns 409, while an evidence-only Apply preserves newer Prompts ticks.
+Both `editable_paths` and the client `prompt_selection` baseline are limited to
+200 paths, including contexts without repository prompts.
 Legacy Apply requests without `prompt_selection` use the stored conversation
 baseline, falling back to its stored editable paths for older conversations.
 When refreshed ticks differ from a touched draft, Reload prompt selection replaces
@@ -292,7 +302,9 @@ Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 
 Leaderboard, Analyze Metrics, GE Analyze and Task QA share the canonical saved-group
-catalog and active group/partition preference per user and benchmark. Explicit URL
+catalog and active group/partition preference per user and benchmark. Evidence types
+and pure selection calculations live in `evidence-selection.ts`, shared by conversation
+creation and the picker. Explicit URL
 selections take precedence over the browser preference; navigation and storage events
 refresh mounted pickers. Canonical group definitions key the private inventory, so cross-tab
 group edits refresh choices without persisting execution evidence. Group saves refresh

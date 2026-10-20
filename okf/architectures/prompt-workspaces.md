@@ -83,6 +83,8 @@ the old revision, so later ORM defaults cannot prevent the backfill assertion.
 Without a saved view, Prompts opens enabled skill roots' `SKILL.md` entrypoints, or
 current task instructions when no eligible root entrypoint exists. Support files,
 including nested `SKILL.md` files, start unchecked and remain available to select.
+Refinement targets use these same actual skill roots for their default paths; saved
+selections still permit explicitly selected support files.
 An explicitly saved empty view remains empty. Task QA proposal access shares these
 per-user benchmark ticks. Its Apply selection changes only eligible prompt paths,
 preserving open templates and bulk task selection. Both save routes serialize on
