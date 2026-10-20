@@ -1851,3 +1851,22 @@ it("ignores a late pre-revocation detail response and waits for fresh REST autho
   expect(await screen.findByRole("heading", { name: "Fresh authorized response" })).toBeInTheDocument();
   vi.unstubAllEnvs();
 });
+
+it("shares one live comparison subscription and renewal between header and leaderboard", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  serve([member(1)]);
+  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  synced.zero = replica;
+  const fetcher = vi.fn<(path: string) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  const view = renderDetail("leaderboard");
+  try {
+    expect(await screen.findByRole("heading", { name: "Synced private benchmark" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect({ subscriptions: replica.requests.length,
+      renewals: fetcher.mock.calls.filter(([path]) => String(path).endsWith("/sync/comparisons/renew")).length,
+    }).toEqual({ subscriptions: 1, renewals: 1 });
+  } finally { view.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+});

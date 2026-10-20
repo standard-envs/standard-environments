@@ -55,7 +55,7 @@ import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
-import { useZeroComparison } from "@/lib/zero-comparison";
+import { ZeroComparisonProvider, useZeroComparison } from "@/lib/zero-comparison";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
@@ -108,8 +108,10 @@ function CustomBenchmarkDetailView({
   const source = customBenchmarkSource(benchmarkId);
   const [requestedView, selectView] = useUrlView(initialView);
   const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;
-  const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, view === "analyze" || view === "leaderboard");
-  const liveComparison = useZeroComparison({ benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId }, view === "analyze" || view === "leaderboard");
+  const comparisonEnabled = view === "analyze" || view === "leaderboard";
+  const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
+  const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId };
+  const liveComparison = useZeroComparison(comparisonInput, comparisonEnabled);
   const [authorizationBoundary, setAuthorizationBoundary] = useState({ userId: identity.userId, after: 0 });
   const previousBoundary = authorizationBoundary.userId === identity.userId ? authorizationBoundary.after : 0;
   const readEpoch = Math.max(previousBoundary, liveComparison.freshAfter);
@@ -210,6 +212,7 @@ function CustomBenchmarkDetailView({
   const editable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
 
   return (
+    <ZeroComparisonProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col overflow-hidden [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
         eyebrow={
@@ -464,6 +467,7 @@ function CustomBenchmarkDetailView({
         </>
       )}
     </div>
+    </ZeroComparisonProvider>
   );
 }
 

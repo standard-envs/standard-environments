@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
@@ -5,15 +6,15 @@ import { useCustomBenchmark } from "@/data/custom-benchmarks-hooks";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { comparisonReplica, comparisonRow, COMPARISON_BENCHMARK } from "./zero-comparison.test-support";
-import { useZeroComparison } from "./zero-comparison";
+import { ZeroComparisonProvider, useZeroComparison } from "./zero-comparison";
 
 const context = vi.hoisted(() => ({ userId: "alice", zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: context.userId } }) }));
 vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => context.invalidate, useZeroReadClient: () => context.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
 
 /** Display the actual parsed hook output and its fallback boundary. */
-function Probe({ benchmarkId = COMPARISON_BENCHMARK, candidateIds = null, groupId = null, enabled = true }: { benchmarkId?: string; candidateIds?: string[] | null; groupId?: string | null; enabled?: boolean }) {
-  const value = useZeroComparison({ benchmarkId, groupId, candidateIds }, enabled);
+function Probe({ benchmarkId = COMPARISON_BENCHMARK, candidateIds = null, groupId = null, offset = 0, enabled = true }: { benchmarkId?: string; candidateIds?: string[] | null; groupId?: string | null; offset?: number; enabled?: boolean }) {
+  const value = useZeroComparison({ benchmarkId, groupId, candidateIds, offset }, enabled);
   return <output>{JSON.stringify(value)}</output>;
 }
 beforeEach(() => { context.userId = "alice"; context.zero = undefined; vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 }))); });
@@ -132,4 +133,57 @@ it("renders canonical ready rows for uppercase benchmark and group UUID routes w
   view.rerender(<Probe benchmarkId={benchmarkId} groupId={groupId} />);
   expect(screen.getByRole("status")).toHaveTextContent("Synced private benchmark");
   expect(replica.requests).toHaveLength(1);
+});
+
+/** Share the same default read that the detail header owns with an active descendant. */
+function SharedOwner({ benchmarkId = COMPARISON_BENCHMARK, enabled = true, children }: { benchmarkId?: string; enabled?: boolean; children: ReactNode }) {
+  const input = { benchmarkId };
+  const value = useZeroComparison(input, enabled);
+  return <ZeroComparisonProvider input={input} value={value} enabled={enabled}><output data-testid="owner">{JSON.stringify(value)}</output>{children}</ZeroComparisonProvider>;
+}
+
+it("keeps selected Metrics and another page separate from the shared default read", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const replica = comparisonReplica(); context.zero = replica;
+    const view = render(<SharedOwner><Probe /><Probe candidateIds={[]} /><Probe offset={50} /></SharedOwner>);
+    expect(replica.requests).toHaveLength(3);
+    expect(replica.requests.filter((args) => args.offset === 0 && args.candidateIds === null)).toHaveLength(1);
+    expect(replica.requests.some((args) => args.offset === 50)).toBe(true);
+    expect(replica.requests.some((args) => Array.isArray(args.candidateIds))).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const keys = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)).requestKeys[0]);
+    expect(new Set(keys).size).toBe(3);
+    view.unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally { vi.useRealTimers(); }
+});
+
+it("shares removal boundaries, preserves repeated absence, and resets a changed viewer client or key", () => {
+  const replica = comparisonReplica(); context.zero = replica;
+  const view = render(<SharedOwner><Probe /></SharedOwner>);
+  expect(replica.requests).toHaveLength(1);
+  act(() => replica.publish(() => undefined));
+  const removed = JSON.parse(screen.getByTestId("owner").textContent ?? "{}").freshAfter;
+  expect(removed).toBeGreaterThan(0);
+  expect(JSON.parse(screen.getAllByRole("status")[1].textContent ?? "{}").freshAfter).toBe(removed);
+  act(() => replica.publish(() => undefined));
+  expect(JSON.parse(screen.getByTestId("owner").textContent ?? "{}").freshAfter).toBe(removed);
+  act(() => replica.publish(comparisonRow));
+  expect(screen.getAllByRole("status").every((node) => node.textContent?.includes("Synced private benchmark"))).toBe(true);
+  expect(JSON.parse(screen.getByTestId("owner").textContent ?? "{}").freshAfter).toBe(removed);
+  const next = "22222222-2222-4222-8222-222222222222";
+  view.rerender(<SharedOwner benchmarkId={next}><Probe benchmarkId={next} /></SharedOwner>);
+  expect(replica.requests).toHaveLength(2);
+  expect(JSON.parse(screen.getByTestId("owner").textContent ?? "{}").freshAfter).toBe(0);
+  context.userId = "bob";
+  view.rerender(<SharedOwner benchmarkId={next}><Probe benchmarkId={next} /></SharedOwner>);
+  expect(screen.getAllByRole("status").every((node) => !node.textContent?.includes("Synced private benchmark"))).toBe(true);
+  const replacement = comparisonReplica((args) => comparisonRow(args, 240, 123, 2, "bob"));
+  context.zero = replacement;
+  view.rerender(<SharedOwner benchmarkId={next}><Probe benchmarkId={next} /></SharedOwner>);
+  expect(replacement.requests).toHaveLength(1);
+  expect(screen.getAllByRole("status").every((node) => node.textContent?.includes('"n_input_tokens":240'))).toBe(true);
 });

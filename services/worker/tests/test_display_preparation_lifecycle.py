@@ -83,6 +83,8 @@ async def lifecycle(monkeypatch, tmp_path):
             events.append("consumer draining")
             state.draining.set()
             await state.drained.wait()
+            if state.mode == "drain_error":
+                raise state.failure
         finally:
             events.append("consumer stopped")
 
@@ -105,9 +107,13 @@ async def lifecycle(monkeypatch, tmp_path):
         try:
             if state.comparison_mode == "return":
                 return
+            if state.comparison_mode == "cancel":
+                raise asyncio.CancelledError
             if state.comparison_mode == "error":
                 raise state.comparison_failure
             await stop.wait()
+            if state.comparison_mode == "drain_error":
+                raise state.comparison_failure
         finally:
             events.append("comparison consumer stopped")
 
@@ -204,17 +210,17 @@ async def test_comparison_consumer_requires_enabled_control_queue(
         await asyncio.gather(running, return_exceptions=True)
 
 
-@pytest.mark.parametrize("mode", ["return", "error"])
+@pytest.mark.parametrize("mode", ["return", "cancel", "error"])
 async def test_unexpected_comparison_consumer_exit_stops_worker(lifecycle, mode):
-    """A completed or failed comparison consumer cannot leave polling alive."""
+    """Completion, cancellation and failure all shut down comparison polling."""
     lifecycle.api.zero_enabled = True
     lifecycle.comparison_mode = mode
-    expected = WorkerFailFast if mode == "return" else RuntimeError
-    message = (
-        "comparison preparation consumer stopped unexpectedly"
-        if mode == "return"
-        else "comparison storage unavailable"
-    )
+    expected = RuntimeError if mode == "error" else WorkerFailFast
+    message = {
+        "return": "comparison preparation consumer stopped unexpectedly",
+        "cancel": "comparison preparation consumer was cancelled",
+        "error": "comparison storage unavailable",
+    }[mode]
     with pytest.raises(expected, match=message) as stopped:
         await asyncio.wait_for(main.run(), 2)
     if mode == "error":
@@ -223,6 +229,90 @@ async def test_unexpected_comparison_consumer_exit_stops_worker(lifecycle, mode)
     assert lifecycle.events.index(
         "comparison consumer stopped"
     ) < lifecycle.events.index("worker exited")
+    assert lifecycle.events[-5:] == [
+        "worker exited",
+        "service closed",
+        "engine disposed",
+        "lease released",
+        "locks released",
+    ]
+
+
+async def test_simultaneous_consumer_failures_are_observed_before_cleanup(
+    lifecycle, monkeypatch
+):
+    """Both consumer failures are collected before polling and resources close."""
+    observed = set()
+
+    def record(error):
+        """Retain the first observation time for each consumer failure."""
+        if error not in observed:
+            observed.add(error)
+            lifecycle.events.append(f"observed {error}")
+
+    class ObservedTask(asyncio.Task):
+        """Record exception retrieval without consuming a failure in the test."""
+
+        def exception(self):
+            """Record errors consumed by shutdown gathering."""
+            error = super().exception()
+            if error is not None:
+                record(error)
+            return error
+
+        def result(self):
+            """Record errors consumed by direct supervision."""
+            try:
+                return super().result()
+            except Exception as error:
+                record(error)
+                raise
+
+    monkeypatch.setattr(asyncio, "create_task", ObservedTask)
+    lifecycle.api.zero_enabled = True
+    lifecycle.mode = lifecycle.comparison_mode = "error"
+    with pytest.raises(RuntimeError) as stopped:
+        await asyncio.wait_for(main.run(), 2)
+    assert stopped.value is lifecycle.comparison_failure
+    assert observed == {lifecycle.failure, lifecycle.comparison_failure}
+    assert lifecycle.stop.is_set()
+    for error in observed:
+        assert lifecycle.events.index(f"observed {error}") < lifecycle.events.index(
+            "worker exited"
+        )
+    for event in ("consumer stopped", "comparison consumer stopped"):
+        assert lifecycle.events.index(event) < lifecycle.events.index("worker exited")
+    assert lifecycle.events[-5:] == [
+        "worker exited",
+        "service closed",
+        "engine disposed",
+        "lease released",
+        "locks released",
+    ]
+
+
+@pytest.mark.parametrize("consumer", ["display", "comparison"])
+async def test_shutdown_consumer_failure_propagates_after_cleanup(lifecycle, consumer):
+    """Gathering consumers still surfaces errors raised while draining shutdown."""
+    lifecycle.api.zero_enabled = True
+    if consumer == "display":
+        lifecycle.mode = "drain_error"
+        expected = lifecycle.failure
+    else:
+        lifecycle.comparison_mode = "drain_error"
+        expected = lifecycle.comparison_failure
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.started.wait(), 2)
+        await asyncio.wait_for(lifecycle.comparison_started.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        with pytest.raises(RuntimeError) as stopped:
+            await asyncio.wait_for(running, 2)
+        assert stopped.value is expected
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
     assert lifecycle.events[-5:] == [
         "worker exited",
         "service closed",

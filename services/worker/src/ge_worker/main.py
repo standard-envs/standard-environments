@@ -252,49 +252,41 @@ async def serve(settings: WorkerSettings) -> None:
             )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
+            consumers = {
+                name: task
+                for name, task in (
+                    ("comparison", comparison_preparation),
+                    ("display", preparation),
+                )
+                if task is not None
+            }
             watched: set[asyncio.Task[Any]] = {stopped, failed}
-            if preparation is not None:
-                watched.add(preparation)
-            if comparison_preparation is not None:
-                watched.add(comparison_preparation)
+            watched.update(consumers.values())
             try:
                 completed, _pending = await asyncio.wait(
                     watched, return_when=asyncio.FIRST_COMPLETED
                 )
-                if (
-                    comparison_preparation is not None
-                    and comparison_preparation in completed
-                    and not stop.is_set()
-                ):
-                    comparison_preparation.result()
-                    raise WorkerFailFast(
-                        "comparison preparation consumer stopped unexpectedly"
-                    )
-                if (
-                    preparation is not None
-                    and preparation in completed
-                    and not stop.is_set()
-                ):
-                    if preparation.cancelled():
+                for name, consumer in consumers.items():
+                    if consumer in completed and not stop.is_set():
+                        if consumer.cancelled():
+                            raise WorkerFailFast(
+                                f"{name} preparation consumer was cancelled"
+                            )
+                        consumer.result()
                         raise WorkerFailFast(
-                            "display preparation consumer was cancelled"
+                            f"{name} preparation consumer stopped unexpectedly"
                         )
-                    preparation.result()
-                    raise WorkerFailFast(
-                        "display preparation consumer stopped unexpectedly"
-                    )
             finally:
                 stop.set()
-                if preparation is not None and not preparation.done():
-                    await preparation
-                if (
-                    comparison_preparation is not None
-                    and not comparison_preparation.done()
-                ):
-                    await comparison_preparation
+                outcomes = await asyncio.gather(
+                    *consumers.values(), return_exceptions=True
+                )
                 stopped.cancel()
                 failed.cancel()
                 await asyncio.gather(stopped, failed, return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome, Exception):
+                    raise outcome
         if fail_fast_causes:
             # Another process, or this one restarted, retries the activity.
             raise fail_fast_causes[0]

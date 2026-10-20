@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
 import type { UseQueryResult } from "@tanstack/react-query";
 
@@ -22,8 +22,37 @@ const rowSchema = z.object({
 });
 type ComparisonRow = z.infer<typeof rowSchema>;
 
-/** Render only the current viewer's live comparison; cold or revoked reads require fresh REST fallback. */
+type ComparisonRead = ReturnType<typeof useOwnedZeroComparison>;
+const SharedComparisonContext = createContext<{ zero: ReturnType<typeof useZeroReadClient>; key?: string; read: ComparisonRead; enabled: boolean } | undefined>(undefined);
+
+/** Identify a valid viewport without allowing malformed route input to reuse another read. */
+function comparisonScope(input: ComparisonArgs, userId: string) {
+  const parsed = comparisonArgs.safeParse(input);
+  return parsed.success ? JSON.stringify([userId, comparisonRequestKey(parsed.data)]) : undefined;
+}
+
+/** Share an existing read only with descendants using the same viewer, replica, and viewport. */
+export function ZeroComparisonProvider({ input, value, enabled = true, children }: {
+  input: ComparisonArgs; value: ComparisonRead; enabled?: boolean; children: ReactNode;
+}) {
+  const zero = useZeroReadClient();
+  const { identity } = useIdentity();
+  return createElement(SharedComparisonContext.Provider, { value: { zero, key: comparisonScope(input, identity.userId), read: value, enabled } }, children);
+}
+
+/** Reuse the page owner's read for the same key; selections and other pages keep their own subscriptions. */
 export function useZeroComparison(input: ComparisonArgs, enabled = true) {
+  const inherited = useContext(SharedComparisonContext);
+  const zero = useZeroReadClient();
+  const { identity } = useIdentity();
+  const key = comparisonScope(input, identity.userId);
+  const shared = enabled && key !== undefined && inherited?.enabled && inherited.key === key && inherited.zero === zero;
+  const owned = useOwnedZeroComparison(input, enabled && !shared);
+  return shared ? inherited.read : owned;
+}
+
+/** Render only the current viewer's live comparison; cold or revoked reads require fresh REST fallback. */
+function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
   const zero = useZeroReadClient();
   const invalidateZero = useInvalidateZeroReadClient();
   const { identity } = useIdentity();
@@ -64,7 +93,14 @@ export function useZeroComparison(input: ComparisonArgs, enabled = true) {
       if (!active) return;
       const parsed = rowSchema.safeParse(value);
       const row = parsed.success && parsed.data.userId === identity.userId && parsed.data.benchmarkId === args.benchmarkId && parsed.data.requestKey === requestKey && parsed.data.document.benchmark.benchmarkId === args.benchmarkId && parsed.data.document.page.offset === args.offset ? parsed.data : undefined;
-      setSnapshot((previous) => ({ key, zero, row, removedAt: row ? previous?.key === key ? previous.removedAt : 0 : previous?.key === key && previous.row ? Date.now() : previous?.key === key ? previous.removedAt : 0 }));
+      setSnapshot((previous) => {
+        let removedAt = 0;
+        if (previous?.key === key) {
+          removedAt = previous.removedAt;
+          if (!row && previous.row) removedAt = Date.now();
+        }
+        return { key, zero, row, removedAt };
+      });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
   }, [zero, connected, enabled, args, key, requestKey, identity.userId, denied]);

@@ -16,12 +16,3 @@ export function comparisonRequestKey(input: ComparisonArgs): string {
   return JSON.stringify([args.benchmarkId.toLowerCase(), args.groupId?.toLowerCase() ?? null, args.partitionId, args.revision, args.offset,
     args.candidateIds === null ? null : [...new Set(args.candidateIds)].sort()]);
 }
-
-/** Existing snake_case API DTOs remain unchanged inside the versioned display envelope. */
-export interface ComparisonDocument {
-  version: 1;
-  benchmark: unknown;
-  groups: unknown;
-  page: unknown;
-  metrics: Record<string, unknown>;
-}

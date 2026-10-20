@@ -55,6 +55,9 @@ An absent step stays pending while the trial's preparation request is active;
 only a completed preparation can establish that the step artifact is absent.
 
 A durable database queue leases preparation to a serial control-worker consumer.
+Display and comparison consumers share worker supervision: unexpected cancellation
+or completion fails the worker, and shutdown observes both consumers' outcomes
+before propagating a failure.
 Publication, terminal ingestion and source changes enqueue work. Preparation publishes
 one complete revision atomically. Queue generations preserve an update that arrives
 during a lease; expired leases can be retried. Five failed attempts leave a visible

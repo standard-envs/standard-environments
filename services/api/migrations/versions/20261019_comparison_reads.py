@@ -28,6 +28,9 @@ SOURCES = {
     "task_shares": ("task_id",),
     "skill2env_task_origins": ("task_id",),
     "trials": ("trial_id", "task_id", "job_id"),
+    # UPDATE compares complete OLD/NEW transition tuples before this key projection.
+    # A value/status-only regrade therefore dirties the same trial's benchmark;
+    # the projection selects dependencies, not the no-op equality check.
     "trial_rewards": ("trial_id",),
     "trial_criterion_results": ("trial_id",),
     "trial_metric_projections": ("trial_id",),
