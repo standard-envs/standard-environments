@@ -232,8 +232,9 @@ Harbor's goose ATIF otherwise collapses a whole run into one oversize step
 step's reasoning and reads `usage`, `end` and `error` as Harbor does: the latest terminal total
 and Grok's reported cost replace the calls' sum and estimate, so at each `end` the live tokens and
 cost equal the trial's. A restored tail adds new calls to its published token total; its cost
-stays the last published value until `end` reports Grok's. The raw tailer passes the live cost
-estimator and the configured model to every structured projector, as the codex tailer does. The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
+stays the last published value until a terminal `end` or `error` reports Grok's. The raw tailer
+passes the live cost estimator to every structured projector, as the codex tailer does, and also
+the configured model, which codex instead reads from its own events. The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
 only as a single-link regular file that group and others cannot write (`live/native_tail.py`). It
 does not require the tailer to own the file or its directories, and neither does the live read of
 `verifier/reward-details.json` (`live/publisher.py`): Harbor runs the agent as a task's
