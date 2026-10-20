@@ -64,6 +64,8 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
     return [section[package] for section in sections if package in section]
 
 
+# Rows are the packages the advisories name; eslint-config-next is absent on purpose:
+# it is a dev-only lint config that tracks next's version but no advisory covers it.
 @pytest.mark.parametrize(
     "lock,package,floor,pinned",
     [
