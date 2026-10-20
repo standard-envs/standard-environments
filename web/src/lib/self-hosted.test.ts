@@ -270,6 +270,11 @@ describe("displayModelName", () => {
     );
   });
 
+  it("drops the route a harness's provider adds in front of the self-hosted name", () => {
+    // Codex runs carry `openai/self-hosted/<id>`; claude-code runs carry `self-hosted/<id>`.
+    expect(displayModelName(`openai/self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+  });
+
   it("keeps a single-segment name whole", () => {
     expect(displayModelName("self-hosted/gpt-oss:20b")).toBe("gpt-oss:20b");
   });
