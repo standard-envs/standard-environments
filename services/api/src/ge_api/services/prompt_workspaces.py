@@ -97,7 +97,7 @@ from ge_api.services.task_tree import (
     read_manifest_file,
     read_visible_task_manifest,
 )
-from ge_core.bundle import SKILL_FILE, bundle_entries
+from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
     GithubBranchExists,

@@ -41,4 +41,3 @@ repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains
 the comparison and run-group links. An approved edit is not evidence of improvement;
 inspect the completed evaluations before using the existing manual PR flow.
-
