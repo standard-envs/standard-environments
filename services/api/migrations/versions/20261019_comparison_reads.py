@@ -1,5 +1,8 @@
 """Bounded live viewer comparison reads with durable source invalidation."""
 
+from pathlib import Path
+from runpy import run_path
+
 from alembic import op
 
 revision = "f62c8a1d93b0"
@@ -181,6 +184,13 @@ def transition_fields(columns: tuple[str, ...]) -> str:
     return ",".join(fields)
 
 
+def _activation_sql(additional_sources: tuple[str, ...] = ()) -> str:
+    """Reuse the authorization lifecycle with this revision's source barriers."""
+    migration = run_path(str(Path(__file__).with_name("20261018_sync_reads.py")))
+    sql = migration["authorization_trigger_sql"](additional_sources)
+    return f"DO $install$ BEGIN\n{sql}\nEND $install$;"
+
+
 def upgrade() -> None:
     """Install derived snapshots and transactional invalidation before
     preparation starts."""
@@ -256,10 +266,12 @@ CREATE TABLE comparison_source_versions (
                 f"ON {table} REFERENCING {transition} FOR EACH STATEMENT "
                 f"EXECUTE FUNCTION dirty_comparison_reads('{fields}')"
             )
+    op.execute(_activation_sql(tuple(SOURCES)))
 
 
 def downgrade() -> None:
     """Drop only derived snapshots, leases and their invalidation triggers."""
+    op.execute(_activation_sql())
     for table in SOURCES:
         for event in ("insert", "update", "delete"):
             op.execute(f"DROP TRIGGER comparison_read_dirty_{event} ON {table}")

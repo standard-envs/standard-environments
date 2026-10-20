@@ -34,6 +34,7 @@ from ge_api.services.custom_benchmarks import (
     owned_detail,
 )
 from ge_api.services.leaderboard_groups import read_groups
+from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.observability import indexed_snapshot, trial_set
 from ge_core.ports.identity import Principal
 
@@ -170,7 +171,11 @@ async def register_comparisons(
             row.attempts = 0
             row.available_at = now
             row.dirty_since = now
-        elif row.attempts >= MAX_ATTEMPTS and row.available_at <= now:
+        elif (
+            row.state != "unavailable"
+            and row.attempts >= MAX_ATTEMPTS
+            and row.available_at <= now
+        ):
             row.attempts = 0
             row.available_at = now
             row.state = "ready" if row.document is not None else "pending"
@@ -410,7 +415,12 @@ async def _build_leased_comparison(
                     lease.selection,
                     source_version=lease.source_version,
                 )
-    except (CustomBenchmarkNotFound, HTTPException, ValueError) as exc:
+    except (
+        CustomBenchmarkNotFound,
+        BenchmarkRevisionNotFound,
+        HTTPException,
+        ValueError,
+    ) as exc:
         failure = "unavailable"
         logger.info("comparison preparation refused type=%s", type(exc).__name__)
     except Exception as exc:
