@@ -81,9 +81,24 @@ TOOL_CLASSES: dict[tuple[str, str], str] = {
 }
 
 
+#: Shell programs that only read or search, for every harness: a `cat` through a run
+#: tool is a read. Programs that can also write (sed, awk, git) stay runs.
+COMMAND_CLASSES: dict[str, str] = {
+    **dict.fromkeys(("cat", "head", "tail", "less", "more", "bat", "nl"), "read"),
+    **dict.fromkeys(
+        ("rg", "grep", "egrep", "fgrep", "find", "fd", "ls", "tree"), "search"
+    ),
+}
+
+
 def tool_class(harness: str | None, name: str) -> str:
     """The class of one tool under one harness; a name with no row is "other"."""
     return TOOL_CLASSES.get((harness or "", name), "other")
+
+
+def has_tool_classes(harness: str | None) -> bool:
+    """Whether any `TOOL_CLASSES` row names this harness's tools."""
+    return (harness or "") in _TOOL_CLASS_ROWS
 
 
 WRAPPERS = {

@@ -92,12 +92,40 @@ def test_codex_exec_and_apply_patch_map_through_their_own_rows():
         ("apply_patch", {"input": "*** Begin Patch"}),
     ]
     values = _values(agent_name="codex", trace=_trace("codex", *calls))
-    assert values["share_run"][0] == pytest.approx(2 / 3)
+    # `rg` through the shell is a search (COMMAND_CLASSES); `pytest` stays a run.
+    assert values["share_run"][0] == pytest.approx(1 / 3)
+    assert values["share_search"][0] == pytest.approx(1 / 3)
     assert values["share_edit"][0] == pytest.approx(1 / 3)
     assert values["share_other"] == (0.0, True)
     # The same names under claude-code are unknown there, so they count as other.
     other = _values(agent_name="claude-code", trace=_trace("claude-code", *calls))
     assert other["share_other"] == (1.0, True)
+
+
+def test_shell_reads_and_searches_count_by_program_for_every_harness():
+    """Codex reads through its shell: `cat` is a read and `rg` a search, not a run."""
+    calls = [
+        ("exec_command", {"cmd": "cat a.py"}),
+        ("exec_command", {"cmd": "rg foo"}),
+        ("exec_command", {"cmd": "pytest -q"}),
+        ("apply_patch", {"input": "*** Begin Patch"}),
+    ]
+    values = _values(agent_name="codex", trace=_trace("codex", *calls))
+    shares = {k: values[f"share_{k}"][0] for k in ("read", "search", "edit", "run")}
+    assert shares == pytest.approx(
+        {"read": 0.25, "search": 0.25, "edit": 0.25, "run": 0.25}
+    )
+    assert values["read_edit_ratio"] == (2.0, True)
+
+
+def test_a_harness_without_tool_class_rows_stores_no_class_shares():
+    """With no rows for its tools, shares would all read "other": none are stored."""
+    values = _values(
+        agent_name="grok-build",
+        trace=_trace("grok-build", ("bash", {"command": "cat a.py"}), ("edit", {})),
+    )
+    assert values["tool_calls"] == (2.0, True)
+    assert not {k for k in values if k.startswith("share_") or k == "read_edit_ratio"}
 
 
 def test_unknown_tool_counts_as_other_and_is_not_a_table_row():

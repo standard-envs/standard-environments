@@ -12,7 +12,11 @@ from functools import cached_property
 from typing import Any, Literal, NamedTuple
 
 from ge_api.services.results import GATEWAY_USAGE_KEY
-from ge_api.services.trace_tool_metrics import tool_class
+from ge_api.services.trace_tool_metrics import (
+    COMMAND_CLASSES,
+    has_tool_classes,
+    tool_class,
+)
 
 Direction = Literal["higher", "lower", "neutral"]
 Needs = Literal["stored", "trajectory", "k"]
@@ -74,9 +78,22 @@ class TrialMetricInput:
             return counts
         tools = trace.get("inner_tools") or trace.get("tools") or {}
         harness = self.agent_name or _mapping(trace.get("trace_metadata")).get("agent")
+        if not has_tool_classes(harness):
+            return counts
         for name, count in tools.items():
             if isinstance(count, int):
                 counts[tool_class(harness, str(name))] += count
+        shell: Counter[str] = Counter()
+        for program, count in _mapping(trace.get("commands")).items():
+            if isinstance(count, int) and program in COMMAND_CLASSES:
+                shell[COMMAND_CLASSES[program]] += count
+        # Each counted program came from one run call; move those calls to their class.
+        moved = min(counts["run"], shell.total())
+        if moved:
+            reads = round(moved * shell["read"] / shell.total())
+            counts["read"] += reads
+            counts["search"] += moved - reads
+            counts["run"] -= moved
         return counts
 
 
