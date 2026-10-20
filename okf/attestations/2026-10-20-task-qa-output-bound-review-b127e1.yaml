@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-output-bound-review"
+  at: "2026-10-20T21:44:51Z"
+  kind: reread
+  status: pass
+  method: "Read instruction-path projection, exact UTF-8 JSON string/array accounting, independent listing limits and changed Prompts/QA discovery contracts against focused API regressions and larger/allowed real-shape projector probes."
+  details: "Bound only aggregate instruction-path JSON arrays before retaining expanded paths; refuse the whole request without changing input budget, selection or other response fields."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-output-bound-review"
+  at: "2026-10-20T21:44:51Z"
+  kind: reread
+  status: pass
+  method: "Read instruction-path projection, exact UTF-8 JSON string/array accounting, independent listing limits and changed Prompts/QA discovery contracts against focused API regressions and larger/allowed real-shape projector probes."
+  details: "Bound only aggregate instruction-path JSON arrays before retaining expanded paths; refuse the whole request without changing input budget, selection or other response fields."
