@@ -1,9 +1,10 @@
 """Executable instruction edits work with and without a task root instruction."""
 
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from prompt_workspace_helpers import _files, _linked, _listing, _put, committed
 from test_plugin_runs_api import ADMIN
 from test_repo_imports_api import _import
@@ -12,6 +13,8 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_selection import conversation
 from test_task_qa_prompt_sources import read_selected
 
+from ge_api.db.tables import TaskDraft
+from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.task_tree import ManifestReadBudget, TaskTreeUnavailable
 from ge_api.testing import as_user
 from ge_core.layer_manifest import LayerEntry
@@ -42,6 +45,56 @@ async def _alpha(client, benchmark):
     listing = await _listing(client, benchmark)
     assert listing.status_code == 200, listing.text
     return next(task for task in listing.json()["tasks"] if task["folder"] == FOLDER)
+
+
+@pytest.mark.parametrize("with_root", [False, True])
+async def test_bulk_edits_reject_undeclared_roots_before_editing_any_task(
+    client, session, users, repo, monkeypatch, with_root
+) -> None:
+    """A mixed batch cannot edit a root outside executable declarations."""
+    folder = repo.folders[FOLDER]
+    if not with_root:
+        (folder / "instruction.md").unlink()
+    config = folder / "task.toml"
+    config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
+    instruction = folder / STEPS[0]
+    instruction.parent.mkdir(parents=True)
+    instruction.write_text("Review this executable step.\n")
+    repo.install()
+    benchmark, _ = await _linked(client, repo, manifest=None)
+    listing = (await _listing(client, benchmark)).json()
+    alpha, beta = listing["tasks"]
+    assert alpha["folder"] == FOLDER
+    assert alpha["instruction_paths"] == [f"{FOLDER}/{STEPS[0]}"]
+    assert beta["instruction_paths"] == [beta["path"]]
+    selected = [beta["task_id"], alpha["task_id"]]
+    edited = []
+    edit_one = workspace._edit_one
+
+    async def record_edit(*args, **kwargs):
+        """Retain the real edit while recording whether batch preflight ran first."""
+        edited.append(str(args[-1]))
+        return await edit_one(*args, **kwargs)
+
+    monkeypatch.setattr(workspace, "_edit_one", record_edit)
+    response = await client.post(
+        f"/custom-benchmarks/{benchmark}/prompts/instructions",
+        headers=as_user(ADMIN),
+        json={"op": "append", "task_ids": selected, "text": "Must not be applied."},
+    )
+    assert (response.status_code, edited) == (422, []), response.text
+    assert f"{FOLDER}/instruction.md" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count(TaskDraft.draft_id)).where(
+                TaskDraft.base_task_id.in_([UUID(task_id) for task_id in selected])
+            )
+        )
+    ) == 0
+    assert all(
+        not task["edited"]
+        for task in (await _listing(client, benchmark)).json()["tasks"]
+    )
 
 
 @pytest.mark.parametrize("with_root", [False, True])

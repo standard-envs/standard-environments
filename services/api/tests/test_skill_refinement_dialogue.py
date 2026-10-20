@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 import pytest
@@ -117,8 +118,10 @@ async def test_discussion_and_later_correction_reach_frozen_revision_packets(
     )
     assert human.kind == "human_requirement"
     assert human.text == "Discuss a focused skill improvement"
+    assert human.digest == "sha256:" + sha256(human.text.encode()).hexdigest()
     assert assistant.kind == "assistant_discussion"
     assert assistant.text == "Keep the existing examples and add a verification step."
+    assert assistant.digest == "sha256:" + sha256(assistant.text.encode()).hexdigest()
     assert not any(
         "Unrelated conversation" in source.text or "Do not include" in source.text
         for source in packet.sources
@@ -181,14 +184,17 @@ async def test_discussion_and_later_correction_reach_frozen_revision_packets(
     assert repeated == packet
 
 
+@pytest.mark.parametrize("status", ["queued", "running"])
 async def test_preparation_waits_for_active_discussion_and_message_replay_checks_intent(
-    client, session, refinement
+    client, session, refinement, status
 ):
     """A pending correction cannot disappear from a prepared packet."""
     base, _, body = refinement
-    _, accepted = await discuss(
+    turn, accepted = await discuss(
         client, session, base, body, "Keep the examples", "", complete=False
     )
+    turn.status = status
+    await session.commit()
     response = await client.post(
         base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
     )
@@ -310,6 +316,15 @@ async def test_long_assistant_answers_preserve_older_human_corrections(
         for role, text in (("user", turn.message), ("assistant", turn.answer))
     }
     assert all(
+        source.digest == "sha256:" + sha256(originals[source.id].encode()).hexdigest()
+        for source in dialogue
+    )
+    assert any(
+        source.omitted_bytes > 0
+        and source.digest != "sha256:" + sha256(source.text.encode()).hexdigest()
+        for source in dialogue
+    )
+    assert all(
         source.omitted_bytes
         == len(originals[source.id].encode()) - len(source.text.encode())
         for source in dialogue
@@ -358,6 +373,9 @@ async def test_oversized_utf8_human_discussion_preserves_its_tail(
     excerpt_bytes = len(human.text.encode("utf-8"))
     answer_bytes = len(answer.encode("utf-8"))
 
+    assert human.digest == "sha256:" + sha256(message.encode()).hexdigest()
+    assert human.digest != "sha256:" + sha256(human.text.encode()).hexdigest()
+    assert assistant.digest == "sha256:" + sha256(answer.encode()).hexdigest()
     assert human.text.endswith(correction)
     assert all(
         source.text.encode("utf-8").decode("utf-8") == source.text

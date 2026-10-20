@@ -227,8 +227,10 @@ New benchmark conversations use the active shared leaderboard group and availabl
 tasks when no Analyze selection is staged. An unavailable or oversized group blocks
 creation with narrowing guidance; an empty benchmark can discuss selected Prompts files.
 Repository proposal permissions use the caller's saved Prompts selection, including
-an explicit empty selection. Without a saved view, skill entrypoints start selected,
-or executable task instructions when no skill entrypoints exist. Templates and other
+an explicit empty selection. Without a saved view, enabled skill roots' `SKILL.md`
+entrypoints start selected,
+or executable task instructions when no eligible root entrypoint exists. Nested
+support files, including another `SKILL.md`, start unchecked. Templates and other
 non-executable paths remain available in Prompts without granting QA proposal access.
 
 Session creation, restoration, Apply, and Send discover repository files before
@@ -237,6 +239,8 @@ The final transaction validates the same source/import and normalized picked roo
 then locks the shared view before projecting current permissions. Source changes
 require a reload. Apply carries `prompt_selection` as its baseline: editing stale
 prompt ticks returns 409, while an evidence-only Apply preserves newer Prompts ticks.
+Legacy Apply requests without `prompt_selection` use the stored conversation
+baseline, falling back to its stored editable paths for older conversations.
 When refreshed ticks differ from a touched draft, Reload prompt selection replaces
 only the staged prompt choices and baseline, preserving other staged evidence for Apply.
 Send snapshots current permissions into its turn without rewriting older turns.
@@ -654,7 +658,9 @@ the selected revision, both the selector and details fall back to the first resu
 history for explicit launch; unreviewed proposals are never activated automatically.
 The current proposal appears in the transcript outside the collapsed controls, stays
 available when history pages or filters change, and scrolls into keyboard focus after
-preparation. Revising restores its objective and files into the same composer after
+preparation. A locally prepared proposal stays current until an unfiltered first-page
+server refresh includes it; the newest server revision then becomes current, including
+proposals prepared in another tab. Revising restores its objective and files into the same composer after
 loading current target choices; stale targets show an error beside the action.
 Current-proposal refresh failures stay visible outside collapsed controls with Retry
 current proposal, including when no candidate was cached. The same refresh failure is

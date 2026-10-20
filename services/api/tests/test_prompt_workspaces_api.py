@@ -1407,8 +1407,7 @@ async def _view(client, benchmark_id: str, body: dict, user: str = OWNER):
 async def test_the_listing_brings_back_the_callers_ticks_from_any_browser(
     client, session, users, repo
 ) -> None:
-    """2026-10-17: the Prompts tab's ticks live in the database, not one browser's
-    storage. The listing starts with skill entrypoints, then returns what was put."""
+    """Prompts ticks persist across browsers, with entrypoints before the first save."""
     benchmark_id, _ = await _linked(client, repo)
     first = (await _listing(client, benchmark_id)).json()
     assert first["view"] == {

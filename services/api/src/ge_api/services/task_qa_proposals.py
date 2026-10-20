@@ -72,7 +72,6 @@ async def prompt_context_files(
     row: TaskQaSession,
     context: dict[str, Any],
     *,
-    mode: PromptContextMode,
     prepared: workspace.RepoRead | None = None,
 ) -> PromptDiscovery:
     """Discover eligible files and their import before conversation or view locks."""
@@ -95,8 +94,6 @@ async def prepare_prompt_discovery(
     github: GithubApp | None,
     row: TaskQaSession,
     context: dict[str, Any],
-    *,
-    mode: PromptContextMode,
 ) -> PromptDiscovery:
     """End read and discovery transactions around remote IO before route mutations."""
     source = await prepare_prompt_sources(db, principal, row)
@@ -104,7 +101,7 @@ async def prepare_prompt_discovery(
     prepared = await fetch_prompt_sources(source, github)
     async with db.begin_nested():
         discovery = await prompt_context_files(
-            db, storage, principal, github, row, context, mode=mode, prepared=prepared
+            db, storage, principal, github, row, context, prepared=prepared
         )
     await db.commit()
     return discovery
@@ -164,10 +161,16 @@ async def prompt_context(
             view,
             [item["path"] for item in available if item["kind"] == "skill"],
             [item["path"] for item in available if item["kind"] == "instruction"],
+            skill_roots=discovery.skill_roots,
         )
         if path in eligible
     ]
     baseline = context.get("prompt_selection")
+    if baseline is None and row.session_id is not None:
+        previous = row.context or {}
+        baseline = previous.get("prompt_selection")
+        if baseline is None:
+            baseline = previous.get("editable_paths", [])
     if mode == "update" and (baseline is None or paths != baseline):
         if baseline is not None and set(baseline) != set(selected):
             raise HTTPException(

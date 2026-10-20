@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ge_api.services.prompt_discovery import PromptSourceIdentity, RepoRead
-    from ge_api.services.task_tree import ManifestReadBudget
     from ge_core.ports.storage import StoredObject
 
 
@@ -17,7 +16,7 @@ class PromptDiscovery:
 
     files: list[dict[str, Any]]
     source: PromptSourceIdentity | None = None
-    budget: ManifestReadBudget | None = None
+    skill_roots: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
