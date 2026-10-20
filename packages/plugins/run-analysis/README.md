@@ -48,7 +48,7 @@ agent count is final.
 |---|---|---|
 | `scripts/ra_fetch.py --group ID... [--benchmark ID] --out DIR`, `--job ID... --out DIR` (repeat `--job` for a set of tasks) or `--round ID --out DIR` | Writes `run.json` and `raw/`; a round's members whose files the key cannot read are marked `unreadable` | 0 done, 1 a download failed (run again), 2 usage or access |
 | `scripts/ra_previous.py --analysis ID\|--file PATH --out DIR` | Reads an earlier analysis's `recommendations.json` into `previous/`, so the task briefs list each task's earlier suggestions to judge | 0 done, 2 not found or not readable |
-| `scripts/ra_plan.py --out DIR` | Rounds, `facts/`, one task brief per capability group, the agent count | 0 |
+| `scripts/ra_plan.py --out DIR` | Rounds, `facts/`, one task brief per helper (`briefs/helper-<n>.md`), the agent count | 0 |
 | `scripts/ra_check.py --out DIR` | Validates task analyses, writes `ledger.tsv` | 0 all valid, 1 problems listed |
 | `scripts/ra_report.py groups [--capability KEY]\|master\|finish --out DIR` | Numbers, group and master briefs, `results.csv`, final check | 0 done, 1 something missing |
 | `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
