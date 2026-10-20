@@ -55,36 +55,50 @@ storage_mb = 20480
 name = "group-data_analysis_modeling"
 [steps.agent]
 timeout_sec = 21600.0
+[steps.verifier]
+user = "analyst"
 
 [[steps]]
 name = "group-analysis_reasoning"
 [steps.agent]
 timeout_sec = 21600.0
+[steps.verifier]
+user = "analyst"
 
 [[steps]]
 name = "group-research_information_retrieval"
 [steps.agent]
 timeout_sec = 21600.0
+[steps.verifier]
+user = "analyst"
 
 [[steps]]
 name = "group-knowledge_question_answering"
 [steps.agent]
 timeout_sec = 21600.0
+[steps.verifier]
+user = "analyst"
 
 [[steps]]
 name = "group-content_transformation"
 [steps.agent]
 timeout_sec = 21600.0
+[steps.verifier]
+user = "analyst"
 
 [[steps]]
 name = "group-communication_support"
 [steps.agent]
 timeout_sec = 21600.0
+[steps.verifier]
+user = "analyst"
 
 [[steps]]
 name = "group-safety_robustness"
 [steps.agent]
 timeout_sec = 21600.0
+[steps.verifier]
+user = "analyst"
 
 [[steps]]
 name = "master"

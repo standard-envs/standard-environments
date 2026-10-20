@@ -607,11 +607,14 @@ def task_toml(b: dict, sh: dict, found: Plugin, case: dict, keyed: bool, multi_s
                f"--order {a['eval_dir']}/order.json --out {report_dir(b, found)} --artifacts /logs/artifacts")  # fmt: skip
     build_hosts = list(dict.fromkeys([*sh["agent"]["build_hosts"], *g["extra_build_hosts"]]))
     judge_env = "\n".join(f'{name} = "${{{name}:-}}"' for name in sh["grader"]["judge_env"])
+    # A group check plans on folders the agent wrote, so it runs as the agent, never as root.
     earlier = "".join(f"""
 [[steps]]
 name = "{step["name"]}"
 [steps.agent]
 timeout_sec = {found.manifest.agent_timeout_sec}.0
+[steps.verifier]
+user = "{a["user"]}"
 """ for step in layout[:-1])  # fmt: skip
     split = f'split = "{case["split"]}"\n' if case.get("split") else ""
     return f"""# harbor-canary GUID {b["canary"]}

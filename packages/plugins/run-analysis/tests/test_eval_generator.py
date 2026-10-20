@@ -346,6 +346,17 @@ def test_only_the_first_step_fetches_and_each_later_agent_gets_its_brief(tmp_pat
     assert (steps / "group-b/solution/solve.sh").read_text().rstrip().endswith("exit 0")
 
 
+def test_a_group_check_runs_as_the_analyst_not_root(tmp_path: Path) -> None:
+    """Review (security, 2026-10-20): the group check plans on a copy of folders the agent wrote,
+    so as root a planted link would turn its writes into root's; it runs as the analyst."""
+    case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    config = _task_config(tmp_path / "tasks" / "c")
+    users = {s.name: s.verifier.user for s in config.steps}
+    assert users["group-a"] == users["group-b"] == BUNDLE["agent"]["user"]
+    assert users["master"] is None
+
+
 def test_a_single_job_task_grades_its_only_step(tmp_path: Path) -> None:
     """One job has no master: its one group step finishes the report and is the graded step."""
     case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
