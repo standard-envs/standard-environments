@@ -14,6 +14,7 @@ type PageDimensions = {
   revision: string | null;
   offset: number;
   freshAfter: number;
+  sourceVersion: number | undefined;
 };
 
 /** Keep report evidence and authorization dimensions named for structural cache matching. */

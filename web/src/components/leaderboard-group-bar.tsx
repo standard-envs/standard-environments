@@ -55,10 +55,11 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const selectedRead = candidateIds !== null && selectionLive.document && (!pageLive.document || selectionLive.document.source_version >= pageLive.document.source_version) ? selectionLive : pageLive;
   const revoked = (!pageLive.document && pageLive.freshAfter > 0) || (candidateIds !== null && !selectionLive.document && selectionLive.freshAfter > 0);
   const live = { ...selectedRead, document: revoked ? undefined : selectedRead.document,
+    sourceVersion: Math.max(pageLive.sourceVersion ?? 0, selectionLive.sourceVersion ?? 0) || undefined,
     metricsReady: !revoked && selectedRead.document !== undefined && (candidateIds === null || selectedRead === selectionLive),
     freshAfter: Math.max(pageLive.freshAfter, selectionLive.freshAfter),
     fallbackReady: candidateIds === null ? pageLive.fallbackReady : selectionLive.fallbackReady };
-  const restScope = live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [];
+  const restScope = [...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : []), ...(live.sourceVersion !== undefined ? ["source", live.sourceVersion] : [])];
   const restGroupsQuery = useBenchmarkQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary", ...restScope],
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
@@ -138,7 +139,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   const restQuery = useBenchmarkQuery({
     enabled: enabled && navigationRestored && !groupsQuery.isPending && !live.document && live.fallbackReady,
-    queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, freshAfter: live.freshAfter }),
+    queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, freshAfter: live.freshAfter, sourceVersion: live.sourceVersion }),
     queryFn: /** Read scores for the named comparison and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId }),
     refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,

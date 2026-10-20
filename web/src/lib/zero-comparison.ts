@@ -16,10 +16,14 @@ const documentSchema = z.object({
   groups: groupsSchema.pick({ archived: true, groups: true }), page: pageSchema,
   metrics: z.record(z.string(), z.unknown()),
 });
-const rowSchema = z.object({
-  userId: z.string(), benchmarkId: z.string(), requestKey: z.string(), state: z.literal("ready"),
-  generation: z.number(), publishedGeneration: z.number(), updatedAt: z.number(), document: documentSchema,
+const rowIdentitySchema = z.object({
+  userId: z.string(), benchmarkId: z.string(), requestKey: z.string(),
+  generation: z.number(), publishedGeneration: z.number(), updatedAt: z.number(),
 });
+const rowSchema = z.discriminatedUnion("state", [
+  rowIdentitySchema.extend({ state: z.literal("ready"), document: documentSchema }),
+  rowIdentitySchema.extend({ state: z.literal("unavailable"), sourceVersion: z.number().int().nonnegative(), document: z.null().optional() }),
+]);
 type ComparisonRow = z.infer<typeof rowSchema>;
 
 type ComparisonRead = ReturnType<typeof useOwnedZeroComparison>;
@@ -103,7 +107,7 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
     const unsubscribe = view.addListener((value) => {
       if (!active) return;
       const parsed = rowSchema.safeParse(value);
-      const row = parsed.success && parsed.data.userId === identity.userId && parsed.data.benchmarkId === args.benchmarkId && parsed.data.requestKey === requestKey && parsed.data.document.benchmark.benchmarkId === args.benchmarkId && parsed.data.document.page.offset === args.offset ? parsed.data : undefined;
+      const row = parsed.success && parsed.data.userId === identity.userId && parsed.data.benchmarkId === args.benchmarkId && parsed.data.requestKey === requestKey && (parsed.data.state === "unavailable" || (parsed.data.document.benchmark.benchmarkId === args.benchmarkId && parsed.data.document.page.offset === args.offset)) ? parsed.data : undefined;
       setSnapshot((previous) => {
         let removedAt = 0;
         if (previous?.key === key) {
@@ -159,10 +163,12 @@ function useOwnedZeroComparison(input: ComparisonArgs, enabled: boolean) {
     if (clientReplaced || disconnectedPriorRow) freshAfter = Infinity;
     else freshAfter = snapshot.removedAt;
   }
+  const document = row?.state === "ready" ? row.document : undefined;
   return {
-    document: row?.document, updatedAt: row?.updatedAt, revision: row ? `${row.publishedGeneration}:${row.updatedAt}` : undefined,
-    updating: !!row && row.generation > row.publishedGeneration,
-    fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || fallbackKey === key || freshAfter > 0),
+    document, updatedAt: row?.updatedAt, revision: document && row ? `${row.publishedGeneration}:${row.updatedAt}` : undefined,
+    sourceVersion: document?.source_version ?? (row?.state === "unavailable" ? row.sourceVersion : undefined),
+    updating: !!document && !!row && row.generation > row.publishedGeneration,
+    fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || fallbackKey === key || freshAfter > 0 || row?.state === "unavailable"),
     freshAfter: enabled ? freshAfter : 0,
   };
 }

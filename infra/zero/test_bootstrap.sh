@@ -33,7 +33,7 @@ DO $$
 DECLARE names text[]; active boolean; comparison_columns text[];
  expected_comparison_columns CONSTANT text[] := ARRAY[
   'authorization_epoch','benchmark_id','document','generation','published_generation',
-  'request_key','snapshot_id','state','updated_at','user_id'];
+  'request_key','snapshot_id','source_version','state','updated_at','user_id'];
 BEGIN
  SELECT array_agg(tablename::text ORDER BY tablename) INTO names
  FROM pg_publication_tables WHERE pubname='ge_zero_display';

@@ -47,7 +47,7 @@ const runGroups = table('runGroups').from('run_groups').columns({
 }).primaryKey('groupId');
 const comparisonReads = table('comparisonReads').from('comparison_reads').columns({
   snapshotId: string().from('snapshot_id'), userId: string().from('user_id'), benchmarkId: string().from('benchmark_id'),
-  requestKey: string().from('request_key'), generation: number(), publishedGeneration: number().from('published_generation'),
+  requestKey: string().from('request_key'), sourceVersion: number().from('source_version'), generation: number(), publishedGeneration: number().from('published_generation'),
   authorizationEpoch: number().from('authorization_epoch'), state: string(), document: json().optional(), updatedAt: number().from('updated_at'),
 }).primaryKey('snapshotId');
 const comparisonRelations = relationships(comparisonReads, ({many}) => ({

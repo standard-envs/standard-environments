@@ -522,20 +522,31 @@ async def test_failed_rebuild_renewal_keeps_published_page_until_stale_cutoff(
     assert row.attempts == 0
 
 
-async def test_existing_publication_upgrade_is_repeatable_and_column_scoped(session):
-    """Upgrade the existing pilot without rerunning bootstrap or publishing queue
-    columns."""
+@pytest.mark.parametrize("existing_comparison", [False, True])
+async def test_existing_publication_upgrade_is_repeatable_and_column_scoped(
+    session, existing_comparison
+):
+    """Upgrade comparison columns without bootstrap or dropping other tables."""
     import importlib.util
     from pathlib import Path
 
     path = Path(__file__).resolve().parents[3] / "infra" / "zero" / "bootstrap.py"
     spec = importlib.util.spec_from_file_location("comparison_bootstrap", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     sql = module.bootstrap_sql("ge", "unused", upgrade_comparisons=True)
     assert "REPLICATION" not in sql and "set_sync_authorization_enabled" not in sql
     await session.execute(
-        sa.text("CREATE PUBLICATION ge_zero_display FOR TABLE sync_read_grants")
+        sa.text(
+            "CREATE PUBLICATION ge_zero_display FOR TABLE sync_read_grants"
+            + (
+                ", comparison_reads (snapshot_id,user_id,benchmark_id,request_key,"
+                "generation,published_generation,authorization_epoch,state,document,updated_at)"
+                if existing_comparison
+                else ""
+            )
+        )
     )
     connection = await session.connection()
     raw = await connection.get_raw_connection()
@@ -548,11 +559,19 @@ async def test_existing_publication_upgrade_is_repeatable_and_column_scoped(sess
             "WHERE pubname='ge_zero_display' AND tablename='comparison_reads'"
         )
     )
+    tables = await session.scalars(
+        sa.text(
+            "SELECT tablename FROM pg_publication_tables "
+            "WHERE pubname='ge_zero_display'"
+        )
+    )
+    assert set(tables) == {"sync_read_grants", "comparison_reads"}
     assert set(columns) == {
         "snapshot_id",
         "user_id",
         "benchmark_id",
         "request_key",
+        "source_version",
         "generation",
         "published_generation",
         "authorization_epoch",

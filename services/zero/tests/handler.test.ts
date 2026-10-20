@@ -185,7 +185,7 @@ test('comparison page requires verified viewer, exact selection, grant and docum
   requireScalar(ast, 'user_id', '=', 'verified-account');
   requireScalar(ast, 'request_key', '=', key);
   requireScalar(ast, 'request_key', 'IN', [key]);
-  requireScalar(ast, 'state', '=', 'ready');
+  requireScalar(ast, 'state', 'IN', ['ready', 'unavailable']);
   const grant = requireExists(ast, 'sync_read_grants', ['snapshot_id'], ['resource_id']);
   requireScalar(grant, 'user_id', '=', 'verified-account');
   requireScalar(grant, 'resource_kind', '=', 'comparison');

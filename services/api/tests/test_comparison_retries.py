@@ -75,6 +75,7 @@ async def test_unavailable_heartbeat_preserves_exhaustion_until_inputs_change(
         assert not await prepare_comparison_once(factory, resolver)
     assert build.await_count == comparison_reads.MAX_ATTEMPTS
 
+    previous_source_version = row.source_version
     if reopen == "source":
         await session.execute(
             sa.update(ComparisonSourceVersion)
@@ -100,6 +101,7 @@ async def test_unavailable_heartbeat_preserves_exhaustion_until_inputs_change(
     assert await prepare_comparison_once(factory, resolver)
     await session.refresh(row)
     assert row.attempts == 1
+    assert row.source_version == previous_source_version + (reopen == "source")
     assert build.await_count == comparison_reads.MAX_ATTEMPTS + 1
     assert row.state == "unavailable" and row.document is None
 

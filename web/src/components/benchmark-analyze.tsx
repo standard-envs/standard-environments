@@ -158,14 +158,15 @@ interface ReportOptions {
   mode?: "metrics" | "analysis" | "saved";
   picked?: string;
   freshAfter?: number;
+  sourceVersion?: number;
 }
 
 /** Load live metrics or saved analysis; explicit size refusals never use stale fallback.
     It shows the *picked* analysis when that is a ready one of this target, else the newest ready. */
-async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, { mode = "analysis", picked, freshAfter = 0 }: ReportOptions = {}): Promise<ComparisonReport> {
+async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, { mode = "analysis", picked, freshAfter = 0, sourceVersion }: ReportOptions = {}): Promise<ComparisonReport> {
   const target = candidate.target;
   if (mode === "metrics" && candidate.trialIds) {
-    const query = trialObservability(userId, candidate, freshAfter);
+    const query = trialObservability(userId, candidate, freshAfter, sourceVersion);
     const metrics = await client.fetchQuery(query);
     return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
@@ -492,10 +493,10 @@ function indexedObservability(userId: string | null, target: Extract<AnalysisTar
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal, kind) };
 }
 
-/** Key a model row's or run's exact trial set; completed trials do not change, so it never goes stale. */
-function trialObservability(userId: string | null, candidate: Candidate, freshAfter = 0) {
+/** Refresh exact trial Metrics when source changes regrade or update the same evidence. */
+function trialObservability(userId: string | null, candidate: Candidate, freshAfter = 0, sourceVersion?: number) {
   const trialIds = [...(candidate.trialIds ?? [])].sort();
-  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(","), freshAfter], staleTime: Infinity,
+  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(","), freshAfter, sourceVersion], staleTime: Infinity,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const metrics = await fetchTrialSetObservability(candidate.id, trialIds, signal);
       return candidateMetrics(candidate, metrics);
@@ -703,17 +704,17 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
-    queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, liveRevision: workspace === "metrics" && group.live.document?.metrics[c.id] !== undefined ? group.live.revision : null, comparisonScope: comparisonKey }),
+    queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, liveRevision: workspace === "metrics" ? (group.live.document?.metrics[c.id] !== undefined ? group.live.revision : group.live.sourceVersion?.toString()) : null, comparisonScope: comparisonKey }),
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const raw = workspace === "metrics" ? group.live.document?.metrics[c.id] : undefined;
       if (raw !== undefined) {
         const metrics = candidateMetrics(c, await snapshotReport(raw, c.id, "round", signal));
         return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: group.live.revision, comparable: false };
       }
-      return report(c, signal, client, identity.userId, { mode: workspace === "metrics" ? "metrics" : "analysis", picked: pickedFor(picked, c.id), freshAfter: group.live.freshAfter });
+      return report(c, signal, client, identity.userId, { mode: workspace === "metrics" ? "metrics" : "analysis", picked: pickedFor(picked, c.id), freshAfter: group.live.freshAfter, sourceVersion: group.live.sourceVersion });
     },
     enabled: workspace !== "metrics" || group.live.document?.metrics[c.id] !== undefined || group.live.fallbackReady || group.live.metricsReady,
-    // A row's trial set is fixed, so its metrics never go stale; its analyses do, since a launch adds one.
+    // Source versions refresh fixed trial sets after regrades; analyses also change when a launch adds one.
     staleTime: workspace === "metrics" && c.trialIds ? Infinity : undefined,
     // A new pick keeps this run's current report on screen until the picked one loads.
     placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })

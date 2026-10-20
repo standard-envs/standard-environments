@@ -13,7 +13,7 @@ export const queries = defineQueries({
   comparisons: {
     page: defineQuery(comparisonArgs, ({args, ctx}) => zql.comparisonReads
       .where('userId', ctx.userId).where('requestKey', comparisonRequestKey(args))
-      .where('requestKey', 'IN', ctx.allowedComparisons ?? []).where('state', 'ready')
+      .where('requestKey', 'IN', ctx.allowedComparisons ?? []).where('state', 'IN', ['ready', 'unavailable'])
       .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))
       .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'comparison')
         .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),

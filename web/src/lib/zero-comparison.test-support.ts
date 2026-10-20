@@ -25,7 +25,7 @@ export function comparisonDocument(tokens = 120, total = page.total) {
 
 /** Build an authorized row for exactly one subscribed key. */
 export function comparisonRow(args: ComparisonArgs, tokens = 120, total?: number, generation = 1, userId = "alice") {
-  return { snapshotId: "snapshot", userId, benchmarkId: args.benchmarkId, requestKey: comparisonRequestKey(args), generation,
+  return { snapshotId: "snapshot", userId, benchmarkId: args.benchmarkId, requestKey: comparisonRequestKey(args), sourceVersion: generation, generation,
     publishedGeneration: generation, authorizationEpoch: 1, state: "ready", updatedAt: generation * 1000,
     document: { ...comparisonDocument(tokens, total), source_version: generation, benchmark: { ...comparisonDocument(tokens, total).benchmark, benchmark_id: args.benchmarkId }, page: { ...comparisonDocument(tokens, total).page, offset: args.offset ?? 0 } } };
 }

@@ -311,3 +311,19 @@ it("normalizes REST error and placeholder flags when displaying a replica or fre
     isPending: true, isPlaceholderData: false, isInitialLoading: true, isLoading: true, isRefetching: false, isLoadingError: false, isRefetchError: false });
   unsubscribe(); client.clear();
 });
+
+/** Unavailable metadata refreshes REST without rendering documents or trusting an unpublished ready version. */
+it("exposes only authorized source versions for unavailable comparisons and published ready documents", () => {
+  const replica = comparisonReplica((args) => ({ ...comparisonRow(args), state: "unavailable", document: null }));
+  context.zero = replica;
+  render(<Probe />);
+  expect(screen.getByRole("status")).toHaveTextContent('"sourceVersion":1');
+  expect(screen.getByRole("status")).toHaveTextContent('"fallbackReady":true');
+  expect(screen.getByRole("status")).not.toHaveTextContent("document");
+  act(() => replica.publish((args) => ({ ...comparisonRow(args), sourceVersion: 2, generation: 2 })));
+  expect(screen.getByRole("status")).toHaveTextContent('"sourceVersion":1');
+  act(() => replica.publish((args) => ({ ...comparisonRow(args), state: "unavailable" })));
+  expect(screen.getByRole("status")).not.toHaveTextContent("sourceVersion");
+  act(() => replica.publish((args) => ({ ...comparisonRow(args), userId: "bob", state: "unavailable", document: null })));
+  expect(screen.getByRole("status")).not.toHaveTextContent("sourceVersion");
+});

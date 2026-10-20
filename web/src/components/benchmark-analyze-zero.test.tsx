@@ -226,3 +226,36 @@ it("hides old synced Metrics when a source publication changes the row trial evi
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
+
+/** Source changes refresh REST Metrics even when a comparison cannot publish the same trial IDs. */
+it.each(["unavailable", "omitted"])("refreshes unchanged-trial REST Metrics after a %s comparison source changes", async (state) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
+  const original = vi.mocked(fetchTrialSetObservability).getMockImplementation()!;
+  let tokens = 7;
+  vi.mocked(fetchTrialSetObservability).mockImplementation(async (_id, trials) => ({ schema: 1, extractor_version: 1, scope: "indexed",
+    executions: trials.map((trial) => ({ execution_id: trial, trial_id: trial, task_id: FIRST, task_name: "org/task", capability: "Coding",
+      harness: "codex", model: "gpt-6-luna", configuration: {}, outcome: "scored", reward: 1, trace_status: "available",
+      metrics: { input_tokens: { value: tokens, source: "harbor", covered: 1, eligible: 1 } }, tools: {}, findings: {}, criteria: [] })) }));
+  onTestFinished(() => { vi.mocked(fetchTrialSetObservability).mockImplementation(original); });
+  /** Match ready omitted snapshots and unavailable rows which carry no document. */
+  const publication = (generation: number) => (args: Parameters<typeof comparisonRow>[0]) => {
+    const row = comparisonRow(args, 120, groupPage.total, generation, "dev-contributor");
+    return state === "unavailable" ? { ...row, sourceVersion: generation, state, document: null, publishedGeneration: 0 }
+      : { ...row, document: { ...row.document, metrics: {} } };
+  };
+  const replica = comparisonReplica(publication(1)); synced.zero = replica;
+  mount("custom");
+  await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
+  const initialPageReads = vi.mocked(fetchCustomBenchmarkJson).mock.calls.length;
+  const trials = vi.mocked(fetchTrialSetObservability).mock.calls[0][1];
+  await screen.findByText(`Input tokens (includes cache): ${trials.length * 7} (${trials.length}/${trials.length} complete)`);
+  tokens = 19;
+  act(() => replica.publish(publication(2)));
+  await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(2));
+  if (state === "unavailable") await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.length).toBeGreaterThan(initialPageReads));
+  expect(vi.mocked(fetchTrialSetObservability).mock.calls[1][1]).toEqual(trials);
+  await screen.findByText(`Input tokens (includes cache): ${trials.length * 19} (${trials.length}/${trials.length} complete)`);
+  act(() => replica.publish(publication(2)));
+  expect(fetchTrialSetObservability).toHaveBeenCalledTimes(2);
+});
