@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest, type QaSession } from "@/data/task-qa-client";
 import { fetchAnalyses } from "@/data/analyses-client";
+import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 import { EvidencePicker } from "./evidence-picker";
 
 vi.mock("@/lib/identity", () => ({
@@ -45,6 +46,52 @@ it.each([true, false])("follows Prompts selections while retaining local task ch
   fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
   expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["task"], editable_paths: ["second/SKILL.md"], prompt_selection: ["second/SKILL.md"] }));
   queryClient.clear();
+});
+
+/** An explicit empty Prompts selection replaces untouched ticks at the same context revision. */
+it("applies an explicitly empty refreshed prompt selection with staged evidence", async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const context = { group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: ["first/SKILL.md"], prompt_selection: ["first/SKILL.md"] };
+  const row = { session_id: "empty-prompts", context_revision: 1, context } as unknown as QaSession;
+  const onSave = vi.fn();
+  const props = { row, taskIds: [], availableTasks: [{ id: "task", title: "Current task" }], disabled: false, saving: false, onSave, initiallyOpen: true };
+  try {
+    const view = render(<QueryClientProvider client={queryClient}><EvidencePicker {...props} /></QueryClientProvider>);
+    fireEvent.click(screen.getByText("Tasks (0 selected)"));
+    fireEvent.click(screen.getByLabelText("Current task"));
+    view.rerender(<QueryClientProvider client={queryClient}><EvidencePicker {...props} row={{ ...row, context: { ...context, editable_paths: [], prompt_selection: [] } }} /></QueryClientProvider>);
+    expect(screen.getByText("Prompt proposal access (0 files)")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["task"], editable_paths: [], prompt_selection: [] }));
+  } finally {
+    queryClient.clear();
+  }
+});
+
+/** Analyze updates carry both saved prompt permissions and their conflict baseline. */
+it("preserves prompt permissions and their baseline when updating from Analyze", async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const editablePaths = ["first/SKILL.md"];
+  const promptSelection = ["first/SKILL.md", "shared/README.md"];
+  const context = { group_ids: [], task_ids: ["old-task"], job_ids: [], analysis_ids: [], editable_paths: editablePaths, prompt_selection: promptSelection };
+  const row = { session_id: "analyze-prompts", context_revision: 1, context } as unknown as QaSession;
+  const analyzeContext = {
+    group_ids: ["new-run"], task_ids: ["new-task"], job_ids: [], analysis_ids: ["new-report"], editable_paths: [],
+    analyze_selection: { group_id: "group", partition_id: null, revision: "revision", candidate_ids: ["candidate"], baseline_id: "candidate", evidence_digest: "digest", analysis_ids: ["new-report"] },
+  };
+  const analyze = { data: analyzeContext, isFetching: false } as unknown as QaAnalyzeHandoff;
+  const onSave = vi.fn();
+  try {
+    render(<QueryClientProvider client={queryClient}><EvidencePicker
+      row={row} benchmarkId="benchmark" taskIds={[]} availableTasks={[]}
+      disabled={false} saving={false} onSave={onSave} analyze={analyze} initiallyOpen
+    /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Update from Analyze" }));
+    expect(onSave).toHaveBeenCalledWith({ ...analyzeContext, editable_paths: editablePaths, prompt_selection: promptSelection });
+  } finally {
+    queryClient.clear();
+  }
 });
 
 /** Changing task evidence preserves the exact saved prompt edit permissions. */

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T15:58:56Z"
+  kind: reread
+  status: pass
+  method: "Read the prompt-scope and Analyze handoff paragraphs against EvidencePicker, taskScope, and the context-read prompt projection. The new regressions pass before changes: Analyze retains saved permissions and baseline, and explicit empty Prompts selections refresh untouched drafts at the same revision. The evidence-picker suite passed 18 tests; other note sections and live browser flows were not revalidated."
+  details: "Documented existing Analyze prompt-scope preservation and explicit empty-selection refresh behavior while rejecting review findings 4327118028 and 4327118044."

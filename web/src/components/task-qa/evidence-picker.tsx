@@ -39,6 +39,7 @@ export function EvidencePicker({
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
   const [promptTouched, setPromptTouched] = useState(false);
+  // Explicit [] is truthy; the empty-selection regression covers same-revision clears.
   // Successful Apply advances context_revision and remounts this picker in Conversation.
   // Until then, touched prompt baselines stay frozen so the API can refuse conflicts.
   if (row.context.prompt_selection &&
@@ -147,6 +148,7 @@ export function EvidencePicker({
         {analyze?.data && selectionKey(analyze.data) !== selectionKey(row.context) ? <div className="space-y-2 rounded border border-border-soft p-3">
           <p>Current Analyze selection · updates future messages.</p>
           <AnalyzeSelection context={analyze.data} />
+          {/* taskScope preserves saved editable_paths when prompt_selection is present; the Analyze regression covers both values. */}
           <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids), prompt_selection: row.context.prompt_selection })}>Update from Analyze</button>
         </div> : null}
         {analyze?.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}

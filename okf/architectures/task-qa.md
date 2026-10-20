@@ -340,7 +340,10 @@ skill entrypoints, or the tasks' actual root and step instruction paths when non
 selections stay empty. QA Apply updates the same per-user benchmark view, retaining
 templates and bulk task selection. The optional `prompt_selection` baseline distinguishes
 unchanged prompt scope from checkbox edits: evidence-only Apply retains newer Prompts
-choices, while stale prompt edits return 409. Compare and partial save share the
+choices, while stale prompt edits return 409.
+Untouched picker drafts accept an explicitly empty Prompts selection at the same
+context revision. Update from Analyze preserves saved prompt permissions and their baseline.
+Compare and partial save share the
 Prompts transaction lock, acquired after eligible-file listing so GitHub reads do not
 block other prompt-view saves. Source failures leave history readable with an explicit
 selection error and refuse new messages until current prompt scope is available.
