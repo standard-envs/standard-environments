@@ -18,6 +18,10 @@ covers:
   - "services/api/src/ge_api/routers/task_qa_sessions.py"
   - "services/api/src/ge_api/services/task_qa_prompt_discovery.py"
   - "services/api/src/ge_api/services/task_qa_prompt_types.py"
+  - "services/api/src/ge_api/services/task_qa_prompt_reads.py"
+  - "services/api/src/ge_api/services/task_qa_approval.py"
+  - "services/api/tests/test_task_qa_runtime_prompt_discovery.py"
+  - "services/api/tests/test_task_qa_approval_discovery.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_selection.py"
   - "services/api/tests/test_task_qa_prompt_discovery.py"
@@ -568,6 +572,17 @@ bytes and exact diff. Approval compares every base before writing the existing
 draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
+
+Prompt tools and approval fetch authorized repository trees and selected committed
+blobs before taking conversation write locks, with no database transaction during
+GitHub reads. Committed blobs must match their Git object IDs and fit the existing
+2 MiB prompt limit before CAS retention. Discovery-side writes are rolled back.
+After detached reads, runtime tools recheck the principal, lease, active turn and
+frozen context; approval refreshes and locks the session and displayed proposal.
+Both bind fetched data to the current import and picked roots before reading drafts
+or applying changes. Approval keeps current prompt permissions locked through its
+base checks and atomic draft writes; a concurrent manual edit refuses the candidate.
+Prompt reads release source/workspace locks before the final lease and Stop check.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.

@@ -102,7 +102,7 @@ from ge_core.github_app import (
     TreeEntry,
 )
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.repo_manifest import Prompts
 from ge_core.repo_tasks import REGULAR_MODES
 from ge_core.storage_stream import TooLarge, stored_chunks
@@ -718,8 +718,11 @@ async def save_prompt_file(
     benchmark_id: UUID,
     path: str,
     data: bytes,
+    *,
+    prepared: RepoPrompts | None = None,
 ) -> PromptEditRead:
-    """Save declared prompt bytes through task drafts or the shared workspace."""
+    """Save declared prompt bytes through task drafts or the shared workspace.
+    Approval may reuse a repository already authorized under its source lock."""
     _check_file_size(data)
     base = await load_base(session, principal, benchmark_id, writable=True)
     task = await instruction_location(session, storage, principal, base, path)
@@ -742,7 +745,7 @@ async def save_prompt_file(
             size=len(data),
             draft_id=row.draft_id if row else None,
         )
-    repo = await open_repo(session, base, github)
+    repo = prepared or await open_repo(session, base, github)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
@@ -873,15 +876,19 @@ async def read_prompt_file(
     github: GithubApp,
     benchmark_id: UUID,
     path: str,
+    *,
+    prepared: RepoPrompts | None = None,
+    committed_blobs: Mapping[str, StoredObject] | None = None,
 ) -> AsyncIterator[bytes]:
-    """Read current edits or committed bytes from an authorized repository."""
+    """Read current edits or committed bytes from an authorized repository.
+    Detached approvals supply verified blobs instead of streaming them from GitHub."""
     base = await load_base(session, principal, benchmark_id)
     task = await instruction_location(session, storage, principal, base, path)
     if task is not None:
         workspace = await synchronize_workspace(session, storage, principal, base)
         text = await instruction_text(session, storage, principal, workspace, *task)
         return _once(text.encode())
-    repo = await open_repo(session, base, github)
+    repo = prepared or await open_repo(session, base, github)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
@@ -889,6 +896,13 @@ async def read_prompt_file(
     edit = (await _edited_files(session, workspace)).get(path)
     if edit is not None:
         return stored_chunks(storage, edit.digest, edit.size_bytes)
+    if committed_blobs is not None:
+        if entry.sha not in committed_blobs:
+            raise WorkspaceRefused(
+                "Prepared prompt base is unavailable; retry approval"
+            )
+        stored = committed_blobs[entry.sha]
+        return stored_chunks(storage, stored.digest, stored.size_bytes)
     return github.blob(repo.token, base.source.full_name, entry.sha)
 
 

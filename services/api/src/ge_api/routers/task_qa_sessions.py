@@ -580,13 +580,46 @@ async def approve(
     github: OptionalGithub,
 ) -> dict[str, Any]:
     """Approve exactly the displayed candidate, rejecting stale prompt bytes."""
+    from ge_api.services.task_qa_approval import approval_state, prepare_approval_inputs
     from ge_api.services.task_qa_proposals import approve_proposal
 
-    row = await session_for(db, principal, session_id, lock=True)
+    row = await session_for(db, principal, session_id)
     proposal = await db.get(TaskQaProposal, proposal_id)
     if proposal is None or proposal.session_id != session_id:
         raise HTTPException(404, "Proposal not found")
-    await approve_proposal(db, storage, principal, github, row, proposal)
+    if proposal.status == "approved":
+        return _proposal(proposal)
+    if proposal.status != "proposed":
+        raise HTTPException(409, "This proposal is no longer awaiting approval")
+    inputs = await prepare_approval_inputs(
+        db, storage, principal, github, row, proposal
+    )
+    locked = await db.get(
+        TaskQaSession, session_id, populate_existing=True, with_for_update=True
+    )
+    if locked is None:
+        raise HTTPException(404, "Task QA conversation not found")
+    row = await session_for(db, principal, session_id)
+    proposal = await db.get(
+        TaskQaProposal, proposal_id, populate_existing=True, with_for_update=True
+    )
+    if proposal is None or proposal.session_id != session_id:
+        raise HTTPException(404, "Proposal not found")
+    if proposal.status == "approved":
+        return _proposal(proposal)
+    if approval_state(row, proposal) != inputs.state:
+        raise HTTPException(
+            409, "Conversation or proposal changed; reload before approval"
+        )
+    await approve_proposal(
+        db,
+        storage,
+        principal,
+        github,
+        row,
+        proposal,
+        inputs,
+    )
     return _proposal(proposal)
 
 

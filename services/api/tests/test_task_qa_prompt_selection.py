@@ -218,7 +218,7 @@ async def test_approval_uses_current_prompt_ticks_after_send_projection(
         saved = await _view(client, benchmark, {"open_paths": []}, ADMIN)
         assert saved.status_code == 200, saved.text
 
-    from ge_api.services.task_qa_proposals import discover_prompt_files
+    from ge_api.services.task_qa_prompt_discovery import discover_prompt_files
 
     listing_calls = 0
 
@@ -230,7 +230,8 @@ async def test_approval_uses_current_prompt_ticks_after_send_projection(
         return replace(discovery, files=[]) if empty_listing else discovery
 
     monkeypatch.setattr(
-        "ge_api.services.task_qa_proposals.discover_prompt_files", counted_listing
+        "ge_api.services.task_qa_prompt_discovery.discover_prompt_files",
+        counted_listing,
     )
     target_before = await session.scalar(
         sa.select(PromptWorkspaceFile.digest)

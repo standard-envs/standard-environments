@@ -38,6 +38,7 @@ async def discover_prompt_files(
     context: dict[str, Any],
     *,
     prepared: workspace.RepoRead | None = None,
+    admitted: bool = False,
 ) -> PromptDiscovery:
     """Keep executable prompt files paired with their exact configured source."""
     benchmark_id = await repository_benchmark(db, row)
@@ -53,6 +54,7 @@ async def discover_prompt_files(
             benchmark_id,
             github,
             prepared=prepared,
+            admitted=admitted,
             budget=budget,
         )
         for skill in listing.skills:
@@ -105,10 +107,12 @@ async def prepare_prompt_sources(
 async def fetch_prompt_sources(
     prepared: workspace.RepoReadInput | None,
     github: GithubApp | None,
+    *,
+    admitted: bool = False,
 ) -> workspace.RepoRead | None:
     """Fetch remote prompt sources without a database session or transaction."""
     if prepared is None:
         return None
     if github is None:
         raise HTTPException(503, "GitHub repositories are not configured")
-    return await workspace.fetch_repo_read(prepared, github)
+    return await workspace.fetch_repo_read(prepared, github, admitted=admitted)
