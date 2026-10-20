@@ -95,7 +95,9 @@ class QaContext(QaModel):
     editable_paths: list[str] = Field(
         default_factory=list, max_length=MAX_EDITABLE_PROMPT_PATHS
     )
-    prompt_selection: list[str] | None = None
+    prompt_selection: list[str] | None = Field(
+        default=None, max_length=MAX_EDITABLE_PROMPT_PATHS
+    )
 
     selected_jobs: dict[UUID, list[UUID]] | None = None
     trial_ids: list[UUID] | None = None

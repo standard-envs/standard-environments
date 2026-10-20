@@ -5,5 +5,8 @@ export type TaskQaProps = {
   benchmarkId?: string;
   taskIds?: string[];
   availableTasks?: TaskOption[];
+  availableTasksPending?: boolean;
+  availableTasksError?: string;
+  onRetryAvailableTasks?: () => void;
   onOpen?: () => void;
 };

@@ -590,3 +590,72 @@ async def test_read_resolves_prompt_io_before_lock_and_preserves_racing_context(
     else:
         assert response.json()["prompt_selection_error"] is None
         assert response.json()["context"]["editable_paths"] == []
+
+
+@pytest.mark.parametrize("selection", [None, [], ["references/example/SKILL.md"]])
+async def test_refinement_targets_use_actual_enabled_skill_roots(
+    client, session, qa, repo, selection
+):
+    """Refinement GET projects root defaults and explicitly selected support files."""
+    from prompt_workspace_helpers import PLUGIN_FILES, PROMPTS_MANIFEST, committed
+
+    root = ORCHESTRATOR.removesuffix("/SKILL.md")
+    nested = root + "/references/example/SKILL.md"
+    manifest = PROMPTS_MANIFEST.replace(
+        b'["src/plugin/skills"]', b'["src/plugin/skills/review-orchestrator"]'
+    )
+    benchmark, _ = await _linked(client, repo, manifest=manifest)
+    repo.install(
+        committed(repo, PLUGIN_FILES | {nested: b"# Support example\n"}, manifest)
+    )
+    if selection is not None:
+        saved = await _view(
+            client,
+            benchmark,
+            {"open_paths": [root + "/" + path for path in selection]},
+            ADMIN,
+        )
+        assert saved.status_code == 200, saved.text
+    row = await conversation(client, benchmark)
+    response = await client.get(
+        f"/task-qa/sessions/{row['session_id']}/refinement-targets",
+        headers=as_user(ADMIN),
+    )
+    assert response.status_code == 200, response.text
+    target = response.json()[0]
+    assert "review-orchestrator/references/example/SKILL.md" in target["paths"]
+    assert target["default_paths"] == (
+        ["review-orchestrator/SKILL.md"]
+        if selection is None
+        else ["review-orchestrator/" + path for path in selection]
+    )
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+@pytest.mark.parametrize("count", [200, 201])
+async def test_nonrepository_prompt_selection_baseline_has_the_path_limit(
+    client, session, qa, operation, count
+):
+    """Empty editable paths cannot bypass the baseline's existing 200-path cap."""
+    context = {
+        "editable_paths": [],
+        "prompt_selection": [f"file-{i}.md" for i in range(count)],
+    }
+    if operation == "create":
+        response = await client.post(
+            "/task-qa/sessions", headers=as_user(ADMIN), json={"context": context}
+        )
+        accepted = 201
+    else:
+        created = await client.post(
+            "/task-qa/sessions", headers=as_user(ADMIN), json={"context": {}}
+        )
+        assert created.status_code == 201, created.text
+        row = created.json()
+        response = await client.put(
+            f"/task-qa/sessions/{row['session_id']}/context",
+            headers=as_user(ADMIN),
+            json={"expected_revision": row["context_revision"], "context": context},
+        )
+        accepted = 200
+    assert response.status_code == (accepted if count == 200 else 422), response.text

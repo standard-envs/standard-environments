@@ -445,3 +445,75 @@ async def test_human_byte_limit_counts_wholly_omitted_turns(
         source for source in packet.sources if source.id == "discussion-coverage"
     )
     assert json.loads(coverage.text) == prepared["discussion"]
+
+
+@pytest.mark.parametrize("status", ["failed", "interrupted"])
+async def test_terminal_discussion_retains_user_requirement_without_partial_answer(
+    client, session, api_app, bundle_storage, refinement, status
+):
+    """Stopped or failed answers cannot discard the authenticated user correction."""
+    base, _, body = refinement
+    turn, _ = await discuss(
+        client,
+        session,
+        base,
+        body,
+        "Correction: preserve the existing examples.",
+        "",
+        complete=False,
+    )
+    turn.status, turn.answer = status, "Partial assistant answer must stay incomplete."
+    await session.commit()
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    user = next(
+        source
+        for source in packet.sources
+        if source.id == f"discussion:{turn.turn_id}:user"
+    )
+    assert user.text == turn.message
+    assert user.kind == "human_requirement"
+    assert not any(
+        source.id == f"discussion:{turn.turn_id}:assistant" for source in packet.sources
+    )
+    assert prepared["discussion"] == {
+        "turn_ids": [str(turn.turn_id)],
+        "omitted_turns": 0,
+        "omitted_bytes": 0,
+    }
+
+
+@pytest.mark.parametrize("oldest_status", ["completed", "failed", "interrupted"])
+async def test_discussion_coverage_counts_bytes_beyond_the_turn_cap(
+    client, session, api_app, bundle_storage, refinement, oldest_status
+):
+    """Coverage includes UTF-8 bytes of eligible messages outside the 24-turn window."""
+    base, record, body = refinement
+    stored = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, stored.session_id)
+    started = datetime.now(UTC)
+    for index in range(25):
+        session.add(
+            TaskQaTurn(
+                session_id=conversation.session_id,
+                request_id=uuid4(),
+                message=f"Human correction {index}: 🧭",
+                answer=f"Assistant answer {index}: é",
+                context=conversation.context,
+                context_revision=conversation.context_revision,
+                status=oldest_status if index == 0 else "completed",
+                created_at=started + timedelta(seconds=index),
+            )
+        )
+    await session.commit()
+    prepared = await prepare(client, base, body)
+    packet = await packet_for(session, api_app, bundle_storage, prepared)
+    expected_bytes = len("Human correction 0: 🧭".encode())
+    if oldest_status == "completed":
+        expected_bytes += len("Assistant answer 0: é".encode())
+    assert prepared["discussion"]["omitted_turns"] == 1
+    assert prepared["discussion"]["omitted_bytes"] == expected_bytes
+    coverage = next(
+        source for source in packet.sources if source.id == "discussion-coverage"
+    )
+    assert json.loads(coverage.text) == prepared["discussion"]
