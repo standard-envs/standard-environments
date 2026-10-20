@@ -13,11 +13,13 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_selection import conversation
 from test_task_qa_prompt_sources import read_selected
 
-from ge_api.db.tables import TaskDraft
+from ge_api.db.tables import PromptWorkspace, PromptWorkspaceDraft, TaskDraft
 from ge_api.services import prompt_workspaces as workspace
+from ge_api.services.authoring import write_draft_file
 from ge_api.services.task_tree import ManifestReadBudget, TaskTreeUnavailable
 from ge_api.testing import as_user
 from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal, Role
 
 FOLDER = "evals/tasks/alpha"
 STEPS = ("steps/review/instruction.md", "steps/report/instruction.md")
@@ -253,6 +255,65 @@ async def test_step_only_instruction_edits_rebase_to_new_import(
     reset = await client.delete(_files(benchmark, path), headers=as_user(ADMIN))
     assert reset.status_code == 204, reset.text
     assert (await _alpha(client, benchmark))["edited"] is False
+
+
+@pytest.mark.parametrize("relative", ["instruction.md", "steps/legacy/instruction.md"])
+async def test_rebase_preserves_saved_legacy_instruction_edits_before_refusing(
+    client, session, bundle_storage, users, repo, relative
+) -> None:
+    """An undeclared saved instruction refuses rebase without losing its draft link."""
+    _step_instructions(repo, with_root=True)
+    legacy = repo.folders[FOLDER] / relative
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text("Original legacy instruction.\n")
+    repo.install()
+    benchmark, source = await _linked(client, repo, manifest=None)
+    saved = await _put(
+        client, benchmark, f"{FOLDER}/{STEPS[0]}", b"Saved active step.\n"
+    )
+    assert saved.status_code == 200, saved.text
+    draft_id = UUID(saved.json()["draft_id"])
+    draft = await session.get_one(TaskDraft, draft_id)
+    updated = await write_draft_file(
+        session,
+        bundle_storage,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        draft_id,
+        relative,
+        "Saved legacy instruction.\n",
+        expected_revision=draft.current_revision_id,
+    )
+    row = await session.scalar(
+        sa.select(PromptWorkspace).where(
+            PromptWorkspace.benchmark_id == UUID(benchmark)
+        )
+    )
+    previous_import = row.import_id
+    await session.commit()
+    (repo.folders[FOLDER] / STEPS[1]).write_text("Updated committed report.\n")
+    repo.install(committed(repo))
+    imported = await _import(client, source)
+    assert imported.status_code == 202, imported.text
+
+    refused = await _listing(client, benchmark)
+    assert refused.status_code == 409, refused.text
+    assert relative in refused.json()["detail"]
+    assert str(draft_id) in refused.json()["detail"]
+    await session.refresh(row)
+    assert row.import_id == previous_import
+    retained = await session.get_one(PromptWorkspaceDraft, (row.workspace_id, FOLDER))
+    assert retained.draft_id == draft_id
+    await session.refresh(draft)
+    assert draft.current_revision_id == updated.current_revision_id
+    for path, content in [
+        (relative, "Saved legacy instruction.\n"),
+        (STEPS[0], "Saved active step.\n"),
+    ]:
+        opened = await client.get(
+            f"/drafts/{draft_id}/files/{path}", headers=as_user(ADMIN)
+        )
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["content"] == content
 
 
 @pytest.mark.parametrize("with_steps", [False, True])

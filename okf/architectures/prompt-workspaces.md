@@ -116,7 +116,13 @@ would each enforce their own limits. Busy admission refuses before GitHub or man
 Listing refuses with 409 above 1,000 member tasks, including members that share a
 manifest, or 128 MiB plus eight probe bytes of aggregate manifest/config transfer. The
 member query reads at most 1,001 rows to detect excess before authorizing or reading
-manifest objects. The `prompt_task_listing.py` service owns member enumeration,
+manifest objects. A separate per-request allowance bounds the UTF-8 JSON
+instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
+It counts escaped strings, commas and array brackets before retaining each expanded
+path; overflow returns 409 for the whole listing without truncating selection.
+This component allowance does not cap other response fields or process memory,
+and does not change the independent manifest/config transfer budget. The earlier
+65 MiB instruction-array case remains allowed. The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader
 has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
@@ -159,6 +165,10 @@ locks. Shared helpers never commit caller-owned writes.
 Reads, saves and discards reject instruction paths absent from the imported task's
 declarations. Rebasing preserves only instructions declared by the replacement
 task; retaining a retired step file does not carry its old edit onto the new import.
+Before replacing a draft link, rebase checks every changed instruction-shaped path
+against the original task's declarations. A saved legacy root or undeclared step
+returns 409 naming its path and recoverable draft; the old link and workspace import
+stay unchanged, preserving all saved edits for review.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.
