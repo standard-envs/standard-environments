@@ -245,7 +245,8 @@ def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> di
     the skill version that planned it)."""
     masters = int(master)
     return {"mode": mode, "groups": groups, "capability_group_agents": len(groups), "master_agents": masters,
-            "total_agents": len(groups) + masters, "plan_producer": f"run-analysis@{VERSION}"}  # fmt: skip
+            "total_agents": len(groups) + masters, "plan_producer": f"run-analysis@{VERSION}",
+            "plan_inputs": f"sha256:{'a' * 64}"}  # fmt: skip
 
 
 def _case(cases: Path, *, report: bool = True, plan: dict | None = None) -> Path:
@@ -993,6 +994,14 @@ def test_a_plan_from_an_older_skill_stops_generation(tmp_path: Path, capsys: pyt
     assert not (tmp_path / "tasks").exists()
 
 
+def test_a_plan_from_other_inputs_stops_generation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review (Codex and Actions, PR 1125): a re-snapshot that failed before planning leaves the old
+    plan beside the new pointer, so the plan names the inputs it was planned from."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"]) | {"plan_inputs": f"sha256:{'b' * 64}"})
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 1
+    assert "--replan" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(not (GENERATOR / "cases/ra-a0f36a11" / generate.LOCAL_INPUTS).is_dir(), reason="no local inputs")
 def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path) -> None:
     """Trials on beast (2026-10-20): with `raw` linked into the copy, every cited run file resolved
@@ -1035,9 +1044,8 @@ def test_each_cases_steps_are_the_skills_plan_for_its_inputs_now(case: Path) -> 
 
     found = plugin("run-analysis", GENERATOR.parents[2])
     live = _snapshot_module().plan_facts(found, generate.case_facts(case), case / generate.LOCAL_INPUTS)
-    assert live | {"plan_producer": f"run-analysis@{found.version}"} == generate.load_plan(case), (
-        f"replan it: snapshot.py --replan {case}"
-    )
+    stamps = {"plan_producer": f"run-analysis@{found.version}", "plan_inputs": generate.pointer_manifest(case)}
+    assert live | stamps == generate.load_plan(case), f"replan it: snapshot.py --replan {case}"
 
 
 def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:

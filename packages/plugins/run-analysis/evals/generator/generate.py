@@ -123,11 +123,20 @@ def load_case(folder: Path, found: Plugin) -> dict:
         if not (folder / name).is_file():
             raise GenerationError(f"{folder.name}: no {name}; run snapshot.py first (--replan for {PLAN})")
     # The steps follow the recorded plan while a trial runs the live one, so both come from one skill.
-    planned, current = load_plan(folder).get("plan_producer"), f"run-analysis@{found.version}"
+    plan = load_plan(folder)
+    planned, current = plan.get("plan_producer"), f"run-analysis@{found.version}"
     if planned != current:
         raise GenerationError(f"{folder.name}: {PLAN} was planned by {planned}, not {current}; "
                               f"run snapshot.py --replan {folder}")  # fmt: skip
+    if plan.get("plan_inputs") != pointer_manifest(folder):
+        raise GenerationError(f"{folder.name}: {PLAN} was planned from other inputs than {POINTER} names; "
+                              f"run snapshot.py --replan {folder}")  # fmt: skip
     return case
+
+
+def pointer_manifest(folder: Path) -> str:
+    """The content-store manifest a case's committed pointer names for its staged inputs."""
+    return tomllib.loads((folder / POINTER).read_text(encoding="utf-8"))["manifest"]
 
 
 def check_row(name: str, row: dict, dimensions: set[str]) -> None:
