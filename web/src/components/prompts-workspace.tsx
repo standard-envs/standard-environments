@@ -715,7 +715,10 @@ function RunEdits({
         ),
       }
     : null;
-  const widened = drafted.filter((task) => task.otherChanges.length > 0);
+  const widened = drafted.map((task) => ({
+    ...task,
+    otherChanges: task.otherChanges.filter((path) => !task.instructionPaths.includes(`${task.folder}/${path}`)),
+  })).filter((task) => task.otherChanges.length > 0);
   return (
     <section aria-label="Run the edits" className={PANEL}>
       <div className="flex flex-wrap items-center gap-3">

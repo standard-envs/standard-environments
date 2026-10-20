@@ -419,7 +419,7 @@ async def test_listing_manifest_budget_spans_multiple_batches(
 
 @pytest.mark.parametrize("scope", ["user", "process"])
 async def test_listing_admission_refuses_before_source_or_manifest_reads(
-    client, users, repo, bundle_storage, monkeypatch, scope
+    client, users, repo, bundle_storage, api_app, monkeypatch, scope
 ) -> None:
     """User and process admission reject concurrent listing work before any reads."""
     from ge_api import prompt_listing_limits as limits
@@ -435,7 +435,15 @@ async def test_listing_admission_refuses_before_source_or_manifest_reads(
     )
     monkeypatch.setattr(limits, "_listings_in_flight", held)
     reads = []
+    source_reads = []
     original = bundle_storage.get_prefix
+    transport = api_app.state.github_app._client._transport
+    handler = transport.handler
+
+    def record_source_read(request):
+        """Observe every real GitHub request while admission is exhausted."""
+        source_reads.append(str(request.url))
+        return handler(request)
 
     async def record_read(key, max_bytes):
         """Record unexpected storage reads after admission refusal."""
@@ -443,13 +451,16 @@ async def test_listing_admission_refuses_before_source_or_manifest_reads(
         return await original(key, max_bytes)
 
     monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
+    monkeypatch.setattr(transport, "handler", record_source_read)
     response = await _listing(client, benchmark_id)
     assert response.status_code == 429, response.text
     assert response.headers["Retry-After"] == "30"
     assert reads == []
+    assert source_reads == []
     held.clear()
     response = await _listing(client, benchmark_id)
     assert response.status_code == 200, response.text
+    assert source_reads
     assert limits._listings_in_flight == {}
 
 
@@ -563,6 +574,45 @@ async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
     request = asyncio.create_task(_listing(client, benchmark_id))
     try:
         assert await asyncio.to_thread(started.wait, 3)
+        request.cancel()
+        await asyncio.sleep(0)
+        assert not request.done()
+        assert limits._listings_in_flight.get(OWNER) == 1
+        request.cancel()
+        await asyncio.sleep(0)
+        assert not request.done()
+        assert limits._listings_in_flight.get(OWNER) == 1
+    finally:
+        release.set()
+        await asyncio.gather(request, return_exceptions=True)
+    assert request.cancelled()
+    assert limits._listings_in_flight == {}
+
+
+async def test_listing_keeps_loop_responsive_and_drains_instruction_parsing(
+    client, users, repo, monkeypatch
+) -> None:
+    """Instruction parsing yields to cancellation and retains its listing slot."""
+    from ge_api import prompt_listing_limits as limits
+    from ge_api.services import prompt_task_listing
+
+    benchmark_id, _ = await _linked(client, repo)
+    started, release = threading.Event(), threading.Event()
+    declared = prompt_task_listing.declared_instruction_paths
+
+    def blocked_declaration(root):
+        """Hold the real TOML parser until the event loop observes its active work."""
+        started.set()
+        assert release.wait(timeout=5)
+        return declared(root)
+
+    monkeypatch.setattr(
+        prompt_task_listing, "declared_instruction_paths", blocked_declaration
+    )
+    request = asyncio.create_task(_listing(client, benchmark_id))
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        assert not request.done()
         request.cancel()
         await asyncio.sleep(0)
         assert not request.done()

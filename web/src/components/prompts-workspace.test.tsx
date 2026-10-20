@@ -954,6 +954,28 @@ it("keeps Run disabled, with its reason, until something is edited", async () =>
   expect(screen.getByText(/Edit a skill file or an instruction first/)).toBeInTheDocument();
 });
 
+it.each([false, true])("warns only about changes outside declared step instructions (grader edited: %s)", /** Keep instruction edits marked while naming only additional task edits. */ async (graderEdited) => {
+  const data = twoTasks();
+  const step = "steps/review/instruction.md";
+  fixture.state.listing = {
+    ...data,
+    tasks: data.tasks.map((task) => task.task_id === TASK
+      ? { ...task, instruction_paths: [`${task.folder}/${step}`],
+        other_changes: [step, ...(graderEdited ? ["tests/test.sh"] : [])] }
+      : task),
+  };
+  renderWorkspace();
+
+  const open = await screen.findByRole("button", { name: `Open ${step}` });
+  expect(open.closest("div")).toHaveTextContent("edited");
+  expect(screen.getByRole("button", { name: "Run edited against committed" })).toBeEnabled();
+  if (graderEdited) {
+    expect(screen.getByText("dev-contributor/ge-001 also changes tests/test.sh")).toBeInTheDocument();
+  } else {
+    expect(screen.queryByText(/also changes/)).not.toBeInTheDocument();
+  }
+});
+
 it("launches both arms with the drafts and names a draft that changes its grader", async () => {
   const user = userEvent.setup();
   const onLaunched = renderWorkspace();

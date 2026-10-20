@@ -92,7 +92,7 @@ from ge_api.services.prompt_task_listing import (
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_api.services.task_tree import ManifestReadBudget
+from ge_api.services.task_tree import ManifestReadBudget, read_visible_task_manifest
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
@@ -1128,6 +1128,13 @@ async def edit_instructions(
     unknown = [str(t) for t in dict.fromkeys(edit.task_ids) if t not in members]
     if unknown:
         raise WorkspaceInvalid("not tasks of this benchmark: " + ", ".join(unknown))
+    for task_id in dict.fromkeys(edit.task_ids):
+        entries = await read_visible_task_manifest(session, storage, principal, task_id)
+        if INSTRUCTION_FILE not in await instruction_paths(storage, entries):
+            raise WorkspaceInvalid(
+                f"{members[task_id]}/{INSTRUCTION_FILE} "
+                "is not an instruction this task declares"
+            )
     workspace = await synchronize_workspace(
         session, storage, principal, base, create=True
     )
