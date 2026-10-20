@@ -343,8 +343,8 @@ async def _rebase_draft(
     row: PromptWorkspaceDraft,
     task_id: UUID | None,
 ) -> None:
-    """Move one edited instruction onto *task_id*, its folder's version in the current
-    import: the same text on a new draft, or dropped when the folder is gone."""
+    """Rebase declared edits, refusing legacy instructions before replacing their
+    draft link; a removed folder drops its declared edits."""
     if task_id == row.task_id:
         return
     with _authoring_refusals():
@@ -352,7 +352,22 @@ async def _rebase_draft(
         assert old_task.archive_digest is not None
         changes = {}
         entries = await bundle_entries(storage, old_task.archive_digest)
-        for path in await instruction_paths(storage, entries):
+        declared = await instruction_paths(storage, entries)
+        _, edited = await task_draft_changes(
+            session, storage, row.task_id, row.draft_id
+        )
+        legacy = sorted(
+            path
+            for path in edited
+            if is_instruction_path(path) and path not in declared
+        )
+        if legacy:
+            raise WorkspaceRefused(
+                "Saved legacy instruction edits need review before rebasing: "
+                + ", ".join(f"{row.path}/{path}" for path in legacy)
+                + f". Draft {row.draft_id} was preserved."
+            )
+        for path in declared:
             text = await instruction_text(
                 session, storage, principal, workspace, row.path, row.task_id, path
             )

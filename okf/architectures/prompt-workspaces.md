@@ -146,6 +146,10 @@ locks. Shared helpers never commit caller-owned writes.
 Reads, saves and discards reject instruction paths absent from the imported task's
 declarations. Rebasing preserves only instructions declared by the replacement
 task; retaining a retired step file does not carry its old edit onto the new import.
+Before replacing a draft link, rebase checks every changed instruction-shaped path
+against the original task's declarations. A saved legacy root or undeclared step
+returns 409 naming its path and recoverable draft; the old link and workspace import
+stay unchanged, preserving all saved edits for review.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.
