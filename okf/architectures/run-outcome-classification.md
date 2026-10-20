@@ -1628,6 +1628,13 @@ primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choi
 value the runs table shows. Each eligible row also stores its sample-order key and its
 agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`.
 
+Beside each outcome the projector stores `trial_metric_values`: tokens, cost, phase times,
+gateway counts, scored reward dimensions, the criterion pass fraction, answer-key recall,
+precision and F1, and the trace counts (turns, tool calls, LLM calls, commands, tool-class
+shares, read:edit). A metric the trial did not record has no row, and a value built from only
+some of its sources stores `complete = false`. They are read by the Analyze matrix in a later
+layer; every value equals what `projectRunObservability` derived for the same trial.
+
 A regrade adds a grade and never replaces a run: every trial in a regrade lineage keeps
 its outcome row with `root_trial_id` naming the run it grades, and `trial_grades` keeps
 one row per grade, failed ones included, with `counted` true only on the grade the run

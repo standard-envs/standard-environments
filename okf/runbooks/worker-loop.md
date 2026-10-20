@@ -1133,6 +1133,19 @@ skipped family, so a reader switch waits until the queue has drained. A `--famil
 names no task is refused with exit 2 rather than reported clean. No page
 reads these tables yet; readers move to them in later layers, each after a clean check.
 
+The same pass writes `trial_metric_values` (2026-10-20, one row per trial and metric
+key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.
+Statement triggers on `trial_metric_projections` and `trial_criterion_results` join the
+sources above, so a trace projection or a criterion regrade landing after the projector
+ran re-queues its family. A trace counts only while its `source_revision` and
+`EXTRACTOR_VERSION` are current, as the snapshot read decides; a metric a trial did not
+record has no row, never a 0. `score-projection-check` compares these rows too, and
+prints `unknown_tool harness=… name=… trials=N` for every tool name in a stored trace that
+`TOOL_CLASSES` (`trace_tool_metrics.py`) has no row for. Such a tool counts as `other`;
+the listing is a data gap and does not change the exit code. Migration
+`20261020_trial_metric_values.py` re-queues every family, so the first worker after the
+deploy fills the table.
+
 
 ## Stall watchdog (2026-10-18)
 

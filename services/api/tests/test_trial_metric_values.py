@@ -1,10 +1,5 @@
 """Stored trial metric values: written with the outcomes, kept current by the queue.
-
-Fixtures follow what production writes: `harbor_payload` is Harbor's result.json
-timings plus `results.GATEWAY_USAGE_KEY`; the trace document is the one
-`trace_metrics.compact_trajectory` returns; criteria and rewards are the rows
-`results.criterion_row_values` and the reward flattening store.
-"""
+Fixtures follow the production writers: ingest rows and `compact_trajectory`."""
 
 import json
 from datetime import datetime

@@ -3853,14 +3853,14 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
                 return 2
         differences, skipped = await projection_differences(session, families)
-        unknown = await unknown_tool_names(session, families)
+        tool_gaps = await unknown_tool_names(session, families)
     for difference in differences:
         print(
             f"{difference.table} {difference.key} {difference.field}: "
             f"stored={difference.stored!r} expected={difference.expected!r}"
         )
     # A data gap, not drift: the tool counts as "other" until it has a TOOL_CLASSES row.
-    for harness, tool, trials in unknown:
+    for harness, tool, trials in tool_gaps:
         print(f"unknown_tool harness={harness} name={tool} trials={trials}")
     print(f"differences {len(differences)} skipped_queued_families {skipped}")
     return 1 if differences or skipped else 0

@@ -1,10 +1,5 @@
-"""The metric registry turns one trial's stored facts into per-metric values.
-
-Trace documents are built by `trace_metrics.compact_trajectory`, the writer of
-`trial_metric_projections.document`; criteria mirror the rows
-`results.criterion_row_values` stores; the payload follows Harbor's result.json
-timings and the gateway usage `results.GATEWAY_USAGE_KEY` records.
-"""
+"""One trial's stored facts become per-metric values; trace documents come from
+`compact_trajectory`, the writer of `trial_metric_projections.document`."""
 
 from typing import Any
 

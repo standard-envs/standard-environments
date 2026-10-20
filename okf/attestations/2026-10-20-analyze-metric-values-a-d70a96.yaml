@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-20T23:18:49Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs against score_projection._metric_values and project_family, metric_registry.extract_metrics, migration 20261020_trial_metric_values.py and the cli check; test_trial_metric_values.py, test_score_projection_check.py and test_score_refresh_triggers.py cover each statement. The rest of each note was not re-read."
+  details: "Trial metric values (2026-10-20): the projector writes trial_metric_values beside the outcomes, two more trigger sources queue families, and score-projection-check compares the values and lists tool names without a TOOL_CLASSES row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-20T23:18:49Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs against score_projection._metric_values and project_family, metric_registry.extract_metrics, migration 20261020_trial_metric_values.py and the cli check; test_trial_metric_values.py, test_score_projection_check.py and test_score_refresh_triggers.py cover each statement. The rest of each note was not re-read."
+  details: "Trial metric values (2026-10-20): the projector writes trial_metric_values beside the outcomes, two more trigger sources queue families, and score-projection-check compares the values and lists tool names without a TOOL_CLASSES row."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-20T23:18:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against db/schema_revision.py ALEMBIC_HEAD and the migration's revision and down_revision; test_runtime_schema_revision_is_the_single_alembic_head passes. The rest of the note was not re-read."
+  details: "Schema readiness head moved to c4e81d27a9f5 (trial-metric-values migration)."
