@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/feat-run-analysis-eval-corpus"
+  at: "2026-10-20T15:32:36Z"
+  kind: reread
+  status: pass
+  method: "Rewrote and read the whole note against generate.py (steps, setup_sh, group_check_sh, replays, case_criteria, task_toml), snapshot.py (plan_facts, write_plan, add_criteria, fetch_inputs, replan, case_toml report_producer), score.py (plugin_at, stage, write_baseline) and test_eval_generator.py on this branch; nop on beast ran both Argon steps; 3 codex trials graded."
+  details: "Cases gain plan.json, criteria.toml, baseline.json, report_producer and the holdout label; tasks are one step per planned agent graded on the last; the oracle needs a report the current skill wrote; score.py checks a baseline with the producing skill version."

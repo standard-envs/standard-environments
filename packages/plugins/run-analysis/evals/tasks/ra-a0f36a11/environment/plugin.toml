@@ -1,0 +1,54 @@
+# An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/`.
+name = "run-analysis"
+title = "Run analysis"
+version = "0.7.0"
+description = "Explain why tasks in a run passed or failed: a report per task, per capability group and for the whole run, with a typed failure cause per attempt."
+# Which analysis targets the plugin reads: a leaderboard round, a run group, or chosen jobs.
+targets = ["round", "run_group", "jobs", "comparison"]
+# How long the agent may run; an admin cancels a stuck run by hand.
+agent_timeout_sec = 21600
+
+[skill]
+# The folder the agent installs: SKILL.md at its root, these folders beside it.
+name = "analyze-runs"
+entry = "src/plugin/skills/analyze-runs/SKILL.md"
+include = ["src/scripts", "src/config"]
+editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md"]
+
+[inputs]
+# The folder inside the installed skill where the app stages its recorded responses and each
+# trial's files: tasks cannot build their own image, so inputs travel with the skill.
+folder = "inputs"
+# File names ending in these are left out of the inputs and listed as omitted.
+omit_suffixes_from = "src/config/fetch-rules.toml"
+
+[report]
+# The folder the plugin writes in the run's HOME, and which of its files the app records as
+# the report; the downloaded run files beside them are never recorded.
+folder = "analysis"
+# Left in the container: the run files the plugin downloaded into its folder.
+exclude = ["raw"]
+files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json", "metrics.json"]
+dirs = ["sections"]
+# Unfinished pages the final check never read, as `ra_publish` leaves them out.
+omit_prefixes = ["draft-"]
+# Run again by the app after the agent exits, from an untouched copy of the skill: every capability
+# group summarized and SUMMARY.md current, or the run fails. A task left without a valid analysis
+# is recorded as not analyzed (`--partial`), not a failed run (principal, 2026-10-18).
+# -E -s ignore PYTHON* variables and user site-packages; -I would also drop the script's own
+# folder, which holds the modules ra_report.py imports.
+input_integrity = { target = "comparison", path = "comparison.json", max_bytes = 33554432, environment_variable = "GE_COMPARISON_SNAPSHOT_SHA256" }
+prepare_check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_restore.py", "--order", "{order}", "--inputs", "{inputs}", "--out", "{out}"]
+check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}", "--partial"]
+
+[instruction]
+# What the agent is told; {skill}, {skill_dir}, {inputs}, {out}, {model} and {target} are
+# filled in when the run starts.
+template = "src/app/instruction.md"
+
+[instruction.target]
+# How each target kind is named to the plugin; {id} is repeated per id.
+round = "--round {id}"
+run_group = "--group {id}"
+jobs = "--job {id}"
+comparison = "--comparison {id}"
