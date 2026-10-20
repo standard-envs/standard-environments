@@ -712,7 +712,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       }
       return report(c, signal, client, identity.userId, { mode: workspace === "metrics" ? "metrics" : "analysis", picked: pickedFor(picked, c.id), freshAfter: group.live.freshAfter });
     },
-    enabled: workspace !== "metrics" || group.live.document?.metrics[c.id] !== undefined || group.live.fallbackReady,
+    enabled: workspace !== "metrics" || group.live.document?.metrics[c.id] !== undefined || group.live.fallbackReady
+      || (group.live.document !== undefined && !shown.some((candidate) => candidate.id === c.id)),
     // A row's trial set is fixed, so its metrics never go stale; its analyses do, since a launch adds one.
     staleTime: workspace === "metrics" && c.trialIds ? Infinity : undefined,
     // A new pick keeps this run's current report on screen until the picked one loads.

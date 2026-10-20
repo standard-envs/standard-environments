@@ -1450,6 +1450,44 @@ it("retains the synced page through a cold selection and replaces only selected 
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
 
+/** A ready page without a retained selection's snapshot must load its exact evidence through REST. */
+it.each(["model row", "run"])("loads retained off-page %s Metrics before the cold-read timeout", async (kind) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  const runId = xhigh.evidence[0].group_id;
+  const candidateId = kind === "run" ? `${XHIGH_ROW}/run:${runId}` : XHIGH_ROW;
+  const trials = xhigh.evidence.filter((item) => kind !== "run" || item.group_id === runId).map((item) => item.trial_id).sort();
+  const realSetTimeout = globalThis.setTimeout;
+  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay === 750) return 0;
+    return realSetTimeout(handler, delay, ...rest);
+  }) as unknown as typeof setTimeout);
+  const original = vi.mocked(fetchTrialSetObservability).getMockImplementation()!;
+  vi.mocked(fetchTrialSetObservability).mockImplementation(async (_id, trialIds) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: trialIds.map((trial) => ({
+    execution_id: trial, trial_id: trial, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "gpt-6-luna", configuration: {},
+    outcome: "scored", reward: 1, trace_status: "available", metrics: { input_tokens: { value: 7, source: "harbor", covered: 1, eligible: 1 } }, tools: {}, findings: {}, criteria: [],
+  })) }));
+  onTestFinished(() => { timers.mockRestore(); vi.mocked(fetchTrialSetObservability).mockImplementation(original); });
+  const replica = comparisonReplica((args) => {
+    const row = comparisonRow(args, 120, 51, 1, "dev-contributor");
+    return { ...row, document: { ...row.document, page: { ...row.document.page, limit: 50,
+      items: args.offset === 50 ? [low] : [xhigh], incomplete: [] }, metrics: {} } };
+  });
+  synced.zero = replica;
+  const mounted = mount("custom");
+  await userEvent.setup().click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
+  await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" });
+  window.history.replaceState(null, "", `/?view=analyze&compare=${encodeURIComponent(candidateId)}`);
+  mounted.rerender(<BenchmarkAnalyze source={{ kind: "custom", id: FIRST }} hasPrompts />);
+  await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledWith(candidateId, trials, expect.any(AbortSignal)));
+  expect(await screen.findByText(`Input tokens (includes cache): ${trials.length * 7} (${trials.length}/${trials.length} complete)`)).toBeInTheDocument();
+  expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1);
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(replica.requests.at(-1)).toMatchObject({ offset: 50, candidateIds: [candidateId] });
+});
+
 /** A published generation invalidates visited offsets before they can feed Metrics or Task QA. */
 it.each(["mounted", "first-seen"])("discards accumulated live pages when a new generation reaches a %s offset", async (transition) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
