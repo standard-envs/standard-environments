@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -880,3 +881,56 @@ def test_web_stages_zero_sources_required_by_client_and_route_tests(
     )
     assert "ln -s /repo/web/node_modules /repo/services/zero/node_modules" in build
     assert build.index("COPY services/zero/") < build.index("RUN pnpm build")
+
+    repo = mod.REPO_ROOT
+    zero_src = repo / "services/zero/src"
+    route_test = repo / "web/src/app/api/zero/authorize/route.test.ts"
+    authorize_dir = route_test.parent
+    imports = re.compile(
+        r"""(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)['"](\.{1,2}/[^'"]+)['"]"""
+    )
+    reachable: set[Path] = set()
+    pending = [route_test]
+    while pending:
+        source = pending.pop()
+        if source in reachable:
+            continue
+        reachable.add(source)
+        for specifier in imports.findall(source.read_text()):
+            target = (source.parent / specifier).resolve()
+            candidates = (
+                [target]
+                if target.suffix
+                else [
+                    target.with_suffix(suffix)
+                    for suffix in (".ts", ".tsx", ".js", ".jsx")
+                ]
+            )
+            resolved = next(
+                (candidate for candidate in candidates if candidate.is_file()), None
+            )
+            if resolved is None:
+                continue
+            if (
+                resolved.is_relative_to(zero_src)
+                or resolved == authorize_dir / "route.ts"
+            ):
+                pending.append(resolved)
+
+    required = {
+        path.relative_to(repo).as_posix()
+        for path in reachable
+        if path.is_relative_to(zero_src)
+    }
+    assert {"services/zero/src/handler.ts", "services/zero/src/body.ts"} <= required
+    staged = {path for path in paths if path.startswith("services/zero/src/")}
+    copied = set(
+        next(
+            line.split()[1:-1]
+            for line in build.splitlines()
+            if line.startswith("COPY services/zero/src/")
+            and line.endswith("/repo/services/zero/src/")
+        )
+    )
+    assert required <= staged
+    assert required <= copied
