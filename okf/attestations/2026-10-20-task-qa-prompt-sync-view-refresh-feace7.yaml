@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T18:37:45Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA prompt scope, refinement defaults and execution polling paragraphs, prompt-workspaces view-save paragraph, and ui-lab Private Task QA section against useViewSaver, Refinement, EvidencePicker and Conversation; read new mounted-save and polling regression tests. Other note sections were not verified."
+  details: "Documented successful view-save refresh of both mounted Task QA and refinement selections, plus the shared execution refresh predicate and current-card-only queued preparation polling. Save regression fails when either invalidation is removed; polling matrix fails both launched cases when launched is removed."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T18:37:45Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA prompt scope, refinement defaults and execution polling paragraphs, prompt-workspaces view-save paragraph, and ui-lab Private Task QA section against useViewSaver, Refinement, EvidencePicker and Conversation; read new mounted-save and polling regression tests. Other note sections were not verified."
+  details: "Documented successful view-save refresh of both mounted Task QA and refinement selections, plus the shared execution refresh predicate and current-card-only queued preparation polling. Save regression fails when either invalidation is removed; polling matrix fails both launched cases when launched is removed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T18:37:45Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA prompt scope, refinement defaults and execution polling paragraphs, prompt-workspaces view-save paragraph, and ui-lab Private Task QA section against useViewSaver, Refinement, EvidencePicker and Conversation; read new mounted-save and polling regression tests. Other note sections were not verified."
+  details: "Documented successful view-save refresh of both mounted Task QA and refinement selections, plus the shared execution refresh predicate and current-card-only queued preparation polling. Save regression fails when either invalidation is removed; polling matrix fails both launched cases when launched is removed."

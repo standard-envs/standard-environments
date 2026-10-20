@@ -67,6 +67,11 @@ type Revision = {
 
 export type RefinementHandle = { prepare: (objective: string) => Promise<boolean> };
 
+/** Refresh executions and retained review artifacts until their results are available. */
+function needsExecutionRefresh(revision: Revision): boolean {
+  return Boolean(revision.artifact_unavailable || ["queued", "launched", "running"].includes(revision.execution_status ?? ""));
+}
+
 /** Whether a retained revision still targets the currently available skill bundle. */
 function targetMatchesRevision(target: Target, revision: Revision): boolean {
   return target.prompt_workspace
@@ -135,9 +140,7 @@ export function Refinement({
       qaRequest<Revision[]>(`${base}/refinements/refresh?offset=${historyOffset}&limit=${historyPageSize}&active_only=${activeOnly}`, "POST", undefined, signal),
     refetchInterval: (query) =>
       open &&
-      query.state.data?.some((item) =>
-        item.artifact_unavailable || ["queued", "launched", "running"].includes(item.execution_status ?? ""),
-      )
+      query.state.data?.some(needsExecutionRefresh)
         ? 5000
         : false,
   });
@@ -147,8 +150,7 @@ export function Refinement({
     queryFn: ({ signal }) => qaRequest<Revision[]>(`${base}/refinements/refresh?offset=0&limit=${historyPageSize}&active_only=false`, "POST", undefined, signal),
     refetchInterval: (query) => {
       const current = (prepared ? query.state.data?.find((item) => item.refinement_id === prepared.refinement_id) : query.state.data?.[0]) ?? prepared;
-      return current && (current.artifact_unavailable || current.status === "queued" ||
-        ["queued", "launched", "running"].includes(current.execution_status ?? "")) ? 5000 : false;
+      return current && (current.status === "queued" || needsExecutionRefresh(current)) ? 5000 : false;
     },
   });
   const currentRevision = (prepared ? currentRevisions.data?.find((item) => item.refinement_id === prepared.refinement_id)

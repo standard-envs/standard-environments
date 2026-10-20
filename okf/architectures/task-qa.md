@@ -682,8 +682,9 @@ and the caller's database-backed Prompts view defines initial editable files thr
 exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
 without a saved view, defaults use the same skill entrypoints as Prompts and QA.
 Unchecked support files remain available for manual selection. Successful Prompts view saves
-start target invalidation without waiting for active refetches, so queued selection
-saves proceed. In-flight saves still refresh targets after the user leaves Prompts;
+invalidate refinement targets and Task QA sessions, refreshing mounted file choices
+without waiting for active refetches. Queued selection saves proceed independently.
+In-flight saves still refresh targets after the user leaves Prompts;
 returning from another browser tab also refreshes these defaults. Users can adjust
 editable files while the complete enabled skill bundle retains unchecked support
 files. Standalone prompt files, task instructions and unrelated plugin/uploaded
@@ -818,6 +819,9 @@ GET lists saved revisions without mutation in newest-first pages (20 by default,
 It retains that label while awaiting its report, even if an end timestamp exists;
 ready, failed and cancelled analysis states take precedence. Missing launch fields
 retain queued, and an unlaunched preparation has no execution status.
+Current and history cards share the execution refresh predicate for queued, launched
+and running executions or unavailable artifacts. The current card also polls a queued
+revision without an execution status; history does not poll that preparation alone.
 The panel exposes older/newer pages and an Activated revisions only
 filter using current activation pointers. The panel automatically POSTs refresh
 for the displayed page while polling; collection commits each revision separately and marks malformed outputs

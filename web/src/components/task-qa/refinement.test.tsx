@@ -545,17 +545,28 @@ it("shows restored proposal skill-loading failures beside its revision action", 
   expect(within(current).queryByText(/outside the current Prompts selection/)).not.toBeInTheDocument();
 });
 
-/** Launched executions remain visible and refresh until terminal report state arrives. */
-it.each(["history", "current"])("polls a launched execution in the %s card", async (surface) => {
+/** Both cards poll pending executions and unavailable artifacts; only the current card polls queued preparation. */
+it.each(["history", "current"].flatMap((surface) => [
+  { execution: "queued", status: "proposed", artifact: false, polls: true },
+  { execution: "launched", status: "proposed", artifact: false, polls: true },
+  { execution: "running", status: "proposed", artifact: false, polls: true },
+  { execution: "ready", status: "proposed", artifact: false, polls: false },
+  { execution: "failed", status: "failed", artifact: false, polls: false },
+  { execution: "cancelled", status: "cancelled", artifact: false, polls: false },
+  { execution: null, status: "prepared", artifact: false, polls: false },
+  { execution: "ready", status: "proposed", artifact: true, polls: true },
+  { execution: null, status: "queued", artifact: false, polls: surface === "current" },
+].map((state) => ({ surface, ...state }))))("refreshes $surface with execution=$execution, status=$status, artifact=$artifact", async ({ surface, execution, status, artifact, polls }) => {
   vi.useFakeTimers();
   const prepared = preparedRevision({ objective: "Follow the launched execution", editable_paths: ["review/SKILL.md"], prompt_workspace: true });
+  const refreshed = { ...prepared, status, execution_status: execution, artifact_unavailable: artifact };
   vi.mocked(qaRequest).mockImplementation(async (path) => {
     if (path.endsWith("refinement-targets")) return [{ key: "prompts", prompt_workspace: true, label: "Prompts", paths: ["review/SKILL.md"] }];
     if (path.endsWith("/refinements")) return prepared;
     if (surface === "history") return path.includes("offset=20")
-      ? [{ ...prepared, refinement_id: "older", status: "queued", execution_status: "launched" }]
+      ? [{ ...refreshed, refinement_id: "older" }]
       : Array.from({ length: 20 }, (_, index) => ({ ...prepared, refinement_id: `recent-${index}` }));
-    return [{ ...prepared, status: "queued", execution_status: "launched" }];
+    return [refreshed];
   });
   try {
     mount();
@@ -580,10 +591,11 @@ it.each(["history", "current"])("polls a launched execution in the %s card", asy
         await vi.advanceTimersByTimeAsync(10);
       });
     }
-    expect(screen.getByText(/execution launched/)).toBeVisible();
-    const before = vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh")).length;
+    if (execution) expect(screen.getByText(new RegExp(`execution ${execution}`))).toBeVisible();
+    const offset = surface === "history" ? "offset=20" : "offset=0";
+    const before = vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh") && path.includes(offset)).length;
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-    expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh")).length).toBeGreaterThan(before);
+    expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh") && path.includes(offset)).length).toBe(before + Number(polls));
   } finally { vi.useRealTimers(); }
 });
 

@@ -32,7 +32,9 @@ from ge_api.db.tables import (
     TaskDraft,
 )
 from ge_api.services.prompt_workspaces import WorkspaceRefused
+from ge_api.services.task_tree import ManifestReadBudget
 from ge_core.bundle import bundle_entries
+from ge_core.layer_manifest import LayerEntry
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.storage import ObjectStorage
 
@@ -117,6 +119,113 @@ async def test_listing_batches_authorization_and_bounds_manifest_reads(
         task["instruction_paths"] == [f"{task['folder']}/instruction.md"]
         for task in listed
     )
+
+
+@pytest.mark.parametrize("kind", ["configuration", "draft"])
+async def test_listing_batches_configuration_and_draft_reads(
+    client, session, engine, users, repo, tmp_path, bundle_storage, monkeypatch, kind
+) -> None:
+    """Config and draft reads use eight-read batches without concurrent SQL."""
+    from ge_api import prompt_listing_limits as limits
+
+    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", 256 * 1024 * 1024)
+    benchmark_id, _ = await _many_tasks(client, repo, tmp_path, count=17)
+    if kind == "draft":
+        for folder in sorted(repo.folders)[:9]:
+            saved = await _put(
+                client, benchmark_id, f"{folder}/instruction.md", b"Edited prompt.\n"
+            )
+            assert saved.status_code == 200, saved.text
+        targets = set(
+            await session.scalars(
+                sa.select(DraftRevision.manifest_digest).join(
+                    TaskDraft,
+                    TaskDraft.current_revision_id == DraftRevision.revision_id,
+                )
+            )
+        )
+    else:
+        digests = list(await session.scalars(sa.select(Task.archive_digest)))
+        targets = set(await _task_configs(bundle_storage, digests))
+    assert len(targets) > 8
+    original = bundle_storage.get_prefix
+    active = peak = 0
+    reads = []
+    first_batch = asyncio.Event()
+
+    async def observe(key, max_bytes):
+        """Require the first eight independent objects to start before any completes."""
+        nonlocal active, peak
+        if key not in targets:
+            return await original(key, max_bytes)
+        reads.append(key)
+        active += 1
+        peak = max(peak, active)
+        if active == 8:
+            first_batch.set()
+        try:
+            await asyncio.wait_for(first_batch.wait(), timeout=2)
+            return await original(key, max_bytes)
+        finally:
+            active -= 1
+
+    def reject_concurrent_sql(connection, cursor, statement, parameters, context, many):
+        """The shared session must finish its queries before concurrent object reads."""
+        assert active == 0
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", reject_concurrent_sql)
+    try:
+        response = await _listing(client, benchmark_id)
+    finally:
+        sa.event.remove(
+            engine.sync_engine, "before_cursor_execute", reject_concurrent_sql
+        )
+    assert response.status_code == 200, response.text
+    assert peak == 8
+    assert active == 0
+    assert len(reads) == len(set(reads)) == len(targets)
+    listed = response.json()["tasks"]
+    assert [task["folder"] for task in listed] == sorted(repo.folders)
+    assert sum(task["edited"] for task in listed) == (9 if kind == "draft" else 0)
+    assert all(task["other_changes"] == [] for task in listed)
+
+
+async def test_configuration_batches_fit_remaining_budget_and_reuse_digests(
+    bundle_storage, monkeypatch
+) -> None:
+    """Config batches reserve their probes, shrink to fit, and refund unused bytes."""
+    entries = []
+    for content in [b"aaaa", b"bbbb", b"cccc"]:
+        stored = await bundle_storage.put_bytes(content)
+        entries.append(LayerEntry("task.toml", stored.digest, len(content), mode=0o644))
+    budget = ManifestReadBudget(remaining=13)
+    original = bundle_storage.get_prefix
+    active = peak = 0
+    reads = []
+    first_batch = asyncio.Event()
+
+    async def observe(key, max_bytes):
+        """Hold two file transfers while their combined allowance is reserved."""
+        nonlocal active, peak
+        assert budget.remaining is not None and budget.remaining >= 0
+        active += 1
+        peak = max(peak, active)
+        reads.append((key, max_bytes))
+        if active == 2:
+            assert budget.remaining == 3
+            first_batch.set()
+        try:
+            await asyncio.wait_for(first_batch.wait(), timeout=2)
+            return await original(key, max_bytes)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
+    await budget.read_files(bundle_storage, [*entries, entries[0]], max_bytes=4)
+    assert peak == 2
+    assert budget.remaining == 1
+    assert reads == [(entry.digest, 5) for entry in entries]
 
 
 async def test_listing_authorizes_all_tasks_before_reading_manifests(
@@ -388,6 +497,50 @@ async def test_picking_prompts_refuses_before_repo_reads_and_preserves_saved_pic
         [f"{SKILLS}/review-orchestrator"],
         [TEMPLATE],
     )
+
+
+async def test_cancelled_listing_drains_configuration_reads_before_releasing_admission(
+    client, session, users, repo, bundle_storage, monkeypatch
+) -> None:
+    """Repeated cancellation holds admission until active config reads have finished."""
+    from ge_api import prompt_listing_limits as limits
+
+    benchmark_id, _ = await _linked(client, repo)
+    digests = list(await session.scalars(sa.select(Task.archive_digest)))
+    configs = await _task_configs(bundle_storage, digests)
+    original = bundle_storage.get_prefix
+    started, release = asyncio.Event(), asyncio.Event()
+    active = 0
+
+    async def observe(key, max_bytes):
+        """Keep config transfers active while the listing caller is cancelled."""
+        nonlocal active
+        if key not in configs:
+            return await original(key, max_bytes)
+        active += 1
+        started.set()
+        try:
+            await release.wait()
+            return await original(key, max_bytes)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
+    request = asyncio.create_task(_listing(client, benchmark_id))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        for _ in range(2):
+            request.cancel()
+            await asyncio.sleep(0)
+            assert not request.done()
+            assert active > 0
+            assert limits._listings_in_flight.get(OWNER) == 1
+    finally:
+        release.set()
+        await asyncio.gather(request, return_exceptions=True)
+    assert request.cancelled()
+    assert active == 0
+    assert limits._listings_in_flight == {}
 
 
 async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(

@@ -140,19 +140,24 @@ async def task_draft_changes(
         if budget is not None
         else await bundle_entries(storage, revision.manifest_digest)
     )
+    return revision.revision_id, _changed_files(base_entries, revised)
+
+
+def _changed_files(
+    base_entries: tuple[LayerEntry, ...], revised: tuple[LayerEntry, ...]
+) -> list[str]:
+    """Compare verified task entries without fetching either manifest again."""
     before = {entry.path: entry for entry in base_entries}
     after = {entry.path: entry for entry in revised}
-    changed = sorted(
+    return sorted(
         path
         for path in before.keys() | after.keys()
         if before.get(path) != after.get(path)
         and not (before.get(path) or after[path]).directory
     )
-    return revision.revision_id, changed
 
 
 async def _task_read(
-    session: AsyncSession,
     storage: ObjectStorage,
     folder: str,
     task_id: UUID,
@@ -160,16 +165,19 @@ async def _task_read(
     drafts: dict[str, PromptWorkspaceDraft],
     entries: tuple[LayerEntry, ...],
     budget: ManifestReadBudget,
+    revisions: dict[UUID, tuple[UUID, str]],
 ) -> PromptTaskRead:
     """One member's listing row, with its draft's revision and other changes."""
     row = drafts.get(folder)
-    revision_id, other_changes = (
-        await inspect_task_draft(
-            session, storage, task_id, row.draft_id, base_entries=entries, budget=budget
-        )
-        if row is not None
-        else (None, [])
-    )
+    revision_id = None
+    other_changes = []
+    if row is not None:
+        revision_id, digest = revisions[row.draft_id]
+        other_changes = [
+            path
+            for path in _changed_files(entries, budget.manifests[digest])
+            if path != INSTRUCTION_FILE
+        ]
     paths = await instruction_paths(storage, entries, budget=budget)
     return PromptTaskRead(
         task_id=task_id,
@@ -226,12 +234,43 @@ async def list_prompt_tasks(
             f"({listing_limits.MAX_TASK_MANIFESTS} tasks); use a smaller benchmark"
         )
     budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
+    draft_ids = [drafts[row[0]].draft_id for row in members if row[0] in drafts]
+    revisions = {
+        draft_id: (revision_id, digest)
+        for draft_id, revision_id, digest in (
+            await session.execute(
+                sa.select(
+                    TaskDraft.draft_id,
+                    DraftRevision.revision_id,
+                    DraftRevision.manifest_digest,
+                )
+                .join(
+                    DraftRevision,
+                    DraftRevision.revision_id == TaskDraft.current_revision_id,
+                )
+                .where(TaskDraft.draft_id.in_(draft_ids))
+            )
+            if draft_ids
+            else []
+        )
+    }
+    assert len(revisions) == len(set(draft_ids))
     manifests = await read_visible_task_manifests(
         session, storage, principal, [row[1] for row in members], budget=budget
     )
+    await budget.read(storage, [digest for _, digest in revisions.values()])
+    await budget.read_files(
+        storage,
+        [
+            entry
+            for entries in manifests.values()
+            for entry in entries
+            if entry.path == "task.toml" and not entry.directory
+        ],
+        max_bytes=MAX_TASK_TOML_BYTES,
+    )
     return [
         await _task_read(
-            session,
             storage,
             folder,
             task_id,
@@ -239,6 +278,7 @@ async def list_prompt_tasks(
             drafts,
             manifests[task_id],
             budget,
+            revisions,
         )
         for folder, task_id, org, name in members
     ]

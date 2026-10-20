@@ -129,9 +129,15 @@ Task QA projection/submission and proposal approval through the shared listing
 service. A cancelled listing retains admission until its active storage reads and
 manifest decoder threads finish, including repeated cancellation.
 Task configuration reads verify their content addresses, obey Harbor's 1 MiB
-per-file cap, and share the aggregate transfer budget and a digest cache.
+per-file cap, and share the aggregate transfer budget and a digest cache. They run
+in batches of at most eight, reserving each file's size plus one probe byte before
+transfer and refunding unused probe bytes after verification.
 Base and draft-revision manifests share the same request budget and digest cache;
 draft inspection reuses the verified base entries instead of reading them again.
+Listing fetches current draft revision metadata in one SQL query before storage
+reads, then prefetches revision manifests before task configurations.
+Listing rows use those cached objects, preserving folder order without concurrent
+operations on the SQLAlchemy session.
 The normal draft-inspection API retains its own fetch when no listing entries are supplied.
 The `prompt_discovery.py` service owns detached source reads and source identity.
 It also exposes workspace-facing repository reads and converts saved picks to
@@ -330,7 +336,8 @@ Its editable-file defaults follow the files checked in Prompts,
 using the caller's persisted `PromptWorkspaceView.open_paths` and the API's exact
 source-to-overlay path mapping. The former browser-local selection helper is removed. An explicit empty saved selection stays empty;
 without a saved view it selects all eligible prose. Successful view saves invalidate
-refinement targets without waiting for active refetches, so queued selection saves
+refinement targets and Task QA sessions, refreshing both mounted selections.
+The save queue does not wait for these refetches, so queued selection saves
 can proceed. In-flight saves still invalidate targets after the workspace unmounts.
 Returning from another browser tab refetches these defaults. Users can adjust the files in refinement before preparation; whole
 enabled folders, including unchecked support files, stay in the frozen bundle. Other standalone prompt

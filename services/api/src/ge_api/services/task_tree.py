@@ -19,7 +19,7 @@ of a request that takes a minute and looks like a hang.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from uuid import UUID
@@ -183,11 +183,15 @@ async def read_manifest(
 async def _read_manifest_batch(
     storage: ObjectStorage, digests: list[str], max_bytes: int
 ) -> list[tuple[tuple[LayerEntry, ...], int] | BaseException]:
-    """Drain immutable reads and decoder threads before cancellation frees admission."""
-    batch = asyncio.gather(
-        *(_read_manifest(storage, digest, "task", max_bytes) for digest in digests),
-        return_exceptions=True,
+    """Read one bounded batch of immutable manifests and drain its decoder threads."""
+    return await _drain_reads(
+        [_read_manifest(storage, digest, "task", max_bytes) for digest in digests]
     )
+
+
+async def _drain_reads[T](reads: Sequence[Awaitable[T]]) -> list[T | BaseException]:
+    """Drain active reads before cancellation frees admission, even if repeated."""
+    batch = asyncio.gather(*reads, return_exceptions=True)
     try:
         return await asyncio.shield(batch)
     except asyncio.CancelledError:
@@ -235,6 +239,8 @@ class ManifestReadBudget:
         if entry.digest not in self.files:
             if self.remaining is not None and entry.size + 1 > self.remaining:
                 raise _manifest_capacity_error()
+            if self.remaining is not None:
+                self.remaining -= entry.size + 1
             try:
                 raw = await read_entry(storage, entry, cap=max_bytes)
             except (OSError, ValueError) as exc:
@@ -242,7 +248,7 @@ class ManifestReadBudget:
                     f"task file {entry.path} is unavailable or corrupt"
                 ) from exc
             if self.remaining is not None:
-                self.remaining -= len(raw)
+                self.remaining += entry.size + 1 - len(raw)
             self.files[entry.digest] = raw
         raw = self.files[entry.digest]
         if len(raw) > max_bytes:
@@ -252,6 +258,37 @@ class ManifestReadBudget:
                 f"task file {entry.path} does not match its recorded size"
             )
         return raw
+
+    async def read_files(
+        self,
+        storage: ObjectStorage,
+        entries: Sequence[LayerEntry],
+        *,
+        max_bytes: int,
+    ) -> None:
+        """Prefetch unique files in batches that fit the reserved transfer allowance."""
+        unique = {
+            entry.digest: entry for entry in entries if entry.digest not in self.files
+        }
+        pending = list(unique.values())
+        start = 0
+        while start < len(pending):
+            batch = pending[start : start + MAX_CONCURRENT_MANIFEST_READS]
+            if self.remaining is not None:
+                while (
+                    len(batch) > 1
+                    and sum((entry.size or 0) + 1 for entry in batch) > self.remaining
+                ):
+                    batch.pop()
+            results = await _drain_reads(
+                [self.read_file(storage, entry, max_bytes=max_bytes) for entry in batch]
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+            start += len(batch)
+        for entry in entries:
+            await self.read_file(storage, entry, max_bytes=max_bytes)
 
     async def read(
         self, storage: ObjectStorage, digests: Sequence[str]

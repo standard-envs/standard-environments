@@ -484,6 +484,8 @@ workspace stays mounted when switching tabs, and opening it loads member choices
 My Tasks keeps the floating, resizable panel.
 New benchmark chats inherit the active group's evidence or an explicit Analyze
 handoff and the saved Prompts file scope; later evidence changes require Apply.
+Successful Prompts view saves refresh the mounted Task QA prompt permissions and
+refinement file defaults after the server accepts the selection.
 Refine skills uses the same chat for discussion, with separate Prepare proposal,
 Launch and reviewed draft application actions. Closing the panel leaves an active
 turn running. Proposals show exact

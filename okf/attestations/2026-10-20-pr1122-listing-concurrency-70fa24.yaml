@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-listing-concurrency"
+  at: "2026-10-20T18:39:20Z"
+  kind: reread
+  status: pass
+  method: "Read the listing capacity, cancellation and draft-inspection paragraphs against prompt_task_listing.list_prompt_tasks, ManifestReadBudget and new listing regressions; other sections were not reverified."
+  details: "Current draft metadata is loaded before storage reads; draft manifests and task configurations use bounded prefetched batches within the shared aggregate allowance; config reads reserve and refund probes and drain before cancellation releases admission."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/pr1122-listing-concurrency"
+  at: "2026-10-20T18:39:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task_tree references and read the Published Task Bundle Inspector manifest/preview paragraphs against the unchanged task inspector calls; the note as a whole was not read. The shared batch drain preserves generic manifest-reader behavior."

@@ -1,4 +1,5 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import {
@@ -11,11 +12,58 @@ import {
 } from "./task-qa/test-setup";
 import * as qa from "@/data/task-qa-client";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
+import { PromptsWorkspace } from "./prompts-workspace";
+import { createPromptWorkspaceTestFixture, SKILL } from "./prompts-workspace.test-support";
 
 let row: qa.QaSession;
 let notify: Parameters<typeof qa.qaStream>[2];
 
 setupTaskQaTest(() => row, (value) => { row = value; }, (value) => { notify = value; });
+
+/** A completed Prompts save refreshes the mounted chat scope and refinement defaults. */
+it("refreshes mounted Task QA selections after a successful Prompts view save", async () => {
+  const fixture = createPromptWorkspaceTestFixture();
+  fixture.reset();
+  fixture.remember([SKILL], "benchmark");
+  let releaseSave!: () => void;
+  fixture.state.viewGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], context: { ...context, editable_paths: [SKILL], prompt_selection: [SKILL] } };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    const selected = fixture.savedOpen("benchmark");
+    if (path.startsWith("/sessions?")) return { items: [row] };
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path === "/sessions/session") return { ...row, context: { ...row.context, editable_paths: selected, prompt_selection: selected } };
+    if (path.endsWith("/prompts")) return [{ path: SKILL }];
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: [SKILL], default_paths: selected, label: "Prompts" }];
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  try {
+    mount("benchmark");
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+    const controls = screen.getByRole("complementary", { name: "Task QA controls" });
+    await waitFor(() => expect(within(controls).getAllByLabelText(SKILL)).toHaveLength(2));
+    expect(within(controls).getAllByLabelText(SKILL).every((input) => (input as HTMLInputElement).checked)).toBe(true);
+    expect(screen.getByText("Saved sources for future messages · 1 files allow prompt proposals")).toBeInTheDocument();
+    const workspace = render(<QueryClientProvider client={queryClient}>
+      <PromptsWorkspace benchmarkId="benchmark" devUserId="admin" onLaunched={vi.fn()} />
+    </QueryClientProvider>);
+    await user.click(await within(workspace.container).findByRole("checkbox", { name: SKILL }));
+    await waitFor(() => expect(fixture.state.calls.some((call) => call.url.endsWith("/prompts/view"))).toBe(true));
+    expect(fixture.savedOpen("benchmark")).toEqual([SKILL]);
+    expect(within(controls).getAllByLabelText(SKILL).every((input) => (input as HTMLInputElement).checked)).toBe(true);
+    await act(async () => { releaseSave(); });
+    await waitFor(() => expect(fixture.savedOpen("benchmark")).toEqual([]));
+    await waitFor(() => expect(within(controls).getAllByLabelText(SKILL).every((input) => !(input as HTMLInputElement).checked)).toBe(true));
+    expect(screen.getByText("Saved sources for future messages · 0 files allow prompt proposals")).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("replays ordered text once and restores saved history when reopened", async () => {
   const user = userEvent.setup();
