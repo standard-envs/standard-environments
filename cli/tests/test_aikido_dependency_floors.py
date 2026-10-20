@@ -65,21 +65,23 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "lock,package,floor",
+    "lock,package,floor,pinned",
     [
-        ("web/pnpm-lock.yaml", "next", "16.4.1"),
-        ("ramp-up/pnpm-lock.yaml", "next", "16.4.1"),
-        ("web/pnpm-lock.yaml", "sharp", "0.35.5"),
-        ("ramp-up/pnpm-lock.yaml", "sharp", "0.35.5"),
-        ("landing/pnpm-lock.yaml", "sharp", "0.35.5"),
-        ("web/pnpm-lock.yaml", "tinypool", "2.1.2"),
-        ("services/zero/package-lock.json", "tinypool", "2.1.2"),
-        ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3"),
+        ("web/pnpm-lock.yaml", "next", "16.4.1", True),
+        ("ramp-up/pnpm-lock.yaml", "next", "16.4.1", True),
+        ("web/pnpm-lock.yaml", "sharp", "0.35.5", False),
+        ("ramp-up/pnpm-lock.yaml", "sharp", "0.35.5", False),
+        ("landing/pnpm-lock.yaml", "sharp", "0.35.5", True),
+        ("web/pnpm-lock.yaml", "tinypool", "2.1.2", True),
+        ("services/zero/package-lock.json", "tinypool", "2.1.2", True),
+        ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3", False),
     ],
 )
-def test_node_security_floor(lock: str, package: str, floor: str) -> None:
+def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) -> None:
     """Require the manifest pin and every locked copy to include the advisory fixes."""
-    pins = _node_manifest_pins((ROOT / lock).parent / "package.json", package)
+    manifest = (ROOT / lock).parent / "package.json"
+    pins = _node_manifest_pins(manifest, package)
+    assert pins or not pinned, f"{package} pin or override missing from {manifest}"
     assert all(Version(pin) >= Version(floor) for pin in pins), pins
     versions = _node_locked_versions(ROOT / lock, package)
     assert versions, f"{package} missing from {lock}"
