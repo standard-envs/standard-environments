@@ -563,6 +563,7 @@ creation and repeated approvals cannot silently rewrite a manual edit.
 Approval rechecks current Prompts permissions using one eligible-file listing for
 scope and target validation; a newly selected file can be approved
 without saving evidence again, while a removed permission still blocks approval.
+An empty eligible-file listing rejects approval without a second listing or a draft write.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing

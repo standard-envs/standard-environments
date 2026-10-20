@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T11:09:55Z"
+  kind: reread
+  status: pass
+  method: "Read approval paragraph against approve_proposal, prompt_context and the parameterized empty-listing approval test. Other sections were not reread."
+  details: "Documented existing empty-listing refusal now covered through the approval endpoint."

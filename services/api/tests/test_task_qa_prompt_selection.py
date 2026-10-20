@@ -22,7 +22,8 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_sources import read_selected
 
 from ge_api.db.tables import PromptWorkspaceDraft
-from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.db.tables.prompt_workspaces import PromptWorkspace, PromptWorkspaceFile
+from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services.prompt_workspaces import WorkspaceRefused
 from ge_api.testing import as_user
 
@@ -141,11 +142,13 @@ async def test_send_snapshots_latest_prompt_ticks_without_rewriting_old_turns(
     assert restored.json()["context"]["editable_paths"] == [SECURITY]
 
 
-@pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize(
+    "revoked, empty_listing", [(False, False), (True, False), (False, True)]
+)
 async def test_approval_uses_current_prompt_ticks_after_send_projection(
-    client, session, qa, repo, monkeypatch, revoked
+    client, session, qa, repo, monkeypatch, revoked, empty_listing
 ):
-    """Newly selected prompts can be approved only while permission remains current."""
+    """Approval requires a current selection and a nonempty authoritative listing."""
     benchmark, _ = await _linked(client, repo)
     row = await conversation(client, benchmark)
     saved = await _view(client, benchmark, {"open_paths": [REFERENCE]}, ADMIN)
@@ -183,18 +186,47 @@ async def test_approval_uses_current_prompt_ticks_after_send_projection(
         """Count authoritative prompt listings during approval."""
         nonlocal listing_calls
         listing_calls += 1
+        if empty_listing:
+            return []
         return await editable_prompts(*args, **kwargs)
 
     monkeypatch.setattr(
         "ge_api.services.task_qa_proposals.editable_prompts", counted_listing
+    )
+    target_before = await session.scalar(
+        sa.select(PromptWorkspaceFile.digest)
+        .join(PromptWorkspace)
+        .where(
+            PromptWorkspace.benchmark_id == benchmark,
+            PromptWorkspaceFile.path == REFERENCE,
+        )
     )
     approved = await client.post(
         f"/task-qa/sessions/{row['session_id']}/proposals/{prepared.json()['proposal_id']}/approve",
         headers=as_user(ADMIN),
     )
     assert listing_calls == 1
-    assert approved.status_code == (409 if revoked else 200), approved.text
-    if not revoked:
+    rejected = revoked or empty_listing
+    assert approved.status_code == (409 if rejected else 200), approved.text
+    proposal = await session.get(
+        TaskQaProposal,
+        UUID(prepared.json()["proposal_id"]),
+        populate_existing=True,
+    )
+    assert proposal is not None
+    if rejected:
+        assert proposal.status == "proposed"
+        assert proposal.result == {}
+        target_after = await session.scalar(
+            sa.select(PromptWorkspaceFile.digest)
+            .join(PromptWorkspace)
+            .where(
+                PromptWorkspace.benchmark_id == benchmark,
+                PromptWorkspaceFile.path == REFERENCE,
+            )
+        )
+        assert target_after == target_before
+    else:
         assert approved.json()["status"] == "approved"
 
 
