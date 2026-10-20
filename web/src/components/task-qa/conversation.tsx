@@ -297,7 +297,7 @@ export function Conversation({
     }
   }
 
-  /** Freeze the completed discussion only after an explicit proposal request. */
+  /** Freeze the saved discussion only after an explicit proposal request. */
   async function prepareProposal(objective: string) {
     if (preparing || active || sending || savingContext || contextSavePending.current) return;
     setPreparing(true);
@@ -592,7 +592,7 @@ export function Conversation({
                     : "Reconnecting to saved conversation…"}
             </div>
             </div>
-            {mode === "refine" ? <p className="pb-2 text-xs text-muted">Discuss changes with Task QA, then prepare a proposal from this draft or your latest message and the completed discussion.</p> : null}
+            {mode === "refine" ? <p className="pb-2 text-xs text-muted">Discuss changes with Task QA, then prepare a proposal from this draft or your latest message and the saved discussion.</p> : null}
             <ComposerPrimitive.Input
               ref={composerInput}
               aria-label="Message Task QA"
@@ -601,7 +601,7 @@ export function Conversation({
             />
             <div className="flex justify-end gap-2">
               {mode === "refine" ? <PrepareProposal disabled={!canRefine || active || sending || savingContext || preparing || Boolean(row?.prompt_selection_error)}
-                lastObjective={turns.filter((turn) => turn.status === "completed").at(-1)?.message ?? ""}
+                lastObjective={turns.filter((turn) => ["completed", "failed", "interrupted"].includes(turn.status)).at(-1)?.message ?? ""}
                 onPrepare={(objective) => void prepareProposal(objective)} /> : null}
               <ComposerPrimitive.Cancel disabled={sending || preparing} className="button-secondary">
                 Stop

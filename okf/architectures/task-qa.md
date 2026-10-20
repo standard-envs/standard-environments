@@ -49,6 +49,7 @@ covers:
   - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
   - "web/src/components/task-qa/refinement.tsx"
+  - "web/qa/task-qa-short-pane.check.js"
   - "web/src/components/task-qa/prompts-draft-review.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
@@ -192,11 +193,17 @@ dark, and links, errors, placeholders and keyboard focus use contrasting paper c
 The single composer selects Ask a question or Refine skills without clearing its text.
 Refine skills opens the selector rail and skill-file controls. Send continues the
 conversation with a refinement intent; Prepare proposal separately freezes the draft
-objective and completed discussion. Launch and reviewed application remain separate
+objective and saved discussion. Completed, failed and interrupted turns can supply
+the latest user objective after Send clears the composer. Launch and reviewed
+application remain separate
 actions. Preparation waits for the active discussion to finish or be stopped. Evidence selectors and skill
 files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
 chat the full width; the saved evidence summary stays above chat with Edit selection.
 The summary reads the saved context, independently of staged selector changes.
+If the pane is shorter than its summary and composer, the conversation column keeps
+a vertical scroll fallback so Send and Stop remain reachable; the transcript retains
+its independent scrollbar at normal heights. `web/qa/task-qa-short-pane.check.js` checks
+the rendered fallback and action reachability after scrolling the column to the bottom.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. The skill-file list shows six
 rows before it scrolls; each folder's header stays pinned with its ticked count, and its
@@ -607,11 +614,17 @@ plugin. Version `0.2.1` includes frozen authenticated discussion beside the obje
 and existing evidence. Human messages are requirements, with later corrections taking
 precedence; prior assistant messages remain hypotheses. Discussion grants no permission
 to edit outside the selected files, launch, or apply a candidate.
-The snapshot includes at most 24 recent completed turns and 128 KiB of dialogue.
+The snapshot includes at most 24 recent terminal turns and 128 KiB of dialogue.
+Completed, failed and interrupted turns retain their authenticated user messages;
+only completed turns contribute assistant answers. Partial failed or stopped answers
+are excluded. Queued and running turns continue to block preparation.
 Human excerpts take the budget before assistant excerpts and preserve message tails
 when truncated; assistant excerpts use at most 16 KiB each. Sources retain complete
 message digests and explicit omitted-byte counts. Coverage names included turns and
-omitted turns/bytes; the UI reports that coverage beside the proposal. Later conversation
+omitted turns/bytes; byte totals include eligible messages outside the 24-turn window,
+using a database byte aggregate without loading those older messages. Incomplete
+assistant answers are outside that eligible byte total. The UI reports this coverage
+beside the proposal. Later conversation
 changes do not change an existing packet; a new explicit preparation gets a new snapshot. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
@@ -642,6 +655,8 @@ loading current target choices; stale targets show an error beside the action.
 Current-proposal refresh failures stay visible outside collapsed controls with Retry
 current proposal, including when no candidate was cached. The same refresh failure is
 not repeated inside the history controls.
+The current proposal and unfiltered first history page share one five-second refresh
+schedule; filtered history and later pages keep their own execution refresh.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for

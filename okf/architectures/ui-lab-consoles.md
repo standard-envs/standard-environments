@@ -484,6 +484,8 @@ hidden with Expand workspace, and restored with Show details or Reset layout. On
 the numeric height is remembered per user and benchmark; inline Task QA fills the
 remaining height while its masthead and tab navigation remain visible. Public
 benchmarks have no corresponding repository-details panel or Task QA tab.
+Short Task QA panes retain outer vertical scrolling to reach the composer controls;
+normal panes keep the transcript's independent scrollbar.
 
 Admins open Task QA from a tab after Prompts on private benchmarks. The inline
 workspace stays mounted when switching tabs, and opening it loads member choices.

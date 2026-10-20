@@ -555,7 +555,7 @@ it("shows and retries restored proposal failures with collapsed controls", async
   expect(controls).not.toContainElement(alert);
   expect(alert).toHaveTextContent("Proposal service unavailable");
   await user.click(screen.getByText("Refine a skill"));
-  await waitFor(() => expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh"))).toHaveLength(2));
+  expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh"))).toHaveLength(1);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
 
   available = true;
@@ -606,6 +606,35 @@ it("shows restored proposal skill-loading failures beside its revision action", 
   await user.click(screen.getByRole("button", { name: "Revise proposal" }));
   expect(await within(current).findByRole("alert")).toHaveTextContent("Could not load the current skills");
   expect(within(current).queryByText(/outside the current Prompts selection/)).not.toBeInTheDocument();
+});
+
+/** Current and default history share one five-second refresh schedule. */
+it.each(["latest", "older"])("polls the first page once per interval while default history is open (pending: %s)", async (pending) => {
+  vi.useFakeTimers();
+  const revision = { ...preparedRevision({ objective: "Pending proposal", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "queued", execution_status: "running" };
+  const entries = pending === "latest" ? [revision] : [
+    { ...revision, refinement_id: "latest", objective: "Latest complete proposal", status: "proposed", execution_status: "ready" }, revision,
+  ];
+  vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : entries);
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
+  const { client } = mount();
+  try {
+    await act(async () => {});
+    fireEvent.click(screen.getByText("Refine a skill"));
+    await act(async () => {});
+    const before = reads();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(reads() - before).toBe(3);
+    expect(screen.getByRole("region", { name: "Current proposal" })).toHaveTextContent(entries[0].objective);
+    fireEvent.click(screen.getByText("Refine a skill"));
+    await act(async () => {});
+    const closed = reads();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(reads() - closed).toBe(pending === "latest" ? 2 : 0);
+  } finally {
+    client.clear();
+    vi.useRealTimers();
+  }
 });
 
 /** Both cards poll pending executions and unavailable artifacts; only the current card polls queued preparation. */
