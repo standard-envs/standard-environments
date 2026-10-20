@@ -633,12 +633,44 @@ async def experiment(
     github: OptionalGithub,
 ) -> dict[str, Any]:
     """Freeze prompt revisions before the user configures and approves a comparison."""
+    from ge_api.services import prompt_workspaces as workspace
+    from ge_api.services.task_qa_approval import approval_state
+    from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
     from ge_api.services.task_qa_proposals import prepare_experiment
 
-    row = await session_for(db, principal, session_id, lock=True)
+    row = await session_for(db, principal, session_id)
     proposal = await db.get(TaskQaProposal, proposal_id)
     if proposal is None or proposal.session_id != session_id:
         raise HTTPException(404, "Proposal not found")
+    inputs = None
+    if proposal.status == "approved" and not proposal.experiment:
+        state = approval_state(row, proposal)
+        source_identity = (
+            await workspace.read_prompt_source_identity(db, row.benchmark_id)
+            if row.benchmark_id is not None
+            else None
+        )
+        inputs = await prepare_prompt_inputs(
+            db,
+            services.storage,
+            principal,
+            github,
+            row,
+            row.context,
+            {change["path"] for change in proposal.changes},
+            source_identity=source_identity,
+        )
+        db.expire_all()
+        row = await session_for(db, principal, session_id, lock=True)
+        proposal = await db.get(
+            TaskQaProposal, proposal_id, populate_existing=True, with_for_update=True
+        )
+        if proposal is None or proposal.session_id != session_id:
+            raise HTTPException(404, "Proposal not found")
+        if approval_state(row, proposal) != state:
+            raise HTTPException(
+                409, "Conversation or proposal changed; reload before comparison"
+            )
     return await prepare_experiment(
         db,
         services.storage,
@@ -647,4 +679,5 @@ async def experiment(
         row,
         proposal,
         services.settings.identity.api_key_prefix,
+        inputs,
     )

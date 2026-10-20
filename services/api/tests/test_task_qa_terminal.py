@@ -166,5 +166,6 @@ async def test_experiment_refuses_proposal_from_another_session(
             other,
             proposal,
             "test",
+            None,
         )
     assert raised.value.status_code == 404

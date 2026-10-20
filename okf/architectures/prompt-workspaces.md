@@ -312,10 +312,14 @@ Rebasing onto a newer import carries edits only to instruction paths still prese
 removed step instructions are dropped instead of blocking workspace synchronization.
 Approved QA comparisons freeze the exact draft revisions and show every prompt
 delta in the arms; code, grading and unlisted changes refuse that comparison.
+Preparation shares discovery's manifest/config budget through fresh draft reads,
+and captures edited skill CAS references before the overlay stream releases locks.
+After revalidating conversation and source identity, concurrent preparations retain
+the first saved comparison and its approved launch request.
 Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
 and sanitized 502 transport errors; neither router imports the other.
 
-Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
+Task QA uses the public `synchronize_workspace` and `task_draft_changes` service
 operations for import rebasing and revision/change inspection. Draft inspection
 lives in `prompt_task_listing.py`; `prompt_workspaces.py` retains its public import.
 Workspace routes use the same synchronization and file comparison operations.

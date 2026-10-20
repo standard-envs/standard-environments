@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from difflib import unified_diff
 from typing import Any, Literal
@@ -13,6 +14,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import prompt_listing_limits
 from ge_api.db.tables import DraftRevision, RepoBenchmark, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptViewWrite
@@ -40,14 +42,13 @@ from ge_api.services.task_qa_prompt_discovery import (
 from ge_api.services.task_qa_prompt_discovery import (
     prepare_prompt_sources as prepare_prompt_sources,
 )
-from ge_api.services.task_qa_prompt_types import (
-    ApprovalInputs,
-    PromptDiscovery,
-    PromptInputs,
+from ge_api.services.task_qa_prompt_types import ApprovalInputs, PromptInputs
+from ge_api.services.task_qa_prompt_types import PromptDiscovery as PromptDiscovery
+from ge_api.services.task_tree import (
+    ManifestReadBudget,
+    read_manifest_file,
 )
-from ge_api.services.task_tree import read_manifest_file
 from ge_api.task_qa_schemas import MAX_EDITABLE_PROMPT_PATHS, QaPropose
-from ge_core.bundle import bundle_entries
 from ge_core.conversation_tools import PROMPT_TOOLS
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
@@ -249,11 +250,21 @@ async def _prepared_prompt_bytes(
     item: dict[str, Any],
     inputs: PromptInputs,
     repo: workspace.RepoPrompts | None,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> bytes:
     """Read current edits under caller locks using verified detached bases."""
     benchmark_id = await repository_benchmark(db, row)
     if benchmark_id is None:
-        return await prompt_bytes(db, storage, principal, github, row, item)
+        if budget is None:
+            return await prompt_bytes(db, storage, principal, github, row, item)
+        draft = await create_or_resume_draft(
+            db, storage, principal, UUID(item["task_id"]), budget=budget
+        )
+        current = await read_draft_file(
+            db, storage, principal, draft.draft_id, item["relative_path"], budget=budget
+        )
+        return current.content.encode()
     assert github is not None and repo is not None
     chunks = await workspace.read_prompt_file(
         db,
@@ -264,6 +275,7 @@ async def _prepared_prompt_bytes(
         item["path"],
         prepared=repo,
         committed_blobs=inputs.committed_blobs,
+        budget=budget,
     )
     return await _prompt_content(chunks)
 
@@ -538,9 +550,16 @@ async def approve_proposal(
 
 
 async def comparison_diffs(
-    db: AsyncSession, storage: ObjectStorage, drafts: dict[str, Any]
+    db: AsyncSession,
+    storage: ObjectStorage,
+    drafts: dict[str, Any],
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> list[dict[str, str]]:
     """Expose every prompt delta in the frozen task arms, including prior edits."""
+    budget = budget or ManifestReadBudget(
+        remaining=prompt_listing_limits.MAX_MANIFEST_READ_BYTES
+    )
     diffs = []
     for task_id, reference in drafts.items():
         task = await db.get_one(Task, UUID(task_id))
@@ -548,14 +567,16 @@ async def comparison_diffs(
             DraftRevision, UUID(reference["expected_revision_id"])
         )
         assert task.archive_digest is not None
-        before = await bundle_entries(storage, task.archive_digest)
-        after = await bundle_entries(storage, revision.manifest_digest)
+        manifests = await budget.read(
+            storage, [task.archive_digest, revision.manifest_digest]
+        )
+        before = manifests[task.archive_digest]
+        after = manifests[revision.manifest_digest]
         old = {entry.path: entry for entry in before}
         new = {entry.path: entry for entry in after}
-        for path in sorted(old.keys() | new.keys()):
-            if old.get(path) == new.get(path) or not workspace.is_instruction_path(
-                path
-            ):
+        declared = await workspace.instruction_paths(storage, before, budget=budget)
+        for path in declared:
+            if old.get(path) == new.get(path):
                 continue
             previous = (
                 (await read_manifest_file(storage, before, path)).content
@@ -583,6 +604,29 @@ async def comparison_diffs(
     return diffs
 
 
+async def _prompt_draft_revision(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    task_id: UUID,
+    draft_id: UUID,
+    *,
+    budget: ManifestReadBudget,
+) -> UUID:
+    """Freeze only drafts whose changed files are declared executable instructions."""
+    task = await db.get_one(Task, task_id)
+    assert task.archive_digest is not None
+    entries = (await budget.read(storage, [task.archive_digest]))[task.archive_digest]
+    declared = await workspace.instruction_paths(storage, entries, budget=budget)
+    revision, changed = await workspace.task_draft_changes(
+        db, storage, task_id, draft_id, base_entries=entries, budget=budget
+    )
+    if set(changed) - set(declared):
+        raise HTTPException(
+            409, "This draft also changes code or grading; use a prompt-only draft"
+        )
+    return revision
+
+
 async def prepare_experiment(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -591,8 +635,13 @@ async def prepare_experiment(
     row: TaskQaSession,
     proposal: TaskQaProposal,
     key_prefix: str,
+    inputs: PromptInputs | None,
 ) -> dict[str, Any]:
     """Freeze executable prompt arms for the existing reviewed comparison launcher."""
+    from ge_api.services.task_qa import session_for
+    from ge_api.services.task_qa_approval import approval_state
+
+    state = approval_state(row, proposal)
     turn = await db.get(TaskQaTurn, proposal.turn_id)
     if (
         row.owner_id != principal.user_id
@@ -609,30 +658,63 @@ async def prepare_experiment(
         )
     if proposal.experiment:
         return proposal.experiment
+    assert inputs is not None
+    budget = inputs.discovery.budget or ManifestReadBudget(
+        remaining=prompt_listing_limits.MAX_MANIFEST_READ_BYTES
+    )
+    repo = None
+    prepared = inputs.prepared
+    if benchmark_id is not None:
+        await workspace.lock_source(db, benchmark_id)
+        await workspace.lock_source_import(db, benchmark_id)
+        base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
+        if inputs.prepared is None:
+            raise HTTPException(
+                409, "Repository source changed; reload before comparison"
+            )
+        assert github is not None
+        repo = await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+        if (
+            await workspace.read_prompt_source_identity(db, benchmark_id)
+            != inputs.discovery.source
+        ):
+            raise HTTPException(
+                409, "Repository prompt source changed; reload before comparison"
+            )
+        # The validated bind may have applied GitHub's canonical repository metadata.
+        prepared = replace(
+            inputs.prepared,
+            prepared=await workspace.prepare_repo_read(db, principal, benchmark_id),
+        )
     for change in proposal.changes:
-        current = await prompt_bytes(
-            db, storage, principal, github, row, change["target"]
+        current = await _prepared_prompt_bytes(
+            db,
+            storage,
+            principal,
+            github,
+            row,
+            change["target"],
+            inputs,
+            repo,
+            budget=budget,
         )
         if digest(current) != change["digest"]:
             raise HTTPException(409, "Approved prompt changed; prepare a new proposal")
     if benchmark_id is None:
         drafts = {}
         for task_id in context.get("task_ids", []):
-            draft = await create_or_resume_draft(db, storage, principal, UUID(task_id))
-            revision, other_changes = await workspace.inspect_task_draft(
-                db, storage, UUID(task_id), draft.draft_id
+            draft = await create_or_resume_draft(
+                db, storage, principal, UUID(task_id), budget=budget
             )
-            if any(not workspace.is_instruction_path(path) for path in other_changes):
-                raise HTTPException(
-                    409,
-                    "This draft also changes code or grading; use a prompt-only draft",
-                )
+            revision = await _prompt_draft_revision(
+                db, storage, UUID(task_id), draft.draft_id, budget=budget
+            )
             drafts[task_id] = {
                 "draft_id": str(draft.draft_id),
                 "expected_revision_id": str(revision),
             }
         proposal.experiment = {
-            "prompt_diffs": await comparison_diffs(db, storage, drafts),
+            "prompt_diffs": await comparison_diffs(db, storage, drafts, budget=budget),
             "task_ids": list(drafts),
             "affected_task_ids": sorted(
                 {change["target"]["task_id"] for change in proposal.changes}
@@ -645,7 +727,9 @@ async def prepare_experiment(
         return proposal.experiment
     if github is None:
         raise HTTPException(503, "GitHub repositories are not configured")
-    listing = await workspace.list_prompts(db, storage, principal, benchmark_id, github)
+    listing = await workspace.list_prompts(
+        db, storage, principal, benchmark_id, github, prepared=prepared, budget=budget
+    )
     if (
         any(
             file.edited and not file.path.endswith(PROMPT_SUFFIXES)
@@ -660,22 +744,42 @@ async def prepare_experiment(
         )
     drafts = {}
     for task in listing.tasks:
-        if any(not workspace.is_instruction_path(path) for path in task.other_changes):
-            raise HTTPException(
-                409,
-                "This draft also changes code or grading; use a prompt-only draft",
-            )
         if task.draft_id and task.revision_id:
+            revision = await _prompt_draft_revision(
+                db, storage, task.task_id, task.draft_id, budget=budget
+            )
             drafts[str(task.task_id)] = {
                 "draft_id": str(task.draft_id),
-                "expected_revision_id": str(task.revision_id),
+                "expected_revision_id": str(revision),
             }
+    # Bind edited CAS digests before overlay streaming releases the workspace lock.
+    edited_skill_reads = {
+        file.path: await workspace.read_prompt_file(
+            db,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            file.path,
+            prepared=repo,
+            budget=budget,
+        )
+        for skill in listing.skills
+        for file in skill.files
+        if file.edited
+    }
     overlays = await workspace.build_overlays(
-        db, storage, principal, github, benchmark_id, key_prefix=key_prefix
+        db,
+        storage,
+        principal,
+        github,
+        benchmark_id,
+        key_prefix=key_prefix,
+        prepared=prepared,
     )
-    diffs = await comparison_diffs(db, storage, drafts)
+    diffs = await comparison_diffs(db, storage, drafts, budget=budget)
     base = await workspace.load_base(db, principal, benchmark_id)
-    repo = await workspace.open_repo(db, base, github)
+    assert repo is not None
     entries = {entry.path: entry for entry in repo.tree}
     for skill in listing.skills:
         for file in skill.files:
@@ -688,9 +792,7 @@ async def prepare_experiment(
                 previous += chunk
                 if len(previous) > MAX_FILE_BYTES:
                     raise HTTPException(413, "Prompt exceeds 2 MiB")
-            current = await prompt_bytes(
-                db, storage, principal, github, row, {"path": file.path}
-            )
+            current = await _prompt_content(edited_skill_reads[file.path])
             diffs.append(
                 {
                     "path": file.path,
@@ -704,6 +806,29 @@ async def prepare_experiment(
                     ),
                 }
             )
+    # Finish overlay cache writes before reacquiring conversation and source locks.
+    await db.commit()
+    await db.refresh(row, with_for_update=True)
+    row = await session_for(db, principal, row.session_id)
+    await db.refresh(proposal, with_for_update=True)
+    if proposal.status != "approved" or approval_state(row, proposal) != state:
+        raise HTTPException(
+            409, "Conversation or proposal changed; reload before comparison"
+        )
+    await workspace.lock_source(db, benchmark_id)
+    await workspace.lock_source_import(db, benchmark_id)
+    base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
+    assert prepared is not None
+    workspace.revalidate_repo_read(base, prepared)
+    if (
+        await workspace.read_prompt_source_identity(db, benchmark_id)
+        != inputs.discovery.source
+    ):
+        raise HTTPException(
+            409, "Repository prompt source changed; reload before comparison"
+        )
+    if proposal.experiment:
+        return proposal.experiment
     proposal.experiment = {
         "prompt_diffs": diffs,
         "task_ids": [str(task.task_id) for task in listing.tasks],

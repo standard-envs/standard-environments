@@ -22,6 +22,10 @@ covers:
   - "services/api/src/ge_api/services/task_qa_approval.py"
   - "services/api/tests/test_task_qa_runtime_prompt_discovery.py"
   - "services/api/tests/test_task_qa_approval_discovery.py"
+  - "services/api/tests/test_task_qa_prompt_experiments.py"
+  - "services/api/tests/test_task_qa_experiment_discovery.py"
+  - "services/api/tests/test_task_qa_comparison_budget.py"
+  - "services/api/tests/test_task_qa_terminal.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_selection.py"
   - "services/api/tests/test_task_qa_prompt_discovery.py"
@@ -593,6 +597,16 @@ the generic task-manifest reader retains its per-object cap without that listing
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.
+Comparison preparation reuses detached verified bases, then revalidates conversation,
+proposal and repository identity before saving its frozen arms. Discovery and later
+draft-revision/config reads share one manifest budget and digest cache across both
+repository and collection comparisons. Draft changes must be limited to the exact
+instructions declared by the committed task configuration.
+Edited skill diffs retain CAS references captured before overlay streaming releases
+workspace locks, so later edits cannot change the displayed frozen comparison.
+Retries return the retained experiment without fetching GitHub. Competing builds
+return the first committed experiment, including its approved launch request, after
+the pending preparation completes its final authorization and source checks.
 The review shows all prompt differences in those arms, including existing workspace
 edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
 launcher accepts one target version for QA and submits committed and edited arms

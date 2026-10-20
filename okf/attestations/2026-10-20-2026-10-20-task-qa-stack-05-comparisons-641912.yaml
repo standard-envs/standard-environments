@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/rebuild-task-qa-05-comparisons"
+  at: "2026-10-20T20:20:18Z"
+  kind: reread
+  status: pass
+  method: "Reread the Task QA prompt changes/comparisons section and Prompt workspaces comparison and draft-inspection paragraphs against the experiment route, prepare_experiment, comparison_diffs, _prompt_draft_revision, budget-aware authoring/read helpers and build_overlays. Confirmed declared instruction boundaries, shared discovery manifest/config cache and allowance, captured edited CAS references, post-stream conversation/source revalidation and returning the first committed experiment with its approved request. Checked the retained shared validate_experiment and result-recording bodies against the source; unrelated refinement and execution sections were not reverified. Applied ce-noslop author checks to new prose, comments and docstrings. Focused tests are queued for the shared serial test slot, so this checkpoint is unverified."
+  details: "Layer 5 restores immutable comparison preparation and its consumed budget APIs, removes the temporary instruction-path export, and preserves winning experiment metadata during concurrent preparation."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/rebuild-task-qa-05-comparisons"
+  at: "2026-10-20T20:20:18Z"
+  kind: reread
+  status: pass
+  method: "Reread the Task QA prompt changes/comparisons section and Prompt workspaces comparison and draft-inspection paragraphs against the experiment route, prepare_experiment, comparison_diffs, _prompt_draft_revision, budget-aware authoring/read helpers and build_overlays. Confirmed declared instruction boundaries, shared discovery manifest/config cache and allowance, captured edited CAS references, post-stream conversation/source revalidation and returning the first committed experiment with its approved request. Checked the retained shared validate_experiment and result-recording bodies against the source; unrelated refinement and execution sections were not reverified. Applied ce-noslop author checks to new prose, comments and docstrings. Focused tests are queued for the shared serial test slot, so this checkpoint is unverified."
+  details: "Layer 5 restores immutable comparison preparation and its consumed budget APIs, removes the temporary instruction-path export, and preserves winning experiment metadata during concurrent preparation."

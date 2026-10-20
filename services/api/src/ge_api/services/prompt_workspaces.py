@@ -92,8 +92,8 @@ from ge_api.services.prompt_task_listing import (
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_api.services.task_tree import ManifestReadBudget
-from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
+from ge_api.services.task_tree import ManifestReadBudget, read_manifest_file
+from ge_core.bundle import SKILL_FILE, bundle_entries
 from ge_core.github_app import (
     GithubApp,
     GithubBranchExists,
@@ -108,7 +108,6 @@ from ge_core.repo_tasks import REGULAR_MODES
 from ge_core.storage_stream import TooLarge, stored_chunks
 
 __all__ = [
-    "is_instruction_path",
     "PromptSourceIdentity",
     "RepoRead",
     "RepoReadInput",
@@ -619,12 +618,21 @@ async def save_view(
 
 
 async def _base_text(
-    storage: ObjectStorage, task: Task, path: str = INSTRUCTION_FILE
+    storage: ObjectStorage,
+    task: Task,
+    path: str = INSTRUCTION_FILE,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> str:
     """A task version's committed instruction."""
     if task.archive_digest is None:
         raise WorkspaceRefused(f"task {task.task_id} has no stored bundle")
     with _authoring_refusals():
+        if budget is not None:
+            entries = (await budget.read(storage, [task.archive_digest]))[
+                task.archive_digest
+            ]
+            return (await read_manifest_file(storage, entries, path)).content
         return await read_bundle_text(storage, task.archive_digest, path)
 
 
@@ -636,6 +644,8 @@ async def instruction_text(
     folder: str,
     task_id: UUID,
     path: str = INSTRUCTION_FILE,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> str:
     """The task's instruction as the workspace has it: the draft's, else committed."""
     row = None
@@ -644,10 +654,12 @@ async def instruction_text(
     if row is not None:
         with _authoring_refusals():
             file = await read_draft_file(
-                session, storage, principal, row.draft_id, path
+                session, storage, principal, row.draft_id, path, budget=budget
             )
         return file.content
-    return await _base_text(storage, await session.get_one(Task, task_id), path)
+    return await _base_text(
+        storage, await session.get_one(Task, task_id), path, budget=budget
+    )
 
 
 async def _set_instruction(
@@ -879,14 +891,19 @@ async def read_prompt_file(
     *,
     prepared: RepoPrompts | None = None,
     committed_blobs: Mapping[str, StoredObject] | None = None,
+    budget: ManifestReadBudget | None = None,
 ) -> AsyncIterator[bytes]:
     """Read current edits or committed bytes from an authorized repository.
     Detached approvals supply verified blobs instead of streaming them from GitHub."""
     base = await load_base(session, principal, benchmark_id)
-    task = await instruction_location(session, storage, principal, base, path)
+    task = await instruction_location(
+        session, storage, principal, base, path, budget=budget
+    )
     if task is not None:
         workspace = await synchronize_workspace(session, storage, principal, base)
-        text = await instruction_text(session, storage, principal, workspace, *task)
+        text = await instruction_text(
+            session, storage, principal, workspace, *task, budget=budget
+        )
         return _once(text.encode())
     repo = prepared or await open_repo(session, base, github)
     entry = repo.files().get(path)
@@ -1045,6 +1062,7 @@ async def build_overlays(
     *,
     key_prefix: str,
     preserve_transaction: bool = False,
+    prepared: RepoRead | None = None,
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
     when no skill file is edited, and a repository with no skills has neither."""
@@ -1054,7 +1072,7 @@ async def build_overlays(
         workspace = await synchronize_workspace(
             session, storage, principal, base, create=True
         )
-    repo = await open_repo(session, base, github)
+    repo = await open_repo(session, base, github, prepared=prepared)
     folders = skill_files(repo.tree, repo.prompts.skills)
     if not folders:
         return PromptOverlaysRead()
