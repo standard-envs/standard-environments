@@ -527,7 +527,8 @@ discovery shares the bounded Prompts listing and its explicit 404/409/429 failur
 its separate instruction-array JSON output allowance also applies to My Tasks and
 ordinary collection discovery. The same counter reserves the escaped UTF-8 path
 arrays across tasks before retaining picker items; overflow refuses the whole
-response with 409. Other response fields remain outside that component allowance.
+response with 409 through the shared `QaRoute` workspace error handler.
+Other response fields remain outside that component allowance.
 Collections retain their task-count behavior; the generic task-manifest reader
 retains its per-object cap without the repository listing policy.
 

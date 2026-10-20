@@ -89,6 +89,7 @@ async def editable_prompts(
     for task_id, folder in tasks:
         entries = await read_visible_task_manifest(db, storage, principal, task_id)
         relative_paths = await workspace.instruction_paths(storage, entries)
+        # QaRoute maps this counter's TaskTreeUnavailable to the shared API409.
         for path, full_path in zip(
             relative_paths, output.project(folder, relative_paths), strict=True
         ):
