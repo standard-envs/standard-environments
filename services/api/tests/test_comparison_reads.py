@@ -535,7 +535,42 @@ async def test_existing_publication_upgrade_is_repeatable_and_column_scoped(
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    sql = module.bootstrap_sql("ge", "unused", upgrade_comparisons=True)
+    # A predefined non-superuser proves column grants without requiring CREATEROLE;
+    # the session transaction rolls back its grants in this isolated test database.
+    runtime_user = "pg_signal_backend"
+    assert not await session.scalar(
+        sa.text("SELECT rolsuper FROM pg_roles WHERE rolname=:role"),
+        {"role": runtime_user},
+    )
+    published_columns = {
+        "snapshot_id",
+        "user_id",
+        "benchmark_id",
+        "request_key",
+        "source_version",
+        "generation",
+        "published_generation",
+        "authorization_epoch",
+        "state",
+        "document",
+        "updated_at",
+    }
+    if existing_comparison:
+        previous_columns = ",".join(sorted(published_columns - {"source_version"}))
+        await session.execute(
+            sa.text(
+                f"GRANT SELECT ({previous_columns}) ON comparison_reads "
+                f'TO "{runtime_user}"'
+            )
+        )
+    assert not await session.scalar(
+        sa.text(
+            "SELECT has_column_privilege(:role, 'comparison_reads', "
+            "'source_version', 'SELECT')"
+        ),
+        {"role": runtime_user},
+    )
+    sql = module.bootstrap_sql(runtime_user, "unused", upgrade_comparisons=True)
     assert "REPLICATION" not in sql and "set_sync_authorization_enabled" not in sql
     await session.execute(
         sa.text(
@@ -566,19 +601,23 @@ async def test_existing_publication_upgrade_is_repeatable_and_column_scoped(
         )
     )
     assert set(tables) == {"sync_read_grants", "comparison_reads"}
-    assert set(columns) == {
-        "snapshot_id",
-        "user_id",
-        "benchmark_id",
-        "request_key",
-        "source_version",
-        "generation",
-        "published_generation",
-        "authorization_epoch",
-        "state",
-        "document",
-        "updated_at",
-    }
+    assert set(columns) == published_columns
+    privileges = dict(
+        (
+            await session.execute(
+                sa.text(
+                    "SELECT column_name, has_column_privilege("
+                    ":role, 'comparison_reads', column_name, 'SELECT') "
+                    "FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='comparison_reads'"
+                ),
+                {"role": runtime_user},
+            )
+        ).all()
+    )
+    assert {
+        column for column, allowed in privileges.items() if allowed
+    } == published_columns
 
 
 async def test_benchmark_delete_cascades_payload_and_cleanup_removes_orphan_grant(

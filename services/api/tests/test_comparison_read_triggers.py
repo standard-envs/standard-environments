@@ -1,9 +1,10 @@
 """Comparison source invalidation follows activation and ordered counter locking."""
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
-from test_comparison_reads import _seed
+from test_comparison_reads import _ready, _seed
 from test_custom_benchmark_rounds_api import OWNER
 
 from ge_api.db.tables import (
@@ -11,6 +12,9 @@ from ge_api.db.tables import (
     ComparisonSourceVersion,
     CustomBenchmark,
     CustomBenchmarkTask,
+    Job,
+    JobSubmission,
+    Trial,
     TrialReward,
 )
 
@@ -21,6 +25,93 @@ async def _source_version(session, benchmark_id):
         sa.select(ComparisonSourceVersion.version).where(
             ComparisonSourceVersion.benchmark_id == benchmark_id
         )
+    )
+
+
+async def _unscoped_ancestor(session, job, trial):
+    """Retain a historical attempt whose descendant alone identifies its task."""
+    ancestor = JobSubmission(
+        kind=job.kind,
+        status=job.status,
+        environment=job.environment,
+        submitted_by=OWNER,
+        harbor_job_config={},
+    )
+    session.add(ancestor)
+    await session.flush()
+    session.add(Job(job_id=ancestor.job_id, harbor_payload={}))
+    await session.flush()
+    result = Trial(
+        trial_id=uuid4(),
+        job_id=ancestor.job_id,
+        trial_name="unscoped-lineage-ancestor",
+        task_name="unindexed-task",
+        agent_name=trial.agent_name,
+        credential_source=trial.credential_source,
+        submitted_by=OWNER,
+        harbor_payload={},
+    )
+    session.add(result)
+    await session.flush()
+    return ancestor, result
+
+
+@pytest.mark.parametrize(
+    ("edge", "source"),
+    [
+        ("retry_of_job_id", "job"),
+        ("retry_of_trial_id", "job"),
+        ("retry_of_trial_id", "reward"),
+    ],
+)
+async def test_retry_lineage_invalidates_only_descendant_benchmark(
+    session, users, edge, source
+):
+    """Two unscoped retry ancestors reach the scored leaf without dirtying peers."""
+    benchmark, _task, _group, leaf, trial = await _seed(session)
+    root, root_trial = await _unscoped_ancestor(session, leaf, trial)
+    middle, middle_trial = await _unscoped_ancestor(session, leaf, trial)
+    for child, parent, parent_trial in (
+        (middle, root, root_trial),
+        (leaf, middle, middle_trial),
+    ):
+        setattr(
+            child,
+            edge,
+            parent.job_id if edge == "retry_of_job_id" else parent_trial.trial_id,
+        )
+    await session.flush()
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, affected = await _ready(session, benchmark)
+    other, *_rest = await _seed(session)
+    _other_selection, unaffected = await _ready(session, other)
+    before = (
+        affected.generation,
+        await _source_version(session, benchmark.benchmark_id),
+    )
+    control = (
+        unaffected.generation,
+        await _source_version(session, other.benchmark_id),
+    )
+    if source == "job":
+        root.finished_at = trial.finished_at
+    else:
+        session.add(
+            TrialReward(trial_id=root_trial.trial_id, dimension="retry", value=0.75)
+        )
+    await session.flush()
+    await session.refresh(affected)
+    await session.refresh(unaffected)
+    assert affected.generation > before[0]
+    assert await _source_version(session, benchmark.benchmark_id) > before[1]
+    assert (
+        unaffected.generation,
+        await _source_version(session, other.benchmark_id),
+    ) == control
+    assert (
+        affected.document
+        == unaffected.document
+        == {"version": 1, "marker": "published"}
     )
 
 

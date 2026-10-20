@@ -1,4 +1,4 @@
-"""Comparison review regressions exercise transactional freshness and bounded work."""
+"""Comparison lifecycle preserves transactional freshness and bounded work."""
 
 import asyncio
 import builtins

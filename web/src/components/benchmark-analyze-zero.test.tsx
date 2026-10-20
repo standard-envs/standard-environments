@@ -183,6 +183,70 @@ it.each(["mounted", "first-seen"])("discards accumulated live pages when a new g
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
 });
 
+/** Unavailable sources must invalidate visited pages before fresh REST pages resolve selections. */
+it.each(["mounted", "first-seen"])("discards accumulated REST pages when a new unavailable source reaches a %s offset", async (transition) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  const replacement = { ...low, configuration: { ...low.configuration, reasoning_effort: "max" } };
+  let generation = 1;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary
+    : { ...groupPage, offset: path.includes("offset=50") ? 50 : 0, total: 51, limit: 50,
+      items: path.includes("offset=50") ? [generation === 1 ? low : replacement] : generation === 1 ? [xhigh] : [], incomplete: [] });
+  /** Publish an unavailable source with no prepared page or Metrics document. */
+  const publication = (args: Parameters<typeof comparisonRow>[0]) => ({ ...comparisonRow(args, 120, 51, generation, "dev-contributor"), state: "unavailable", document: null, publishedGeneration: 0 });
+  const replica = comparisonReplica(publication); synced.zero = replica;
+  const user = userEvent.setup();
+  mount("custom");
+  await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · xhigh" });
+  await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
+  vi.mocked(fetchTrialSetObservability).mockClear();
+  if (transition === "first-seen") generation = 2;
+  await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
+  if (transition === "mounted") {
+    await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" });
+    act(() => { generation = 2; replica.publish(publication); });
+  }
+  await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · max" });
+  expect(await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).toBeInTheDocument();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+  expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
+  await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
+});
+
+/** A document behind the newest unavailable source cannot become retained page evidence. */
+it("does not accumulate an older ready document under a newer unavailable source", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  let unavailable = false;
+  /** Keep the page subscription behind the selected read's unavailable source version. */
+  const publication = (args: Parameters<typeof comparisonRow>[0]) => {
+    const row = comparisonRow(args, 120, 51, 1, "dev-contributor");
+    return unavailable && args.candidateIds !== null ? { ...row, sourceVersion: 2, state: "unavailable", document: null, publishedGeneration: 0 }
+      : { ...row, document: { ...row.document, page: { ...row.document.page, limit: 50, items: args.offset === 50 ? [low] : [xhigh], incomplete: [] }, metrics: {} } };
+  };
+  const replica = comparisonReplica(publication); synced.zero = replica;
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
+  await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" });
+  act(() => { unavailable = true; replica.publish(publication); });
+  await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.");
+  expect(screen.getByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" })).toBeInTheDocument();
+  await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
+  await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · xhigh" });
+  await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
+  await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low" });
+  expect(await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).toBeInTheDocument();
+  expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+});
+
 /** Source publications keep an unchanged viewed report and its existing authorized query state. */
 it("keeps an open GE Analyze report through an unchanged-evidence live publication without extra REST", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");

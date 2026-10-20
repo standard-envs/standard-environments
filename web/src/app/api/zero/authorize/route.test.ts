@@ -25,3 +25,42 @@ it("rejects unauthenticated requests and bounds bytes and resource counts before
   }
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("passes the production Zero transform through the bridge with a bounded comparison selection", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
+  const { comparisonRequestKey } = await import("../../../../../../services/zero/src/comparison");
+  const benchmarkId = resources[0].id;
+  const args = { benchmarkId, candidateIds: ["row:b", "row:a"] };
+  const key = comparisonRequestKey(args);
+  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], epoch: 1,
+    comparisons: [{ request_key: key, snapshot_id: benchmarkId }] }));
+  vi.stubGlobal("fetch", fetch);
+  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
+    headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "comparisons.page", args: [args] }]]) }),
+  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  expect(response.status).toBe(200);
+  expect((await response.json()).queries[0].ast.table).toBe("comparison_reads");
+  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
+    headers: { Authorization: token, "Content-Type": "application/json" },
+    body: JSON.stringify({ resources: [], comparisons: [{ benchmarkId, groupId: null, partitionId: null, revision: null, offset: 0, candidateIds: args.candidateIds }] }),
+  }));
+});
+
+it("rejects every malformed comparison request without forwarding a partial authorization", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const selection = { benchmarkId: resources[0].id };
+  const hugeCandidates = Array.from({ length: 8 }, (_, index) => Array.from({ length: 256 }, (_, char) => String.fromCodePoint(0x4e00 + 256 * index + char)).join(""));
+  for (const body of [
+    { resources, comparisons: Array(9).fill(selection) },
+    { resources, comparisons: [selection, { benchmarkId: "invalid" }] },
+    { resources, comparisons: [{ ...selection, candidateIds: Array(9).fill("row:a") }] },
+    { resources, comparisons: [{ ...selection, candidateIds: hugeCandidates }] },
+    { resources, comparisons: [{ ...selection, role: "admin" }] },
+    { resources, comparisons: [selection], user_id: "admin" },
+  ]) {
+    expect((await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify(body) }))).status).toBe(400);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});

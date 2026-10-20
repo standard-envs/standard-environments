@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/zero-comparison-live"
+  at: "2026-10-20T18:42:29Z"
+  kind: reread
+  status: pass
+  method: "Read the production authorization bridge and shared selection validation, Analyze accumulation and candidate evidence guards, and focused regression output against changed claims. Other architecture sections were not reverified."
+  details: "Bridge forwards bounded comparisons; serialized keys are capped at 2048 UTF-8 bytes; unavailable source changes clear accumulated rows and stale placeholder evidence."

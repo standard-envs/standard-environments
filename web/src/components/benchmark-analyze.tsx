@@ -638,22 +638,24 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
-  // and an edited group or a Refresh starts over, so a row the leaderboard dropped is not kept.
+  // and a source change, edited group or Refresh starts over so dropped rows are not kept.
   const [refreshes, setRefreshes] = useState(0);
   const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
-  const pagesKey = JSON.stringify([comparisonKey, group.live.document?.source_version]);
+  const pagesKey = JSON.stringify([comparisonKey, group.live.sourceVersion]);
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
   // its box keeps at least a screen's height while a row is viewed, so that scroll can reach it.
   useEffect(() => { if (viewed) viewedReport.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [viewed]);
   const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; pages: ReadonlyMap<number, Candidate[]> }>({ key: "", shown: [], pages: new Map() });
-  if (custom && groupRows && group.query.data && (paged.key !== pagesKey || paged.shown !== shown)) {
+  // A placeholder may keep the table visible, but only current source pages supply comparison evidence.
+  const currentPage = !group.query.isPlaceholderData && (!group.live.document || group.live.document.source_version === group.live.sourceVersion);
+  if (custom && currentPage && groupRows && group.query.data && (paged.key !== pagesKey || paged.shown !== shown)) {
     const pages = new Map(paged.key === pagesKey ? paged.pages : []);
     pages.set(group.query.data.offset, shown);
     setPaged({ key: pagesKey, shown, pages });
   }
-  const flat = custom ? [...new Map([...(paged.key === pagesKey ? paged.pages.values() : []), shown].flat().map((c) => [c.id, c] as const)).values()] : shown;
+  const flat = custom ? [...new Map([...(paged.key === pagesKey ? paged.pages.values() : []), currentPage ? shown : []].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
@@ -674,7 +676,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const requestedBaseline = params.get("baseline") ?? selected[0];
   const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id;
   const page = group.query.data;
-  const allPagesLoaded = page && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
+  const allPagesLoaded = page && paged.key === pagesKey && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
   // Rows ticked on pages not loaded yet still count toward the Metrics cap.
   const selectionCount = unresolvedSelection ? selected.length : available.length;

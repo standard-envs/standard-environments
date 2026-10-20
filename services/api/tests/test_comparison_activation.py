@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_comparison_read_review import _admit
+from test_comparison_lifecycle import _admit
 from test_comparison_reads import PRINCIPAL, _seed
 from test_custom_benchmark_rounds_api import OWNER
 
