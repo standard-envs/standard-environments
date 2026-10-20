@@ -1,4 +1,4 @@
-"""Keep the October 2026 Aikido security fixes in both shipped Python locks."""
+"""Keep the October 2026 Aikido security fixes in every shipped lockfile."""
 
 import re
 import tomllib
@@ -32,20 +32,43 @@ def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
     assert all(Version(version) >= Version(floor) for version in versions), versions
 
 
-def test_nextjs_security_floor() -> None:
-    """Require the Next.js runtime and lock to include all nine reported fixes."""
+def _node_locked_versions(lock: Path, package: str) -> list[str]:
+    """Return every version of a package in a pnpm or npm lockfile."""
     import json
 
     import yaml
 
-    manifest = json.loads((ROOT / "web/package.json").read_text())
-    assert Version(manifest["dependencies"]["next"]) >= Version("16.3.8")
-    lock = yaml.safe_load((ROOT / "web/pnpm-lock.yaml").read_text())
-    versions = [
-        key.removeprefix("next@") for key in lock["packages"] if key.startswith("next@")
+    if lock.suffix == ".json":
+        entries = json.loads(lock.read_text())["packages"]
+        return [
+            entry["version"]
+            for key, entry in entries.items()
+            if key.rsplit("node_modules/", 1)[-1] == package
+        ]
+    entries = yaml.safe_load(lock.read_text())["packages"]
+    return [
+        key.rsplit("@", 1)[1] for key in entries if key.rsplit("@", 1)[0] == package
     ]
-    assert versions
-    assert all(Version(version) >= Version("16.3.8") for version in versions)
+
+
+@pytest.mark.parametrize(
+    "lock,package,floor",
+    [
+        ("web/pnpm-lock.yaml", "next", "16.4.1"),
+        ("ramp-up/pnpm-lock.yaml", "next", "16.4.1"),
+        ("web/pnpm-lock.yaml", "sharp", "0.35.5"),
+        ("ramp-up/pnpm-lock.yaml", "sharp", "0.35.5"),
+        ("landing/pnpm-lock.yaml", "sharp", "0.35.5"),
+        ("web/pnpm-lock.yaml", "tinypool", "2.1.2"),
+        ("services/zero/package-lock.json", "tinypool", "2.1.2"),
+        ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3"),
+    ],
+)
+def test_node_security_floor(lock: str, package: str, floor: str) -> None:
+    """Require every locked copy of a Node package to include its advisory fixes."""
+    versions = _node_locked_versions(ROOT / lock, package)
+    assert versions, f"{package} missing from {lock}"
+    assert all(Version(version) >= Version(floor) for version in versions), versions
 
 
 def test_verifier_image_uses_the_document_parser_pin() -> None:
