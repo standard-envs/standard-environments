@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { BENCHMARK, TASK } from "@/data/prompt-workspaces.test-support";
-import { fetchPromptListing } from "@/data/prompt-workspaces-client";
+import { fetchPromptListing, type PromptListing } from "@/data/prompt-workspaces-client";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 
 import { PromptsWorkspace } from "./prompts-workspace";
@@ -40,6 +40,37 @@ it("refreshes enabled prompt defaults from the current listing", async () => {
   await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked());
   expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
   client.clear();
+});
+
+it("drops a saved bulk tick when the refreshed listing no longer declares its root", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  remember([], BENCHMARK, [TASK]);
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeChecked();
+  await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
+  fixture.state.listing = {
+    ...twoTasks(),
+    tasks: twoTasks().tasks.map((task) => task.task_id === TASK
+      ? { ...task, instruction_paths: [`${task.folder}/steps/review/instruction.md`] }
+      : task),
+  };
+  remember([], BENCHMARK, [TASK]);
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+
+  expect(client.getQueryData<PromptListing>(key)?.tasks.find((task) => task.taskId === TASK)?.instructionPaths)
+    .toEqual(["evals/tasks/ge-001/steps/review/instruction.md"]);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeDisabled());
+  const root = screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" });
+  expect(root).toBeDisabled();
+  expect(root).not.toBeChecked();
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([]));
 });
 
 /** Refetched saved selections replace old ticks without losing unsaved editor text. */

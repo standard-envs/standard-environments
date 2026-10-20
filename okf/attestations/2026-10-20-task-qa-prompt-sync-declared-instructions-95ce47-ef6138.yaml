@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T19:25:06Z"
+  kind: reread
+  status: pass
+  method: "Read the bulk instruction and saved view paragraphs against prompts-workspace.tsx, prompts-workspace-view-hooks.ts, prompt-workspaces-client.ts and their component/view suites. Verified individual and select-all ticks reject explicit step-only and empty declarations, persisted selections are pruned on initial load and refresh, and omitted instruction_paths still maps to the root. The component suite's two regressions and the saved-view suite pass; other architecture sections were not re-read."
+  details: "Bulk root edits now select only tasks whose normalized instruction paths include the task root; legacy listings still default to the root."

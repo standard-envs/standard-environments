@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import {
+  hasDeclaredRootInstruction,
   savePromptView,
   type PromptListing,
   type PromptView,
@@ -124,14 +125,15 @@ export function usePromptViewReconciliation({
   if (listing.data && baseline === null) {
     setBaseline(viewKey(listing.data.view));
     setOpen(listing.data.view.openPaths);
-    setSelected(new Set(listing.data.view.selectedTaskIds));
+    const tasks = rootInstructionTaskIds(listing.data);
+    setSelected(new Set(listing.data.view.selectedTaskIds.filter((id) => tasks.has(id))));
   }
   // Reconcile after fetch: a prior visit's cache write counts as fetched after mount.
   // Local changes made during the fetch win.
   if (baseline !== null && listing.data && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && reconciled !== listing.data) {
     const fresh = listing.data;
     const listed = openablePaths(fresh);
-    const tasks = new Set(fresh.tasks.map((task) => task.taskId));
+    const tasks = rootInstructionTaskIds(fresh);
     const reseed = !protectFetch && !viewSaver.saving && locallySaved && (reconciled !== null || !touched) ? fresh.view : null;
     setReconciled(fresh);
     if (reseed) setBaseline(viewKey(fresh.view));
@@ -161,4 +163,11 @@ function openablePaths(listing: PromptListing): Set<string> {
     ...listing.files.map((file) => file.path),
     ...listing.tasks.flatMap((task) => task.instructionPaths),
   ]);
+}
+
+/** Every listed task whose root path is a declared instruction. */
+function rootInstructionTaskIds(listing: PromptListing): Set<string> {
+  return new Set(
+    listing.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
+  );
 }

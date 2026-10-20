@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-mytasks-comparison-budget"
+  at: "2026-10-20T19:27:54Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA prompt projection and comparison notes against task_qa_proposals, task_qa_prompt_types, prompt_task_listing, prompt_workspaces and the optional authoring manifest reader; checked real restore/send and comparison regression cases. Unchanged sections were not reverified."
+  details: "Selected My Tasks paths are validated on restoration and new send. Repository and collection comparison manifests and task.toml reads share the original 128 MiB budget and immutable cache; current draft pointers are re-read and capacity failures save no experiment metadata."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-mytasks-comparison-budget"
+  at: "2026-10-20T19:31:14Z"
+  kind: reread
+  status: pass
+  method: "Read the changed My Tasks projection and comparison sections against task_qa_proposals, task_qa_prompt_types, prompt_task_listing, prompt_workspaces and optional authoring manifest reads; verified the comparison allowance excludes existing import-rebase authoring writes. Unchanged sections were not reverified."
+  details: "Selected My Tasks paths validate on restoration and new send. Repository and collection comparison reads carry one original 128 MiB manifest/task.toml budget and immutable cache; current draft pointers are re-read and refusal saves no experiment metadata. Import-rebase authoring migration remains outside this read budget."

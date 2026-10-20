@@ -233,9 +233,14 @@ or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
 the caller's upload slots, as the file and overlay routes do, because each task's
 bundle is read and rewritten. In the Prompts tab a checkbox on the "Task instructions"
-heading ticks every listed task or clears them all, half-ticked when only some are
-ticked. The edit form starts folded behind an "Edit selected instructions · N" toggle
+heading ticks each task with a declared root instruction or clears the selection,
+half-ticked when only some eligible tasks are ticked. The edit form starts folded
+behind an "Edit selected instructions · N" toggle
 and opens on a paper card; text typed there survives closing it.
+The bulk route edits task roots, so the checkbox and saved selection include only
+tasks whose declared instruction paths contain the root path; step-only instructions stay
+available through their individual Open controls. Listings without `instruction_paths`
+keep the legacy root-only fallback.
 
 ## Running the edits
 

@@ -14,7 +14,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -90,6 +90,9 @@ from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
 from ge_core.task_tree import ManifestTree
+
+if TYPE_CHECKING:
+    from ge_api.services.task_tree import ManifestReadBudget
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -613,6 +616,8 @@ async def create_or_resume_draft(
     storage: ObjectStorage,
     principal: Principal,
     base_task_id: UUID,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> AuthoringDraft:
     """Create or resume an editable task draft under identity and grant locks."""
     storage = _require_layered_storage(storage)
@@ -643,7 +648,10 @@ async def create_or_resume_draft(
         )
 
     # The stored manifest is the draft's first revision: nothing is re-stored.
-    if await _stored_harbor_digest(storage, task.archive_digest) != task.digest:
+    if (
+        await _stored_harbor_digest(storage, task.archive_digest, budget=budget)
+        != task.digest
+    ):
         raise AuthoringValidationError(
             "stored task bundle does not match its Harbor digest"
         )
@@ -804,8 +812,26 @@ async def _store_scaffold(
     return stored, harbor_content_digest(tree.root)
 
 
-async def _stored_harbor_digest(storage: ObjectStorage, archive_digest: str) -> str:
+async def _stored_harbor_digest(
+    storage: ObjectStorage,
+    archive_digest: str,
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> str:
     """A stored bundle's Harbor digest from its manifest, reading `DIGEST_FILES`."""
+    if budget is not None:
+        entries = (await budget.read(storage, [archive_digest]))[archive_digest]
+        files = {
+            entry.path: await _read_entry(storage, entries, entry.path)
+            for entry in entries
+            if not entry.directory
+            and any(
+                PurePosixPath(entry.path).full_match(pattern)
+                for pattern in DIGEST_FILES
+            )
+        }
+        tree = ManifestTree(entries, files)
+        return harbor_content_digest_from_entries(tree.root, entries)
     try:
         async with open_bundle(storage, archive_digest, DIGEST_FILES) as opened:
             return harbor_content_digest_from_entries(opened.root, opened.entries)
@@ -1165,12 +1191,22 @@ async def read_draft_file(
     principal: Principal,
     draft_id: UUID,
     raw_path: str,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> AuthoringFile:
+    """Read the authorized current draft, reusing verified manifests when supplied."""
     storage = _require_layered_storage(storage)
     path = _canonical_path(raw_path)
     draft = await _draft_row(session, principal, draft_id)
     revision = await _current_revision(session, draft)
-    data = await _read_entry(storage, await _manifest_entries(storage, revision), path)
+    entries = (
+        (await budget.read(storage, [revision.manifest_digest]))[
+            revision.manifest_digest
+        ]
+        if budget is not None
+        else await _manifest_entries(storage, revision)
+    )
+    data = await _read_entry(storage, entries, path)
     try:
         content = data.decode("utf-8")
     except UnicodeDecodeError as exc:

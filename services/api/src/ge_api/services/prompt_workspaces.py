@@ -92,6 +92,7 @@ from ge_api.services.prompt_task_listing import (
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
+from ge_api.services.task_tree import ManifestReadBudget, read_manifest_file
 from ge_core.bundle import SKILL_FILE, bundle_entries
 from ge_core.github_app import (
     GithubApp,
@@ -422,11 +423,18 @@ async def list_prompts(
     github: GithubApp,
     *,
     prepared: RepoRead | None = None,
+    budget: ManifestReadBudget | None = None,
 ) -> PromptListingRead:
     """The prompts the benchmark's repository declares at its imported commit, grouped
     by skill folder and by task, each marked when the workspace edited it."""
     listing, _ = await discover_prompts(
-        session, storage, principal, benchmark_id, github, prepared=prepared
+        session,
+        storage,
+        principal,
+        benchmark_id,
+        github,
+        prepared=prepared,
+        budget=budget,
     )
     return listing
 
@@ -440,11 +448,18 @@ async def discover_prompts(
     *,
     prepared: RepoRead | None = None,
     admitted: bool = False,
+    budget: ManifestReadBudget | None = None,
 ) -> tuple[PromptListingRead, PromptSourceIdentity]:
     """Keep discovered files and their locked source identity in one result."""
     with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
         return await _list_prompts(
-            session, storage, principal, benchmark_id, github, prepared=prepared
+            session,
+            storage,
+            principal,
+            benchmark_id,
+            github,
+            prepared=prepared,
+            budget=budget,
         )
 
 
@@ -456,6 +471,7 @@ async def _list_prompts(
     github: GithubApp,
     *,
     prepared: RepoRead | None = None,
+    budget: ManifestReadBudget | None = None,
 ) -> tuple[PromptListingRead, PromptSourceIdentity]:
     """Collect a complete prompt selection under the caller's listing admission."""
     if prepared is None:
@@ -487,7 +503,9 @@ async def _list_prompts(
     templates = [_file_read(e, edits) for e in template_files(repo.tree, repo.prompts)]
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
-    tasks = await list_prompt_tasks(session, storage, principal, base, drafts)
+    tasks = await list_prompt_tasks(
+        session, storage, principal, base, drafts, budget=budget
+    )
     view = await read_view(session, principal, benchmark_id)
     view.open_paths = effective_prompt_paths(
         view,
@@ -600,12 +618,21 @@ async def save_view(
 
 
 async def _base_text(
-    storage: ObjectStorage, task: Task, path: str = INSTRUCTION_FILE
+    storage: ObjectStorage,
+    task: Task,
+    path: str = INSTRUCTION_FILE,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> str:
     """A task version's committed instruction."""
     if task.archive_digest is None:
         raise WorkspaceRefused(f"task {task.task_id} has no stored bundle")
     with _authoring_refusals():
+        if budget is not None:
+            entries = (await budget.read(storage, [task.archive_digest]))[
+                task.archive_digest
+            ]
+            return (await read_manifest_file(storage, entries, path)).content
         return await read_bundle_text(storage, task.archive_digest, path)
 
 
@@ -617,6 +644,8 @@ async def instruction_text(
     folder: str,
     task_id: UUID,
     path: str = INSTRUCTION_FILE,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> str:
     """The task's instruction as the workspace has it: the draft's, else committed."""
     row = None
@@ -625,10 +654,12 @@ async def instruction_text(
     if row is not None:
         with _authoring_refusals():
             file = await read_draft_file(
-                session, storage, principal, row.draft_id, path
+                session, storage, principal, row.draft_id, path, budget=budget
             )
         return file.content
-    return await _base_text(storage, await session.get_one(Task, task_id), path)
+    return await _base_text(
+        storage, await session.get_one(Task, task_id), path, budget=budget
+    )
 
 
 async def _set_instruction(
@@ -860,14 +891,19 @@ async def read_prompt_file(
     *,
     prepared: RepoPrompts | None = None,
     committed_blobs: Mapping[str, StoredObject] | None = None,
+    budget: ManifestReadBudget | None = None,
 ) -> AsyncIterator[bytes]:
     """Read current edits or committed bytes from an authorized repository.
     Detached approvals supply verified blobs instead of streaming them from GitHub."""
     base = await load_base(session, principal, benchmark_id)
-    task = await instruction_location(session, storage, principal, base, path)
+    task = await instruction_location(
+        session, storage, principal, base, path, budget=budget
+    )
     if task is not None:
         workspace = await synchronize_workspace(session, storage, principal, base)
-        text = await instruction_text(session, storage, principal, workspace, *task)
+        text = await instruction_text(
+            session, storage, principal, workspace, *task, budget=budget
+        )
         return _once(text.encode())
     repo = prepared or await open_repo(session, base, github)
     entry = repo.files().get(path)

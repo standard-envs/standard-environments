@@ -9,6 +9,7 @@ import {
   clearPromptPicks,
   discardPromptFile,
   editInstructions,
+  hasDeclaredRootInstruction,
   PromptFileNotText,
   savePromptFile,
   savePromptPicks,
@@ -117,6 +118,9 @@ function BenchmarkPromptsWorkspace({
   ) : null;
   if (!listing.data) return failed;
   const data = listing.data;
+  const bulkTaskIds = new Set(
+    data.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
+  );
   const editorPaths = [...new Set([...open, ...dirty])];
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
@@ -126,6 +130,7 @@ function BenchmarkPromptsWorkspace({
   };
   /** Adds or removes a task from the bulk edit's selection. */
   const toggleSelected = (taskId: string) => {
+    if (!bulkTaskIds.has(taskId)) return;
     touchView();
     setSelected((ids) => {
       const next = new Set(ids);
@@ -133,10 +138,10 @@ function BenchmarkPromptsWorkspace({
       return next;
     });
   };
-  /** Ticks every listed task for the bulk edit, or clears them all. */
+  /** Ticks every task with a declared root instruction, or clears them all. */
   const selectAllTasks = (ticked: boolean) => {
     touchView();
-    setSelected(new Set(ticked ? (listing.data?.tasks ?? []).map(/** The task's id. */ (task) => task.taskId) : []));
+    setSelected(new Set(ticked ? bulkTaskIds : []));
   };
 
   return (
@@ -177,6 +182,7 @@ function BenchmarkPromptsWorkspace({
           listing={data}
           open={open}
           selected={selected}
+          bulkTaskIds={bulkTaskIds}
           onToggleOpen={toggleOpen}
           onToggleSelected={toggleSelected}
           onSelectAll={selectAllTasks}
@@ -215,7 +221,7 @@ function BenchmarkPromptsWorkspace({
           <BulkInstructionBar
             benchmarkId={benchmarkId}
             devUserId={devUserId}
-            tasks={data.tasks.filter((task) => selected.has(task.taskId))}
+            tasks={data.tasks.filter((task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId))}
             onOpen={(path) => {
               touchView();
               setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]));
@@ -250,6 +256,7 @@ function PromptTree({
   listing,
   open,
   selected,
+  bulkTaskIds,
   onToggleOpen,
   onToggleSelected,
   onSelectAll,
@@ -257,13 +264,17 @@ function PromptTree({
   readonly listing: PromptListing;
   readonly open: readonly string[];
   readonly selected: ReadonlySet<string>;
+  readonly bulkTaskIds: ReadonlySet<string>;
   readonly onToggleOpen: (path: string) => void;
   readonly onToggleSelected: (taskId: string) => void;
   readonly onSelectAll: (ticked: boolean) => void;
 }) {
   const total = listing.tasks.length;
-  const ticked = listing.tasks.filter(/** Ticked for the bulk edit. */ (task) => selected.has(task.taskId)).length;
-  const some = ticked > 0 && ticked < total;
+  const selectable = bulkTaskIds.size;
+  const ticked = listing.tasks.filter(
+    /** Ticked for the bulk edit. */ (task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId),
+  ).length;
+  const some = ticked > 0 && ticked < selectable;
   return (
     <nav aria-label="Prompts" className="border-r border-border-soft p-4 text-[13px]">
       {listing.skills.map((skill) => (
@@ -287,25 +298,26 @@ function PromptTree({
           <input
             type="checkbox"
             className="accent-accent"
-            aria-label={`Select all ${total} task instructions`}
-            aria-checked={some ? "mixed" : total > 0 && ticked === total}
+            aria-label={`Select all ${selectable} task instructions`}
+            aria-checked={some ? "mixed" : selectable > 0 && ticked === selectable}
             ref={/** Shows the half-tick, which only the DOM property can set. */ (node) => {
               if (node) node.indeterminate = some;
             }}
-            checked={total > 0 && ticked === total}
-            disabled={total === 0}
-            onChange={/** Ticks every listed task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
+            checked={selectable > 0 && ticked === selectable}
+            disabled={selectable === 0}
+            onChange={/** Ticks every eligible task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
           />
           <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
         </div>
         {listing.tasks.map((task) => (
           <Fragment key={task.taskId}>
-            <div className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
+            <div className={railRow((bulkTaskIds.has(task.taskId) && selected.has(task.taskId)) || open.includes(task.path))}>
               <input
                 type="checkbox"
                 className="accent-accent"
                 aria-label={`Select ${task.name}`}
-                checked={selected.has(task.taskId)}
+                checked={bulkTaskIds.has(task.taskId) && selected.has(task.taskId)}
+                disabled={!bulkTaskIds.has(task.taskId)}
                 onChange={() => onToggleSelected(task.taskId)}
               />
               <span className="min-w-0 flex-1 truncate" title={task.path}>

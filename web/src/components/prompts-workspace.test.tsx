@@ -335,6 +335,102 @@ it("selects every task instruction at once, and clears them the same way", /** H
   await waitFor(/** The server holds none. */ () => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([]));
 });
 
+it("bulk-selects only tasks whose declared instructions include the root path", /** Step-only and undeclared roots cannot reach the root-edit endpoint. */ async () => {
+  const user = userEvent.setup();
+  const stepOnlyId = "fe3d0df0-a129-42a3-9af5-1a6bd25c83bf";
+  const undeclaredRootId = "6c638ca3-890a-48a4-bafd-b504a15684a8";
+  const valid = twoTasks();
+  fixture.state.listing = {
+    ...valid,
+    tasks: [
+      valid.tasks[0],
+      { ...valid.tasks[1], instruction_paths: undefined },
+      {
+        ...valid.tasks[0],
+        task_id: stepOnlyId,
+        name: "dev-contributor/step-only",
+        folder: "evals/tasks/step-only",
+        path: "evals/tasks/step-only/instruction.md",
+        instruction_paths: ["evals/tasks/step-only/steps/review/instruction.md"],
+      },
+      {
+        ...valid.tasks[0],
+        task_id: undeclaredRootId,
+        name: "dev-contributor/undeclared-root",
+        folder: "evals/tasks/undeclared-root",
+        path: "evals/tasks/undeclared-root/instruction.md",
+        instruction_paths: [],
+      },
+    ],
+  };
+  renderWorkspace();
+
+  const stepOnly = await screen.findByRole("checkbox", { name: "Select dev-contributor/step-only" });
+  const undeclaredRoot = screen.getByRole("checkbox", { name: "Select dev-contributor/undeclared-root" });
+  expect(stepOnly).toBeDisabled();
+  expect(undeclaredRoot).toBeDisabled();
+  await user.click(screen.getByRole("checkbox", { name: "Select all 2 task instructions" }));
+
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select all 2 task instructions" })).toBeChecked();
+  expect(stepOnly).not.toBeChecked();
+  expect(undeclaredRoot).not.toBeChecked();
+  await waitFor(() =>
+    expect(new Set(views.get(BENCHMARK)?.selected_task_ids)).toEqual(new Set([TASK, OTHER_TASK])),
+  );
+  expect(screen.getByRole("button", { name: "Edit selected instructions · 2" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Edit selected instructions · 2" }));
+  await user.type(screen.getByRole("textbox", { name: "Replace this text" }), "old text");
+  await user.type(screen.getByRole("textbox", { name: "With" }), "new text");
+  await user.click(screen.getByRole("button", { name: "Apply to 2 tasks" }));
+
+  await waitFor(() =>
+    expect(calls.find((call) => call.url.endsWith("/prompts/instructions"))).toMatchObject({
+      body: JSON.stringify({ op: "replace", task_ids: [TASK, OTHER_TASK], old: "old text", new: "new text" }),
+    }),
+  );
+});
+
+it("prunes persisted bulk selections to tasks with declared root instructions", /** A prior step-only tick cannot enter the root-edit request after reload. */ async () => {
+  const stepOnlyId = "fe3d0df0-a129-42a3-9af5-1a6bd25c83bf";
+  const undeclaredRootId = "6c638ca3-890a-48a4-bafd-b504a15684a8";
+  const valid = twoTasks();
+  fixture.state.listing = {
+    ...valid,
+    tasks: [
+      valid.tasks[0],
+      { ...valid.tasks[1], instruction_paths: undefined },
+      {
+        ...valid.tasks[0],
+        task_id: stepOnlyId,
+        name: "dev-contributor/step-only",
+        folder: "evals/tasks/step-only",
+        path: "evals/tasks/step-only/instruction.md",
+        instruction_paths: ["evals/tasks/step-only/steps/review/instruction.md"],
+      },
+      {
+        ...valid.tasks[0],
+        task_id: undeclaredRootId,
+        name: "dev-contributor/undeclared-root",
+        folder: "evals/tasks/undeclared-root",
+        path: "evals/tasks/undeclared-root/instruction.md",
+        instruction_paths: [],
+      },
+    ],
+  };
+  remember([], BENCHMARK, [TASK, stepOnlyId, undeclaredRootId]);
+  renderWorkspace();
+
+  expect(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/step-only" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/step-only" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/undeclared-root" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/undeclared-root" })).not.toBeChecked();
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([TASK]));
+});
+
 it("sends quick ticks in order, only the latest after the save in flight", async () => {
   const user = userEvent.setup();
   let release: () => void = () => {};

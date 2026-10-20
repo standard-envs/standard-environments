@@ -89,6 +89,11 @@ export interface PromptTask {
   readonly otherChanges: readonly string[];
 }
 
+/** Whether a task declares its root instruction as an executable path. */
+export function hasDeclaredRootInstruction(task: PromptTask): boolean {
+  return task.instructionPaths.includes(task.path);
+}
+
 /** What a benchmark's repository declares as prompts at the imported commit. */
 export interface PromptListing {
   /** The owner picked these prompts; otherwise the repository's ge.toml names them. */

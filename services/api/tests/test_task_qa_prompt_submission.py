@@ -268,7 +268,17 @@ async def test_send_resolves_before_lock_and_rechecks_racing_session_state(
             )
             turn = await submit_message(db, principal, stored, request)
             accepted.append(str(turn.turn_id))
-        return task_qa_proposals.PromptDiscovery([])
+        return task_qa_proposals.PromptDiscovery(
+            [
+                {
+                    "path": path,
+                    "task_id": path.partition("/")[0],
+                    "relative_path": path.partition("/")[2],
+                    "kind": "instruction",
+                }
+                for path in context.get("editable_paths", [])
+            ]
+        )
 
     monkeypatch.setattr(task_qa_proposals, "prompt_context_files", resolve)
     sa.event.listen(engine.sync_engine, "before_cursor_execute", record_lock)
@@ -355,3 +365,81 @@ async def test_task_prompt_validation_cannot_be_bypassed_with_a_client_baseline(
         )
     )
     assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("operation", ["restore", "send"])
+@pytest.mark.parametrize("failure", ["missing", "corrupt", "undeclared"])
+async def test_selected_my_tasks_prompts_are_validated_before_restore_or_send(
+    client, session, bundle_storage, qa, operation, failure
+):
+    """Unavailable or ineligible selected task prompts admit no conversation turn."""
+    row, _ = qa
+    stored = await session.get_one(TaskQaSession, UUID(row["session_id"]))
+    task = await session.get_one(Task, UUID(stored.context["task_ids"][0]))
+    if failure == "missing":
+        bundle_storage._path_for(task.archive_digest).unlink()
+    elif failure == "corrupt":
+        bundle_storage._path_for(task.archive_digest).write_bytes(b"not a manifest")
+    else:
+        stored.context = {
+            **stored.context,
+            "editable_paths": [f"{task.task_id}/tests/run.sh"],
+        }
+    await session.commit()
+    route = f"/task-qa/sessions/{row['session_id']}"
+    if operation == "restore":
+        response = await client.get(route, headers=as_user(ADMIN))
+        assert response.status_code == 200, response.text
+        assert response.json()["prompt_selection_error"] is not None
+    else:
+        response = await client.post(
+            route + "/messages",
+            headers=as_user(ADMIN),
+            json={
+                "request_id": str(uuid4()),
+                "message": "Discuss the selected prompt",
+                "context_revision": row["context_revision"],
+            },
+        )
+        assert response.status_code == (422 if failure == "undeclared" else 409), (
+            response.text
+        )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskQaTurn)
+            .where(TaskQaTurn.session_id == stored.session_id)
+        )
+        == 0
+    )
+    await session.refresh(stored)
+    assert stored.context_revision == row["context_revision"]
+
+
+@pytest.mark.parametrize("operation", ["restore", "send"])
+async def test_empty_my_tasks_prompt_scope_skips_unavailable_bundle(
+    client, session, bundle_storage, qa, operation
+):
+    """A task used only as evidence needs no executable prompt discovery."""
+    row, _ = qa
+    stored = await session.get_one(TaskQaSession, UUID(row["session_id"]))
+    stored.context = {**stored.context, "editable_paths": []}
+    task = await session.get_one(Task, UUID(stored.context["task_ids"][0]))
+    bundle_storage._path_for(task.archive_digest).unlink()
+    await session.commit()
+    route = f"/task-qa/sessions/{row['session_id']}"
+    if operation == "restore":
+        response = await client.get(route, headers=as_user(ADMIN))
+        assert response.status_code == 200, response.text
+        assert response.json()["prompt_selection_error"] is None
+    else:
+        response = await client.post(
+            route + "/messages",
+            headers=as_user(ADMIN),
+            json={
+                "request_id": str(uuid4()),
+                "message": "Discuss the retained evidence",
+                "context_revision": row["context_revision"],
+            },
+        )
+        assert response.status_code == 200, response.text

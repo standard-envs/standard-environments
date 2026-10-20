@@ -93,6 +93,7 @@ covers:
   - "services/api/src/ge_api/services/task_qa_prompt_types.py"
   - "services/api/tests/test_task_qa_runtime_prompt_discovery.py"
   - "services/api/tests/test_task_qa_experiment_discovery.py"
+  - "services/api/tests/test_task_qa_comparison_budget.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_discovery_concurrency.py"
   - "services/api/tests/test_task_qa_prompt_session_concurrency.py"
@@ -415,6 +416,9 @@ share the source lock, so they cannot overtake an admitted mutation.
 Creation and selection updates validate
 editable paths against that same eligible-file listing once in both repository
 benchmarks and My Tasks; a client-supplied baseline grants no file permissions.
+My Tasks restoration and new sends also discover and validate every nonempty prompt
+scope. Missing or corrupt bundles preserve history with a selection error and refuse
+a new turn; an empty prompt scope skips that discovery.
 The latest prompt selection is applied only to the new turn's snapshot; sends
 leave the stored session context and its revision unchanged. Restoration retains
 the existing short session lock so history and its SSE cursor stay consistent.
@@ -667,6 +671,15 @@ Before publishing comparison metadata it reacquires and refreshes the conversati
 proposal and source/import locks, rejecting changed scope, candidate, import or picks.
 It commits completed overlay cache writes before reacquiring those locks; refused
 publication can retain cached overlays but saves no comparison metadata.
+Repository and collection comparisons keep the original discovery cache and one
+128 MiB allowance for manifests and task.toml files through later listings, current
+prompt checks, draft validation and displayed diffs. Each manifest or task.toml
+object is transferred once; a new draft revision consumes the remaining allowance.
+Capacity exhaustion
+returns 409 without saving comparison metadata. Current draft pointers are read
+again; instruction contents retain their separate 2 MiB per-file cap.
+The comparison read allowance excludes the existing import-rebase authoring writes;
+that separate migration path keeps its existing readers.
 An approval regression returns mismatched blob bytes and checks the exact refusal
 and unchanged proposal, workspace files and events; removing the hash check fails it.
 A changed conversation or displayed candidate returns 409, and a repeated approved

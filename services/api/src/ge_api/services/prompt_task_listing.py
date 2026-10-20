@@ -198,6 +198,8 @@ async def instruction_location(
     principal: Principal,
     base: WorkspaceBase,
     path: str,
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> tuple[str, UUID, str] | None:
     """The folder and task id when *path* is an imported task's instruction file."""
     folder, _, name = path.rpartition("/")
@@ -207,9 +209,11 @@ async def instruction_location(
         relative = path.removeprefix(found + "/")
         if path.startswith(found + "/") and is_instruction_path(relative):
             manifests = await read_visible_task_manifests(
-                session, storage, principal, [task_id]
+                session, storage, principal, [task_id], budget=budget
             )
-            if relative not in await instruction_paths(storage, manifests[task_id]):
+            if relative not in await instruction_paths(
+                storage, manifests[task_id], budget=budget
+            ):
                 raise WorkspaceInvalid(
                     f"{path} is not an instruction this task declares"
                 )
@@ -223,6 +227,8 @@ async def list_prompt_tasks(
     principal: Principal,
     base: WorkspaceBase,
     drafts: dict[str, PromptWorkspaceDraft],
+    *,
+    budget: ManifestReadBudget | None = None,
 ) -> list[PromptTaskRead]:
     """List authorized instructions within one shared base/draft manifest budget."""
     members = await task_rows(
@@ -233,7 +239,9 @@ async def list_prompt_tasks(
             "Task manifest listing exceeds synchronous capacity "
             f"({listing_limits.MAX_TASK_MANIFESTS} tasks); use a smaller benchmark"
         )
-    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
+    budget = budget or ManifestReadBudget(
+        remaining=listing_limits.MAX_MANIFEST_READ_BYTES
+    )
     draft_ids = [drafts[row[0]].draft_id for row in members if row[0] in drafts]
     revisions = {
         draft_id: (revision_id, digest)
