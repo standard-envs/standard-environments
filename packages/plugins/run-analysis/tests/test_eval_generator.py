@@ -426,6 +426,8 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
         (_row("own", "analysis", 1.0, source="n").replace('type = "binary"', 'type = "rubirc"'), "rubirc"),
         (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = "low"\n', "levels 'low' is not a list"),
         (_row("own", "analysis", 1.0, source="n").replace('description = "x"', "description = 3"), "description"),
+        (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = ["only one"]\n', "Reward Kit"),
+        (_row('"own row"', "analysis", 1.0, source="n"), "Reward Kit"),
     ],
 )
 def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: str, message: str) -> None:

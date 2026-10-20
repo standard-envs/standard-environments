@@ -154,6 +154,22 @@ def check_row(name: str, row: dict, dimensions: set[str]) -> None:
         raise GenerationError(f"criterion {name}: levels must be a list of level descriptions")
     if (row["type"] == "rubric") != bool(levels):
         raise GenerationError(f"criterion {name}: a rubric row needs levels, a binary row none")
+    reward_kit_criterion(name, row)
+
+
+def reward_kit_criterion(name: str, row: dict) -> None:
+    """Load the row's `[[criterion]]` table, as written into its judge TOML, with Reward Kit's
+    own loader, so a row it would refuse at grading time is refused here instead."""
+    from rewardkit.models import JudgeTomlConfig
+    from rewardkit.runner import _build_criteria_from_toml
+
+    table = "\n".join(_criterion(name, row["description"], kind=row["type"], weight=abs(row["weight"]),
+                                 levels=row.get("levels")))  # fmt: skip
+    try:
+        config = JudgeTomlConfig.model_validate(tomllib.loads(table))
+        _build_criteria_from_toml(config.criterion, Path(f"{name}.toml"))
+    except (ValueError, tomllib.TOMLDecodeError) as exc:
+        raise GenerationError(f"criterion {name}: Reward Kit cannot load it: {exc}") from exc
 
 
 def load_criteria(bundle: dict, path: Path = RUBRIC / "criteria.toml") -> dict[str, dict]:
