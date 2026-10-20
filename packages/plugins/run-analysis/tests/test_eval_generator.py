@@ -379,6 +379,15 @@ def test_a_brief_check_scores_only_its_own_tasks_and_never_an_empty_brief(tmp_pa
     assert json.loads((logs / "reward.json").read_text()) == {"reward": reward}
 
 
+def test_a_helper_step_finishes_its_own_pending_tasks_before_its_reports(tmp_path: Path) -> None:
+    """Review (Codex, PR 1129): the skill resumes a helper that stops early, so each helper step runs
+    the check and finishes its brief's leftovers, and only then writes its groups' reports."""
+    case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    text = (tmp_path / "tasks" / "c" / "steps" / "helper-2" / "instruction.md").read_text()
+    assert "ra_check.py" in text and text.index("ra_check.py") < text.index("ra_report.py groups")
+
+
 def test_a_brief_name_that_is_not_its_helpers_is_refused() -> None:
     """Review (Actions, PR 1129): a brief name reaches a step's commands, so one that is not
     `helper-<n>.md` for its own position (a path, another helper's) stops generation."""

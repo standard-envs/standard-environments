@@ -34,8 +34,9 @@ SCOPE_ONE_JOB = (
     " reasoning effort, harness, prompt caching) and its `change` cites the cost, token or time number"
     " from the facts it rests on."
 )
-#: Most helper agents one analysis starts, the principal's number (2026-10-20): a larger run gives
-#: each helper more tasks, never more helpers.
+#: Most helper agents one analysis starts: a larger run gives each helper more tasks, never more
+#: helpers. Review note (PR 1129): the source stays named because a cap must carry its reason beside
+#: it, and this one is the principal's number (2026-10-20), not a measurement.
 MAX_HELPERS = 6
 #: Fewest tasks a helper is given, so a small run is not cut thin: the principal asked for "say 3 or
 #: 4" helpers on a 10-task group (2026-10-20), and 10 // 3 is 3.
@@ -281,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     weights = {task_id: len(run.by_task[task_id]) for task_id in todo}
     shares = share(todo, weights, helper_count(len(todo))) if todo else []
     single_job = ra_common.single_task(run.index)
-    group_agents = [
+    groups = [
         c
         for c, task_ids in run.capabilities().items()
         if set(todo) & set(task_ids) or (not single_job and c in run.reported() and not run.group_reusable(c))
@@ -316,11 +317,11 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
     if not single_job:
-        for capability in group_agents:
+        for capability in groups:
             if not helpers:  # only stale reports: one helper writes them, with no task to analyze
                 helpers.append({"brief": None, "tasks": 0, "attempts": 0, "capabilities": [], "reports": []})
             helpers[last_holder.get(capability, len(helpers) - 1)]["reports"].append(capability)
-    master_agents = 0 if single_job else int(bool(group_agents) or not run.master_reusable())
+    master_agents = 0 if single_job else int(bool(groups) or not run.master_reusable())
     ran = [task_id for task_id, executions in run.by_task.items() if executions]
     files = [e["files"] for e in run.index["executions"]]
     plan = {
@@ -333,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         "executions": len(run.index["executions"]),
         "downloaded_files": sum(f["count"] for f in files),
         "downloaded_bytes": sum(f["bytes"] for f in files),
-        "groups": group_agents,
+        "groups": groups,
         "helpers": helpers,
         "briefs": briefs,
     }
@@ -342,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         plan,
         args.json,
         [f"{name}: {value}" for name, value in plan.items() if name not in ("briefs", "groups", "helpers")]
-        + [f"group: {c}" for c in group_agents]
+        + [f"group: {c}" for c in groups]
         + briefs,
     )
     return EXIT_OK

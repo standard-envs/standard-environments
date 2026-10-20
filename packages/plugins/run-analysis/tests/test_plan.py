@@ -143,8 +143,8 @@ def test_a_groups_tasks_stay_together_in_name_order_in_one_helpers_brief(api, ou
 
 
 def test_pending_tasks_are_shared_evenly_by_attempts_among_at_most_max_helpers(api, out, capsys, monkeypatch):
-    """Principal, 2026-10-20: at most 6 helpers per analysis, each a fair share of the attempts; a
-    run larger than that gives each helper more tasks, never more helpers."""
+    """At most MAX_HELPERS helpers per analysis, each a fair share of the attempts; a larger run
+    gives each helper more tasks, never more helpers."""
     index = fetch(out, EARLY, RERUN)
     monkeypatch.setattr(ra_plan, "MAX_HELPERS", 2)
     monkeypatch.setattr(ra_plan, "MIN_TASKS_PER_HELPER", 1)

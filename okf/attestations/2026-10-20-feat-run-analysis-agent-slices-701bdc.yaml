@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read both notes against ra_plan.helper_count/share/main, SKILL.md step 4 and generate.steps/step_instruction/helper_check_sh on this branch; did not re-read sections unrelated to planning or eval steps."
   details: "Helpers replace the 12-task slices: one per 3 pending tasks up to 6, even shares by attempt count, the helper holding a group's last task writes its reports, a stopped helper is resumed; eval steps are helper-<n> plus master."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/feat-run-analysis-agent-slices"
+  at: "2026-10-20T23:00:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plan.json contract and helper-step bullet against snapshot.PLAN_FIELDS, generate.steps and step_instruction on this branch."
+  details: "plan.json contract names helpers and helper_agents; each helper step runs ra_check until its brief has no pending task before its reports."

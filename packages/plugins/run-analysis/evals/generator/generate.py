@@ -454,10 +454,13 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
     else:
         lines = [f"Analyze your share of a benchmark run's tasks {where}. The run is fetched and",
                  f"planned in `{out}`.", "",
-                 f"1. Read `{out}/briefs/{step['brief']}` and do exactly what it says."]  # fmt: skip
+                 f"1. Read `{out}/briefs/{step['brief']}` and do exactly what it says.",
+                 f"2. Run `python3 {s}/ra_check.py --out {out} --json`. If a task in your brief still",
+                 "   lacks a valid analysis, write or fix it as the brief says and run the check again;",
+                 "   stop when a pass writes nothing new."]  # fmt: skip
         if last:
-            lines.append(f"2. Run `{finish}`, which writes `results.csv`.")
-        for number, c in enumerate(step["reports"], 2):
+            lines.append(f"3. Run `{finish}`, which writes `results.csv`.")
+        for number, c in enumerate(step["reports"], 3):
             lines += [f"{number}. Run `python3 {s}/ra_report.py groups --out {out} --capability {c} --json`. If it",
                       "   returns a brief, read it and do exactly what it says."]  # fmt: skip
     return "\n".join([*lines, "", RULES.format(out=out)]) + "\n"
