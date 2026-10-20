@@ -1727,7 +1727,7 @@ it("says the delete failed for runs whose cleanup failed", async () => {
 
 
 // Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
-it("loads Leaderboard lazily after Task QA and mirrors its tab in the URL", async () => {
+it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", async () => {
   serve([member(1)]);
   identityStore.setIdentity(identityStore.PRESETS.admin);
   const fetchLeaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
@@ -1736,7 +1736,8 @@ it("loads Leaderboard lazily after Task QA and mirrors its tab in the URL", asyn
   renderDetail();
   const tab = await screen.findByRole("tab", { name: "Leaderboard" });
   const tabs = screen.getAllByRole("tab").map((item) => item.textContent);
-  expect(tabs.indexOf("Leaderboard")).toBe(tabs.indexOf("Task QA") + 1);
+  expect(tabs[0]).toMatch(/^Tasks/);
+  expect(tabs[1]).toBe("Leaderboard");
   expect(fetchLeaderboard).not.toHaveBeenCalled();
   await userEvent.setup().click(tab);
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();

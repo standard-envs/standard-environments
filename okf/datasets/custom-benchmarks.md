@@ -879,7 +879,8 @@ is refused instead of shrinking its required task set or disclosing private IDs.
 Group edits never change task membership, launches, grades, trials or retained files.
 
 
-The Leaderboard tab after Task QA uses the prepared Zero page when ready, otherwise
+The Leaderboard tab, second after Tasks since 2026-10-20 (then Runs, Analyze, Run scores,
+Prompts and Task QA), uses the prepared Zero page when ready, otherwise
 `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
 for the selected tasks under an identical evaluation configuration. Exact-version

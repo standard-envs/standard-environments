@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/benchmark-tab-order-model-cell"
+  at: "2026-10-20T20:55:29Z"
+  kind: reread
+  status: pass
+  method: "Read the Leaderboard tab paragraph against the tab list in web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx; did not re-read the rest of the note."
+  details: "Tab order (2026-10-20): Leaderboard now sits second, after Tasks, then Runs, Analyze, Run scores, Prompts and Task QA."
