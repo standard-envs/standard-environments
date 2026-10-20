@@ -905,11 +905,19 @@ def test_web_stages_zero_sources_required_by_client_and_route_tests(
                     target.with_suffix(suffix)
                     for suffix in (".ts", ".tsx", ".js", ".jsx")
                 ]
+                + [
+                    target / f"index{suffix}"
+                    for suffix in (".ts", ".tsx", ".js", ".jsx")
+                ]
             )
             resolved = next(
                 (candidate for candidate in candidates if candidate.is_file()), None
             )
             if resolved is None:
+                assert not (
+                    target.is_relative_to(zero_src)
+                    or target in {authorize_dir / "route", authorize_dir / "route.ts"}
+                ), f"unresolved in-scope Zero import: {source}: {specifier}"
                 continue
             if (
                 resolved.is_relative_to(zero_src)
