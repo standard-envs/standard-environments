@@ -1,0 +1,213 @@
+"""Project imported members and draft instructions into prompt listing rows."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Row
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api import prompt_listing_limits as listing_limits
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    DraftRevision,
+    PromptWorkspace,
+    PromptWorkspaceDraft,
+    RepoImportTask,
+    Task,
+    TaskDraft,
+)
+from ge_api.prompt_workspace_schemas import PromptTaskRead
+from ge_api.services.prompt_discovery import WorkspaceBase
+from ge_api.services.task_tree import (
+    ManifestReadBudget,
+    TaskTreeUnavailable,
+    read_visible_task_manifests,
+)
+from ge_core.bundle import bundle_entries, is_instruction_path
+from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+#: The file every task folder keeps its instruction in.
+INSTRUCTION_FILE = "instruction.md"
+
+
+async def workspace_drafts(
+    session: AsyncSession, workspace: PromptWorkspace | None
+) -> list[PromptWorkspaceDraft]:
+    """The tasks whose instruction the workspace edited, by folder."""
+    if workspace is None:
+        return []
+    rows = await session.scalars(
+        sa.select(PromptWorkspaceDraft)
+        .where(PromptWorkspaceDraft.workspace_id == workspace.workspace_id)
+        .order_by(PromptWorkspaceDraft.path)
+    )
+    return list(rows)
+
+
+async def task_rows(
+    session: AsyncSession, base: WorkspaceBase, *, limit: int | None = None
+) -> Sequence[Row[tuple[str, UUID, str, str]]]:
+    """The benchmark's members that the imported commit's folders became, by folder."""
+    return (
+        await session.execute(
+            sa.select(RepoImportTask.path, Task.task_id, Task.org, Task.name)
+            .join(Task, Task.task_id == RepoImportTask.task_id)
+            .join(
+                CustomBenchmarkTask,
+                sa.and_(
+                    CustomBenchmarkTask.task_id == Task.task_id,
+                    CustomBenchmarkTask.benchmark_id == base.benchmark.benchmark_id,
+                ),
+            )
+            .where(
+                RepoImportTask.import_id == base.imported.import_id,
+                RepoImportTask.state == "done",
+            )
+            .order_by(RepoImportTask.path)
+            .limit(limit)
+        )
+    ).all()
+
+
+async def inspect_task_draft(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task_id: UUID,
+    draft_id: UUID,
+    *,
+    base_entries: tuple[LayerEntry, ...] | None = None,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[UUID, list[str]]:
+    """A draft's current revision, and the files besides the instruction where its
+    bundle differs from its task's."""
+    revision_id, changed = await task_draft_changes(
+        session, storage, task_id, draft_id, base_entries=base_entries, budget=budget
+    )
+    # Keep the public non-root file list; QA recognizes step instructions itself.
+    return revision_id, [path for path in changed if path != INSTRUCTION_FILE]
+
+
+async def task_draft_changes(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task_id: UUID,
+    draft_id: UUID,
+    *,
+    base_entries: tuple[LayerEntry, ...] | None = None,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[UUID, list[str]]:
+    """A draft's current revision and every changed file in its task bundle."""
+    draft = await session.get(TaskDraft, draft_id)
+    task = await session.get(Task, task_id)
+    assert draft is not None and task is not None and task.archive_digest is not None
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    assert revision is not None
+    if base_entries is None:
+        base_entries = await bundle_entries(storage, task.archive_digest)
+    revised = (
+        (await budget.read(storage, [revision.manifest_digest]))[
+            revision.manifest_digest
+        ]
+        if budget is not None
+        else await bundle_entries(storage, revision.manifest_digest)
+    )
+    before = {entry.path: entry for entry in base_entries}
+    after = {entry.path: entry for entry in revised}
+    changed = sorted(
+        path
+        for path in before.keys() | after.keys()
+        if before.get(path) != after.get(path)
+        and not (before.get(path) or after[path]).directory
+    )
+    return revision.revision_id, changed
+
+
+async def _task_read(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    folder: str,
+    task_id: UUID,
+    name: str,
+    drafts: dict[str, PromptWorkspaceDraft],
+    entries: tuple[LayerEntry, ...],
+    budget: ManifestReadBudget,
+) -> PromptTaskRead:
+    """One member's listing row, with its draft's revision and other changes."""
+    row = drafts.get(folder)
+    revision_id, other_changes = (
+        await inspect_task_draft(
+            session, storage, task_id, row.draft_id, base_entries=entries, budget=budget
+        )
+        if row is not None
+        else (None, [])
+    )
+    instruction_paths = sorted(
+        f"{folder}/{entry.path}"
+        for entry in entries
+        if not entry.directory and is_instruction_path(entry.path)
+    )
+    return PromptTaskRead(
+        task_id=task_id,
+        name=name,
+        folder=folder,
+        path=f"{folder}/{INSTRUCTION_FILE}",
+        instruction_paths=instruction_paths,
+        edited=row is not None,
+        draft_id=row.draft_id if row is not None else None,
+        revision_id=revision_id,
+        other_changes=other_changes,
+    )
+
+
+async def instruction_location(
+    session: AsyncSession, base: WorkspaceBase, path: str
+) -> tuple[str, UUID, str] | None:
+    """The folder and task id when *path* is an imported task's instruction file."""
+    folder, _, name = path.rpartition("/")
+    if name != INSTRUCTION_FILE:
+        return None
+    for found, task_id, _, _ in await task_rows(session, base):
+        relative = path.removeprefix(found + "/")
+        if path.startswith(found + "/") and is_instruction_path(relative):
+            return found, task_id, relative
+    return None
+
+
+async def list_prompt_tasks(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    base: WorkspaceBase,
+    drafts: dict[str, PromptWorkspaceDraft],
+) -> list[PromptTaskRead]:
+    """List authorized instructions within one shared base/draft manifest budget."""
+    members = await task_rows(
+        session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
+    )
+    if len(members) > listing_limits.MAX_TASK_MANIFESTS:
+        raise TaskTreeUnavailable(
+            "Task manifest listing exceeds synchronous capacity "
+            f"({listing_limits.MAX_TASK_MANIFESTS} tasks); use a smaller benchmark"
+        )
+    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
+    manifests = await read_visible_task_manifests(
+        session, storage, principal, [row[1] for row in members], budget=budget
+    )
+    return [
+        await _task_read(
+            session,
+            storage,
+            folder,
+            task_id,
+            f"{org}/{name}",
+            drafts,
+            manifests[task_id],
+            budget,
+        )
+        for folder, task_id, org, name in members
+    ]

@@ -17,7 +17,7 @@ from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.task_qa_proposals import PromptDiscovery
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ class ApprovalInputs:
     state: str
     discovery: PromptDiscovery
     prepared: workspace.RepoRead | None
-    committed_blobs: dict[str, bytes]
+    committed_blobs: dict[str, StoredObject]
 
 
 def approval_state(row: TaskQaSession, proposal: TaskQaProposal) -> str:
@@ -63,7 +63,7 @@ async def prepare_approval_inputs(
     source = await proposals.prepare_prompt_sources(db, principal, row)
     await db.commit()
     prepared = await proposals.fetch_prompt_sources(source, github)
-    blobs: dict[str, bytes] = {}
+    blobs: dict[str, StoredObject] = {}
     remote: list[tuple[str, str]] = []
     try:
         discovery = await proposals.discover_prompt_files(
@@ -86,17 +86,18 @@ async def prepare_approval_inputs(
     if prepared is not None:
         assert github is not None
         for path, sha in remote:
-            data = b""
+            if sha in blobs:
+                continue
+            data = bytearray()
             async for chunk in github.blob(prepared.token, prepared.full_name, sha):
-                data += chunk
-                if len(data) > MAX_FILE_BYTES:
+                if len(data) + len(chunk) > MAX_FILE_BYTES:
                     raise HTTPException(413, "Prompt exceeds 2 MiB")
-            actual = hashlib.sha1(
-                b"blob %d\0" % len(data) + data, usedforsecurity=False
-            ).hexdigest()
-            if actual != sha:
+                data.extend(chunk)
+            actual = hashlib.sha1(b"blob %d\0" % len(data), usedforsecurity=False)
+            actual.update(data)
+            if actual.hexdigest() != sha:
                 raise workspace.WorkspaceRefused(
                     f"Prepared prompt base changed: {path}"
                 )
-            blobs[sha] = data
+            blobs[sha] = await storage.put_bytes(bytes(data))
     return ApprovalInputs(state, discovery, prepared, blobs)

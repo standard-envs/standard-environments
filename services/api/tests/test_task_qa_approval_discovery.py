@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -31,6 +33,11 @@ from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaProposal, TaskQaSession
 from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.routers import task_qa_sessions as routes
 from ge_api.services import prompt_workspaces as workspace
+from ge_api.services import task_qa_approval as approval
+from ge_api.services import task_qa_proposals as proposals
+from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_core.ports.storage import StoredObject
+from ge_core.storage_stream import stored_chunks
 
 
 @pytest.fixture
@@ -146,6 +153,8 @@ async def test_approval_refuses_github_blob_with_mismatched_git_sha(
             )
 
     before = await snapshot()
+    stored = AsyncMock(wraps=bundle_storage.put_bytes)
+    monkeypatch.setattr(bundle_storage, "put_bytes", stored)
     async with factory() as db:
         with pytest.raises(workspace.WorkspaceRefused) as error:
             await routes.approve(
@@ -162,6 +171,7 @@ async def test_approval_refuses_github_blob_with_mismatched_git_sha(
     assert len(observed) == 1
     assert observed[0].endswith(expected_sha)
     assert await snapshot() == before
+    assert all(call.args[0] != wrong for call in stored.call_args_list)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -469,3 +479,101 @@ async def test_approval_rechecks_instruction_draft_after_detached_fetch(
             if not pending.done():
                 pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize("count,size", [(200, 2048), (3, MAX_FILE_BYTES)])
+async def test_approval_retains_cas_references_for_verified_bases(
+    isolated_engine, bundle_storage, approval_candidate, monkeypatch, count, size
+):
+    """Keep allowed multi-file bases in CAS and fetch repeated Git SHAs only once."""
+    _, row, _, principal, proposal_id = approval_candidate
+    entries = []
+    for index in range(count):
+        data = bytes([index // 2]) * size
+        sha = hashlib.sha1(
+            b"blob %d\0" % size + data, usedforsecurity=False
+        ).hexdigest()
+        entries.append(SimpleNamespace(path=f"skills/{index}.md", sha=sha))
+    prepared = SimpleNamespace(
+        token="token", full_name="owner/repo", reports=[SimpleNamespace(tree=entries)]
+    )
+    discovery = proposals.PromptDiscovery(
+        [{"path": entry.path, "kind": "skill"} for entry in entries]
+    )
+    monkeypatch.setattr(proposals, "prepare_prompt_sources", AsyncMock())
+    monkeypatch.setattr(
+        proposals, "fetch_prompt_sources", AsyncMock(return_value=prepared)
+    )
+    monkeypatch.setattr(
+        proposals, "discover_prompt_files", AsyncMock(return_value=discovery)
+    )
+    fetched = []
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as db:
+        chat = await db.get_one(TaskQaSession, UUID(row["session_id"]))
+        proposal = await db.get_one(TaskQaProposal, proposal_id)
+        template = proposal.changes[0]
+        proposal.changes = [
+            {
+                **template,
+                "path": entry.path,
+                "target": {**template["target"], "path": entry.path},
+            }
+            for entry in entries
+        ]
+
+        async def blob(token, full_name, sha):
+            """Generate each remote base without retaining a second copy in the test."""
+            assert not db.in_transaction()
+            fetched.append(sha)
+            index = next(i for i, entry in enumerate(entries) if entry.sha == sha)
+            yield bytes([index // 2]) * size
+
+        inputs = await approval.prepare_approval_inputs(
+            db, bundle_storage, principal, SimpleNamespace(blob=blob), chat, proposal
+        )
+        assert not db.in_transaction()
+    expected = {entry.sha for entry in entries}
+    assert set(inputs.committed_blobs) == expected
+    assert all(
+        isinstance(value, StoredObject) for value in inputs.committed_blobs.values()
+    )
+    assert len(fetched) == len(expected)
+    for index, entry in enumerate(entries):
+        stored = inputs.committed_blobs[entry.sha]
+        assert stored.size_bytes == size
+        data = b"".join(
+            [
+                chunk
+                async for chunk in stored_chunks(bundle_storage, stored.digest, size)
+            ]
+        )
+        assert data == bytes([index // 2]) * size
+
+
+async def test_approval_refuses_oversized_blob_before_cas_storage(
+    isolated_engine, bundle_storage, api_app, approval_candidate, monkeypatch
+):
+    """Refuse a remote file over the existing 2 MiB cap before publishing its bytes."""
+    _, row, _, principal, proposal_id = approval_candidate
+    stored = AsyncMock(wraps=bundle_storage.put_bytes)
+    monkeypatch.setattr(bundle_storage, "put_bytes", stored)
+
+    async def blob(token, full_name, sha):
+        """Send a valid-size prefix followed by the byte that exceeds the cap."""
+        yield b"x" * MAX_FILE_BYTES
+        yield b"x"
+
+    monkeypatch.setattr(api_app.state.github_app, "blob", blob)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as db:
+        chat = await db.get_one(TaskQaSession, UUID(row["session_id"]))
+        proposal = await db.get_one(TaskQaProposal, proposal_id)
+        with pytest.raises(HTTPException) as error:
+            await approval.prepare_approval_inputs(
+                db, bundle_storage, principal, api_app.state.github_app, chat, proposal
+            )
+        assert error.value.status_code == 413
+        assert error.value.detail == "Prompt exceeds 2 MiB"
+        assert not db.in_transaction()
+    stored.assert_not_called()

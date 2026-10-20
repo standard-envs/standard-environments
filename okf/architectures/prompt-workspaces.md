@@ -7,6 +7,7 @@ tags: [repo-sources, custom-benchmark, authoring, skill-overlay]
 sources:
   - resource: "services/api/src/ge_api/services/prompt_discovery.py"
   - resource: "services/api/src/ge_api/services/prompt_workspaces.py"
+  - resource: "services/api/src/ge_api/services/prompt_task_listing.py"
   - resource: "services/api/src/ge_api/routers/prompt_workspaces.py"
   - resource: "web/src/components/prompts-workspace.tsx"
 verified:
@@ -28,6 +29,7 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/prompt_discovery.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/services/prompt_task_listing.py"
   - "services/api/src/ge_api/prompt_listing_limits.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
@@ -113,7 +115,8 @@ would each enforce their own limits.
 Listing refuses with 409 above 1,000 member tasks, including members that share a
 manifest, or 128 MiB plus eight probe bytes of aggregate manifest transfer. The
 member query reads at most 1,001 rows to detect excess before authorizing or reading
-manifest objects. The prompt listing service owns these limits and always passes its
+manifest objects. The `prompt_task_listing.py` service owns member enumeration,
+instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader
 has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
 Unique digests are fetched once, at most eight at a time, and each
@@ -304,8 +307,9 @@ Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
 and sanitized 502 transport errors; neither router imports the other.
 
 Task QA uses the public `synchronize_workspace` and `inspect_task_draft` service
-operations for import rebasing and revision/change inspection. Workspace routes
-use those same operations; synchronization and file comparison remain in one place.
+operations for import rebasing and revision/change inspection. Draft inspection
+lives in `prompt_task_listing.py`; `prompt_workspaces.py` retains its public import.
+Workspace routes use the same synchronization and file comparison operations.
 Refinement provenance snapshots also synchronize through this public operation.
 Reviewed skill handoffs batch declared file edits from the authorized repository
 snapshot while keeping the workspace lock through validation and persistence.

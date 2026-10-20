@@ -623,8 +623,14 @@ conversation scope and the displayed candidate again. Under the source/import lo
 it revalidates the repository inputs and binds one authorized repository for all
 file reads and saves. The source/import/view/workspace locks remain held through
 current root and selection checks, digest checks, every candidate write and the event.
-Prepared skill bases are keyed by their verified Git blob SHA at the imported commit;
-current workspace edits and instruction drafts are read again under those locks.
+Prepared skill bases are verified against their Git blob SHA at the imported commit,
+then stored in CAS one file at a time. Approval retains only CAS references keyed
+by Git SHA, fetches each distinct SHA once, and reads one base during each digest
+comparison. The existing 200-file selection and 2 MiB per-file limits are unchanged;
+stream accumulation rejects an oversized chunk before copying it. Unreferenced CAS
+objects may remain after refused approval, but no approval metadata is saved before
+final apply. Current workspace edits and instruction drafts are read again under
+the approval locks.
 An approval regression returns mismatched blob bytes and checks the exact refusal
 and unchanged proposal, workspace files and events; removing the hash check fails it.
 A changed conversation or displayed candidate returns 409, and a repeated approved

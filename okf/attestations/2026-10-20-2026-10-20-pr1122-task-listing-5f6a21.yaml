@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1122-task-listing"
+  at: "2026-10-20T16:44:30Z"
+  kind: reread
+  status: pass
+  method: "Read the listing limits, task visibility, shared base/draft manifest cache, instruction projection and public draft inspection paragraphs against prompt_task_listing.py, prompt_workspaces.py and task_tree.py. Compared six moved function ASTs and bounded listing orchestration with the pre-extraction snapshot; prompt schema source is unchanged. Other architecture sections were not reread."
+  details: "Extracted member enumeration, workspace draft reads, bounded task listing, instruction path projection and draft change inspection into prompt_task_listing.py; prompt_workspaces retains public inspect_task_draft compatibility."

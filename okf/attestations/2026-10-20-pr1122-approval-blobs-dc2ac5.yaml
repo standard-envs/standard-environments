@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1122-approval-blobs"
+  at: "2026-10-20T16:41:47Z"
+  kind: reread
+  status: pass
+  method: "Read the approval section against prepare_approval_inputs, prompt_bytes, approve_proposal, read_prompt_file, StoredObject and stored_chunks; checked per-file buffering, SHA verification before CAS publication and reference-only retention. Other architecture sections were not reread."
+  details: "Detached approval stores verified skill bases in existing CAS, retains references keyed by Git SHA, deduplicates fetches and compares one file at a time without changing the 200-file or 2 MiB per-file limits."

@@ -36,7 +36,7 @@ from ge_core.bundle import bundle_entries
 from ge_core.conversation_tools import PROMPT_TOOLS
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 PROMPT_SUFFIXES = (".md", ".txt")
 PromptContextMode = Literal["read", "update", "snapshot"]
@@ -300,7 +300,7 @@ async def prompt_bytes(
     item: dict[str, Any],
     *,
     prepared: workspace.RepoPrompts | None = None,
-    committed_blobs: Mapping[str, bytes] | None = None,
+    committed_blobs: Mapping[str, StoredObject] | None = None,
 ) -> bytes:
     """Read the workspace bytes whose digest an approval must still match."""
     benchmark_id = await repository_benchmark(db, row)
@@ -317,12 +317,12 @@ async def prompt_bytes(
             prepared=prepared,
             committed_blobs=committed_blobs,
         )
-        data = b""
+        data = bytearray()
         async for chunk in chunks:
-            data += chunk
-            if len(data) > MAX_FILE_BYTES:
+            if len(data) + len(chunk) > MAX_FILE_BYTES:
                 raise HTTPException(413, "Prompt exceeds 2 MiB")
-        return data
+            data.extend(chunk)
+        return bytes(data)
     task_id = UUID(item["task_id"])
     draft = await create_or_resume_draft(db, storage, principal, task_id)
     value = await read_draft_file(
@@ -472,7 +472,7 @@ async def approve_proposal(
     *,
     discovery: PromptDiscovery,
     prepared: workspace.RepoRead | None,
-    committed_blobs: Mapping[str, bytes],
+    committed_blobs: Mapping[str, StoredObject],
 ) -> None:
     """Compare every base before applying all changes in the same transaction."""
     benchmark_id = await repository_benchmark(db, row)
@@ -527,6 +527,7 @@ async def approve_proposal(
             raise HTTPException(
                 409, "Prompt changed since this proposal; request a fresh candidate"
             )
+        del current
     receipts = []
     for change in proposal.changes:
         item = change["target"]
