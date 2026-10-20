@@ -403,6 +403,14 @@ def test_the_skill_passes_the_chosen_pass_bar_to_every_fetch_command():
     assert len(fetches) == 3 and all("[--pass-at <reward>]" in line for line in fetches)
 
 
+def test_a_host_without_resume_replaces_a_helper_at_most_once():
+    """Review (Codex, PR 1129): a host that cannot resume turned every resume pass into a fresh
+    agent; the skill now allows one replacement per helper, then names what is left."""
+    skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
+    fallback = next(line for line in skill.splitlines() if "cannot resume" in line)
+    assert "at most once per helper" in fallback and "name" in fallback
+
+
 def test_a_trajectory_that_is_not_an_object_is_read_as_no_outline(api, out, capsys):
     """An interrupted agent can leave valid JSON that is not an object; planning
     goes on with no outline instead of stopping on it."""
