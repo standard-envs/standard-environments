@@ -273,7 +273,11 @@ async def approve_proposal(
     if proposal.status != "proposed":
         raise HTTPException(409, "This proposal is no longer awaiting approval")
     if benchmark_id is not None:
-        base = await workspace.load_base(db, principal, benchmark_id, writable=True)
+        await workspace.lock_source(db, benchmark_id)
+        await workspace.lock_source_import(db, benchmark_id)
+        base = await workspace.load_base(
+            db, principal, benchmark_id, writable=True, refresh=True
+        )
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
     available = {
         item["path"]: item
@@ -418,6 +422,12 @@ async def prepare_experiment(
         )
     if proposal.experiment:
         return proposal.experiment
+    if benchmark_id is not None:
+        await workspace.lock_source(db, benchmark_id)
+        await workspace.lock_source_import(db, benchmark_id)
+        await workspace.load_base(
+            db, principal, benchmark_id, writable=True, refresh=True
+        )
     for change in proposal.changes:
         current = await prompt_bytes(
             db, storage, principal, github, row, change["target"]

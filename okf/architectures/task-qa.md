@@ -513,6 +513,10 @@ bytes and exact diff. Approval compares every base before writing the existing
 draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
+Repository approval and comparison preparation lock the source and import before
+workspace prompt reads. Prompts refinement snapshots use the same source-before-link
+row order as picked-root updates, preventing either flow from holding a dependent row
+while waiting for an earlier source lock.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.

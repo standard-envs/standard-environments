@@ -440,6 +440,7 @@ async def list_prompts(
     github: GithubApp,
     *,
     prepared: RepoRead | None = None,
+    admitted: bool = False,
     budget: ManifestReadBudget | None = None,
 ) -> PromptListingRead:
     """The prompts the benchmark's repository declares at its imported commit, grouped
@@ -451,6 +452,7 @@ async def list_prompts(
         benchmark_id,
         github,
         prepared=prepared,
+        admitted=admitted,
         budget=budget,
     )
     return listing

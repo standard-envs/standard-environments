@@ -152,7 +152,12 @@ It takes a slot before reading the GitHub tree or blobs. If no slot is available
 returns 429 with `Retry-After: 30` and leaves saved picks unchanged.
 Discovery returns its files with the exact import and normalized configured roots
 it applied. A benchmark source lock serializes picked-root changes before workspace
-locks. Shared helpers never commit caller-owned writes.
+locks. QA approval and comparison preparation acquire it before reading workspace
+prompt bytes. Refinement snapshots acquire that advisory lock, then source and
+benchmark-link row locks in the same order as picked-root updates, before workspace
+locks. Locked inputs are refreshed before use. Prompts GET retains one admission slot
+across remote fetch and database projection, so later arrivals cannot take its capacity
+between phases. Shared helpers never commit caller-owned writes.
 Reads, saves and discards reject instruction paths absent from the imported task's
 declarations. Rebasing preserves only instructions declared by the replacement
 task; retaining a retired step file does not carry its old edit onto the new import.

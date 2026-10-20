@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
+from ge_api import prompt_listing_limits
 from ge_api.deps import (
     Contributor,
     CoreServices,
@@ -99,11 +100,18 @@ async def read_prompts(
     instruction, with the workspace's edits marked."""
     try:
         prepared = await prepare_repo_read(session, principal, benchmark_id)
-        await session.commit()
-        fetched = await fetch_repo_read(prepared, github)
-        listing = await list_prompts(
-            session, storage, principal, benchmark_id, github, prepared=fetched
-        )
+        with prompt_listing_limits.listing_slot(principal.user_id):
+            await session.commit()
+            fetched = await fetch_repo_read(prepared, github, admitted=True)
+            listing = await list_prompts(
+                session,
+                storage,
+                principal,
+                benchmark_id,
+                github,
+                prepared=fetched,
+                admitted=True,
+            )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
