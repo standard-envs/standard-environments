@@ -41,7 +41,7 @@ function RunGroupBars({ runs, metric }: { runs: LabeledRun[]; metric: string }) 
     const total = metricTotal(e, metric);
     const value = metric === "reward" ? scoredMean(e) : metricSummary(e, metric).value;
     const coverage = metric === "reward" ? `${e.filter((x) => x.outcome === "scored" && x.reward != null).length}/${e.length} scored` : `${total.covered}/${total.eligible} complete`;
-    return { id: r.id, label: r.displayLabel, value: value ?? 0, color: r.color, display: value == null ? "No data" : `${seconds ? formatSeconds(value) : format(value, metric === "cost_usd")} · ${coverage}` };
+    return { id: r.id, label: r.displayLabel, value: value ?? 0, color: r.color, detail: value == null ? `${r.displayLabel}: no data` : undefined, display: value == null ? "No data" : `${seconds ? formatSeconds(value) : format(value, metric === "cost_usd")} · ${coverage}` };
   })} />;
 }
 

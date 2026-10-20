@@ -533,7 +533,8 @@ it("shows each run group once per bar, baseline first, with no date ordering or 
   expect(within(panel).getAllByText("gpt-6-luna")).toHaveLength(1);
   await user.selectOptions(within(panel).getByRole("combobox", { name: "Plot" }), "input_tokens");
   expect(within(panel).getByRole("group", { name: /gpt-6-luna.* 1,200 · 1\/1 complete$/ })).toBeInTheDocument();
-  expect(within(panel).getByRole("group", { name: /claude-haiku-5-5.* No data$/ })).toBeInTheDocument();
+  const empty = within(panel).getByRole("group", { name: /claude-haiku-5-5.* No data$/ });
+  expect(empty.getAttribute("title")).toMatch(/^claude-haiku-5-5.*: no data$/);
   expect(screen.queryByRole("heading", { name: /history|^Mean reward by run/ })).not.toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/submission order|by run date/);
 });
