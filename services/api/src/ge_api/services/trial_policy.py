@@ -21,9 +21,8 @@ from ge_core.ports.runner import RunStatus
 
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
-    """Exclude a trial after a successful retry has produced a replacement trial,
-    and a replacement trial once a later successful replacement of the same
-    original exists (Codex PR 394: repeated regrades must not double-count)."""
+    """Exclude a trial once a successful, completely graded retry replaced it, and a
+    replacement once a later one did; an errored regrade replaces nothing (PR 1135)."""
     replacement_job = sa.orm.aliased(JobSubmission)
     replacement_trial = sa.orm.aliased(Trial)
     superseded = sa.exists(
@@ -34,6 +33,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
             replacement_job.retry_of_trial_id == trial.trial_id,
             replacement_job.status == RunStatus.SUCCEEDED,
             replacement_job.purged_at.is_(None),
+            complete_grade(replacement_trial),
         )
         .correlate(trial)
     )
@@ -64,10 +64,27 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         .where(
             own_job.job_id == trial.job_id,
             own_job.retry_of_trial_id.is_not(None),
+            complete_grade(later_trial),
         )
         .correlate(trial)
     )
     return sa.and_(~superseded, ~outranked)
+
+
+def outcome_class(
+    trial: type[Trial],
+    *,
+    errored: sa.ColumnElement[bool],
+    scored: sa.ColumnElement[bool],
+) -> sa.ColumnElement[str]:
+    """A trial's outcome by precedence: failed attempt, void (exception or an errored
+    grade), scored, else unscored; run groups and stored outcomes share this rule."""
+    return sa.case(
+        (trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed", "failed"),
+        (sa.or_(trial.exception_type.is_not(None), errored), "void"),
+        (scored, "scored"),
+        else_="unscored",
+    )
 
 
 def counted_evidence(trial: type[Trial]) -> sa.ColumnElement[bool]:
@@ -83,24 +100,24 @@ def timeout_grade_evidence(authority: object) -> bool:
     return authority != "absent"
 
 
-def complete_grade() -> sa.ColumnElement[bool]:
+def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """A trial whose primary `reward` scored and none of whose dimensions errored."""
     primary_score = (
         sa.exists()
         .where(
-            TrialReward.trial_id == Trial.trial_id,
+            TrialReward.trial_id == trial.trial_id,
             TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
             TrialReward.status == RewardStatus.SCORED,
         )
-        .correlate(Trial)
+        .correlate(trial)
     )
     errored_grade = (
         sa.exists()
         .where(
-            TrialReward.trial_id == Trial.trial_id,
+            TrialReward.trial_id == trial.trial_id,
             TrialReward.status == RewardStatus.ERRORED,
         )
-        .correlate(Trial)
+        .correlate(trial)
     )
     return sa.and_(primary_score, ~errored_grade)
 

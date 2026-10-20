@@ -1648,7 +1648,7 @@ async def test_active_runs_honour_the_custom_benchmark_filter(
 
 
 def test_reward_sort_uses_one_grouped_summary_instead_of_a_lateral_scan() -> None:
-    summary = runs_service._best_reward_summary()
+    summary = runs_service.best_reward_summary()
     statement = sa.select(summary.c.best_reward).select_from(summary)
     sql = str(statement.compile(dialect=postgresql.dialect()))
 

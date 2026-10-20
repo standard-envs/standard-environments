@@ -477,6 +477,19 @@ it.each([false, true])("renders token totals with partial coverage %s", (partial
   expect(screen.getByText("Cached input: 100 · partial (3/8 trajectories)")).toBeInTheDocument();
 });
 
+/** The Tokens cell opens from the same arrow as the Model cell, not the browser's marker. */
+it("opens the token breakdown from an arrow in place of the default marker", () => {
+  const metrics = retainedMetricsSchema.parse({
+    total_trajectories: 1, observed_trajectories: 1,
+    known_prompt_tokens: 1000, prompt_tokens_covered_trajectories: 1,
+    known_completion_tokens: 50, completion_tokens_covered_trajectories: 1,
+  });
+  renderTable(<CompletedRunsTable ariaLabel="Token arrow" runs={[run({ retainedMetrics: metrics })]} />);
+  const summary = screen.getByText("1,050 total").closest("summary")!;
+  expect(summary).toHaveClass("list-none");
+  expect(summary.querySelectorAll("svg")).toHaveLength(2);
+});
+
 /** Unknown inventory prevents a complete total even when known counts match. */
 it("keeps unknown sibling inventory and missing token categories visible", () => {
   const metrics = retainedMetricsSchema.parse({

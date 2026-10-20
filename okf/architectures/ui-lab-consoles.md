@@ -117,7 +117,7 @@ Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
 The retained verifier uses that same detail in both trial and task inspectors,
 while its rewards and report reads still refresh independently.
-A successful regrade still supplies the original trial's grading; the shared
+A successful, completely graded regrade still supplies the original trial's grading; the shared
 original detail selects that regrade, whose retained evidence is read separately.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
