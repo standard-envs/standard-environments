@@ -190,10 +190,11 @@ has. Each task carries its draft, the draft's current revision, and the paths be
 the instruction where the draft differs from the task (`other_changes`). An edit whose
 file the listing no longer shows (a later import removed it, or it is no longer picked)
 is listed under `unlisted`, marked changed upstream when its file is gone, and the tab
-shows Open and Discard, since it would otherwise still reach a pull request. Open
-uses the existing editor, whose dirty state blocks closing and GitHub publication.
+shows Discard, since it would otherwise still reach a pull request.
 A changed legacy root or step retained in the current workspace draft also appears
-here, with its exact CAS metadata. It can be read, revised and discarded while that
+here, with its exact CAS metadata. Its Open action uses the existing editor, whose
+dirty state blocks closing and GitHub publication; other unlisted files keep only
+Discard. The retained instruction can be read, revised and discarded while that
 actual change remains linked to the current import; no fresh undeclared instruction
 is admitted. After discard restores committed bytes, legacy access ends. Push
 includes every changed retained instruction-shaped path, including these legacy

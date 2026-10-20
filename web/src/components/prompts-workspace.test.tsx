@@ -1050,6 +1050,7 @@ it("lists an edit the listing no longer shows, so it can be discarded", async ()
 
   const stray = await screen.findByRole("region", { name: "Edits not in this listing" });
   expect(within(stray).getByText(gone)).toBeInTheDocument();
+  expect(within(stray).queryByRole("button", { name: `Open ${gone}` })).not.toBeInTheDocument();
   expect(within(stray).getByText(/gone or changed in the repository/)).toBeInTheDocument();
   await user.click(within(stray).getByRole("button", { name: `Discard ${gone}` }));
 

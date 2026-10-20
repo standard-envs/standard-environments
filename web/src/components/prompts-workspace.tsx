@@ -125,6 +125,9 @@ function BenchmarkPromptsWorkspace({
     data.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
   );
   const unlistedPaths = new Set(data.unlisted.map((file) => file.path));
+  const recoverableInstructions = new Set(data.tasks.flatMap((task) => task.otherChanges
+    .filter((path) => path === "instruction.md" || /^steps\/[^/]+\/instruction\.md$/.test(path))
+    .map((path) => `${task.folder}/${path}`)));
   const editorPaths = [...new Set([...open, ...unlistedOpen.filter((path) => unlistedPaths.has(path)), ...dirty])];
   /** Opens retained edits without persisting an executable prompt selection. */
   const openUnlisted = (path: string) => setUnlistedOpen((paths) => paths.includes(path) ? paths : [...paths, path]);
@@ -227,6 +230,7 @@ function BenchmarkPromptsWorkspace({
           files={data.unlisted}
           readOnly={readOnly}
           onOpen={openUnlisted}
+          openable={recoverableInstructions}
         />
       ) : null}
       {readOnly ? null : (
@@ -830,12 +834,14 @@ function UnlistedEdits({
   files,
   readOnly,
   onOpen,
+  openable,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
   readonly files: readonly PromptFile[];
   readonly readOnly: boolean;
   readonly onOpen: (path: string) => void;
+  readonly openable: ReadonlySet<string>;
 }) {
   const queryClient = useQueryClient();
   const discard = useMutation({
@@ -861,14 +867,16 @@ function UnlistedEdits({
             <span className={file.changedUpstream ? "text-warn" : "text-faint"}>
               {file.changedUpstream ? "gone or changed in the repository" : "not picked"}
             </span>
-            <button
-              type="button"
-              className={BUTTON}
-              aria-label={`Open ${file.path}`}
-              onClick={() => onOpen(file.path)}
-            >
-              Open
-            </button>
+            {openable.has(file.path) ? (
+              <button
+                type="button"
+                className={BUTTON}
+                aria-label={`Open ${file.path}`}
+                onClick={() => onOpen(file.path)}
+              >
+                Open
+              </button>
+            ) : null}
             {readOnly ? null : (
               <button
                 type="button"
