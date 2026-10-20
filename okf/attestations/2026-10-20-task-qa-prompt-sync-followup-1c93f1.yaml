@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-prompt-sync"
+  at: "2026-10-20T10:51:49Z"
+  kind: reread
+  status: pass
+  method: "Read restoration and proposal approval paragraphs against read_session, approve_proposal and the new permission and rollback regressions; other sections were not reread."
+  details: "Restoration rolls back failed prompt projection in a savepoint; approval checks current canonical permission while preserving revoked-file rejection."

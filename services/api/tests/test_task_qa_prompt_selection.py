@@ -13,12 +13,16 @@ from test_prompt_workspaces_api import (
     TEMPLATE,
     _linked,
     _listing,
+    _put,
     _view,
 )
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
+from test_task_qa_prompt_sources import read_selected
 
+from ge_api.db.tables import PromptWorkspaceDraft
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services.prompt_workspaces import WorkspaceRefused
 from ge_api.testing import as_user
 
 
@@ -136,6 +140,88 @@ async def test_send_snapshots_latest_prompt_ticks_without_rewriting_old_turns(
     assert restored.json()["context"]["editable_paths"] == [SECURITY]
 
 
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_approval_uses_current_prompt_ticks_after_send_projection(
+    client, session, qa, repo, revoked
+):
+    """Newly selected prompts can be approved only while permission remains current."""
+    benchmark, _ = await _linked(client, repo)
+    row = await conversation(client, benchmark)
+    saved = await _view(client, benchmark, {"open_paths": [REFERENCE]}, ADMIN)
+    assert saved.status_code == 200, saved.text
+    turn, route, headers, value = await read_selected(client, session, row, REFERENCE)
+    prepared = await client.post(
+        route + "/tools",
+        headers=headers,
+        json={
+            "turn_id": turn["turn_id"],
+            "name": "prepare_proposal",
+            "arguments": {
+                "request_id": str(uuid4()),
+                "rationale": "Clarify checklist",
+                "changes": [
+                    {
+                        "path": REFERENCE,
+                        "base_digest": value["digest"],
+                        "content": "# Checklist\n- inspect the current diff\n",
+                    }
+                ],
+            },
+        },
+    )
+    assert prepared.status_code == 200, prepared.text
+    if revoked:
+        saved = await _view(client, benchmark, {"open_paths": []}, ADMIN)
+        assert saved.status_code == 200, saved.text
+    approved = await client.post(
+        f"/task-qa/sessions/{row['session_id']}/proposals/{prepared.json()['proposal_id']}/approve",
+        headers=as_user(ADMIN),
+    )
+    assert approved.status_code == (409 if revoked else 200), approved.text
+    if not revoked:
+        assert approved.json()["status"] == "approved"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [HTTPException(503, "Source unavailable"), WorkspaceRefused("Source unavailable")],
+)
+async def test_read_failure_rolls_back_flushed_workspace_draft_deletion(
+    client, session, qa, repo, monkeypatch, failure
+):
+    """A swallowed workspace failure cannot discard edited instructions on restore."""
+    benchmark, _ = await _linked(client, repo)
+    row = await conversation(client, benchmark)
+    changed = await _put(
+        client, benchmark, "evals/tasks/alpha/instruction.md", b"Keep my edit.\n"
+    )
+    assert changed.status_code == 200, changed.text
+    draft = await session.scalar(sa.select(PromptWorkspaceDraft))
+    assert draft is not None
+    identity = (draft.workspace_id, draft.path)
+    draft_id = draft.draft_id
+
+    async def failed_rebase(db, *args, **kwargs):
+        """Reproduce the flushed deletion before a workspace rebase raises."""
+        current = await db.get_one(PromptWorkspaceDraft, identity)
+        await db.delete(current)
+        await db.flush()
+        raise failure
+
+    monkeypatch.setattr(
+        "ge_api.services.task_qa_proposals.prompt_context", failed_rebase
+    )
+    response = await client.get(
+        f"/task-qa/sessions/{row['session_id']}", headers=as_user(ADMIN)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["prompt_selection_error"] == "Source unavailable"
+    await session.commit()
+    retained = await session.get(PromptWorkspaceDraft, identity, populate_existing=True)
+    assert retained is not None
+    assert retained.draft_id == draft_id
+
+
 async def test_stale_evidence_apply_preserves_new_prompt_ticks_and_fences_prompt_edits(
     client, session, qa, repo
 ):
@@ -245,25 +331,24 @@ async def test_read_resolves_prompt_io_before_lock_and_preserves_racing_context(
         """Observe the actual SQL lock around the simulated source IO."""
         if "task_qa_sessions" in statement and "FOR UPDATE" in statement:
             order.append("lock")
+            connection.execute(
+                sa.update(TaskQaSession)
+                .where(TaskQaSession.session_id == UUID(row["session_id"]))
+                .values(
+                    context={
+                        **row["context"],
+                        "task_ids": [],
+                        "task_sources": [],
+                        "editable_paths": [],
+                    },
+                    context_revision=row["context_revision"] + 1,
+                    next_sequence=4,
+                )
+            )
 
     async def resolve(db, storage, principal, github, stored, context):
         """A context update lands while prompt sources are being resolved."""
         order.append("resolve")
-        await db.execute(
-            sa.update(TaskQaSession)
-            .where(TaskQaSession.session_id == stored.session_id)
-            .values(
-                context={
-                    **context,
-                    "task_ids": [],
-                    "task_sources": [],
-                    "editable_paths": [],
-                },
-                context_revision=stored.context_revision + 1,
-                next_sequence=4,
-            )
-            .execution_options(synchronize_session=False)
-        )
         if source_error:
             raise HTTPException(503, "Prompt source unavailable")
         return {

@@ -331,6 +331,7 @@ async def approve_proposal(
     if benchmark_id is not None:
         base = await workspace.load_base(db, principal, benchmark_id, writable=True)
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
+    context = await prompt_context(db, storage, principal, github, row, row.context)
     available = {
         item["path"]: item
         for item in await editable_prompts(
@@ -339,7 +340,7 @@ async def approve_proposal(
     }
     for change in proposal.changes:
         item = available.get(change["path"])
-        if item != change["target"] or change["path"] not in row.context.get(
+        if item != change["target"] or change["path"] not in context.get(
             "editable_paths", []
         ):
             raise HTTPException(409, "Prompt selection or imported revision changed")

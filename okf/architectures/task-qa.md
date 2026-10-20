@@ -345,6 +345,8 @@ benchmarks and My Tasks; a client-supplied baseline grants no file permissions.
 The latest prompt selection is applied only to the new turn's snapshot; sends
 leave the stored session context and its revision unchanged. Restoration retains
 the existing short session lock so history and its SSE cursor stay consistent.
+Failed restoration projections roll back workspace changes inside a savepoint
+before returning readable history with the source error.
 Each turn keeps its frozen prompt permissions and source bytes; changing Prompts
 affects future turns without changing historical evidence or an active turn.
 
@@ -558,6 +560,8 @@ bytes and exact diff. Approval compares every base before writing the existing
 draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
+Approval rechecks current Prompts permissions; a newly selected file can be approved
+without saving evidence again, while a removed permission still blocks approval.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing

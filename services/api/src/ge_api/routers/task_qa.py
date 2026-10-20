@@ -264,9 +264,10 @@ async def read_session(
     prompt_selection_error = None
     projected = None
     try:
-        projected = await prompt_context(
-            db, storage, principal, github, row, row.context
-        )
+        async with db.begin_nested():
+            projected = await prompt_context(
+                db, storage, principal, github, row, row.context
+            )
     except WORKSPACE_FAILURES as exc:
         prompt_selection_error = str(workspace_error(exc).detail)
     except HTTPException as exc:
