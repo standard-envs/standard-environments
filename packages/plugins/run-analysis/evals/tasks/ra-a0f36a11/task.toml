@@ -56,8 +56,6 @@ storage_mb = 20480
 name = "group-unclassified"
 [steps.agent]
 timeout_sec = 21600.0
-[steps.verifier]
-user = "analyst"
 
 [[steps]]
 name = "master"

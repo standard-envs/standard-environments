@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import re
 import shutil
 import sys
@@ -46,6 +47,8 @@ SCAN = "scan.json"
 #: The staged files snapshot.py also writes beside a case, and generate.py into its task, for
 #: local runs; never committed (.gitignore), since the import fills them in from the store.
 LOCAL_INPUTS = "inputs"
+#: Beside a case's local inputs/: the pointer they were fetched by, so a changed pointer refetches.
+FETCHED = "inputs.pointer"
 #: A recorded analysis's report files, from snapshot.py; the solution replays it.
 REPORT = "report.tar.gz"
 #: Where the grader builds the judges' workspace; the judge TOMLs name files under it.
@@ -134,6 +137,17 @@ def load_case(folder: Path, found: Plugin) -> dict:
     return case
 
 
+def mark_fetched(folder: Path) -> None:
+    """Record that the case's local inputs/ hold the files its committed pointer names."""
+    (folder / FETCHED).write_text((folder / POINTER).read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def inputs_current(folder: Path) -> bool:
+    """Whether the case's local inputs/ were fetched by the pointer it commits now."""
+    fetched, pointer = folder / FETCHED, folder / POINTER
+    return (folder / LOCAL_INPUTS).is_dir() and fetched.is_file() and fetched.read_text() == pointer.read_text()
+
+
 def pointer_manifest(folder: Path) -> str:
     """The content-store manifest a case's committed pointer names for its staged inputs."""
     return tomllib.loads((folder / POINTER).read_text(encoding="utf-8"))["manifest"]
@@ -152,6 +166,8 @@ def check_row(name: str, row: dict, dimensions: set[str]) -> None:
             )
     if row["dimension"] not in dimensions:
         raise GenerationError(f"criterion {name}: dimension {row['dimension']!r} has no weight in the bundle")
+    if not math.isfinite(row["weight"]):
+        raise GenerationError(f"criterion {name}: weight {row['weight']!r} is not finite")
     if (row["weight"] < 0) != (row["dimension"] == HAZARDS):
         raise GenerationError(f"criterion {name}: only a {HAZARDS} row has a negative weight, and every one does")
     if row["applies"] not in APPLIES:
@@ -447,14 +463,18 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
 def group_check_sh(b: dict, found: Plugin, capability: str) -> str:
     """A group step's diagnostic check: 1.0 when the skill's re-plan of the group, run on a copy of
     the report folder, finds no task left."""
-    s, out, py = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"]
-    # Review note (security, 2026-10-20): the agent can reach this folder, but the check runs as the
-    # agent and its reward is a diagnostic the trial ignores (`final`), so tampering gains nothing.
-    copy = f"{b['agent']['home']}/.group-check"
+    s, out, py, a = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"], b["agent"]
+    # Review note (security, PR 1125): GE gives every verifier the judge credential, so this runs as root,
+    # out of the analyst's reach; the copy and re-plan run as the analyst with an empty environment,
+    # so no analyst process sees the credential and root never writes into the agent's folders.
+    copy = f"{a['home']}/.group-check"
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
 set -uo pipefail
 mkdir -p /logs/verifier
+run_as="runuser -u {a["user"]} -- env -i HOME={a["home"]} PATH=/usr/local/bin:/usr/bin:/bin"
+$run_as bash -s > /logs/verifier/plan.json <<'PLAN'
+set -uo pipefail
 copy={copy}
 rm -rf "$copy" && mkdir -p "$copy"
 trap 'rm -rf "$copy"' EXIT
@@ -465,7 +485,8 @@ for entry in {out}/* {out}/.[!.]*; do
   if [ "$(basename "$entry")" = raw ]; then cp -al "$entry" "$copy/raw"; else cp -a "$entry" "$copy/"; fi
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
-{py} -E -s {s}/ra_plan.py --out "$copy" --capability {capability} --json > /logs/verifier/plan.json
+{py} -E -s {s}/ra_plan.py --out "$copy" --capability {capability} --json
+PLAN
 left=$({py} -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["tasks_to_analyze"])' /logs/verifier/plan.json 2>/dev/null)
 if [ "$left" = 0 ]; then echo '{{"reward": 1.0}}'; else echo '{{"reward": 0.0}}'; fi > /logs/verifier/reward.json
 """
@@ -685,14 +706,11 @@ def task_toml(b: dict, sh: dict, found: Plugin, case: dict, keyed: bool, multi_s
                f"--order {a['eval_dir']}/order.json --out {report_dir(b, found)} --artifacts /logs/artifacts")  # fmt: skip
     build_hosts = list(dict.fromkeys([*sh["agent"]["build_hosts"], *g["extra_build_hosts"]]))
     judge_env = "\n".join(f'{name} = "${{{name}:-}}"' for name in sh["grader"]["judge_env"])
-    # A group check plans on folders the agent wrote, so it runs as the agent, never as root.
     earlier = "".join(f"""
 [[steps]]
 name = "{step["name"]}"
 [steps.agent]
 timeout_sec = {found.manifest.agent_timeout_sec}.0
-[steps.verifier]
-user = "{a["user"]}"
 """ for step in layout[:-1])  # fmt: skip
     split = f'split = "{case["split"]}"\n' if case.get("split") else ""
     return f"""# harbor-canary GUID {b["canary"]}
@@ -913,7 +931,7 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
     write_files(task, files)
     copy_skill(found, task / "environment" / "skills" / found.skill.name)
     shutil.copyfile(folder / POINTER, task / "environment" / POINTER)
-    if (folder / LOCAL_INPUTS).is_dir():
+    if inputs_current(folder):
         shutil.copytree(folder / LOCAL_INPUTS, task / "environment" / LOCAL_INPUTS)
     if replayed:
         shutil.copyfile(folder / REPORT, task / first / "solution" / REPORT)

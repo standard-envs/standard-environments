@@ -123,7 +123,8 @@ def finish(artifacts: Path, tests: Path, out: Path, work: Path,
     if missing:
         print(f"finish: Reward Kit wrote no {missing} score: {scores}", file=sys.stderr)
         return 1
-    reward = {"reward": float(scores["reward"]), "check": 1.0}
+    # 0 is the lowest a trial scores (owner, 2026-10-20); the hazards dimension keeps what was found.
+    reward = {"reward": max(0.0, float(scores["reward"])), "check": 1.0}
     reward |= {name: float(scores[name]) for name in names}
     _write(out, reward, details)
     return 0

@@ -50,7 +50,7 @@ def stage(analysis: str, case: Path) -> None:
     if (case / generate.CASE).is_file() and (case / generate.POINTER).is_file():
         if not (case / generate.REPORT).is_file():
             raise SystemExit(f"{case.name} holds no recorded report to grade")
-        if not snapshot.inputs_current(case):
+        if not generate.inputs_current(case):
             asyncio.run(snapshot.fetch_inputs(case))
         return
 

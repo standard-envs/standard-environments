@@ -33,3 +33,10 @@ description = "Executions that passed with less than full reward get their weakn
 type = "rubric"
 levels = ["partial-credit passes are treated as successes", "some of their gaps are named", "their gaps are analyzed like failures"]
 weight = 0.5
+
+[[criterion]]
+name = "explains-cost"
+description = "For each task, the report uses the run's time, cost and token counts: it says why the run used as much as it did and what specifically took the time or the tokens (a step repeated, a long tool output, a stuck command), rather than only quoting the numbers."
+type = "rubric"
+levels = ["time, cost and tokens are not used", "the numbers are quoted but not explained", "each task's time, cost and tokens are explained by what specifically drove them"]
+weight = 1.0

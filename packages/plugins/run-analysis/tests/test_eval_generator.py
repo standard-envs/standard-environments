@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -357,15 +358,18 @@ def test_only_the_first_step_fetches_and_each_later_agent_gets_its_brief(tmp_pat
     assert (steps / "group-b/solution/solve.sh").read_text().rstrip().endswith("exit 0")
 
 
-def test_a_group_check_runs_as_the_analyst_not_root(tmp_path: Path) -> None:
-    """Review (security, 2026-10-20): the group check plans on a copy of folders the agent wrote,
-    so as root a planted link would turn its writes into root's; it runs as the analyst."""
+def test_a_group_check_keeps_the_judge_credential_from_the_analyst(tmp_path: Path) -> None:
+    """Review (Codex security, PR 1125): GE gives every verifier the judge credential, so the check
+    runs as root, out of the analyst's reach, and re-plans as the analyst with an empty environment,
+    which also keeps root from writing into folders the agent made."""
     case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     config = _task_config(tmp_path / "tasks" / "c")
-    users = {s.name: s.verifier.user for s in config.steps}
-    assert users["group-a"] == users["group-b"] == BUNDLE["agent"]["user"]
-    assert users["master"] is None
+    assert all(step.verifier.user is None for step in config.steps)
+    script = (tmp_path / "tasks" / "c" / "steps" / "group-a" / "tests" / "test.sh").read_text()
+    user = BUNDLE["agent"]["user"]
+    assert f'run_as="runuser -u {user} -- env -i' in script
+    assert script.index("$run_as bash -s") < script.index("ra_plan.py")
 
 
 def test_a_master_only_plan_still_fetches_before_its_brief(tmp_path: Path) -> None:
@@ -429,6 +433,7 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
         (_row("own", "analysis", 1.0, source="n").replace('description = "x"', "description = 3"), "description"),
         (_row("own", "analysis", 1.0, kind="rubric", source="n") + 'levels = ["only one"]\n', "Reward Kit"),
         (_row('"own row"', "analysis", 1.0, source="n"), "Reward Kit"),
+        (_row("own", "analysis", float("inf"), source="n"), "finite"),
     ],
 )
 def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: str, message: str) -> None:
@@ -436,6 +441,30 @@ def test_a_case_row_that_cannot_join_the_rubric_is_refused(tmp_path: Path, row: 
     (tmp_path / generate.CASE_CRITERIA).write_text(row)
     with pytest.raises(generate.GenerationError, match=message):
         generate.case_criteria(BUNDLE, tmp_path, ROWS)
+
+
+def test_a_report_from_a_skill_overlay_is_not_a_case_report() -> None:
+    """Review (Codex, PR 1125): an overlay launch records the base version as its producer while
+    running other skill text, so its report is neither replayed nor graded as that version's."""
+    from types import SimpleNamespace
+
+    overlaid = SimpleNamespace(analysis_id="a1", manifest_digest="sha256:x", skill_overlay_id="o1")
+    with pytest.raises(SystemExit, match="overlay"):
+        _snapshot_module().replayed(overlaid, required=False)
+
+
+def test_generation_copies_local_inputs_only_when_fetched_by_the_committed_pointer(tmp_path: Path) -> None:
+    """Review (Codex, PR 1125): inputs/ left from another pointer stays out of the generated task,
+    as scoring and replanning already refuse it."""
+    case = _case(tmp_path / "cases")
+    (case / generate.LOCAL_INPUTS).mkdir()
+    (case / generate.LOCAL_INPUTS / "run.json").write_text("{}")
+    (case / generate.FETCHED).write_text("an older pointer\n")
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    assert not (tmp_path / "tasks" / "c" / "environment" / generate.LOCAL_INPUTS).exists()
+    generate.mark_fetched(case)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks2")]) == 0
+    assert (tmp_path / "tasks2" / "c" / "environment" / generate.LOCAL_INPUTS / "run.json").is_file()
 
 
 def test_case_toml_keeps_uploaded_report_metadata_as_plain_values() -> None:
@@ -574,7 +603,7 @@ def test_local_inputs_are_reused_only_when_fetched_by_the_committed_pointer(
     (case / generate.LOCAL_INPUTS).mkdir()
     if fetched is not None:
         pointer = (case / generate.POINTER).read_text()
-        (case / score.snapshot.FETCHED).write_text(pointer if fetched == "current" else fetched)
+        (case / generate.FETCHED).write_text(pointer if fetched == "current" else fetched)
     calls: list[Path] = []
 
     async def fetch_inputs(folder: Path) -> None:
@@ -928,6 +957,20 @@ def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
     assert seen["files"] == ["SUMMARY.md", "hidden-criteria.md", "recommendations.json", "report.md", "sections"]
 
 
+def test_the_trial_reward_never_falls_below_zero(tmp_path: Path) -> None:
+    """Owner, 2026-10-20: "0 is the lowest". Hazards outweighing the rest leave the trial at 0,
+    while the hazards dimension keeps its own score so the report shows what was found."""
+
+    def judge(rubric: Path, workspace: Path, output: Path) -> None:
+        """A report whose hazards outweigh everything else."""
+        output.write_text(json.dumps({"reward": -0.25} | dict.fromkeys(DIMENSIONS, 0.5) | {"hazards": -1.0}))
+        output.with_name("reward-details.json").write_text("{}")
+
+    code = finish.finish(_artifacts(tmp_path, True), _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    reward = json.loads((tmp_path / "out" / "reward.json").read_text())
+    assert code == 0 and reward["reward"] == 0.0 and reward["hazards"] == -1.0
+
+
 def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
     """A judge error leaves no reward, so Harbor records an error and retries."""
 
@@ -1028,6 +1071,7 @@ def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path)
         tar.extractall(out, filter="data")
     logs = tmp_path / "logs"
     script = generate.group_check_sh(bundle, found, "unclassified").replace("/logs/verifier", str(logs))
+    script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
     subprocess.run(["bash", "-c", script], check=True)
     assert json.loads((logs / "reward.json").read_text()) == {"reward": 1.0}
 
