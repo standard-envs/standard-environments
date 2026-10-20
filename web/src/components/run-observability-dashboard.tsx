@@ -21,22 +21,28 @@ function percentile(rows: ExecutionMetrics[], key: string, q: number): number | 
   return quantile(rows.flatMap((e) => e.metrics[key]?.value != null ? [e.metrics[key].value!] : []), q);
 }
 
-/** Compare chronologically ordered runs without implying their task sets are identical. */
-function Trend({ runs, metric }: { runs: LabeledRun[]; metric: string }) {
-  const ordered = [...runs].sort((a, b) => a.date.localeCompare(b.date));
-  const values = ordered.map((r) => metric === "reward" ? scoredMean(r.report.executions) : metricSummary(r.report.executions, metric).value);
-  const measured = values.filter((n): n is number => n != null);
-  const min = metric === "reward" ? Math.min(0, ...measured) : 0;
-  const max = Math.max(metric === "reward" ? 0 : .001, ...measured);
-  const span = max - min || 1;
-  /** Position selected runs in submission order. */
-  const x = (i: number) => 50 + i * 465 / Math.max(1, ordered.length - 1);
-  /** Map measured values onto the full signed reward range. */
-  const y = (value: number) => 185 - (value - min) / span * 150;
-  return <><svg viewBox="0 0 560 240" role="img" aria-label={`${metric} across selected runs`} className="w-full text-muted">
-    {[0, .5, 1].map((v) => <g key={v}><line x1="45" x2="530" y1={185 - v * 150} y2={185 - v * 150} stroke="var(--border-soft)" /><text x="35" y={189 - v * 150} textAnchor="end" fill="currentColor" fontSize="10">{format(min + v * span, metric === "cost_usd")}</text></g>)}
-    {values.map((v, i) => v != null ? <g key={ordered[i].id}>{i > 0 && values[i - 1] != null ? <line x1={x(i - 1)} y1={y(values[i - 1]!)} x2={x(i)} y2={y(v)} stroke={COLORS[0]} strokeWidth="2" /> : null}<circle cx={x(i)} cy={y(v)} r="5" fill={ordered[i].color}><title>{`${ordered[i].displayLabel}: ${v} · ${metric === "reward" ? `${ordered[i].report.executions.filter((e) => e.outcome === "scored" && e.reward != null).length}/${ordered[i].report.executions.length} scored` : `${metricTotal(ordered[i].report.executions, metric).covered}/${metricTotal(ordered[i].report.executions, metric).eligible} complete`}`}</title></circle><text x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="11">{submittedAt(ordered[i].date, "time") ?? ordered[i].label.split(" · ")[0]}</text><text x={x(i)} y="226" textAnchor="middle" fill="currentColor" fontSize="10">{submittedAt(ordered[i].date, "date") ?? ordered[i].label.split(" · ").slice(1).join(" · ")}</text></g> : <text key={ordered[i].id} x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="10">No data</text>)}
-  </svg><div className="mt-3 grid gap-3 sm:grid-cols-2">{ordered.map((run) => <div key={run.id} className="flex min-w-0 gap-2 text-xs"><span aria-hidden="true" className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: run.color }} /><ObservabilityLabel label={run.displayLabel} /></div>)}</div></>;
+/** Metrics a run group can be plotted by, with the calculation shown on the panel. */
+const RUN_GROUP_METRICS = [
+  ["reward", "Mean reward", "Mean of scored rewards in each run group; failed and ungraded attempts are excluded and appear under execution outcomes."],
+  ["cost_usd", "Reported cost", "Sum of recorded trial cost in each run group; missing costs are excluded, not zero."],
+  ["input_tokens", "Input tokens", "Sum of recorded input tokens in each run group, all attempts included."],
+  ["output_tokens", "Output tokens", "Sum of recorded output tokens in each run group, all attempts included."],
+  ["cached_tokens", "Cached input tokens", "Sum of recorded cached input tokens in each run group; cached input is a subset of input."],
+  ["tool_calls", "Tool calls", "Sum of recorded tool calls in each run group, all attempts included."],
+  ["agent_execution_seconds", "Agent time", "Sum of Harbor's agent_execution phase in each run group; excludes environment setup and grading."],
+  ["wall_seconds", "Total duration", "Sum of whole-trial durations in each run group, all attempts included."],
+] as const;
+
+/** One labelled bar per run group in the given order; a group pools runs, so no date axis applies. */
+function RunGroupBars({ runs, metric }: { runs: LabeledRun[]; metric: string }) {
+  const seconds = metric === "agent_execution_seconds" || metric === "wall_seconds";
+  return <Bars signed={metric === "reward"} maximum={metric === "reward" ? 1 : undefined} rows={runs.map((r) => {
+    const e = r.report.executions;
+    const total = metricTotal(e, metric);
+    const value = metric === "reward" ? scoredMean(e) : metricSummary(e, metric).value;
+    const coverage = metric === "reward" ? `${e.filter((x) => x.outcome === "scored" && x.reward != null).length}/${e.length} scored` : `${total.covered}/${total.eligible} complete`;
+    return { id: r.id, label: r.displayLabel, value: value ?? 0, color: r.color, display: value == null ? "No data" : `${seconds ? formatSeconds(value) : format(value, metric === "cost_usd")} · ${coverage}` };
+  })} />;
 }
 
 /** Compare token totals and turn-level usage with explicit, changing sample counts. */
@@ -74,7 +80,6 @@ function TokenComparison({ runs }: { runs: LabeledRun[] }) {
       </svg> : <p className="py-16 text-center text-sm text-muted">{runs.some((r) => r.loading || r.traceLoading) ? "Loading per-turn metrics… Indexed totals are available below." : "No per-turn token measurements recorded for these runs."}</p>}
       <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2">{series.map((s) => <div key={s.run.id} className="flex min-w-0 items-start gap-2"><span className="mt-1 h-2 w-4 shrink-0 rounded" style={{ background: s.color }} /><div className="min-w-0 flex-1"><ObservabilityLabel label={s.run.displayLabel} /><p className="mt-1 text-muted">{s.run.loading || s.run.traceLoading ? "Loading · " : s.run.error ? "Failed · " : ""}{s.run.report.executions.filter((e) => e.trace_steps?.some((p) => p[metric as "input_tokens"] != null)).length}/{s.run.report.executions.length} traces with this metric</p></div></div>)}</div>
     </Panel>
-    <div className="grid gap-5 xl:grid-cols-2">{[["input_tokens", "Input token history"], ["output_tokens", "Output token history"], ["cached_tokens", "Cached input history"]].map(([key, title]) => <Panel key={key} title={title} detail="Total recorded tokens · ordered by run date" method="Sum of recorded trial tokens per run, ordered by submission date; all attempts included. Cached input is a subset of input. Missing totals break the line."><Trend runs={runs} metric={key} /></Panel>)}</div>
     <Panel title="Token spend versus evaluation outcome" detail="Share of measured total tokens (input + output) spent on scored-zero attempts, and on execution failures, separately. Includes only attempts with complete input and output counts. These signals describe this evaluation; they do not establish that every token was wasted."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Run</th><th>Tokens on scored zero</th><th>Tokens on failed executions</th><th>Token coverage</th></tr></thead><tbody>{runs.map((run) => {
       const measured = run.report.executions.filter((e) => executionTokens(e) != null);
       const total = measured.reduce((sum, e) => sum + e.metrics.input_tokens.value! + e.metrics.output_tokens.value!, 0);
@@ -221,7 +226,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
     {view === "compare" ? <>
       <div className="rounded-lg border border-border-soft p-4 text-sm">Baseline: <strong>{base.displayLabel}</strong> · Select other runs in the run picker above. Paired score changes use shared task IDs or recorded draft lineage. Different models, graders and task sets remain visible; trends alone do not prove improvement.</div>
       <TokenComparison runs={runs} />
-      <div className="grid gap-5 lg:grid-cols-2"><Panel title="Run history" detail="Selected runs in submission order. Overall means can differ because task sets differ."><label className="text-xs">Plot <select className="mb-3 ml-2 rounded border border-border-soft bg-panel p-1" value={trendMetric} onChange={(e) => setTrendMetric(e.target.value)}><option value="reward">Mean reward</option><option value="cost_usd">Reported cost</option><option value="input_tokens">Input tokens</option><option value="output_tokens">Output tokens</option><option value="cached_tokens">Cached input tokens</option><option value="tool_calls">Tool calls</option><option value="agent_execution_seconds">Agent time</option><option value="wall_seconds">Total duration</option></select></label><Trend runs={runs} metric={trendMetric} /></Panel><Panel title="Mean reward by run" detail="Scored executions only; execution failures are shown separately."><Bars signed rows={runs.flatMap((r) => { const n = scoredMean(r.report.executions); return n == null ? [] : [{ id: r.id, label: r.displayLabel, value: n, color: r.color }]; })} maximum={1} /></Panel></div>
+      <Panel title="By run group" detail="One bar per selected run group, baseline first. Overall values can differ because task sets differ." method={RUN_GROUP_METRICS.find(([key]) => key === trendMetric)![2]}><label className="text-xs">Plot <select className="mb-3 ml-2 rounded border border-border-soft bg-panel p-1" value={trendMetric} onChange={(e) => setTrendMetric(e.target.value)}>{RUN_GROUP_METRICS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><RunGroupBars runs={[base, ...runs.filter((r) => r.id !== base.id)]} metric={trendMetric} /></Panel>
       <ResourcePanels groups={byRunConfiguration(runs, sharedLabels)} unit="run" />
       <Panel title="Run-to-run summary" detail="Resource means use executions with complete measurements. Reward means use scored attempts only."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Scored / total</th><th>Mean reward</th><th>Cost / execution</th><th>Total cost</th><th>Tokens / execution</th><th>Cache hit</th><th>Agent time / execution</th><th>Turns / execution</th><th>Failures</th></tr></thead><tbody>{runs.map((r) => { const e = r.report.executions, hit = cacheHitRate(e).value, time = metricMean(e, "agent_execution_seconds").value; return <tr key={r.id} className="border-t border-border-soft"><td className="py-3">{r.displayLabel}{r.id === base.id ? " · baseline" : ""}</td><td>{e.filter((x) => x.outcome === "scored").length}/{e.length}</td><td>{format(scoredMean(e))}</td><td>{format(metricMean(e, "cost_usd").value, true)}</td><td>{format(metricTotal(e, "cost_usd").value, true)} <span className="text-xs text-muted">({metricTotal(e, "cost_usd").covered}/{e.length} complete)</span></td><td>{format(tokenMix(e).total)}</td><td>{hit == null ? "—" : `${format(hit * 100)}%`}</td><td>{formatSeconds(time)}</td><td>{format(meanTurns(e).value)}</td><td>{e.filter((x) => x.outcome === "failed").length}</td></tr>; })}</tbody></table></div></Panel>
       {runs.filter((r) => r.id !== base.id).map((candidate) => <PairedComparison key={`${base.id}:${candidate.id}`} base={base} candidate={candidate} />)}
