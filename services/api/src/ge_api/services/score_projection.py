@@ -29,6 +29,7 @@ from ge_api.services.dataset_leaderboard import RoundScope, eligible_round_trial
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.runs import best_reward_summary
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -126,17 +127,6 @@ def _grade_status(rewards: Sequence[Any]) -> str:
         return str(RewardStatus.ERRORED)
     primary = [row for row in rewards if row.dimension == PREFERRED_REWARD_DIMENSION]
     return str(primary[0].status) if primary else "missing"
-
-
-def _best_display_reward(rewards: Iterable[Any]) -> float | None:
-    """The run list's best reward: the primary dimension's max, else any's max."""
-    values = [row for row in rewards if row.value is not None]
-    preferred = [
-        row.value for row in values if row.dimension == PREFERRED_REWARD_DIMENSION
-    ]
-    if preferred:
-        return max(preferred)
-    return max((row.value for row in values), default=None)
 
 
 async def compute_family(
@@ -280,21 +270,30 @@ async def compute_family(
                 "submitted_at": trial.submitted_at,
                 "counted": ranked is not None,
             }
+    # The run list's own best-reward rule, so the stored value matches its column.
+    summary = best_reward_summary(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.job_id == sa.any_(_uuids(job.job_id for job in jobs))
+        )
+    )
+    best: dict[UUID, float | None] = {
+        row.job_id: row.best_reward
+        for row in await session.execute(
+            sa.select(summary.c.job_id, summary.c.best_reward)
+        )
+    }
     by_job: dict[UUID, list[Any]] = {}
     for trial in trials:
         by_job.setdefault(trial.job_id, []).append(trial)
     job_rows: dict[UUID, dict[str, Any]] = {}
     for job in jobs:
         members = by_job.get(job.job_id, [])
-        retained = [trial for trial in members if trial.authoritative]
         job_rows[job.job_id] = {
             "job_id": job.job_id,
             "task_org": org,
             "task_name": name,
             "eligible": bool(job.eligible),
-            "best_display_reward": _best_display_reward(
-                row for trial in retained for row in rewards[trial.trial_id]
-            ),
+            "best_display_reward": best.get(job.job_id),
             "trial_count": len(members),
             "graded_count": sum(
                 1

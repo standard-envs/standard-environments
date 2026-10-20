@@ -410,3 +410,26 @@ async def test_imported_job_without_task_id_is_stored_per_family(session, users)
     assert sorted((row.task_name, row.trial_count) for row in rows) == sorted(
         (task.name, 1) for task in tasks
     )
+
+
+async def test_errored_regrade_in_a_succeeded_job_keeps_the_earlier_grade(
+    session, users
+):
+    """The job finished but its grader gave up: the run keeps its last good grade,
+    so neither the original nor the regrade drops out of the counts."""
+    _benchmark_row, task, group = await _family(session)
+    job, original = await _trial(session, group, task, reward=0.4)
+    _regrade_job, errored = await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=None,
+        status=RunStatus.SUCCEEDED,
+        at=datetime.now(UTC),
+    )
+    await project_family(session, task.org, task.name)
+    assert (await _outcome(session, original)).eligible
+    assert not (await _outcome(session, errored)).eligible
+    stored_job = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+    assert stored_job.eligible and stored_job.best_display_reward == 0.4

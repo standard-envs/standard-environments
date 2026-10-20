@@ -26,3 +26,31 @@
   status: pass
   method: "Read the new sections and edited sentences against score_projection.py (append-only queue, lease, id capture, job families via task_id or trials, purge on job eligibility), cli.py score-projection-check exit codes, trial_policy.outcome_class, the 20261020_score_projection migration, schema_revision.py and worker main.py; did not re-read the rest of each note."
   details: "Stored outcomes, per-family job rows, the score projection consumer and its check, and the new Alembic head a7c3e9b14d20."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/stored-scores-l1"
+  at: "2026-10-20T20:59:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because trial_projection.py and test_jobs_api.py changed; searched both notes for grading_retry, regrade and authoritative and found no text about the regrade pointer or replacement rule; did not re-read either note in full."
+  details: "trial_projection.py now names a regrade only with a complete grade; test_jobs_api.py fixtures record the regrade's reward."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/stored-scores-l1"
+  at: "2026-10-20T20:59:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because trial_projection.py and test_jobs_api.py changed; searched both notes for grading_retry, regrade and authoritative and found no text about the regrade pointer or replacement rule; did not re-read either note in full."
+  details: "trial_projection.py now names a regrade only with a complete grade; test_jobs_api.py fixtures record the regrade's reward."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stored-scores-l1"
+  at: "2026-10-20T21:00:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited bullets on authoritative_trial, grading_retry_trial_id and run-facing projection, the stored-outcomes section, and the ui-lab-consoles regrade sentence against trial_policy.authoritative_trial and complete_grade, trial_projection.py's pointer query and score_projection.py; did not re-read the rest of either note."
+  details: "A regrade replaces an earlier grade only with a complete grade (job succeeded, primary scored, nothing errored); the trial page's regrade pointer follows the same rule; job best reward comes from best_reward_summary."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/stored-scores-l1"
+  at: "2026-10-20T21:00:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited bullets on authoritative_trial, grading_retry_trial_id and run-facing projection, the stored-outcomes section, and the ui-lab-consoles regrade sentence against trial_policy.authoritative_trial and complete_grade, trial_projection.py's pointer query and score_projection.py; did not re-read the rest of either note."
+  details: "A regrade replaces an earlier grade only with a complete grade (job succeeded, primary scored, nothing errored); the trial page's regrade pointer follows the same rule; job best reward comes from best_reward_summary."

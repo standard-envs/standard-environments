@@ -237,7 +237,7 @@ def viewer_owns(job: JobSubmission, principal: Principal | None) -> bool:
 # --------------------------------------------------------------------------
 
 
-def _best_reward_summary(
+def best_reward_summary(
     job_ids: Select[tuple[UUID]] | None = None,
 ) -> Subquery:
     """Aggregate `pick_reward` once for every job with authoritative rewards."""
@@ -691,7 +691,7 @@ async def list_runs(
     page = filtered(sa.select(JobSubmission.job_id, JobSubmission.task_id))
     sort_reward: sa.ColumnElement[Any] = sa.null()
     if sort is RunSort.REWARD:
-        ranking_rewards = _best_reward_summary()
+        ranking_rewards = best_reward_summary()
         sort_reward = ranking_rewards.c.best_reward
         page = page.outerjoin(
             ranking_rewards, ranking_rewards.c.job_id == JobSubmission.job_id
@@ -704,7 +704,7 @@ async def list_runs(
         .prefix_with("MATERIALIZED")
     )
     membership = _membership(sa.select(candidates.c.task_id))
-    reward_summary = _best_reward_summary(sa.select(candidates.c.job_id))
+    reward_summary = best_reward_summary(sa.select(candidates.c.job_id))
     best_reward = reward_summary.c.best_reward
     statement = (
         sa.select(
@@ -832,7 +832,7 @@ def _graded_runs_by_tasks_statement(
             JobSubmission.job_id.in_(sa.select(candidate_jobs.c.job_id))
         )
     )
-    reward_summary = _best_reward_summary(sa.select(candidate_jobs.c.job_id))
+    reward_summary = best_reward_summary(sa.select(candidate_jobs.c.job_id))
     statement = (
         sa.select(
             JobSubmission,

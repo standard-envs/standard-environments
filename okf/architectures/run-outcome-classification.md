@@ -387,14 +387,18 @@ Rules that keep it honest:
   through `resolve_job_trial` (`services/api/src/ge_api/services/trial_artifacts.py`), so a batch source is read from the lane bucket
   when this host does not hold the run directory.
 - **One authoritative trial per retained attempt.** `authoritative_trial`
-  excludes a trial once a successful replacement of it exists, and excludes a
-  replacement trial once a later successful replacement of the same original
-  exists, so repeated regrades never double-count one agent attempt in run or
-  dataset grade queries.
+  excludes a trial once a successful, completely graded replacement of it exists,
+  and excludes a replacement trial once a later such replacement of the same
+  original exists, so repeated regrades never double-count one agent attempt in run
+  or dataset grade queries. "Completely graded" is `complete_grade`: the primary
+  `reward` scored and no dimension errored. Since PR 1135 a regrade whose job
+  succeeded but whose grader errored or wrote nothing replaces nothing, so the run
+  keeps its last complete grade on the runs table, run groups, leaderboards,
+  comparisons and the trial page, in every lane; before, that run dropped out.
 - **A regraded trial shows its regrade's grades.** `GET /trials/{id}` on an original
   attempt names the trial of its newest succeeded, unpurged regrade in
-  `grading_retry_trial_id`, the one `authoritative_trial` counts (a later pending,
-  failed or purged regrade does not hide or replace it), and the Grades panel on the
+  `grading_retry_trial_id`, the one `authoritative_trial` counts, with a complete
+  grade (a later pending, failed, errored or purged regrade does not hide or replace it), and the Grades panel on the
   task workbench and the trial page loads that trial's rewards and criteria with a
   "regraded" tag (`fetchTrialVerifier`, every lane), keeping the original's grading
   when the regrade cannot be read. A regrade's own page shows itself. The original's
@@ -433,7 +437,7 @@ by the execution's status, not by current/replaced.
 
 The API run service projects retained trial IDs and reward summaries. Shared
 `trial_policy.py` excludes a predecessor only after a successful retry has
-produced a replacement trial. `reward_policy.py` prefers the `reward` dimension,
+produced a completely graded replacement trial. `reward_policy.py` prefers the `reward` dimension,
 then the highest available dimension for display; run summaries aggregate those
 retained values. This presentation policy does not recompute Harbor metrics.
 
@@ -1626,8 +1630,9 @@ A regrade adds a grade and never replaces a run: every trial in a regrade lineag
 its outcome row with `root_trial_id` naming the run it grades, and `trial_grades` keeps
 one row per grade, failed ones included, with `counted` true only on the grade the run
 is scored by. A failed or errored regrade is stored but not counted, so the run keeps its
-last successful grade; among successful regrades the latest `submitted_at` (then
-`job_id`) counts, as `authoritative_trial` already decides. An agent rerun is a new run
+last successful grade, even when the regrade's job itself succeeded; among complete
+regrades the latest `submitted_at` (then `job_id`) counts, as `authoritative_trial`
+decides. A job's `best_display_reward` is the runs table's own `best_reward_summary`. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 
