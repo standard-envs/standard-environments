@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 import re
 import tomllib
+from collections.abc import Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, Protocol, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -91,9 +92,6 @@ from ge_core.secret_scan import task_toml_refusal
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
 from ge_core.task_tree import ManifestTree
 
-if TYPE_CHECKING:
-    from ge_api.services.task_tree import ManifestReadBudget
-
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_AUTHORING_READ_CONCURRENCY = 8
@@ -112,6 +110,16 @@ _STORAGE_CAPABILITIES = (
     "put_dir_layered",
     "materialise_dir",
 )
+
+
+class ManifestReader(Protocol):
+    """Authoring reads verified manifests without owning a read-budget policy."""
+
+    async def read(
+        self, storage: ObjectStorage, digests: Sequence[str]
+    ) -> dict[str, tuple[LayerEntry, ...]]:
+        """Read verified entries for each immutable digest."""
+        ...
 
 
 class AuthoringError(Exception):
@@ -617,7 +625,7 @@ async def create_or_resume_draft(
     principal: Principal,
     base_task_id: UUID,
     *,
-    budget: ManifestReadBudget | None = None,
+    budget: ManifestReader | None = None,
 ) -> AuthoringDraft:
     """Create or resume an editable task draft under identity and grant locks."""
     storage = _require_layered_storage(storage)
@@ -816,7 +824,7 @@ async def _stored_harbor_digest(
     storage: ObjectStorage,
     archive_digest: str,
     *,
-    budget: ManifestReadBudget | None = None,
+    budget: ManifestReader | None = None,
 ) -> str:
     """A stored bundle's Harbor digest from its manifest, reading `DIGEST_FILES`."""
     if budget is not None:
@@ -1192,7 +1200,7 @@ async def read_draft_file(
     draft_id: UUID,
     raw_path: str,
     *,
-    budget: ManifestReadBudget | None = None,
+    budget: ManifestReader | None = None,
 ) -> AuthoringFile:
     """Read the authorized current draft, reusing verified manifests when supplied."""
     storage = _require_layered_storage(storage)

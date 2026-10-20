@@ -17,7 +17,7 @@ from ge_api.services.authoring import (
     create_or_resume_draft,
     write_draft_file,
 )
-from ge_api.services.task_qa_proposals import comparison_diffs
+from ge_api.services.task_qa_comparisons import comparison_diffs
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 

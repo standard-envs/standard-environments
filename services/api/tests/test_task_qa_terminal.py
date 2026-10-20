@@ -180,7 +180,7 @@ async def test_experiment_refuses_proposal_from_another_session(
     from fastapi import HTTPException
 
     from ge_api.db.tables.task_qa import TaskQaSession
-    from ge_api.services.task_qa_proposals import prepare_experiment
+    from ge_api.services.task_qa_comparisons import prepare_experiment
     from ge_core.ports.identity import Principal, Role
 
     route = await candidate(client, session, qa)

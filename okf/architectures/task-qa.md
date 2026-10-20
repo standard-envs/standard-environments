@@ -8,6 +8,7 @@ tags: [architecture, task-qa, plugins]
 sources:
   - "okf/architectures/prompt-workspaces.md"
   - "okf/architectures/run-submission.md"
+  - "okf/architectures/task-qa-comparisons.md"
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/skill_refinement_discussion.py"
@@ -609,30 +610,10 @@ discovery shares the bounded Prompts listing and its explicit 404/409/429 failur
 the generic task-manifest reader retains its per-object cap without that listing policy.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
-For My Tasks and ordinary collections, the task set and detached discovery come from
-the proposing turn's saved scope, so later evidence changes cannot alter the comparison
-or spend its discovery allowance on unrelated tasks.
-Comparison preparation reuses detached verified bases, then revalidates conversation,
-proposal and repository identity before saving its frozen arms. Repository preparation
-also locks the referenced task drafts and checks their current revisions after overlay
-streaming. A changed draft returns 409 without caching an experiment; preparation can
-then retry against the current draft. Discovery and later
-draft-revision/config reads share one manifest budget and digest cache across both
-repository and collection comparisons. Draft changes must be limited to the exact
-instructions declared by the committed task configuration.
-Edited skill diffs retain CAS references captured before overlay streaming releases
-workspace locks, so later edits cannot change the displayed frozen comparison.
-Retries return the retained experiment without fetching GitHub. Competing builds
-return the first committed experiment, including its approved launch request, after
-the pending preparation completes its final authorization and source checks.
-The review shows all prompt differences in those arms, including existing workspace
-edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
-launcher accepts one target version for QA and submits committed and edited arms
-with the same model, effort, judge,
-repetitions and lane; the API verifies that equality and the frozen references.
-At least one selected task must be affected by the proposal. The proposal retains
-the comparison and run-group links. An approved edit is not evidence of improvement;
-inspect the completed evaluations before using the existing manual PR flow.
+The [comparison preparation protocol](task-qa-comparisons.md) describes collection
+identity locks, repository revalidation, shared manifest budgets and retained retries.
+An approved edit is not evidence of improvement; inspect completed evaluations
+before using the existing manual PR flow.
 
 ## Skill refinement
 

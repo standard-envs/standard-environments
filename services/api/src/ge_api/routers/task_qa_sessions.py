@@ -633,8 +633,8 @@ async def experiment(
     """Freeze prompt revisions before the user configures and approves a comparison."""
     from ge_api.services import prompt_workspaces as workspace
     from ge_api.services.task_qa_approval import approval_state
+    from ge_api.services.task_qa_comparisons import prepare_experiment
     from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
-    from ge_api.services.task_qa_proposals import prepare_experiment
 
     row = await session_for(db, principal, session_id)
     proposal = await db.get(TaskQaProposal, proposal_id)

@@ -97,6 +97,10 @@ reads use CAS blobs whose Git object IDs were checked during detached preparatio
 Edited prompts still read their current workspace CAS references, while approval
 compares every proposed base before atomically saving the selected changes.
 
+Task draft comparisons read committed and revised manifests through one supplied
+reader and its digest cache; there is no separately supplied base-manifest tuple.
+Authoring depends on the reader contract rather than the concrete Task QA budget.
+
 ## What is listed
 
 `ge.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are

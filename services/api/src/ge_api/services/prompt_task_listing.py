@@ -120,7 +120,6 @@ async def task_draft_changes(
     task_id: UUID,
     draft_id: UUID,
     *,
-    base_entries: tuple[LayerEntry, ...] | None = None,
     budget: ManifestReadBudget | None = None,
 ) -> tuple[UUID, list[str]]:
     """A draft's current revision and every changed file in its task bundle."""
@@ -129,8 +128,11 @@ async def task_draft_changes(
     assert draft is not None and task is not None and task.archive_digest is not None
     revision = await session.get(DraftRevision, draft.current_revision_id)
     assert revision is not None
-    if base_entries is None:
-        base_entries = await bundle_entries(storage, task.archive_digest)
+    base_entries = (
+        (await budget.read(storage, [task.archive_digest]))[task.archive_digest]
+        if budget is not None
+        else await bundle_entries(storage, task.archive_digest)
+    )
     revised = (
         (await budget.read(storage, [revision.manifest_digest]))[
             revision.manifest_digest
