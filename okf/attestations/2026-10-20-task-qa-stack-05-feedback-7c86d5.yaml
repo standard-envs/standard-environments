@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-05-feedback"
+  at: "2026-10-20T21:03:18Z"
+  kind: reread
+  status: pass
+  method: "Read comparison preparation, the collection helper, final draft locking, winner and source guards, real writer regressions, restored PromptDiscovery budget producer and consumer, and task_draft_changes verified-base/shared-budget path against both changed comparison sections. Other run launch behavior was read only at the expected_revision guard."
+  details: "Refuse newly prepared stale task draft arms without caching, permit fresh retry, keep repository commit and relock ordering visible, and verify both deferred budget/cache interfaces at their comparison consumers."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-05-feedback"
+  at: "2026-10-20T21:03:18Z"
+  kind: reread
+  status: pass
+  method: "Read comparison preparation, the collection helper, final draft locking, winner and source guards, real writer regressions, restored PromptDiscovery budget producer and consumer, and task_draft_changes verified-base/shared-budget path against both changed comparison sections. Other run launch behavior was read only at the expected_revision guard."
+  details: "Refuse newly prepared stale task draft arms without caching, permit fresh retry, keep repository commit and relock ordering visible, and verify both deferred budget/cache interfaces at their comparison consumers."

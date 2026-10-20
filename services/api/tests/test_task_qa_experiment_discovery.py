@@ -328,14 +328,12 @@ async def test_concurrent_experiment_preserves_committed_winner(
             await asyncio.gather(pending, return_exceptions=True)
 
 
-@pytest.mark.parametrize("changed_kind", ["skill", "prior_skill", "instruction"])
+@pytest.mark.parametrize("changed_kind", ["skill", "prior_skill"])
 async def test_experiment_diffs_match_frozen_arms_after_concurrent_edit(
     isolated_engine, bundle_storage, api_app, approved_prompt, monkeypatch, changed_kind
 ):
     """A committed edit after overlay streaming cannot replace the frozen diff."""
     from test_prompt_workspaces_api import ORCHESTRATOR, REFERENCE, _overlay_files
-
-    from ge_api.services.task_qa_proposals import comparison_diffs
 
     benchmark, session_id, proposal_id, principal = approved_prompt
     factory = async_sessionmaker(
@@ -346,14 +344,9 @@ async def test_experiment_diffs_match_frozen_arms_after_concurrent_edit(
     frozen = b"# Inspect the current diff carefully.\n"
     concurrent = b"# Concurrent edit after the frozen arms.\n"
     async with factory() as db:
-        listing = await workspace.list_prompts(
-            db, bundle_storage, principal, benchmark, github
-        )
-        task = listing.tasks[0]
         path = {
             "skill": ORCHESTRATOR,
             "prior_skill": REFERENCE,
-            "instruction": task.instruction_paths[0],
         }[changed_kind]
         proposal = await db.get_one(TaskQaProposal, proposal_id)
         changes = list(proposal.changes)
@@ -387,23 +380,111 @@ async def test_experiment_diffs_match_frozen_arms_after_concurrent_edit(
         await db.commit()
         await db.refresh(proposal)
         assert proposal.status == "approved" and proposal.changes == changes
-        if changed_kind != "instruction":
-            arm = await _overlay_files(bundle_storage, db, result["edited_overlay_id"])
-            assert arm[path.removeprefix("src/plugin/skills/")] == frozen
-            displayed = next(
-                item["diff"] for item in result["prompt_diffs"] if item["path"] == path
-            )
-        else:
-            diffs = await comparison_diffs(db, bundle_storage, result["task_drafts"])
-            assert diffs == [
-                item
-                for item in result["prompt_diffs"]
-                if item["path"].startswith(str(task.task_id))
-            ]
-            displayed = diffs[0]["diff"]
+        arm = await _overlay_files(bundle_storage, db, result["edited_overlay_id"])
+        assert arm[path.removeprefix("src/plugin/skills/")] == frozen
+        displayed = next(
+            item["diff"] for item in result["prompt_diffs"] if item["path"] == path
+        )
         assert "+" + frozen.decode().strip() in displayed
         assert concurrent.decode().strip() not in displayed
         chunks = await workspace.read_prompt_file(
             db, bundle_storage, principal, github, benchmark, path
         )
         assert b"".join([chunk async for chunk in chunks]) == concurrent
+
+
+@pytest.mark.parametrize("writer_kind", ["prompts", "authoring"])
+async def test_experiment_rejects_task_draft_changed_during_overlay_build(
+    isolated_engine, bundle_storage, api_app, approved_prompt, monkeypatch, writer_kind
+):
+    """A changed task draft refuses caching and permits a fresh comparison retry."""
+    from ge_api.services.authoring import get_draft, write_draft_file
+
+    benchmark, session_id, proposal_id, principal = approved_prompt
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    github = api_app.state.github_app
+    services = api_app.state.services
+    async with factory() as setup:
+        listing = await workspace.list_prompts(
+            setup, bundle_storage, principal, benchmark, github
+        )
+        task = listing.tasks[0]
+        path = task.instruction_paths[0]
+        saved = await workspace.save_prompt_file(
+            setup,
+            bundle_storage,
+            principal,
+            github,
+            benchmark,
+            path,
+            b"# Instruction before overlay streaming.\n",
+        )
+        assert saved.draft_id is not None
+        draft_id = saved.draft_id
+        await setup.commit()
+
+    original_build = workspace.build_overlays
+    current_revision = None
+
+    async def build(*args, **kwargs):
+        """Commit a normal draft edit after the real build releases its locks."""
+        nonlocal current_revision
+        result = await original_build(*args, **kwargs)
+        async with factory() as writer:
+            await writer.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+            if writer_kind == "prompts":
+                await workspace.save_prompt_file(
+                    writer,
+                    bundle_storage,
+                    principal,
+                    github,
+                    benchmark,
+                    path,
+                    b"# Instruction changed during overlay streaming.\n",
+                )
+            else:
+                draft = await get_draft(writer, principal, draft_id)
+                await write_draft_file(
+                    writer,
+                    bundle_storage,
+                    principal,
+                    draft_id,
+                    path.removeprefix(task.folder + "/"),
+                    "# Instruction changed during overlay streaming.\n",
+                    expected_revision=draft.current_revision_id,
+                )
+            draft = await get_draft(writer, principal, draft_id)
+            current_revision = draft.current_revision_id
+            await writer.commit()
+        return result
+
+    monkeypatch.setattr(workspace, "build_overlays", build)
+    async with factory() as first:
+        with pytest.raises(HTTPException) as exc:
+            await routes.experiment(
+                session_id, proposal_id, principal, first, services, github
+            )
+        assert exc.value.status_code == 409
+        assert "Task draft changed" in exc.value.detail
+        await first.rollback()
+    async with factory() as check:
+        proposal = await check.get_one(TaskQaProposal, proposal_id)
+        assert proposal.status == "approved" and proposal.experiment == {}
+
+    monkeypatch.setattr(workspace, "build_overlays", original_build)
+    async with factory() as retry:
+        result = await routes.experiment(
+            session_id, proposal_id, principal, retry, services, github
+        )
+        await retry.commit()
+        assert current_revision is not None
+        assert result["task_drafts"][str(task.task_id)] == {
+            "draft_id": str(draft_id),
+            "expected_revision_id": str(current_revision),
+        }
+        assert any(
+            "+# Instruction changed during overlay streaming." in item["diff"]
+            for item in result["prompt_diffs"]
+        )

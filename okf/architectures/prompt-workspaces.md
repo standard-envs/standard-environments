@@ -326,7 +326,10 @@ Approved QA comparisons freeze the exact draft revisions and show every prompt
 delta in the arms; code, grading and unlisted changes refuse that comparison.
 Preparation shares discovery's manifest/config budget through fresh draft reads,
 and captures edited skill CAS references before the overlay stream releases locks.
-After revalidating conversation and source identity, concurrent preparations retain
+After revalidating conversation and source identity, preparation locks its referenced
+task drafts and refuses a changed revision before saving new comparison metadata.
+The refusal leaves the approved proposal available for fresh preparation.
+Concurrent preparations retain
 the first saved comparison and its approved launch request.
 Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
 and sanitized 502 transport errors; neither router imports the other.

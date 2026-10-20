@@ -613,7 +613,10 @@ For My Tasks and ordinary collections, the task set and detached discovery come 
 the proposing turn's saved scope, so later evidence changes cannot alter the comparison
 or spend its discovery allowance on unrelated tasks.
 Comparison preparation reuses detached verified bases, then revalidates conversation,
-proposal and repository identity before saving its frozen arms. Discovery and later
+proposal and repository identity before saving its frozen arms. Repository preparation
+also locks the referenced task drafts and checks their current revisions after overlay
+streaming. A changed draft returns 409 without caching an experiment; preparation can
+then retry against the current draft. Discovery and later
 draft-revision/config reads share one manifest budget and digest cache across both
 repository and collection comparisons. Draft changes must be limited to the exact
 instructions declared by the committed task configuration.

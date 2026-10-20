@@ -21,7 +21,9 @@ from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
+    AuthoringNotFound,
     create_or_resume_draft,
+    get_draft,
     read_draft_file,
     write_draft_file,
 )
@@ -630,6 +632,40 @@ async def _prompt_draft_revision(
     return revision
 
 
+async def _collection_experiment(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    context: dict[str, Any],
+    proposal: TaskQaProposal,
+    budget: ManifestReadBudget,
+) -> dict[str, Any]:
+    """Freeze collection task drafts without repository overlay preparation."""
+    drafts = {}
+    for task_id in context.get("task_ids", []):
+        draft = await create_or_resume_draft(
+            db, storage, principal, UUID(task_id), budget=budget
+        )
+        revision = await _prompt_draft_revision(
+            db, storage, UUID(task_id), draft.draft_id, budget=budget
+        )
+        drafts[task_id] = {
+            "draft_id": str(draft.draft_id),
+            "expected_revision_id": str(revision),
+        }
+    return {
+        "prompt_diffs": await comparison_diffs(db, storage, drafts, budget=budget),
+        "task_ids": list(drafts),
+        "affected_task_ids": sorted(
+            {change["target"]["task_id"] for change in proposal.changes}
+        ),
+        "task_drafts": drafts,
+        "committed_overlay_id": None,
+        "edited_overlay_id": None,
+        "commit": "immutable tasks",
+    }
+
+
 async def prepare_experiment(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -704,29 +740,9 @@ async def prepare_experiment(
         if digest(current) != change["digest"]:
             raise HTTPException(409, "Approved prompt changed; prepare a new proposal")
     if benchmark_id is None:
-        drafts = {}
-        for task_id in context.get("task_ids", []):
-            draft = await create_or_resume_draft(
-                db, storage, principal, UUID(task_id), budget=budget
-            )
-            revision = await _prompt_draft_revision(
-                db, storage, UUID(task_id), draft.draft_id, budget=budget
-            )
-            drafts[task_id] = {
-                "draft_id": str(draft.draft_id),
-                "expected_revision_id": str(revision),
-            }
-        proposal.experiment = {
-            "prompt_diffs": await comparison_diffs(db, storage, drafts, budget=budget),
-            "task_ids": list(drafts),
-            "affected_task_ids": sorted(
-                {change["target"]["task_id"] for change in proposal.changes}
-            ),
-            "task_drafts": drafts,
-            "committed_overlay_id": None,
-            "edited_overlay_id": None,
-            "commit": "immutable tasks",
-        }
+        proposal.experiment = await _collection_experiment(
+            db, storage, principal, context, proposal, budget
+        )
         return proposal.experiment
     if github is None:
         raise HTTPException(503, "GitHub repositories are not configured")
@@ -832,6 +848,20 @@ async def prepare_experiment(
         )
     if proposal.experiment:
         return proposal.experiment
+    for task_id, reference in sorted(drafts.items()):
+        try:
+            draft = await get_draft(
+                db, principal, UUID(reference["draft_id"]), for_update=True
+            )
+        except AuthoringNotFound as exc:
+            raise HTTPException(
+                409, "Task draft changed; retry comparison preparation"
+            ) from exc
+        if (
+            draft.base_task_id != UUID(task_id)
+            or str(draft.current_revision_id) != reference["expected_revision_id"]
+        ):
+            raise HTTPException(409, "Task draft changed; retry comparison preparation")
     proposal.experiment = {
         "prompt_diffs": diffs,
         "task_ids": [str(task.task_id) for task in listing.tasks],
