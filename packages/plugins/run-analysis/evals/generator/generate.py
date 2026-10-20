@@ -383,6 +383,8 @@ def group_check_sh(b: dict, found: Plugin, capability: str) -> str:
     """A group step's diagnostic check: 1.0 when the skill's re-plan of the group, run on a copy of
     the report folder, finds no task left."""
     s, out, py = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"]
+    # Review note (security, 2026-10-20): the agent can reach this folder, but the check runs as the
+    # agent and its reward is a diagnostic the trial ignores (`final`), so tampering gains nothing.
     copy = f"{b['agent']['home']}/.group-check"
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
