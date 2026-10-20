@@ -1,0 +1,146 @@
+"""Source writes queue their task family for re-projection in the same transaction."""
+
+from collections import Counter
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+
+from ge_api.db.tables import JobSubmission, ScoreRefreshQueue, Trial, TrialReward
+from ge_core.models.trial import RewardStatus
+from ge_core.ports.runner import RunStatus
+
+
+async def _queued(session) -> Counter[tuple[str, str]]:
+    """How many queued changes each family has."""
+    rows = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    return Counter(tuple(row) for row in rows.all())
+
+
+async def _seeded(session):
+    """One graded run of one task, then an empty queue."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, trial = await _trial(session, group, tasks[0], reward=0.5)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    return tasks[0], group, job, trial
+
+
+async def test_trial_insert_queues_its_family_and_rollback_leaves_nothing(
+    session, users
+):
+    """The queue row is part of the writing transaction."""
+    task, group, *_ = await _seeded(session)
+    savepoint = await session.begin_nested()
+    await _trial(session, group, task, reward=1.0)
+    assert set(await _queued(session)) == {(task.org, task.name)}
+    await savepoint.rollback()
+    assert await _queued(session) == {}
+    await _trial(session, group, task, reward=1.0)
+    assert set(await _queued(session)) == {(task.org, task.name)}
+
+
+async def test_status_update_queues_and_progress_update_does_not(session, users):
+    """Only columns the projection reads queue a family on UPDATE."""
+    task, _group_row, job, _trial_row = await _seeded(session)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(wait_reason="capacity")
+    )
+    assert await _queued(session) == {}
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(status=RunStatus.FAILED)
+    )
+    assert set(await _queued(session)) == {(task.org, task.name)}
+
+
+async def test_regrade_and_each_later_change_append_a_queue_row(session, users):
+    """A regrade queues the family it grades, and every later write adds a row, so
+    a projector that read the earlier rows leaves the new one queued."""
+    task, group, _job, trial = await _seeded(session)
+    regrade, regrade_trial = await _trial(
+        session, group, task, reward=None, member=False
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == regrade.job_id)
+        .values(retry_of_trial_id=trial.trial_id)
+    )
+    first = (await _queued(session))[(task.org, task.name)]
+    session.add(
+        TrialReward(
+            trial_id=regrade_trial.trial_id,
+            dimension="reward",
+            value=None,
+            status=RewardStatus.ERRORED,
+            error="judge timed out",
+            kind="aggregate",
+            attempts=3,
+        )
+    )
+    await session.flush()
+    assert (await _queued(session))[(task.org, task.name)] == first + 1
+
+
+async def test_purge_and_reward_change_queue_the_family(session, users):
+    """A purge and an in-place reward rewrite both change what a run counts."""
+    task, _group_row, job, trial = await _seeded(session)
+    await session.execute(
+        sa.update(TrialReward)
+        .where(TrialReward.trial_id == trial.trial_id)
+        .values(value=0.75)
+    )
+    assert (task.org, task.name) in await _queued(session)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(purged_at=sa.func.now())
+    )
+    assert (task.org, task.name) in await _queued(session)
+
+
+async def test_unrelated_task_column_and_other_family_queue_nothing(session, users):
+    """A title edit and another family's write leave this family alone."""
+    task, *_ = await _seeded(session)
+    await session.execute(
+        sa.text("UPDATE tasks SET title = 'renamed' WHERE task_id = :task"),
+        {"task": task.task_id},
+    )
+    assert await _queued(session) == {}
+    _other_benchmark, others = await _benchmark(session, 1)
+    queued = await _queued(session)
+    assert (task.org, task.name) not in queued
+    assert (others[0].org, others[0].name) in queued
+
+
+@pytest.mark.parametrize("table", ["trials", "trial_rewards"])
+async def test_delete_queues_the_family(session, users, table):
+    """Removing a trial or its grade re-projects the family it belonged to."""
+    task, _group_row, _job, trial = await _seeded(session)
+    model = Trial if table == "trials" else TrialReward
+    await session.execute(sa.delete(model).where(model.trial_id == trial.trial_id))
+    assert (task.org, task.name) in await _queued(session)
+
+
+async def test_two_open_writers_queue_one_family_without_waiting(engine):
+    """Writers only append, so a second transaction never waits on the first's row
+    (an upsert per family would block it until the first commits)."""
+    family = {"org": "concurrent-org", "name": f"family-{uuid4().hex[:6]}"}
+    insert = sa.text(
+        "INSERT INTO score_refresh_queue(task_org, task_name) VALUES (:org, :name)"
+    )
+    async with engine.connect() as first, engine.connect() as second:
+        await first.begin()
+        await second.begin()
+        await first.execute(insert, family)
+        await second.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+        await second.execute(insert, family)
+        await first.rollback()
+        await second.rollback()
