@@ -209,6 +209,51 @@ it("reopens a task instruction opened at the last visit", async () => {
   expect(screen.getAllByRole("button", { name: "Open" })[1]).toHaveAttribute("aria-pressed", "true");
 });
 
+it("opens a listed task step without offering or fetching its synthetic root", async () => {
+  const user = userEvent.setup();
+  const root = "evals/tasks/ge-001/instruction.md";
+  const step = "evals/tasks/ge-001/steps/review/instruction.md";
+  const data = twoTasks();
+  fixture.state.listing = {
+    ...data,
+    tasks: [{ ...data.tasks[0]!, instruction_paths: [step] }, ...data.tasks.slice(1)],
+  };
+  renderWorkspace();
+
+  const stepOpen = await screen.findByRole("button", { name: "Open steps/review/instruction.md" });
+  expect(screen.getAllByRole("button", { name: "Open" })).toHaveLength(1);
+  expect(calls.filter((call) => call.method === "GET" && call.url.includes("/prompts/files/"))).toEqual([]);
+  await user.click(stepOpen);
+
+  expect(await screen.findByRole("textbox", { name: `Edit ${step}` })).toHaveValue("# Orchestrator\n");
+  const fileReads = calls.filter((call) => call.method === "GET" && call.url.includes("/prompts/files/"));
+  expect(fileReads.map((call) => call.url)).toEqual([expect.stringContaining(`/prompts/files/${step}`)]);
+  expect(fileReads.some((call) => call.url.endsWith(`/prompts/files/${root}`))).toBe(false);
+});
+
+it("keeps both declared root and step instructions openable", async () => {
+  const user = userEvent.setup();
+  const root = "evals/tasks/ge-001/instruction.md";
+  const step = "evals/tasks/ge-001/steps/review/instruction.md";
+  const data = twoTasks();
+  fixture.state.listing = {
+    ...data,
+    tasks: [{ ...data.tasks[0]!, instruction_paths: [root, step] }, ...data.tasks.slice(1)],
+  };
+  renderWorkspace();
+
+  await user.click((await screen.findAllByRole("button", { name: "Open" }))[0]!);
+  expect(await screen.findByRole("textbox", { name: `Edit ${root}` })).toHaveValue("# Orchestrator\n");
+  await user.click(screen.getByRole("button", { name: "Open steps/review/instruction.md" }));
+  expect(await screen.findByRole("textbox", { name: `Edit ${step}` })).toHaveValue("# Orchestrator\n");
+
+  const fileReads = calls.filter((call) => call.method === "GET" && call.url.includes("/prompts/files/"));
+  expect(fileReads.map((call) => call.url)).toEqual([
+    expect.stringContaining(`/prompts/files/${root}`),
+    expect.stringContaining(`/prompts/files/${step}`),
+  ]);
+});
+
 it("drops a remembered file the benchmark no longer lists", async () => {
   remember(["src/plugin/skills/removed/SKILL.md", SKILL]);
   renderWorkspace();

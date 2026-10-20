@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/fix-task-qa-prompt-sync"
+  at: "2026-10-20T14:39:47Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA and step instructions section against the task rail in prompts-workspace.tsx and the step-only and root-plus-step regression tests; other sections were not re-audited."
+  details: "The task rail renders root Open only for listed root instructions and keeps declared step actions."

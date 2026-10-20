@@ -312,14 +312,16 @@ function PromptTree({
                 {task.name}
               </span>
               {task.edited ? <span className="text-accent">edited</span> : null}
-              <button
-                type="button"
-                className="text-accent underline-offset-2 hover:underline"
-                aria-pressed={open.includes(task.path)}
-                onClick={() => onToggleOpen(task.path)}
-              >
-                Open
-              </button>
+              {task.instructionPaths.includes(task.path) ? (
+                <button
+                  type="button"
+                  className="text-accent underline-offset-2 hover:underline"
+                  aria-pressed={open.includes(task.path)}
+                  onClick={() => onToggleOpen(task.path)}
+                >
+                  Open
+                </button>
+              ) : null}
             </div>
             {task.instructionPaths.filter((path) => path !== task.path).map((path) => (
               <div key={path} className={cn(railRow(open.includes(path)), "ml-5")}>

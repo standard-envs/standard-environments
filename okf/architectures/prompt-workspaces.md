@@ -265,7 +265,9 @@ cannot write to …", and nothing points at the objects already written.
 
 [Task QA](task-qa.md) can propose selected prompt edits for admin review. Instruction
 read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` as
-well as the root instruction. Resetting one path preserves the other step edits.
+well as the root instruction. The task rail offers root Open only when that root
+is listed; step-only tasks retain their individual step Open actions.
+Resetting one path preserves the other step edits.
 Rebasing onto a newer import carries edits only to instruction paths still present;
 removed step instructions are dropped instead of blocking workspace synchronization.
 Approved QA comparisons freeze the exact draft revisions and show every prompt
