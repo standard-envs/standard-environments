@@ -350,3 +350,38 @@ def test_registry_reproduces_the_web_derivation_of_the_same_trial(name):
         assert stored[key].value == pytest.approx(value, abs=1e-9), key
         if isinstance(expected, dict):
             assert stored[key].complete == (expected["covered"] == expected["eligible"])
+
+
+async def test_a_saved_trace_keeps_its_shell_classes_through_the_stored_read(
+    session, users
+):
+    """A projection saved as `save_metrics` writes it moves a read-only shell call
+    from run to search on the persisted path, not only in `compact_trajectory`."""
+    task, group = await _family(session)
+    job, trial = await _trial(session, group, task)
+    document = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "llm_call_count": 1,
+                    "tool_calls": [
+                        {
+                            "tool_call_id": "c0",
+                            "function_name": "exec_command",
+                            "arguments": {"cmd": "rg foo"},
+                        }
+                    ],
+                    "metrics": {"prompt_tokens": 5, "completion_tokens": 1},
+                }
+            ],
+        }
+    )
+    await _project(session, job, trial, document)
+    await project_family(session, task.org, task.name)
+    values = await _values(session, trial)
+    assert values["share_search"] == (1.0, True)
+    assert values["share_run"] == (0.0, True)

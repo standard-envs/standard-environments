@@ -24799,6 +24799,14 @@
             "title": "Metrics",
             "type": "object"
           },
+          "shell_classes": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Shell Classes",
+            "type": "object"
+          },
           "step_metrics": {
             "additionalProperties": {
               "$ref": "#/components/schemas/TraceStepMetricsRead"

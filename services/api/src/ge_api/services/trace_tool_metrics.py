@@ -300,12 +300,14 @@ def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, i
 
 #: Output redirections that write no file: to /dev/null or onto another descriptor.
 _HARMLESS_REDIRECT = re.compile(r"\d*>>?\s*(?:/dev/null\b|&\s*\d+)")
+#: A lone `&` starts a command the program split misses, so the call stays a run.
+_BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])")
 
 
 def shell_class(line: str) -> str | None:
     """ "read" or "search" when every program in the line only reads or searches and
     nothing redirects into a file; otherwise None, and the call stays a run."""
-    if ">" in _HARMLESS_REDIRECT.sub("", line):
+    if ">" in _HARMLESS_REDIRECT.sub("", line) or _BACKGROUND.search(line):
         return None
     programs = [
         program

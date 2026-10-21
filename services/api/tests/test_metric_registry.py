@@ -475,3 +475,10 @@ def test_a_shell_call_moves_to_read_or_search_only_when_wholly_read_only(
     trace = _trace("claude-code", ("Bash", {"command": command}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values[f"share_{expected}"] == (1.0, True)
+
+
+def test_a_background_command_chain_stays_a_run():
+    """`cat a & rm b` runs rm too, so the call is not a read."""
+    trace = _trace("claude-code", ("Bash", {"command": "cat a.py & rm generated.py"}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
