@@ -110,7 +110,10 @@ connections per host, and the CAS adapter runs up to that many provider calls at
 once on its own thread pool (threads start only as calls arrive). The principal
 set 10,000 on 2026-10-21, replacing a 16-call bound that queued prompt reads.
 `GE_STORAGE__HTTP_POOL_SIZE` changes both for control-plane clients; it must be
-positive. Standalone plugin and phase processes use the same default. SDK
+positive. The API lifespan and the worker's `run()` also give their event loop a
+default executor of that many threads (`install_blocking_pool`), so streamed reads
+(`stored_chunks`, `open_reader`) are not held to Python's ~32; standalone plugin,
+phase and orchestrator processes keep Python's default executor for those reads. Standalone plugin and phase processes use the same default. SDK
 retries, the 2-at-once directory materialisation bound and `upload_concurrency`
 are unchanged.
 The shared API plugin-file provider forwards the configured capacity. Plugin

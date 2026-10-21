@@ -1666,3 +1666,14 @@ async def test_two_hundred_overlapping_calls_reach_the_provider_at_once() -> Non
         arrived.wait()
 
     await asyncio.gather(*(storage._call(provider_call) for _ in range(calls)))
+
+
+async def test_blocking_calls_see_the_callers_context_variables() -> None:
+    """The adapter's executor carries context variables as `to_thread` did."""
+    import contextvars
+
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar("marker")
+    marker.set("request-7")
+    storage = gcs_storage(FakeStorageClient())
+
+    assert await storage._thread(marker.get) == "request-7"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import gzip
 import hashlib
 import io
@@ -346,9 +347,10 @@ class GcsStorage:
     async def _thread[R](
         self, function: Callable[..., R], /, *args: Any, **kwargs: Any
     ) -> R:
-        """Run blocking *function* on the adapter's own executor."""
+        """Run blocking *function* on this executor in the caller's context."""
+        context = contextvars.copy_context()
         return await asyncio.get_running_loop().run_in_executor(
-            self._executor, partial(function, *args, **kwargs)
+            self._executor, partial(context.run, function, *args, **kwargs)
         )
 
     def is_transient(self, error: BaseException) -> bool:
