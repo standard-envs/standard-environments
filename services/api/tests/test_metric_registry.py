@@ -1226,3 +1226,15 @@ def test_codexs_built_in_system_skills_load_by_leaf_name():
         _call("exec_command", {"cmd": "cat /h/skills/.system/imagegen/SKILL.md"}),
     )
     assert trace["skills"] == {"imagegen": 1}
+
+
+def test_a_blank_turn_model_takes_the_trajectorys():
+    """An empty `model_name` is unnamed, like `trajectory_model_calls` treats it."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex", "model_name": "openai/gpt-6-luna"},
+            "steps": [{"step_id": 1, "source": "agent", "model_name": ""}],
+        }
+    )
+    assert trace["models"] == {"openai/gpt-6-luna": 1}

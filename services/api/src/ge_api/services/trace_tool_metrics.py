@@ -338,6 +338,8 @@ def shell_class(line: str) -> str | None:
 
 #: Per harness, dispatcher tools whose one argument names what they invoke: the
 #: projection map it feeds and that argument (no other argument is kept).
+# Copying the argument exposes nothing new: trace metrics and the trajectory display
+# both pass `authorized_trial`, and the display already shows every argument in full.
 IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
     ("claude-code", "Skill"): ("skills", "skill"),
     ("antigravity-cli", "call_mcp_tool"): ("mcp_servers", "ServerName"),

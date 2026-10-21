@@ -267,8 +267,8 @@ def compact_trajectory(
     # source of one trial ran the same model.
     trajectory_model = agent.get("model_name")
     turn_models = [
-        s.get("model_name")
-        if isinstance(s.get("model_name"), str)
+        s["model_name"]
+        if isinstance(s.get("model_name"), str) and s["model_name"]
         else trajectory_model
         for s in agents
     ]
