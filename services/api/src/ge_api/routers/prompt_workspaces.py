@@ -162,7 +162,7 @@ async def put_view(
 @router.get(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_class=StreamingResponse,
-    responses=_ERRORS,
+    responses=_ERRORS | {413: {"description": "GitHub sent more than the file cap"}},
     summary="One prompt file as the workspace has it",
 )
 async def read_file(

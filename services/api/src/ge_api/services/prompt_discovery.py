@@ -47,6 +47,10 @@ class WorkspaceRefused(ValueError):
     benchmark, or a task version that can no longer be edited."""
 
 
+class BlobTooLarge(WorkspaceRefused):
+    """GitHub sent more bytes for a blob than a prompt file may hold."""
+
+
 class WorkspaceInvalid(ValueError):
     """The request names a path or a change the workspace cannot take."""
 
@@ -59,8 +63,6 @@ class WorkspaceBase:
     link: RepoBenchmark
     source: RepoSource
     imported: RepoImport
-    #: The import's kept tree and manifest, once a first read stored them.
-    kept: RepoImportTree | None = None
 
 
 async def load_base(
@@ -94,8 +96,7 @@ async def load_base(
     source = await session.get_one(
         RepoSource, link.source_id, populate_existing=refresh
     )
-    kept = await session.get(RepoImportTree, link.import_id)
-    return WorkspaceBase(benchmark, link, source, imported, kept)
+    return WorkspaceBase(benchmark, link, source, imported)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +116,8 @@ class RepoReadInput:
 
 @dataclass(frozen=True, slots=True)
 class RepoRead:
-    """Authorized remote reports and trees, pending database revalidation."""
+    """Authorized reports and trees, from GitHub or the import's kept tree, pending
+    database revalidation."""
 
     prepared: RepoReadInput
     token: str
@@ -146,8 +148,11 @@ _SOURCE_FIELDS = (
 )
 
 
-def _repo_read_input(base: WorkspaceBase, principal_id: str) -> RepoReadInput:
-    """Copy source values into an unattached row with no lazy database reads."""
+async def _repo_read_input(
+    session: AsyncSession, base: WorkspaceBase, principal_id: str
+) -> RepoReadInput:
+    """Copy source values, and the import's kept tree, into unattached inputs."""
+    kept = await session.get(RepoImportTree, base.imported.import_id)
     source = RepoSource(**{key: getattr(base.source, key) for key in _SOURCE_FIELDS})
     return RepoReadInput(
         base.benchmark.benchmark_id,
@@ -156,19 +161,22 @@ def _repo_read_input(base: WorkspaceBase, principal_id: str) -> RepoReadInput:
         base.imported.import_id,
         base.imported.commit_sha,
         base.imported.manifest_path,
-        tuple(TreeEntry(*row) for row in base.kept.tree) if base.kept else None,
-        base.kept.manifest if base.kept else None,
+        tuple(TreeEntry(*row) for row in kept.tree) if kept else None,
+        kept.manifest if kept else None,
     )
 
 
 async def keep_import_tree(
-    session: AsyncSession, base: WorkspaceBase, report: ManifestReport
+    session: AsyncSession, base: WorkspaceBase, read: RepoRead, report: ManifestReport
 ) -> None:
     """Keep a found report's tree and manifest for its import; its commit never moves,
     and a concurrent first read's row wins."""
     imported = base.imported
+    # Review note: a kept row cannot go stale. An import's commit is set only when
+    # its row is created and its manifest_path only while unnamed (name_import), and
+    # a row is kept only once both match the report, so readers need no recheck.
     if (
-        base.kept is not None
+        read.prepared.tree is not None
         or report.status != "found"
         or report.commit != imported.commit_sha
         or report.path != imported.manifest_path
@@ -195,7 +203,8 @@ async def prepare_repo_read(
     writable: bool = False,
 ) -> RepoReadInput:
     """Freeze authorized source inputs before the caller ends its read transaction."""
-    return _repo_read_input(
+    return await _repo_read_input(
+        session,
         await load_base(
             session, principal, benchmark_id, writable=writable, refresh=True
         ),
@@ -204,12 +213,14 @@ async def prepare_repo_read(
 
 
 async def read_repo(
+    session: AsyncSession,
     base: WorkspaceBase,
     github: GithubApp,
     principal: Principal,
 ) -> RepoRead:
-    """Read the owner's repository from GitHub."""
-    return await fetch_repo_read(_repo_read_input(base, principal.user_id), github)
+    """Read the owner's repository from GitHub, or from its kept tree."""
+    prepared = await _repo_read_input(session, base, principal.user_id)
+    return await fetch_repo_read(prepared, github)
 
 
 async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:

@@ -151,3 +151,50 @@ async def test_a_blob_github_no_longer_has_is_refused_not_an_error(
 
     assert refused.status_code == 409, refused.text
     assert await session.scalar(sa.select(sa.func.count(RepoBlobObject.blob_sha))) == 0
+
+
+async def test_a_blob_larger_than_the_prompt_cap_is_refused_and_not_kept(
+    client, session, users, repo
+) -> None:
+    """GitHub bytes past 2 MiB for a small tree entry are a 413, never served unread."""
+    from ge_api.services.authoring import MAX_FILE_BYTES
+
+    benchmark, _ = await _linked(client, repo)
+    sha = workspace._blob_sha(PLUGIN_FILES[ORCHESTRATOR])
+    repo.install(
+        committed(repo, manifest=PROMPTS_MANIFEST)
+        | {f"GET {REPO}/git/blobs/{sha}": (200, b"x" * (MAX_FILE_BYTES + 1))}
+    )
+
+    refused = await _read(client, benchmark)
+
+    assert refused.status_code == 413, refused.status_code
+    assert await session.scalar(sa.select(sa.func.count(RepoBlobObject.blob_sha))) == 0
+
+
+async def test_loading_a_base_leaves_the_kept_tree_unread(
+    client, session, users, repo, isolated_engine
+) -> None:
+    """Saves, view writes and instruction reads load a base without the whole tree."""
+    from uuid import UUID
+
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, _ = await _linked(client, repo)
+    assert (await _read(client, benchmark)).status_code == 200
+    assert await session.scalar(sa.select(sa.func.count()).select_from(RepoImportTree))
+    tables: list[str] = []
+
+    def record(connection, cursor, statement, parameters, context, many):
+        """Note each statement that names the kept-tree table."""
+        if "repo_import_trees" in statement:
+            tables.append(statement)
+
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await workspace.load_base(session, owner, UUID(benchmark))
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+
+    assert tables == []

@@ -31007,6 +31007,9 @@
           "409": {
             "description": "The repository is not imported, or GitHub refuses the read"
           },
+          "413": {
+            "description": "GitHub sent more than the file cap"
+          },
           "422": {
             "description": "The path or change is not one the workspace can take"
           },

@@ -178,7 +178,7 @@ async def open_repo(
     prepared: RepoRead | None = None,
 ) -> RepoPrompts:
     """Bind authorized remote data to revalidated rows in the caller transaction."""
-    read = prepared or await read_repo(base, github, principal)
+    read = prepared or await read_repo(session, base, github, principal)
     revalidate_repo_read(base, read)
     if (base.source.full_name, base.source.default_branch) != (
         read.full_name,
@@ -199,7 +199,7 @@ async def open_repo(
             "this import's eval set cannot be told from its folders; import again"
         )
     report = named[0]
-    await keep_import_tree(session, base, report)
+    await keep_import_tree(session, base, read, report)
     if report.status == "invalid":
         raise WorkspaceRefused(
             f"ge.toml at {base.imported.commit_sha[:7]}: {report.reason}"
@@ -530,7 +530,10 @@ async def _list_prompts(
     """Collect a complete prompt selection from one repository read."""
     if prepared is None:
         prepared = await read_repo(
-            await load_base(session, principal, benchmark_id), github, principal
+            session,
+            await load_base(session, principal, benchmark_id),
+            github,
+            principal,
         )
     await lock_source(session, benchmark_id)
     await lock_source_import(session, benchmark_id)

@@ -89,3 +89,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:24:24Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round: re-read the kept-tree and blob-copy paragraph against prompt_discovery (load_base without RepoImportTree; _repo_read_input loads it for prepare_repo_read/read_repo; keep_import_tree skips reads served from the kept row) and repo_blobs.committed_blob (BlobTooLarge refused, 413 via workspace_error and task_qa_proposals._prompt_content); test_loading_a_base_leaves_the_kept_tree_unread and test_a_blob_larger_than_the_prompt_cap_is_refused_and_not_kept red then green; rest of note not re-read"
+  details: "Kept tree loads only for repository reads; oversized GitHub bytes refused with 413"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from difflib import unified_diff
@@ -26,6 +26,7 @@ from ge_api.services.authoring import (
     read_draft_revision_file,
     write_draft_file,
 )
+from ge_api.services.prompt_discovery import BlobTooLarge
 from ge_api.services.task_qa import (
     append_event,
     authorize_context,
@@ -258,17 +259,27 @@ async def prompt_bytes(
     if benchmark_id:
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
-        chunks = await workspace.read_prompt_file(
-            db,
-            storage,
-            principal,
-            github,
-            benchmark_id,
-            item["path"],
+        return await _workspace_prompt(
+            workspace.read_prompt_file(
+                db,
+                storage,
+                principal,
+                github,
+                benchmark_id,
+                item["path"],
+            )
         )
-        return await _prompt_content(chunks)
     _, value = await _collection_prompt_file(db, storage, principal, item)
     return value.content.encode()
+
+
+async def _workspace_prompt(read: Awaitable[AsyncGenerator[bytes]]) -> bytes:
+    """One workspace prompt read; GitHub bytes past the file cap are a 413."""
+    try:
+        chunks = await read
+    except BlobTooLarge as exc:
+        raise HTTPException(413, "Prompt exceeds 2 MiB") from exc
+    return await _prompt_content(chunks)
 
 
 async def _prompt_content(chunks: AsyncGenerator[bytes]) -> bytes:
@@ -297,17 +308,18 @@ async def _prepared_prompt_bytes(
     if benchmark_id is None:
         return await prompt_bytes(db, storage, principal, github, row, item)
     assert github is not None and repo is not None
-    chunks = await workspace.read_prompt_file(
-        db,
-        storage,
-        principal,
-        github,
-        benchmark_id,
-        item["path"],
-        prepared=repo,
-        committed_blobs=inputs.committed_blobs,
+    return await _workspace_prompt(
+        workspace.read_prompt_file(
+            db,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            item["path"],
+            prepared=repo,
+            committed_blobs=inputs.committed_blobs,
+        )
     )
-    return await _prompt_content(chunks)
 
 
 async def prompt_tool(

@@ -13,14 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import RepoBlobObject
 from ge_api.services.authoring import MAX_FILE_BYTES
-from ge_api.services.prompt_discovery import WorkspaceRefused
+from ge_api.services.prompt_discovery import BlobTooLarge, WorkspaceRefused
 from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import stored_chunks
-
-
-class BlobTooLarge(WorkspaceRefused):
-    """GitHub sent more bytes for a blob than a prompt file may hold."""
 
 
 def blob_sha(data: bytes) -> str:
@@ -103,10 +99,9 @@ async def committed_blob(
         return stored_chunks(storage, kept.digest, kept.size_bytes)
     if entry.size > MAX_FILE_BYTES:
         return github.blob(token, full_name, entry.sha)
-    try:
-        data = await fetch_verified_blob(github, token, full_name, entry.sha)
-    except BlobTooLarge:
-        # GitHub sent more than the tree said: stream it uncopied, as before the cache.
-        return github.blob(token, full_name, entry.sha)
+    # Review note: a first read copies under the read's shared locks, as the access
+    # check before it does. Reads never wait on each other, and a writer waits one
+    # blob round trip once per blob; fetching first would need the tree entry first.
+    data = await fetch_verified_blob(github, token, full_name, entry.sha)
     stored = await keep_blob(session, storage, source_id, entry.sha, data)
     return stored_chunks(storage, stored.digest, stored.size_bytes)
