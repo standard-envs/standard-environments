@@ -361,7 +361,8 @@ RESULT_ERROR_FIELDS: dict[str, tuple[str, frozenset[Any], bool]] = {
 
 def label_key(value: str) -> str:
     """A model-written label cut to the key limit, so it cannot void a projection."""
-    encoded = value.encode("utf-8", "replace")
+    # A character is at least one byte, so this prefix holds every byte kept.
+    encoded = value[: MAX_TOOL_KEY_BYTES + 1].encode("utf-8", "replace")
     if len(encoded) <= MAX_TOOL_KEY_BYTES:
         return value
     return encoded[: MAX_TOOL_KEY_BYTES - 3].decode("utf-8", "ignore") + "…"

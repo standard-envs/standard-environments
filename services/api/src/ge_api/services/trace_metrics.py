@@ -334,7 +334,7 @@ def compact_trajectory(
                     )
                 },
                 **{key: step_token_extra(s, key) for key in STEP_TOKEN_EXTRAS},
-                "model": s["model_name"]
+                "model": label_key(s["model_name"])
                 if isinstance(s.get("model_name"), str)
                 else None,
                 "at": s["timestamp"] if isinstance(s.get("timestamp"), str) else None,

@@ -874,3 +874,17 @@ def test_an_over_long_shell_read_skill_name_keeps_the_projection():
     assert trace["trace_status"] == "available"
     (label,) = trace["skills"]
     assert len(label.encode()) <= 256
+
+
+def test_models_used_is_incomplete_when_a_turn_records_no_model():
+    """One turn of two named its model, so the distinct count may be short."""
+    trace = _steps_trace("codex", {"model_name": "openai/gpt-6-luna"}, {})
+    assert _values(agent_name="codex", trace=trace)["models_used"] == (1.0, False)
+
+
+def test_an_over_long_turn_model_name_keeps_the_projection():
+    """A model name past the key limit is cut in the turn row and the map alike."""
+    trace = _steps_trace("codex", {"model_name": "m" * 2_000_000})
+    assert trace["trace_status"] == "available"
+    assert len(trace["trace_steps"][0]["model"].encode()) <= 256
+    assert [len(k.encode()) <= 256 for k in trace["models"]] == [True]

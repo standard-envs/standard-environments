@@ -305,7 +305,11 @@ def _truncated_turns(source: TrialMetricInput) -> Measured | None:
 def _models_used(source: TrialMetricInput) -> Measured | None:
     """Distinct models that ran the trajectory's agent turns, where turns name one."""
     models = _available_map(source, "models")
-    return Measured(float(len(models))) if models else None
+    if not models:
+        return None
+    turns = _mapping(source.trace).get("trace_steps")
+    named = sum(n for n in models.values() if isinstance(n, int))
+    return Measured(float(len(models)), isinstance(turns, list) and named == len(turns))
 
 
 def _turns(source: TrialMetricInput) -> Measured | None:
@@ -616,8 +620,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "lower",
         _RELIABILITY,
-        "Agent turns stopped by an output or context limit (max_tokens, length), "
-        "where the harness records stop reasons.",
+        "Agent turns stopped by an output or context limit (max_tokens, length, "
+        "model_context_window_exceeded), where the harness records stop reasons.",
         _truncated_turns,
     ),
     _row(
