@@ -97,11 +97,13 @@ without them it reads the main checkout's API on :8001. Perl forks before
 leader, and `setsid()` refuses a leader; Perl returns -1 then, which `or die` would
 not catch, so the check is `> 0`.
 
-`scripts/web_dev.py` starts the Next server in a process group of its own, so
-killing the shell that ran a plain `mise run web` kills `web_dev.py` and the log
-`tee` but leaves the server running. Its next log write fails on the closed pipe,
-Next logs that error with a source-mapped stack, that write fails too, and the
-server sits at 100% CPU timing out every request (2026-10-21, reproduced on :3090).
+`scripts/web_dev.py` starts the Next server in a process group of its own under a
+`--guard` process that relays the server's output. When `web_dev.py` dies (its pipe
+to the guard closes) or the log `tee` exits (the relay's write fails), the guard
+ends the whole group. Before the guard, killing the shell that ran a plain
+`mise run web` left the server writing into a dead pipe at 100% CPU, timing out
+every request (2026-10-21). A killed launcher now stops the server, so the
+own-session launch above is still how a server outlives its shell.
 
 There is no default database: `GE_API_DATABASE_URL` must be set. Sharing the
 Cloud SQL database (shared mode) is a deliberate trade, not isolation: it is what
