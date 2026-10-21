@@ -19,7 +19,6 @@ from test_task_qa_runtime_prompt_discovery import (
     tool_call,
 )
 
-from ge_api import prompt_listing_limits
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.routers import task_qa as routes
 from ge_api.services import task_qa_proposals
@@ -124,7 +123,6 @@ async def test_runtime_prompt_closes_github_response_stream(
                     result = await pending
                     assert result["content"] == content.decode()
                 assert response_stream.closed
-                assert prompt_listing_limits._listings_in_flight == {}
             finally:
                 if not pending.done():
                     pending.cancel()

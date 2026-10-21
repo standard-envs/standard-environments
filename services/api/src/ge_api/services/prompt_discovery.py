@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import prompt_listing_limits as listing_limits
 from ge_api.db.tables import (
     CustomBenchmark,
     PromptWorkspace,
@@ -168,29 +166,18 @@ async def prepare_repo_read(
     )
 
 
-async def fetch_repo_read(
-    prepared: RepoReadInput, github: GithubApp, *, admitted: bool = False
-) -> RepoRead:
-    """Fetch authorized GitHub reports under admission without opening a DB session."""
-    with (
-        nullcontext()
-        if admitted
-        else listing_limits.listing_slot(prepared.principal_id)
-    ):
-        return await _fetch_repo_read(prepared, github)
+async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
+    """Fetch authorized GitHub reports without opening a DB session."""
+    return await _fetch_repo_read(prepared, github)
 
 
 async def read_repo(
     base: WorkspaceBase,
     github: GithubApp,
     principal: Principal,
-    *,
-    admitted: bool = False,
 ) -> RepoRead:
-    """Read the owner's repository under the caller's shared discovery admission."""
-    return await fetch_repo_read(
-        _repo_read_input(base, principal.user_id), github, admitted=admitted
-    )
+    """Read the owner's repository from GitHub."""
+    return await fetch_repo_read(_repo_read_input(base, principal.user_id), github)
 
 
 async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:

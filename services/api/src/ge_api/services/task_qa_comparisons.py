@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import replace
 from difflib import unified_diff
 from typing import Any
@@ -11,7 +10,6 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import prompt_listing_limits
 from ge_api.db.tables import DraftRevision, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptListingRead, PromptOverlaysRead
@@ -207,7 +205,6 @@ async def _repository_artifacts(
             benchmark_id,
             file.path,
             prepared=repo,
-            admitted=True,
         )
         for skill in listing.skills
         for file in skill.files
@@ -221,7 +218,6 @@ async def _repository_artifacts(
         benchmark_id,
         key_prefix=key_prefix,
         prepared=prepared,
-        admitted=True,
     )
     diffs = await comparison_diffs(db, storage, drafts, budget=budget)
     base = await workspace.load_base(db, principal, benchmark_id)
@@ -284,91 +280,23 @@ async def prepare_experiment(
     if proposal.experiment:
         return proposal.experiment
     assert inputs is not None
-    with (
-        prompt_listing_limits.listing_slot(principal.user_id)
-        if benchmark_id is not None
-        else nullcontext()
-    ):
-        # Review 4330866953: authoring digest reads keep per-object validation.
-        # Comparisons release full inputs per task; no aggregate allowance applies.
-        budget = ManifestReadBudget()
-        repo = None
-        prepared = inputs.prepared
-        if benchmark_id is not None:
-            await workspace.lock_source(db, benchmark_id)
-            await workspace.lock_source_import(db, benchmark_id)
-            base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
-            if inputs.prepared is None:
-                raise HTTPException(
-                    409, "Repository source changed; reload before comparison"
-                )
-            assert github is not None
-            repo = await workspace.open_repo(
-                db, base, github, principal, prepared=inputs.prepared
-            )
-            if (
-                await workspace.read_prompt_source_identity(db, benchmark_id)
-                != inputs.discovery.source
-            ):
-                raise HTTPException(
-                    409, "Repository prompt source changed; reload before comparison"
-                )
-            # The validated bind may update canonical repository metadata.
-            prepared = replace(
-                inputs.prepared,
-                prepared=await workspace.prepare_repo_read(db, principal, benchmark_id),
-            )
-        for change in proposal.changes:
-            current = await _prepared_prompt_bytes(
-                db,
-                storage,
-                principal,
-                github,
-                row,
-                change["target"],
-                inputs,
-                repo,
-                admitted=True,
-            )
-            if digest(current) != change["digest"]:
-                raise HTTPException(
-                    409, "Approved prompt changed; prepare a new proposal"
-                )
-            del current
-        if benchmark_id is None:
-            # Collection identity locks serialize draft writes through storage.
-            # Repository streaming releases locks and requires the final recheck.
-            proposal.experiment = await _collection_experiment(
-                db, storage, principal, context, proposal, budget
-            )
-            return proposal.experiment
-        if github is None:
-            raise HTTPException(503, "GitHub repositories are not configured")
-        listing, drafts, overlays, diffs = await _repository_artifacts(
-            db,
-            storage,
-            principal,
-            github,
-            benchmark_id,
-            key_prefix,
-            prepared,
-            repo,
-            budget,
-        )
-        # Finish overlay cache writes before reacquiring conversation and source locks.
-        await db.commit()
-        await db.refresh(row, with_for_update=True)
-        row = await session_for(db, principal, row.session_id)
-        await db.refresh(proposal, with_for_update=True)
-        if proposal.status != "approved" or approval_state(row, proposal) != state:
-            raise HTTPException(
-                409, "Conversation or proposal changed; reload before comparison"
-            )
+    # Review 4330866953: authoring digest reads keep per-object validation.
+    # Comparisons release full inputs per task; no aggregate allowance applies.
+    budget = ManifestReadBudget()
+    repo = None
+    prepared = inputs.prepared
+    if benchmark_id is not None:
         await workspace.lock_source(db, benchmark_id)
         await workspace.lock_source_import(db, benchmark_id)
         base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
-        assert prepared is not None
-        workspace.revalidate_repo_read(base, prepared)
+        if inputs.prepared is None:
+            raise HTTPException(
+                409, "Repository source changed; reload before comparison"
+            )
+        assert github is not None
+        repo = await workspace.open_repo(
+            db, base, github, principal, prepared=inputs.prepared
+        )
         if (
             await workspace.read_prompt_source_identity(db, benchmark_id)
             != inputs.discovery.source
@@ -376,37 +304,95 @@ async def prepare_experiment(
             raise HTTPException(
                 409, "Repository prompt source changed; reload before comparison"
             )
-        if proposal.experiment:
-            return proposal.experiment
-        for task_id, reference in sorted(drafts.items()):
-            try:
-                draft = await get_draft(
-                    db, principal, UUID(reference["draft_id"]), for_update=True
-                )
-            except AuthoringNotFound as exc:
-                raise HTTPException(
-                    409, "Task draft changed; retry comparison preparation"
-                ) from exc
-            if (
-                draft.base_task_id != UUID(task_id)
-                or str(draft.current_revision_id) != reference["expected_revision_id"]
-            ):
-                raise HTTPException(
-                    409, "Task draft changed; retry comparison preparation"
-                )
-        proposal.experiment = {
-            "prompt_diffs": diffs,
-            "task_ids": [str(task.task_id) for task in listing.tasks],
-            "affected_task_ids": [str(task.task_id) for task in listing.tasks]
-            if any(change["target"]["kind"] == "skill" for change in proposal.changes)
-            else sorted({change["target"]["task_id"] for change in proposal.changes}),
-            "task_drafts": drafts,
-            "committed_overlay_id": str(overlays.committed_overlay_id)
-            if overlays.committed_overlay_id
-            else None,
-            "edited_overlay_id": str(overlays.edited_overlay_id)
-            if overlays.edited_overlay_id
-            else None,
-            "commit": listing.commit,
-        }
+        # The validated bind may update canonical repository metadata.
+        prepared = replace(
+            inputs.prepared,
+            prepared=await workspace.prepare_repo_read(db, principal, benchmark_id),
+        )
+    for change in proposal.changes:
+        current = await _prepared_prompt_bytes(
+            db,
+            storage,
+            principal,
+            github,
+            row,
+            change["target"],
+            inputs,
+            repo,
+        )
+        if digest(current) != change["digest"]:
+            raise HTTPException(409, "Approved prompt changed; prepare a new proposal")
+        del current
+    if benchmark_id is None:
+        # Collection identity locks serialize draft writes through storage.
+        # Repository streaming releases locks and requires the final recheck.
+        proposal.experiment = await _collection_experiment(
+            db, storage, principal, context, proposal, budget
+        )
         return proposal.experiment
+    if github is None:
+        raise HTTPException(503, "GitHub repositories are not configured")
+    listing, drafts, overlays, diffs = await _repository_artifacts(
+        db,
+        storage,
+        principal,
+        github,
+        benchmark_id,
+        key_prefix,
+        prepared,
+        repo,
+        budget,
+    )
+    # Finish overlay cache writes before reacquiring conversation and source locks.
+    await db.commit()
+    await db.refresh(row, with_for_update=True)
+    row = await session_for(db, principal, row.session_id)
+    await db.refresh(proposal, with_for_update=True)
+    if proposal.status != "approved" or approval_state(row, proposal) != state:
+        raise HTTPException(
+            409, "Conversation or proposal changed; reload before comparison"
+        )
+    await workspace.lock_source(db, benchmark_id)
+    await workspace.lock_source_import(db, benchmark_id)
+    base = await workspace.load_base(db, principal, benchmark_id, refresh=True)
+    assert prepared is not None
+    workspace.revalidate_repo_read(base, prepared)
+    if (
+        await workspace.read_prompt_source_identity(db, benchmark_id)
+        != inputs.discovery.source
+    ):
+        raise HTTPException(
+            409, "Repository prompt source changed; reload before comparison"
+        )
+    if proposal.experiment:
+        return proposal.experiment
+    for task_id, reference in sorted(drafts.items()):
+        try:
+            draft = await get_draft(
+                db, principal, UUID(reference["draft_id"]), for_update=True
+            )
+        except AuthoringNotFound as exc:
+            raise HTTPException(
+                409, "Task draft changed; retry comparison preparation"
+            ) from exc
+        if (
+            draft.base_task_id != UUID(task_id)
+            or str(draft.current_revision_id) != reference["expected_revision_id"]
+        ):
+            raise HTTPException(409, "Task draft changed; retry comparison preparation")
+    proposal.experiment = {
+        "prompt_diffs": diffs,
+        "task_ids": [str(task.task_id) for task in listing.tasks],
+        "affected_task_ids": [str(task.task_id) for task in listing.tasks]
+        if any(change["target"]["kind"] == "skill" for change in proposal.changes)
+        else sorted({change["target"]["task_id"] for change in proposal.changes}),
+        "task_drafts": drafts,
+        "committed_overlay_id": str(overlays.committed_overlay_id)
+        if overlays.committed_overlay_id
+        else None,
+        "edited_overlay_id": str(overlays.edited_overlay_id)
+        if overlays.edited_overlay_id
+        else None,
+        "commit": listing.commit,
+    }
+    return proposal.experiment

@@ -9,7 +9,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
-from ge_api import prompt_listing_limits
 from ge_api.deps import (
     Contributor,
     CoreServices,
@@ -19,10 +18,6 @@ from ge_api.deps import (
     GithubCallback,
     Storage,
     UploadSlot,
-)
-from ge_api.prompt_listing_limits import (
-    FILE_ADMISSION_RESPONSES,
-    LISTING_ADMISSION_RESPONSES,
 )
 from ge_api.prompt_workspace_schemas import (
     InstructionsEdit,
@@ -113,7 +108,7 @@ async def _capped_body(request: Request) -> bytes:
 @router.get(
     "/{benchmark_id}/prompts",
     response_model=PromptListingRead,
-    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
+    responses=_ERRORS,
     summary="The prompts a repository benchmark's repository declares",
 )
 async def read_prompts(
@@ -127,17 +122,16 @@ async def read_prompts(
     instruction, with the workspace's edits marked."""
     try:
         prepared = await prepare_repo_read(session, principal, benchmark_id)
-        with prompt_listing_limits.listing_slot(principal.user_id):
-            await session.commit()
-            fetched = await fetch_repo_read(prepared, github, admitted=True)
-            listing = await list_prepared_prompts(
-                session,
-                storage,
-                principal,
-                benchmark_id,
-                github,
-                prepared=fetched,
-            )
+        await session.commit()
+        fetched = await fetch_repo_read(prepared, github)
+        listing = await list_prepared_prompts(
+            session,
+            storage,
+            principal,
+            benchmark_id,
+            github,
+            prepared=fetched,
+        )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
@@ -168,7 +162,7 @@ async def put_view(
 @router.get(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_class=StreamingResponse,
-    responses=_ERRORS | FILE_ADMISSION_RESPONSES,
+    responses=_ERRORS,
     summary="One prompt file as the workspace has it",
 )
 async def read_file(
@@ -194,9 +188,7 @@ async def read_file(
 @router.put(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_model=PromptEditRead,
-    responses=_ERRORS
-    | FILE_ADMISSION_RESPONSES
-    | {413: {"description": "The body passes the file cap"}},
+    responses=_ERRORS | {413: {"description": "The body passes the file cap"}},
     openapi_extra={
         "requestBody": {
             "content": {
@@ -241,7 +233,7 @@ async def put_file(
 @router.delete(
     "/{benchmark_id}/prompts/files/{path:path}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=_ERRORS | FILE_ADMISSION_RESPONSES,
+    responses=_ERRORS,
     summary="Discard an edit and return the file to its committed content",
 )
 async def discard_file(
@@ -266,7 +258,7 @@ async def discard_file(
 @router.post(
     "/{benchmark_id}/prompts/overlays",
     response_model=PromptOverlaysRead,
-    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
+    responses=_ERRORS,
     summary="Build the skill overlays of the committed and the edited prompts",
 )
 async def post_overlays(
@@ -324,7 +316,7 @@ async def post_instructions(
 @router.get(
     "/{benchmark_id}/prompts/tree",
     response_model=PromptTreeRead,
-    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
+    responses=_ERRORS,
     summary="The repository's folders and files at the imported commit",
 )
 async def read_tree(
@@ -345,7 +337,7 @@ async def read_tree(
 @router.put(
     "/{benchmark_id}/prompts/picks",
     response_model=PromptPicks,
-    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
+    responses=_ERRORS,
     summary="Pick the prompts this benchmark edits, in place of ge.toml",
 )
 async def put_picks(
@@ -361,19 +353,18 @@ async def put_picks(
         prepared = await prepare_repo_read(
             session, principal, benchmark_id, writable=True
         )
-        with prompt_listing_limits.listing_slot(principal.user_id):
-            await session.commit()
-            fetched = await fetch_repo_read(prepared, github, admitted=True)
-            await set_picks(
-                session,
-                storage,
-                principal,
-                benchmark_id,
-                github,
-                body,
-                prepared=fetched,
-            )
-            await session.commit()
+        await session.commit()
+        fetched = await fetch_repo_read(prepared, github)
+        await set_picks(
+            session,
+            storage,
+            principal,
+            benchmark_id,
+            github,
+            body,
+            prepared=fetched,
+        )
+        await session.commit()
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     return body
@@ -425,9 +416,7 @@ async def start_pull_request(
 @router.post(
     "/{benchmark_id}/prompts/pull-request",
     response_model=PromptPullRequestRead,
-    responses=_ERRORS
-    | LISTING_ADMISSION_RESPONSES
-    | {403: {"description": "The sign-in is not this caller's"}},
+    responses=_ERRORS | {403: {"description": "The sign-in is not this caller's"}},
     summary="Commit the edits as the owner and open or update the pull request",
 )
 async def post_pull_request(

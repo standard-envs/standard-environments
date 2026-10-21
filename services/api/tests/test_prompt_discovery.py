@@ -316,103 +316,10 @@ async def test_generic_manifest_reader_ignores_prompt_listing_policy(
     )
 
 
-@pytest.mark.parametrize("scope", ["user", "process"])
-async def test_listing_admission_refuses_before_source_or_manifest_reads(
-    client, users, repo, bundle_storage, api_app, monkeypatch, scope
-) -> None:
-    """User and process admission reject concurrent listing work before any reads."""
-    from ge_api import prompt_listing_limits as limits
-
-    benchmark_id, _ = await _linked(client, repo)
-    held = (
-        {OWNER: limits.MAX_LISTINGS_PER_USER}
-        if scope == "user"
-        else {
-            "other-a": limits.MAX_LISTINGS_PER_USER,
-            "other-b": limits.MAX_LISTINGS_PER_USER,
-        }
-    )
-    monkeypatch.setattr(limits, "_listings_in_flight", held)
-    reads = []
-    source_reads = []
-    original = bundle_storage.get_prefix
-    transport = api_app.state.github_app._client._transport
-    handler = transport.handler
-
-    def record_source_read(request):
-        """Observe every real GitHub request while admission is exhausted."""
-        source_reads.append(str(request.url))
-        return handler(request)
-
-    async def record_read(key, max_bytes):
-        """Record unexpected storage reads after admission refusal."""
-        reads.append(key)
-        return await original(key, max_bytes)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", record_read)
-    monkeypatch.setattr(transport, "handler", record_source_read)
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 429, response.text
-    assert response.headers["Retry-After"] == "30"
-    assert reads == []
-    assert source_reads == []
-    held.clear()
-    response = await _listing(client, benchmark_id)
-    assert response.status_code == 200, response.text
-    assert source_reads
-    assert limits._listings_in_flight == {}
-
-
-@pytest.mark.parametrize("scope", ["user", "process"])
-async def test_picking_prompts_refuses_before_repo_reads_and_preserves_saved_picks(
-    client, session, users, repo, monkeypatch, scope
-) -> None:
-    """Busy admission stops PUT picks before GitHub reads or changing saved roots."""
-    from ge_api import prompt_listing_limits as limits
-
-    benchmark_id, _ = await _linked(client, repo)
-    saved = {
-        "skills": [f"{SKILLS}/review-orchestrator"],
-        "files": [TEMPLATE],
-    }
-    assert (await _picks(client, benchmark_id, saved)).status_code == 200
-    repo.blob_reads = 0
-    repo.tree_reads = 0
-    held = (
-        {OWNER: limits.MAX_LISTINGS_PER_USER}
-        if scope == "user"
-        else {
-            "other-a": limits.MAX_LISTINGS_PER_USER,
-            "other-b": limits.MAX_LISTINGS_PER_USER,
-        }
-    )
-    monkeypatch.setattr(limits, "_listings_in_flight", held)
-
-    refused = await _picks(
-        client,
-        benchmark_id,
-        {"skills": [f"{SKILLS}/review-security"], "files": []},
-    )
-
-    assert refused.status_code == 429, refused.text
-    assert refused.headers["Retry-After"] == "30"
-    assert repo.blob_reads == repo.tree_reads == 0
-    stored = await session.execute(
-        sa.select(PromptWorkspace.picked_skills, PromptWorkspace.picked_files).where(
-            PromptWorkspace.benchmark_id == UUID(benchmark_id)
-        )
-    )
-    assert stored.one() == (
-        [f"{SKILLS}/review-orchestrator"],
-        [TEMPLATE],
-    )
-
-
-async def test_cancelled_listing_drains_configuration_reads_before_releasing_admission(
+async def test_cancelled_listing_drains_configuration_reads(
     client, session, users, repo, bundle_storage, monkeypatch
 ) -> None:
-    """Repeated cancellation holds admission until active config reads have finished."""
-    from ge_api import prompt_listing_limits as limits
+    """Repeated cancellation waits for active config reads to finish."""
 
     benchmark_id, _ = await _linked(client, repo)
     digests = list(await session.scalars(sa.select(Task.archive_digest)))
@@ -443,20 +350,17 @@ async def test_cancelled_listing_drains_configuration_reads_before_releasing_adm
             await asyncio.sleep(0)
             assert not request.done()
             assert active > 0
-            assert limits._listings_in_flight.get(OWNER) == 1
     finally:
         release.set()
         await asyncio.gather(request, return_exceptions=True)
     assert request.cancelled()
     assert active == 0
-    assert limits._listings_in_flight == {}
 
 
-async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
+async def test_cancelled_listing_waits_for_manifest_decode(
     client, users, repo, monkeypatch
 ) -> None:
-    """Cancellation drains running manifest threads before releasing listing slots."""
-    from ge_api import prompt_listing_limits as limits
+    """Cancellation drains running manifest threads before the request ends."""
     from ge_api.services import task_tree
 
     benchmark_id, _ = await _linked(client, repo)
@@ -476,16 +380,13 @@ async def test_cancelled_listing_holds_admission_until_manifest_decode_finishes(
         request.cancel()
         await asyncio.sleep(0)
         assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
         request.cancel()
         await asyncio.sleep(0)
         assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
     finally:
         release.set()
         await asyncio.gather(request, return_exceptions=True)
     assert request.cancelled()
-    assert limits._listings_in_flight == {}
 
 
 async def test_listing_indexes_instruction_trees_in_worker_threads(
@@ -513,8 +414,7 @@ async def test_listing_indexes_instruction_trees_in_worker_threads(
 async def test_listing_keeps_loop_responsive_and_drains_instruction_parsing(
     client, users, repo, monkeypatch
 ) -> None:
-    """Instruction parsing yields to cancellation and retains its listing slot."""
-    from ge_api import prompt_listing_limits as limits
+    """Instruction parsing yields to cancellation and drains before ending."""
     from ge_api.services import prompt_task_listing
 
     benchmark_id, _ = await _linked(client, repo)
@@ -537,16 +437,13 @@ async def test_listing_keeps_loop_responsive_and_drains_instruction_parsing(
         request.cancel()
         await asyncio.sleep(0)
         assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
         request.cancel()
         await asyncio.sleep(0)
         assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
     finally:
         release.set()
         await asyncio.gather(request, return_exceptions=True)
     assert request.cancelled()
-    assert limits._listings_in_flight == {}
 
 
 async def test_listing_releases_database_transaction_during_github_reads(
@@ -623,7 +520,7 @@ async def test_listing_normalizes_legacy_picks(
         )
     )
     await session.commit()
-    listing = await workspace.list_prompts(
+    listing, _ = await workspace.discover_prompts(
         session,
         api_app.state.services.storage,
         Principal(user_id=OWNER, role=Role.CONTRIBUTOR),

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BENCHMARK, listingWire } from "@/data/prompt-workspaces.test-support";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { PromptsWorkspace } from "./prompts-workspace";
-import { createPromptWorkspaceTestFixture, openPromptEditor } from "./prompts-workspace.test-support";
+import { createPromptWorkspaceTestFixture } from "./prompts-workspace.test-support";
 
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({ BenchmarkRunLauncher: () => null }));
 const fixture = createPromptWorkspaceTestFixture();
@@ -51,7 +51,7 @@ it("pages tasks and steps without changing saved selections", async () => {
   await screen.findByRole("checkbox", { name: "Select Task 0" });
   expect(screen.queryByRole("checkbox", { name: "Select Task 25" })).not.toBeInTheDocument();
   expect(container.querySelectorAll('button[aria-label^="Open steps/"]')).toHaveLength(480);
-  const editor = await openPromptEditor(savedPath);
+  const editor = await screen.findByRole("textbox", { name: `Edit ${savedPath}` });
   await user.click(screen.getByRole("button", { name: "Next tasks" }));
   expect(screen.getByRole("checkbox", { name: "Select Task 25" })).not.toBeChecked();
   expect(editor).toBeInTheDocument();

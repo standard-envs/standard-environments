@@ -252,8 +252,6 @@ async def prompt_bytes(
     github: GithubApp | None,
     row: TaskQaSession,
     item: dict[str, Any],
-    *,
-    admitted: bool = False,
 ) -> bytes:
     """Read current workspace bytes for prompt tools and comparisons."""
     benchmark_id = await repository_benchmark(db, row)
@@ -267,7 +265,6 @@ async def prompt_bytes(
             github,
             benchmark_id,
             item["path"],
-            admitted=admitted,
         )
         return await _prompt_content(chunks)
     _, value = await _collection_prompt_file(db, storage, principal, item)
@@ -294,15 +291,11 @@ async def _prepared_prompt_bytes(
     item: dict[str, Any],
     inputs: PromptInputs,
     repo: workspace.RepoPrompts | None,
-    *,
-    admitted: bool = False,
 ) -> bytes:
     """Read current edits under caller locks using verified detached bases."""
     benchmark_id = await repository_benchmark(db, row)
     if benchmark_id is None:
-        return await prompt_bytes(
-            db, storage, principal, github, row, item, admitted=admitted
-        )
+        return await prompt_bytes(db, storage, principal, github, row, item)
     assert github is not None and repo is not None
     chunks = await workspace.read_prompt_file(
         db,
@@ -313,7 +306,6 @@ async def _prepared_prompt_bytes(
         item["path"],
         prepared=repo,
         committed_blobs=inputs.committed_blobs,
-        admitted=admitted,
     )
     return await _prompt_content(chunks)
 

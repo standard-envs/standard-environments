@@ -407,7 +407,7 @@ async def test_experiment_rejects_task_draft_changed_during_overlay_build(
     github = api_app.state.github_app
     services = api_app.state.services
     async with factory() as setup:
-        listing = await workspace.list_prompts(
+        listing, _ = await workspace.discover_prompts(
             setup, bundle_storage, principal, benchmark, github
         )
         task = listing.tasks[0]
