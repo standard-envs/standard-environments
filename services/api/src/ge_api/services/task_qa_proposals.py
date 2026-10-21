@@ -435,6 +435,150 @@ async def comparison_diffs(
     return diffs
 
 
+async def _prepare_collection_experiment(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_ids: list[str],
+    changes: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Freeze prompt-only task drafts and their immutable-base differences."""
+    drafts = {}
+    for task_id in task_ids:
+        draft = await create_or_resume_draft(db, storage, principal, UUID(task_id))
+        revision, other_changes = await workspace.inspect_task_draft(
+            db, storage, UUID(task_id), draft.draft_id
+        )
+        task_entries = await read_visible_task_manifest(
+            db, storage, principal, UUID(task_id)
+        )
+        declared = set(await workspace.instruction_paths(storage, task_entries))
+        if any(path not in declared for path in other_changes):
+            raise HTTPException(
+                409,
+                "This draft also changes code or grading; use a prompt-only draft",
+            )
+        drafts[task_id] = {
+            "draft_id": str(draft.draft_id),
+            "expected_revision_id": str(revision),
+        }
+    return {
+        "prompt_diffs": await comparison_diffs(db, storage, drafts),
+        "task_ids": list(drafts),
+        "affected_task_ids": sorted(
+            {change["target"]["task_id"] for change in changes}
+        ),
+        "task_drafts": drafts,
+        "committed_overlay_id": None,
+        "edited_overlay_id": None,
+        "commit": "immutable tasks",
+    }
+
+
+async def _prepare_repository_experiment(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp,
+    row: TaskQaSession,
+    benchmark_id: UUID,
+    changes: list[dict[str, Any]],
+    key_prefix: str,
+) -> dict[str, Any]:
+    """Freeze repository prompt drafts, skill overlays and committed differences."""
+    listing = await workspace.list_prompts(
+        db, storage, principal, benchmark_id, github, admitted=True
+    )
+    if (
+        any(
+            file.edited and not file.path.endswith(PROMPT_SUFFIXES)
+            for skill in listing.skills
+            for file in skill.files
+        )
+        or listing.unlisted
+    ):
+        raise HTTPException(
+            409,
+            "Remove unrelated skill or unlisted edits before this prompt comparison",
+        )
+    drafts = {}
+    for task in listing.tasks:
+        declared = {
+            path.removeprefix(task.folder + "/") for path in task.instruction_paths
+        }
+        if any(path not in declared for path in task.other_changes):
+            raise HTTPException(
+                409,
+                "This draft also changes code or grading; use a prompt-only draft",
+            )
+        if task.draft_id and task.revision_id:
+            drafts[str(task.task_id)] = {
+                "draft_id": str(task.draft_id),
+                "expected_revision_id": str(task.revision_id),
+            }
+    overlays = await workspace.build_overlays(
+        db,
+        storage,
+        principal,
+        github,
+        benchmark_id,
+        key_prefix=key_prefix,
+        admitted=True,
+    )
+    diffs = await comparison_diffs(db, storage, drafts)
+    base = await workspace.load_base(db, principal, benchmark_id)
+    repo = await workspace.open_repo(db, base, github, principal, admitted=True)
+    entries = {entry.path: entry for entry in repo.tree}
+    for skill in listing.skills:
+        for file in skill.files:
+            if not file.edited:
+                continue
+            previous = b""
+            async for chunk in github.blob(
+                repo.token, base.source.full_name, entries[file.path].sha
+            ):
+                previous += chunk
+                if len(previous) > MAX_FILE_BYTES:
+                    raise HTTPException(413, "Prompt exceeds 2 MiB")
+            current = await prompt_bytes(
+                db,
+                storage,
+                principal,
+                github,
+                row,
+                {"path": file.path},
+                admitted=True,
+            )
+            diffs.append(
+                {
+                    "path": file.path,
+                    "diff": "".join(
+                        unified_diff(
+                            previous.decode().splitlines(keepends=True),
+                            current.decode().splitlines(keepends=True),
+                            fromfile=f"committed/{file.path}",
+                            tofile=f"edited/{file.path}",
+                        )
+                    ),
+                }
+            )
+    return {
+        "prompt_diffs": diffs,
+        "task_ids": [str(task.task_id) for task in listing.tasks],
+        "affected_task_ids": [str(task.task_id) for task in listing.tasks]
+        if any(change["target"]["kind"] == "skill" for change in changes)
+        else sorted({change["target"]["task_id"] for change in changes}),
+        "task_drafts": drafts,
+        "committed_overlay_id": str(overlays.committed_overlay_id)
+        if overlays.committed_overlay_id
+        else None,
+        "edited_overlay_id": str(overlays.edited_overlay_id)
+        if overlays.edited_overlay_id
+        else None,
+        "commit": listing.commit,
+    }
+
+
 async def prepare_experiment(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -487,134 +631,23 @@ async def prepare_experiment(
                     409, "Approved prompt changed; prepare a new proposal"
                 )
         if benchmark_id is None:
-            drafts = {}
-            for task_id in context.get("task_ids", []):
-                draft = await create_or_resume_draft(
-                    db, storage, principal, UUID(task_id)
-                )
-                revision, other_changes = await workspace.inspect_task_draft(
-                    db, storage, UUID(task_id), draft.draft_id
-                )
-                task_entries = await read_visible_task_manifest(
-                    db, storage, principal, UUID(task_id)
-                )
-                declared = set(await workspace.instruction_paths(storage, task_entries))
-                if any(path not in declared for path in other_changes):
-                    raise HTTPException(
-                        409,
-                        "This draft also changes code or grading; "
-                        "use a prompt-only draft",
-                    )
-                drafts[task_id] = {
-                    "draft_id": str(draft.draft_id),
-                    "expected_revision_id": str(revision),
-                }
-            proposal.experiment = {
-                "prompt_diffs": await comparison_diffs(db, storage, drafts),
-                "task_ids": list(drafts),
-                "affected_task_ids": sorted(
-                    {change["target"]["task_id"] for change in proposal.changes}
-                ),
-                "task_drafts": drafts,
-                "committed_overlay_id": None,
-                "edited_overlay_id": None,
-                "commit": "immutable tasks",
-            }
-            return proposal.experiment
-        if github is None:
-            raise HTTPException(503, "GitHub repositories are not configured")
-        listing = await workspace.list_prompts(
-            db, storage, principal, benchmark_id, github, admitted=True
-        )
-        if (
-            any(
-                file.edited and not file.path.endswith(PROMPT_SUFFIXES)
-                for skill in listing.skills
-                for file in skill.files
+            experiment = await _prepare_collection_experiment(
+                db, storage, principal, context.get("task_ids", []), proposal.changes
             )
-            or listing.unlisted
-        ):
-            raise HTTPException(
-                409,
-                "Remove unrelated skill or unlisted edits before "
-                "this prompt comparison",
+        else:
+            if github is None:
+                raise HTTPException(503, "GitHub repositories are not configured")
+            experiment = await _prepare_repository_experiment(
+                db,
+                storage,
+                principal,
+                github,
+                row,
+                benchmark_id,
+                proposal.changes,
+                key_prefix,
             )
-        drafts = {}
-        for task in listing.tasks:
-            declared = {
-                path.removeprefix(task.folder + "/") for path in task.instruction_paths
-            }
-            if any(path not in declared for path in task.other_changes):
-                raise HTTPException(
-                    409,
-                    "This draft also changes code or grading; use a prompt-only draft",
-                )
-            if task.draft_id and task.revision_id:
-                drafts[str(task.task_id)] = {
-                    "draft_id": str(task.draft_id),
-                    "expected_revision_id": str(task.revision_id),
-                }
-        overlays = await workspace.build_overlays(
-            db,
-            storage,
-            principal,
-            github,
-            benchmark_id,
-            key_prefix=key_prefix,
-            admitted=True,
-        )
-        diffs = await comparison_diffs(db, storage, drafts)
-        base = await workspace.load_base(db, principal, benchmark_id)
-        repo = await workspace.open_repo(db, base, github, principal, admitted=True)
-        entries = {entry.path: entry for entry in repo.tree}
-        for skill in listing.skills:
-            for file in skill.files:
-                if not file.edited:
-                    continue
-                previous = b""
-                async for chunk in github.blob(
-                    repo.token, base.source.full_name, entries[file.path].sha
-                ):
-                    previous += chunk
-                    if len(previous) > MAX_FILE_BYTES:
-                        raise HTTPException(413, "Prompt exceeds 2 MiB")
-                current = await prompt_bytes(
-                    db,
-                    storage,
-                    principal,
-                    github,
-                    row,
-                    {"path": file.path},
-                    admitted=True,
-                )
-                diffs.append(
-                    {
-                        "path": file.path,
-                        "diff": "".join(
-                            unified_diff(
-                                previous.decode().splitlines(keepends=True),
-                                current.decode().splitlines(keepends=True),
-                                fromfile=f"committed/{file.path}",
-                                tofile=f"edited/{file.path}",
-                            )
-                        ),
-                    }
-                )
-        proposal.experiment = {
-            "prompt_diffs": diffs,
-            "task_ids": [str(task.task_id) for task in listing.tasks],
-            "affected_task_ids": [str(task.task_id) for task in listing.tasks]
-            if any(change["target"]["kind"] == "skill" for change in proposal.changes)
-            else sorted({change["target"]["task_id"] for change in proposal.changes}),
-            "task_drafts": drafts,
-            "committed_overlay_id": str(overlays.committed_overlay_id)
-            if overlays.committed_overlay_id
-            else None,
-            "edited_overlay_id": str(overlays.edited_overlay_id)
-            if overlays.edited_overlay_id
-            else None,
-            "commit": listing.commit,
-        }
+        proposal.experiment = experiment
         return proposal.experiment
 
 

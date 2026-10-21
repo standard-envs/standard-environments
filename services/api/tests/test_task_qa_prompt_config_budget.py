@@ -105,6 +105,8 @@ async def test_prompt_configurations_are_verified_and_preserve_session_context(
         assert response.status_code == 200, response.text
         assert response.json() == expected
         assert dict(reads) == configurations
+        # Shared configs are reread after each task releases its full input.
+        # Unique-digest reuse would restore request-wide retention (Task QA OKF).
         assert len(reads) == len(tasks)
     unchanged = await client.get(route.removesuffix("/prompts"), headers=as_user(ADMIN))
     assert unchanged.status_code == 200, unchanged.text

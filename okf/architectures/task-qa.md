@@ -549,6 +549,9 @@ cached-result lookup, through approved-byte checks, listing, overlay constructio
 difference reads and result creation. Nested helpers reuse that admission and retain
 file-worker cancellation draining. Authorized cached retries remain available when
 busy, and ordinary overlays keep their commit-before-stream behavior.
+Preparation delegates collection drafts and repository overlays/differences to separate
+helpers; shared authorization, digest checks, admission, locks and result storage stay in
+`prepare_experiment` within the caller's transaction.
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.
