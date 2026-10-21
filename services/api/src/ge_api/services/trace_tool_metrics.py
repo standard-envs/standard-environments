@@ -377,9 +377,9 @@ def reports_skills(harness: str | None) -> bool:
 
 
 def reads_skill_file(line: str) -> bool:
-    """A shell line that only reads, or a print-only `sed -n`, so a SKILL.md in it
-    is loaded rather than written, staged or moved."""
-    if shell_class(line) is not None:
+    """A shell line that only prints file contents (cat, head, a print-only `sed -n`),
+    so a SKILL.md in it is loaded rather than listed, searched or written."""
+    if shell_class(line) == "read":
         return True
     words = line.split()
     return (

@@ -63,6 +63,7 @@ class IncrementalClaudeCodeProjector:
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_call_ids: set[str] = set()  # each pending call's id
         self.pending_tool_results: dict[str, str] = {}
+        self.pending_tool_errors: dict[str, bool] = {}  # each result's own is_error
         self.saw_content = False
 
     @property
@@ -211,6 +212,8 @@ class IncrementalClaudeCodeProjector:
         if call_id not in self.pending_call_ids:
             return  # a result for no pending call is never retained
         self.pending_tool_results[call_id] = _tool_result_text(block, native)
+        if isinstance(block.get("is_error"), bool):
+            self.pending_tool_errors[call_id] = block["is_error"]
 
     def _consume_result(self, event: dict[str, Any]) -> None:
         usage = event.get("usage")
@@ -241,6 +244,13 @@ class IncrementalClaudeCodeProjector:
                     "content": self.pending_tool_results.get(
                         call["tool_call_id"], _FALLBACK_RESULT
                     ),
+                    # Harbor's converter field, so tool-error counts read it alike.
+                    **(
+                        {"extra": {"tool_result_is_error": flag}}
+                        if (flag := self.pending_tool_errors.get(call["tool_call_id"]))
+                        is not None
+                        else {}
+                    ),
                 }
                 for call in self.pending_tool_calls
             ]
@@ -264,6 +274,7 @@ class IncrementalClaudeCodeProjector:
         self.pending_tool_calls.clear()
         self.pending_call_ids.clear()
         self.pending_tool_results.clear()
+        self.pending_tool_errors.clear()
         self.saw_content = False
 
     def _emit(

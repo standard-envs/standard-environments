@@ -217,6 +217,14 @@ def compact_trajectory(
     covered = min(int(observed) if observed is not None else 1, eligible)
     inner, commands = tool_usage(calls)
     harness = str(agent["name"]) if agent.get("name") is not None else None
+    # A turn naming no model ran the trajectory's own, when it names one.
+    trajectory_model = agent.get("model_name")
+    turn_models = [
+        s.get("model_name")
+        if isinstance(s.get("model_name"), str)
+        else trajectory_model
+        for s in agents
+    ]
     results = [
         r for s in steps for r in objects(mapping(s.get("observation")).get("results"))
     ]
@@ -264,7 +272,7 @@ def compact_trajectory(
         "stop_reasons": label_counts(
             [mapping(s.get("extra")).get("stop_reason") for s in agents]
         ),
-        "models": label_counts([s.get("model_name") for s in agents]),
+        "models": label_counts(turn_models),
         "trace_metadata": {
             "schema_version": str(document.get("schema_version", "unknown")),
             "agent": str(agent.get("name", "unknown")),
@@ -334,8 +342,8 @@ def compact_trajectory(
                     )
                 },
                 **{key: step_token_extra(s, key) for key in STEP_TOKEN_EXTRAS},
-                "model": label_key(s["model_name"])
-                if isinstance(s.get("model_name"), str)
+                "model": label_key(turn_models[i])
+                if isinstance(turn_models[i], str)
                 else None,
                 "at": s["timestamp"] if isinstance(s.get("timestamp"), str) else None,
             }

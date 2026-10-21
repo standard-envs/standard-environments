@@ -888,3 +888,56 @@ def test_an_over_long_turn_model_name_keeps_the_projection():
     assert trace["trace_status"] == "available"
     assert len(trace["trace_steps"][0]["model"].encode()) <= 256
     assert [len(k.encode()) <= 256 for k in trace["models"]] == [True]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls skills/pdf/SKILL.md",
+        "find skills/pdf/SKILL.md",
+        "grep -l x skills/pdf/SKILL.md",
+    ],
+)
+def test_listing_or_searching_a_skill_file_loads_no_skill(command):
+    """Only a command that prints the file's contents loads the skill."""
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": command}))
+    assert trace["skills"] == {}
+
+
+def test_turns_without_their_own_model_take_the_trajectorys():
+    """A harness that names its model only on the trajectory still counts it."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex", "model_name": "openai/gpt-6-luna"},
+            "steps": [
+                {"step_id": 1, "source": "agent"},
+                {"step_id": 2, "source": "agent"},
+            ],
+        }
+    )
+    assert trace["models"] == {"openai/gpt-6-luna": 2}
+    assert trace["trace_steps"][0]["model"] == "openai/gpt-6-luna"
+    assert _values(agent_name="codex", trace=trace)["models_used"] == (1.0, True)
+
+
+def test_a_failed_tool_in_a_projected_claude_code_transcript_is_a_tool_error():
+    """The native-transcript fallback now carries Harbor's error flag."""
+    trace = _steps_trace(
+        "claude-code",
+        {
+            "tool_calls": [
+                {"tool_call_id": "t1", "function_name": "Bash", "arguments": {}}
+            ],
+            "observation": {
+                "results": [
+                    {
+                        "source_call_id": "t1",
+                        "content": "x",
+                        "extra": {"tool_result_is_error": True},
+                    }
+                ]
+            },
+        },
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (1.0, True)

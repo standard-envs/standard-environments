@@ -167,7 +167,13 @@ def test_one_assistant_message_id_is_one_step_across_split_envelopes() -> None:
         }
     ]
     assert steps[0]["observation"] == {
-        "results": [{"source_call_id": "toolu_1", "content": "a.txt"}]
+        "results": [
+            {
+                "source_call_id": "toolu_1",
+                "content": "a.txt",
+                "extra": {"tool_result_is_error": False},
+            }
+        ]
     }
     assert steps[0]["metrics"] == {
         "prompt_tokens": 5,
@@ -195,3 +201,46 @@ def test_bookkeeping_events_produce_no_steps() -> None:
     projection = projector.feed(lines, finalize=True)
     assert projection.steps == []
     assert projector.next_step_id == 1
+
+
+def test_a_tool_results_is_error_is_kept_as_harbors_error_flag() -> None:
+    """Harbor's converter writes `tool_result_is_error`; the preview keeps it too."""
+    projector = IncrementalClaudeCodeProjector()
+    call = _envelope(
+        "assistant",
+        {
+            "id": "msg_1",
+            "role": "assistant",
+            "model": "m",
+            "content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}},
+                {"type": "tool_use", "id": "t2", "name": "Read", "input": {}},
+            ],
+        },
+    )
+    result = _envelope(
+        "user",
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "t1",
+                    "content": "x",
+                    "is_error": True,
+                },
+                {"type": "tool_result", "tool_use_id": "t2", "content": "y"},
+            ],
+        },
+    )
+    for line in (call, result):
+        projector.feed_line(line)
+    (step,) = projector.feed([], finalize=True).steps
+    assert step["observation"]["results"] == [
+        {
+            "source_call_id": "t1",
+            "content": step["observation"]["results"][0]["content"],
+            "extra": {"tool_result_is_error": True},
+        },
+        {"source_call_id": "t2", "content": "y"},
+    ]
