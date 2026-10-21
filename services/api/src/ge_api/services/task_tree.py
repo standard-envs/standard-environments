@@ -379,18 +379,6 @@ async def read_visible_task_manifests(
     return {task_id: manifests[digest] for task_id, digest in digests.items()}
 
 
-async def read_task_tree(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    task_id: UUID,
-) -> tuple[TaskTreeEntry, ...]:
-    """Every manifest entry for one visible task, sorted by path."""
-    return project_entries(
-        await read_visible_task_manifest(session, storage, principal, task_id)
-    )
-
-
 def requested_manifest_path(raw: str, subject: str) -> str:
     """*raw* as a clean relative path, refused otherwise."""
     path = PurePosixPath(raw)
@@ -404,19 +392,6 @@ def requested_manifest_path(raw: str, subject: str) -> str:
     ):
         raise TaskFileNotFound(f"{subject} has no file at that path")
     return raw
-
-
-async def read_task_file(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    task_id: UUID,
-    raw_path: str,
-) -> TaskFile:
-    """Read one bounded text blob after authorizing through its task manifest."""
-    path = requested_manifest_path(raw_path, "task")
-    entries = await read_visible_task_manifest(session, storage, principal, task_id)
-    return await read_manifest_file(storage, entries, path)
 
 
 async def read_manifest_file(

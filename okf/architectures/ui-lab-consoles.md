@@ -209,7 +209,8 @@ return explicit failures. No bucket listing or bundle materialization participat
 Both task tree and file routes copy the authorized immutable manifest digest, then
 close their read-only request session before storage reads or decoder admission.
 Queued decodes therefore hold no database checkout. Shared service callers retain
-ownership of their transactions.
+ownership of their transactions. The routes compose the authorization and manifest
+helpers directly; unused task-tree and task-file service wrappers were removed.
 The manifest itself is read with `get_prefix` one byte past `MAX_MANIFEST_BYTES`, so an
 oversized object (a legacy tarball digest included) is refused without being
 transferred whole (SN-U4); the store needs no whole-object read for any of it.
