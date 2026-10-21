@@ -28,6 +28,7 @@ afterEach(() => {
 
 const token = { token: "header.claims.signature", expires_at: 1792646079 };
 
+/** Configures the production-shaped WorkOS identity and origins. */
 function oidc() {
   vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
   vi.stubEnv("GE_ENVIRONMENT_NAME", "production");
@@ -35,6 +36,7 @@ function oidc() {
   vi.stubEnv("GE_API_INTERNAL_URL", "https://api.internal.example");
 }
 
+/** A GET to this route on the app, with `query` and from `origin`. */
 const at = (query: string, origin = "https://dev.general-environments.ai") => new NextRequest(`${origin}/blog/draft-access${query}`);
 
 it("hands a signed-in admin or dev back to the public site's access link with the API's token", async () => {
@@ -61,6 +63,16 @@ it("sends a signed-out visitor to sign in, coming back to this handoff", async (
     "https://dev.general-environments.ai/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F",
   );
   expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
+});
+
+it("sends a session the API no longer accepts back through sign-in", async () => {
+  oidc();
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "u" }, accessToken: "stale" } as never);
+  vi.mocked(forwardAuthenticatedRequest).mockResolvedValue(Response.json({ detail: "Sign-in required" }, { status: 401 }));
+  const res = await GET(at("?return=%2Fblog%2Fdrafts%2F"));
+  expect(res.headers.get("location")).toBe(
+    "https://dev.general-environments.ai/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F",
+  );
 });
 
 it("tells a signed-in user with another role that drafts are for admins and devs", async () => {

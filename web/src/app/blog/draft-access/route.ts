@@ -32,12 +32,13 @@ async function draftToken(request: NextRequest, returnTo: string): Promise<Respo
     method: "POST", headers: { Origin: configuration.origin }, signal: request.signal,
   });
   if (workosEnabled()) {
+    const back = `/blog/draft-access?return=${encodeURIComponent(returnTo)}`;
+    const signIn = () => NextResponse.redirect(`${configuration.origin}/auth/start?returnTo=${encodeURIComponent(back)}`, { headers: NO_STORE });
     const session = await withAuth();
-    if (!session.user || !session.accessToken) {
-      const back = `/blog/draft-access?return=${encodeURIComponent(returnTo)}`;
-      return NextResponse.redirect(`${configuration.origin}/auth/start?returnTo=${encodeURIComponent(back)}`, { headers: NO_STORE });
-    }
-    return forwardAuthenticatedRequest(call, ["blog", "draft-access"], configuration, session.accessToken);
+    if (!session.user || !session.accessToken) return signIn();
+    const answer = await forwardAuthenticatedRequest(call, ["blog", "draft-access"], configuration, session.accessToken);
+    // A 401 here is a session the API no longer accepts, so sign in again rather than retry.
+    return answer.status === 401 ? signIn() : answer;
   }
   // TM-01, as in the API bridge: development identities answer loopback callers only.
   const host = (request.headers.get("host") ?? request.nextUrl.host).replace(/:\d+$/, "");
