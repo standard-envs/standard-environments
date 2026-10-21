@@ -72,7 +72,7 @@ STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
 #: The same counts as sealed trajectory totals in `final_metrics.extra` (Grok Build,
 #: mini-swe-agent); a sealed total wins over the sum of turns.
 FINAL_TOKEN_EXTRAS: dict[str, tuple[str, ...]] = {
-    "reasoning_tokens": ("total_reasoning_tokens",),
+    "reasoning_tokens": ("total_reasoning_tokens", "reasoning_output_tokens"),
     "cache_write_tokens": WRITE_TOTAL_KEYS,
 }
 #: Trials re-read at once by the worker's start-up refresh: the backfill CLI's default,
@@ -259,7 +259,10 @@ def compact_trajectory(
     covered = min(int(observed) if observed is not None else 1, eligible)
     inner, commands = tool_usage(calls)
     harness = str(agent["name"]) if agent.get("name") is not None else None
-    # A turn naming no model ran the trajectory's own, when it names one.
+    # A turn naming no model ran the trajectory's own, when it names one. A combined
+    # multi-step document keeps only the first source's agent, which is right: a trial
+    # row carries one agent_name and model_name (ix_trials_agent_model), so every
+    # source of one trial ran the same model.
     trajectory_model = agent.get("model_name")
     turn_models = [
         s.get("model_name")
@@ -397,7 +400,9 @@ def compact_trajectory(
                 "model": label_key(turn_models[i])
                 if isinstance(turn_models[i], str)
                 else None,
-                "at": s["timestamp"] if isinstance(s.get("timestamp"), str) else None,
+                "at": label_key(s["timestamp"])
+                if isinstance(s.get("timestamp"), str)
+                else None,
             }
             for i, s in enumerate(agents)
         ]

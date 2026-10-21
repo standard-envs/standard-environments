@@ -1,5 +1,6 @@
 """Count tool and shell program usage without retaining argument bodies."""
 
+import json
 import re
 from collections import Counter
 from typing import Any
@@ -359,9 +360,12 @@ SHELL_SKILL_HARNESSES = frozenset({"codex"})
 #: Per harness, the observation-result field marking a failed tool call, the values
 #: that mean failure, and whether a result without the field succeeded (Claude Code
 #: leaves it off successful Read, Write and Skill results) or is unrecorded.
-RESULT_ERROR_FIELDS: dict[str, tuple[str, frozenset[Any], bool]] = {
-    "claude-code": ("tool_result_is_error", frozenset({True}), True),
-    "antigravity-cli": ("status", frozenset({"ERROR"}), False),
+RESULT_ERROR_FIELDS: dict[str, tuple[str, str, frozenset[Any], bool]] = {
+    "claude-code": ("extra", "tool_result_is_error", frozenset({True}), True),
+    "antigravity-cli": ("extra", "status", frozenset({"ERROR"}), False),
+    # MCP results whose JSON content carries the server's own `isError`.
+    "cline-cli": ("content", "isError", frozenset({True}), False),
+    "openhands": ("content", "isError", frozenset({True}), False),
 }
 
 
@@ -444,6 +448,17 @@ def invocations(
     return {kind: dict(counts) for kind, counts in found.items()}
 
 
+def _content_object(content: Any) -> dict[str, Any]:
+    """A result's content decoded when it is a JSON object, else empty."""
+    if not isinstance(content, str) or not content.startswith("{"):
+        return {}
+    try:
+        decoded = json.loads(content)
+    except (ValueError, RecursionError):
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
+
 def tool_errors(
     results: list[dict[str, Any]], harness: str | None
 ) -> tuple[int, int] | None:
@@ -451,16 +466,17 @@ def tool_errors(
     row = RESULT_ERROR_FIELDS.get(harness or "")
     if row is None:
         return None
-    field, failures, unflagged_succeeds = row
+    source, field, failures, unflagged_succeeds = row
     errored = recorded = 0
     for result in results:
         raw_extra = result.get("extra")
         extra = raw_extra if isinstance(raw_extra, dict) else {}
         if extra.get(MISSING_RESULT_KEY) is True:
             continue
-        if field in extra or unflagged_succeeds:
+        flags = extra if source == "extra" else _content_object(result.get("content"))
+        if field in flags or unflagged_succeeds:
             recorded += 1
-        value = extra.get(field)
+        value = flags.get(field)
         errored += isinstance(value, (bool, str)) and value in failures
     return errored, recorded
 

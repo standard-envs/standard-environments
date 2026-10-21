@@ -1180,7 +1180,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
-  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`); a JSON-string
+  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`, and the MCP `isError`
+  that Cline and OpenHands keep in a result's JSON content); a JSON-string
   `observation` is decoded first. Claude Code leaves
   the flag off successful Read, Write and Skill results, so every one of its results
   counts as recorded. The native-transcript fallback (`IncrementalClaudeCodeProjector`)
@@ -1189,7 +1190,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   as unrecorded. An Antigravity result
   without a status is unrecorded, and `covered` counts only results that have one.
 - **`reasoning_tokens` and `cache_write_tokens`.** A sealed total in
-  `final_metrics.extra` wins (`FINAL_TOKEN_EXTRAS`: Grok Build, mini-swe-agent), summed
+  `final_metrics.extra` wins (`FINAL_TOKEN_EXTRAS`: Grok Build, mini-swe-agent and
+  Codex's `reasoning_output_tokens`), summed
   over a multi-step trial's source trajectories when every one sealed it;
   otherwise the turns' `metrics.extra` paths are summed (`STEP_TOKEN_EXTRAS`).
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row

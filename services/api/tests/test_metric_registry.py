@@ -1111,12 +1111,16 @@ def test_skill_names_stop_at_the_map_cap_without_reading_every_match(monkeypatch
     pattern = trace_tool_metrics.SKILL_FILE
 
     class Counting:
+        """SKILL_FILE stand-in that records every match it produces."""
+
         def finditer(self, line):
+            """Yield each match lazily, recording it."""
             for match in pattern.finditer(line):
                 produced.append(match)
                 yield match
 
         def findall(self, line):
+            """Build every match at once, recording them all."""
             matches = pattern.findall(line)
             produced.extend(matches)
             return matches
@@ -1126,3 +1130,53 @@ def test_skill_names_stop_at_the_map_cap_without_reading_every_match(monkeypatch
     with pytest.raises(trace_tool_metrics.TraceProjectionLimitExceeded):
         _steps_trace("codex", _call("exec_command", {"cmd": line}))
     assert len(produced) == 1025
+
+
+def test_codexs_sealed_reasoning_total_wins_over_partial_turns():
+    """Codex seals `reasoning_output_tokens` in final_metrics.extra (evidence: 67)."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "metrics": {"extra": {"reasoning_output_tokens": 40}},
+                },
+                {"step_id": 2, "source": "agent"},
+            ],
+            "final_metrics": {"extra": {"reasoning_output_tokens": 67}},
+        }
+    )
+    assert _values(agent_name="codex", trace=trace)["reasoning_tokens"] == (67.0, True)
+
+
+@pytest.mark.parametrize("harness", ["cline-cli", "openhands"])
+def test_mcp_error_flags_serialized_in_result_content_count(harness):
+    """Cline and OpenHands keep MCP `isError` inside the result's JSON content."""
+    failed = {"content": [{"type": "text", "text": "Error"}], "isError": True}
+    wrote = {"content": [{"type": "text", "text": "Wrote 4 rows"}], "isError": False}
+    trace = _steps_trace(
+        harness,
+        {
+            "tool_calls": [
+                {"tool_call_id": "t1", "function_name": "task-files__write_csv"},
+                {"tool_call_id": "t2", "function_name": "task-files__write_csv"},
+            ],
+            "observation": {
+                "results": [
+                    {"source_call_id": "t1", "content": json.dumps(failed)},
+                    {"source_call_id": "t2", "content": json.dumps(wrote)},
+                ]
+            },
+        },
+    )
+    assert _values(agent_name=harness, trace=trace)["tool_errors"] == (1.0, True)
+
+
+def test_a_malformed_turn_timestamp_keeps_the_projection():
+    """A timestamp with an unpaired surrogate is normalized, not a refusal."""
+    trace = _steps_trace("codex", {"timestamp": "2026-10-21T13:00:00\ud800"})
+    assert trace["trace_status"] == "available"
+    assert trace["trace_steps"][0]["at"] == "2026-10-21T13:00:00?"
