@@ -1,5 +1,6 @@
 """`ge-ingest score-projection-check` reports drift and gates reader switches."""
 
+import pytest
 import sqlalchemy as sa
 from harbor_dataset_test_support import session_scope_for
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
@@ -121,10 +122,18 @@ async def test_a_stored_metric_value_that_disagrees_or_is_missing_fails_the_chec
     )
 
 
+@pytest.mark.parametrize(
+    ("tool", "printed"),
+    [
+        ("mystery_tool", "mystery_tool"),
+        ("osc\x1b]52;c;aGk=\x07", "osc\\x1b]52;c;aGk=\\x07"),
+    ],
+)
 async def test_tool_names_without_a_class_row_are_listed_but_do_not_fail(
-    session, users, monkeypatch, capsys
+    session, users, monkeypatch, capsys, tool, printed
 ):
-    """A new harness's tools show up as a data gap, counted by trials."""
+    """A new harness's tools show up as a data gap, counted by trials; a control
+    character in a trace's tool name prints escaped, never raw to the terminal."""
     benchmark, tasks = await _benchmark(session, 1)
     task = tasks[0]
     job, trial = await _trial(
@@ -146,7 +155,7 @@ async def test_tool_names_without_a_class_row_are_listed_but_do_not_fail(
                         }
                     ],
                 }
-                for i, name in enumerate(["apply_patch", "mystery_tool"], start=1)
+                for i, name in enumerate(["apply_patch", tool], start=1)
             ],
         }
     )
@@ -163,8 +172,8 @@ async def test_tool_names_without_a_class_row_are_listed_but_do_not_fail(
     await session.execute(sa.delete(ScoreRefreshQueue))
     assert await _run(session, monkeypatch, "--family", f"{task.org}/{task.name}") == 0
     out = capsys.readouterr().out
-    assert "unknown_tool harness=codex name=mystery_tool trials=1" in out
-    assert "apply_patch" not in out
+    assert f"unknown_tool harness=codex name={printed} trials=1" in out
+    assert "apply_patch" not in out and "\x1b" not in out
 
 
 async def test_requeue_queues_each_named_family_without_checking(

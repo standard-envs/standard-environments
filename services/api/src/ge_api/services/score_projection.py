@@ -40,6 +40,7 @@ from ge_api.services.metric_registry import (
     TrialMetricInput,
     extract_metrics,
 )
+from ge_api.services.results import GATEWAY_USAGE_KEY
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -58,8 +59,8 @@ logger = logging.getLogger(__name__)
 
 #: A leased family returns to the queue after this long if its worker died mid-run.
 LEASE_SECONDS = 300
-#: This projector's source and the registry, tool-table and trace-freshness modules it
-#: reads, hashed: a deploy that changes any of them re-projects every family once.
+#: The projector, registry, tool-table and trace-freshness sources plus the gateway
+#: payload key, hashed: a deploy that changes any of them re-projects every family.
 PROJECTION_VERSION = hashlib.sha256(
     b"".join(
         Path(path).read_bytes()
@@ -70,6 +71,7 @@ PROJECTION_VERSION = hashlib.sha256(
             trace_metrics.__file__,
         )
     )
+    + GATEWAY_USAGE_KEY.encode()
 ).hexdigest()[:16]
 #: Failures before a family stops retrying and waits for its next source change.
 MAX_ATTEMPTS = 5

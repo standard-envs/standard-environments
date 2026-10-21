@@ -513,8 +513,8 @@ def test_a_long_digit_run_classifies_in_linear_time():
 
 
 def test_the_projection_version_covers_the_trace_projection_rules():
-    """`current_projection` and `revision_of` decide which traces count, so their
-    module is part of the version that re-queues every family."""
+    """`current_projection` and `revision_of` decide which traces count, and the
+    gateway payload key decides gateway usage, so both move the re-queue version."""
     import hashlib
     from pathlib import Path
 
@@ -524,6 +524,7 @@ def test_the_projection_version_covers_the_trace_projection_rules():
         trace_metrics,
         trace_tool_metrics,
     )
+    from ge_api.services.results import GATEWAY_USAGE_KEY
 
     expected = hashlib.sha256(
         b"".join(
@@ -535,5 +536,16 @@ def test_the_projection_version_covers_the_trace_projection_rules():
                 trace_metrics,
             )
         )
+        + GATEWAY_USAGE_KEY.encode()
     ).hexdigest()[:16]
     assert expected == score_projection.PROJECTION_VERSION
+
+
+@pytest.mark.parametrize(
+    "command", ['cat "$(touch marker.txt)"', "cat `rm -f x`", "cat <(rm a)"]
+)
+def test_a_command_substitution_keeps_a_shell_call_a_run(command):
+    """A substitution runs a command the program split never sees, so it stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)

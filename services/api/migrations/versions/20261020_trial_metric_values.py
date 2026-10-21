@@ -91,14 +91,7 @@ def upgrade() -> None:
     )
     for table, (families, watched) in SOURCES.items():
         argument = families.replace("'", "''")
-        for event in ("INSERT", "UPDATE", "DELETE"):
-            transition = (
-                "OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows"
-                if event == "UPDATE"
-                else "OLD TABLE AS old_score_rows"
-                if event == "DELETE"
-                else "NEW TABLE AS new_score_rows"
-            )
+        for event, transition in _TRANSITIONS.items():
             op.execute(
                 f"CREATE TRIGGER score_refresh_{event.lower()} AFTER {event} "
                 f"ON {table} REFERENCING {transition} FOR EACH STATEMENT "

@@ -315,13 +315,14 @@ _WRITING_FLAGS = frozenset(
     )
 )
 #: A lone `&` starts a command the program split misses, so the call stays a run.
-_BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])")
+#: Substitutions (`$(…)`, backticks, `<(…)`) also run commands the split misses.
+_HIDDEN_COMMAND = re.compile(r"(?<![&>|])&(?![&>])|\$\(|`|<\(")
 
 
 def shell_class(line: str) -> str | None:
     """ "read" or "search" when every program in the line only reads or searches and
     nothing redirects into a file; otherwise None, and the call stays a run."""
-    if ">" in _HARMLESS_REDIRECT.sub("", line) or _BACKGROUND.search(line):
+    if ">" in _HARMLESS_REDIRECT.sub("", line) or _HIDDEN_COMMAND.search(line):
         return None
     programs = [
         program

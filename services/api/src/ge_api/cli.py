@@ -601,7 +601,7 @@ def build_parser() -> argparse.ArgumentParser:
     display_backfill.add_argument("--dry-run", action="store_true")
     score_check = sub.add_parser(
         "score-projection-check",
-        help="Compare stored trial and job outcomes with a fresh projection.",
+        help="Compare stored outcomes and metric values with a fresh projection.",
     )
     score_check.add_argument(
         "--family",
@@ -3824,8 +3824,8 @@ async def _run_display_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_score_projection_check(args: argparse.Namespace) -> int:
-    """Print every stored outcome field that differs from its source rows; exit 1
-    on a difference or a family still queued, so a reader switch waits for both."""
+    """Print every stored outcome and metric value that differs from its source rows;
+    exit 1 on a difference or a queued family, so a reader switch waits for both."""
     from ge_api.services.score_projection import (
         projection_differences,
         requeue_families,
@@ -3871,6 +3871,8 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
         )
     # A data gap, not drift: the tool counts as "other" until it has a TOOL_CLASSES row.
     for harness, tool, trials in tool_gaps:
+        # Names come from traces: escape control characters before printing them.
+        harness, tool = (v.encode("unicode_escape").decode() for v in (harness, tool))
         print(f"unknown_tool harness={harness} name={tool} trials={trials}")
     print(f"differences {len(differences)} skipped_queued_families {skipped}")
     return 1 if differences or skipped else 0
