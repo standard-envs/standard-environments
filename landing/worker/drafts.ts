@@ -77,6 +77,8 @@ export async function handleDrafts(request: Request, env: DraftsEnv, now: () => 
   if (url.pathname === `${DRAFTS_PREFIX}/_access`) {
     // The token arrives after the #, which no server, log or Referer sees; the page posts it here.
     if (request.method !== "POST") return accessPage();
+    // No body cap here: Cloudflare bounds request bodies and isolate memory, and no measured
+    // problem calls for a smaller limit on this one short form.
     const token = String((await request.formData().catch(() => null))?.get("t") ?? "");
     const expires = await verifiedExpiry(token, secret, nowSeconds);
     if (expires === null) return plain(403, "This draft link has expired or is not valid. Open the draft again to sign in.");

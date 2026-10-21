@@ -1,5 +1,5 @@
 // The /blog/drafts/ gate: an app-issued token, kept as a cookie, opens drafts; nothing else does.
-// Test callbacks take no docstring: the title passed to test() or it() is their description.
+// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";

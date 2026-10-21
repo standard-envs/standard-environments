@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Test callbacks take no docstring: the title passed to test() or it() is their description.
+// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn() }));

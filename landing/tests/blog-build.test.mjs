@@ -1,5 +1,5 @@
 // Index, topic pages, feed, article and lab-note pages, built from fixture content.
-// Test callbacks take no docstring: the title passed to test() or it() is their description.
+// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
