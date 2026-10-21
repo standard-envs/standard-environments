@@ -58,6 +58,7 @@ covers:
   - "services/api/tests/test_prompt_workspaces_api.py"
   - "services/api/tests/test_prompt_instruction_saves_api.py"
   - "services/api/tests/test_prompt_discovery.py"
+  - "services/api/tests/test_prompt_listing_current_revision.py"
   - "services/api/tests/test_prompt_file_admission.py"
   - "services/api/tests/test_prompt_file_import_race.py"
   - "services/api/tests/test_prompt_repo_admission.py"
@@ -145,8 +146,9 @@ Instruction helpers never commit. Shared batch lifetime handling in `async_tasks
 drains owned work through repeated cancellation and retains child exceptions.
 
 The `prompt_task_listing.py` service authorizes all member tasks in one query before
-manifest I/O and reads current draft revision metadata in one SQL query. It projects
-members in batches of at most eight. Each batch holds only its base and draft
+manifest I/O and reads current draft revision metadata in one SQL query, binding the
+complete UUID selection as one array so asyncpg's argument limit does not cap it.
+It projects members in batches of at most eight. Each batch holds only its base and draft
 manifests and verified `task.toml` bytes; full inputs are released after producing
 that batch's task and recovery rows. Repeated digests are reused within a batch,
 while later batches may fetch them again. Metadata and complete response rows still

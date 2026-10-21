@@ -375,19 +375,11 @@ async def listed_task_rows(
     return await task_rows(session, base)
 
 
-async def list_prompt_tasks(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    members: Sequence[Row[tuple[str, UUID, str, str]]],
-    drafts: dict[str, PromptWorkspaceDraft],
-    *,
-    budget: ManifestReadBudget | None = None,
-) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
-    """Project complete listings while releasing full inputs between bounded batches."""
-    budget = budget or ManifestReadBudget()
-    draft_ids = [drafts[row[0]].draft_id for row in members if row[0] in drafts]
-    revisions = {
+async def _draft_revisions(
+    session: AsyncSession, draft_ids: list[UUID]
+) -> dict[UUID, tuple[UUID, str]]:
+    """Fetch current revision metadata without retaining full task inputs."""
+    return {
         draft_id: (revision_id, digest)
         for draft_id, revision_id, digest in (
             await session.execute(
@@ -400,12 +392,30 @@ async def list_prompt_tasks(
                     DraftRevision,
                     DraftRevision.revision_id == TaskDraft.current_revision_id,
                 )
-                .where(TaskDraft.draft_id.in_(draft_ids))
+                .where(
+                    TaskDraft.draft_id
+                    == sa.any_(sa.literal(draft_ids, sa.ARRAY(sa.Uuid)))
+                )
             )
             if draft_ids
             else []
         )
     }
+
+
+async def list_prompt_tasks(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    members: Sequence[Row[tuple[str, UUID, str, str]]],
+    drafts: dict[str, PromptWorkspaceDraft],
+    *,
+    budget: ManifestReadBudget | None = None,
+) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
+    """Project complete listings while releasing full inputs between bounded batches."""
+    budget = budget or ManifestReadBudget()
+    draft_ids = [drafts[row[0]].draft_id for row in members if row[0] in drafts]
+    revisions = await _draft_revisions(session, draft_ids)
     assert len(revisions) == len(set(draft_ids))
     digests = await read_visible_task_digests(
         session, principal, [row[1] for row in members]
