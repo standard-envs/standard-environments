@@ -600,8 +600,9 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "lower",
         _RELIABILITY,
-        "Tool results the harness marked as failed. Recorded by Claude Code and "
-        "Antigravity; other harnesses do not record failures.",
+        "Tool results the harness marked as failed. Recorded by Claude Code, "
+        "Antigravity, and the MCP results of Cline and OpenHands; other harnesses "
+        "do not record failures.",
         _trace_count("tool_errors"),
     ),
     _row(

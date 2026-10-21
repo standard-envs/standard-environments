@@ -1180,3 +1180,49 @@ def test_a_malformed_turn_timestamp_keeps_the_projection():
     trace = _steps_trace("codex", {"timestamp": "2026-10-21T13:00:00\ud800"})
     assert trace["trace_status"] == "available"
     assert trace["trace_steps"][0]["at"] == "2026-10-21T13:00:00?"
+
+
+def test_mcp_error_flags_are_read_without_decoding_the_result(monkeypatch):
+    """A hostile result body is never parsed whole; only its trailing flag is read."""
+    body = json.dumps({"structuredContent": [{}] * 1000, "isError": True})
+
+    def refuse(*_args, **_kwargs):
+        """Fail the test if the whole result body is decoded."""
+        raise AssertionError("decoded a tool result body")
+
+    monkeypatch.setattr(json, "loads", refuse)
+    trace = _steps_trace(
+        "cline-cli",
+        {
+            "tool_calls": [{"tool_call_id": "t1", "function_name": "task-files__w"}],
+            "observation": {"results": [{"source_call_id": "t1", "content": body}]},
+        },
+    )
+    assert _values(agent_name="cline-cli", trace=trace)["tool_errors"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("agent", "extra", "key", "value"),
+    [
+        ("qwen-coder", {"thoughts_tokens": 35}, "reasoning_tokens", 35.0),
+        (
+            "mini-swe-agent",
+            {"prompt_tokens_details": {"cache_write_tokens": 0}},
+            "cache_write_tokens",
+            0.0,
+        ),
+    ],
+)
+def test_per_turn_token_aliases_from_the_evidence(agent, extra, key, value):
+    """Qwen's `thoughts_tokens`, mini-swe-agent's nested cache writes (evidence)."""
+    trace = _steps_trace(agent, {"metrics": {"prompt_tokens": 1, "extra": extra}})
+    assert _values(agent_name=agent, trace=trace)[key] == (value, True)
+
+
+def test_codexs_built_in_system_skills_load_by_leaf_name():
+    """Codex keeps built-in skills under `skills/.system/<name>/SKILL.md`."""
+    trace = _steps_trace(
+        "codex",
+        _call("exec_command", {"cmd": "cat /h/skills/.system/imagegen/SKILL.md"}),
+    )
+    assert trace["skills"] == {"imagegen": 1}

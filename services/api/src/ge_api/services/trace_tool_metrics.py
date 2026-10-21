@@ -1,6 +1,5 @@
 """Count tool and shell program usage without retaining argument bodies."""
 
-import json
 import re
 from collections import Counter
 from typing import Any
@@ -352,7 +351,7 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "cline-cli": re.compile(r"(.+?)__"),
 }
 #: A skill loaded by reading its file through the shell, as Codex does.
-SKILL_FILE = re.compile(r"skills/([\w.:@-]+)/SKILL\.md")
+SKILL_FILE = re.compile(r"skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
 _DISCARDED_STDOUT = re.compile(r"(?:^|[\s;&|])(?:1?>|&>)\s*/dev/null")
 #: Harnesses that load a skill by reading its SKILL.md through the shell.
@@ -448,15 +447,17 @@ def invocations(
     return {kind: dict(counts) for kind, counts in found.items()}
 
 
+#: A JSON result object's closing boolean key, where Cline and OpenHands put isError.
+_TRAILING_FLAG = re.compile(r'"(\w+)"\s*:\s*(true|false)\s*\}\s*$')
+
+
 def _content_object(content: Any) -> dict[str, Any]:
-    """A result's content decoded when it is a JSON object, else empty."""
+    """The boolean that closes a JSON result object, read from its tail only."""
     if not isinstance(content, str) or not content.startswith("{"):
         return {}
-    try:
-        decoded = json.loads(content)
-    except (ValueError, RecursionError):
-        return {}
-    return decoded if isinstance(decoded, dict) else {}
+    # Never decode the body: a task's MCP server writes it and can make it huge.
+    flag = _TRAILING_FLAG.search(content[-64:])
+    return {flag[1]: flag[2] == "true"} if flag else {}
 
 
 def tool_errors(

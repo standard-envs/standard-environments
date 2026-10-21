@@ -62,11 +62,13 @@ STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("output_tokens_details", "thinking_tokens"),
         ("reasoning_output_tokens",),
         ("reasoning_tokens",),
+        ("thoughts_tokens",),
     ),
     "cache_write_tokens": (
         ("cache_creation_input_tokens",),
         ("cache_write_input_tokens",),
         ("cache_write_tokens",),
+        ("prompt_tokens_details", "cache_write_tokens"),
     ),
 }
 #: The same counts as sealed trajectory totals in `final_metrics.extra` (Grok Build,

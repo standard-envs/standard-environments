@@ -1174,14 +1174,15 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Grok Build's `use_tool.tool_name` read through its MCP naming),
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose,
   Grok Build and Cline `server__tool`), or from a shell line that prints
-  `skills/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or a print-only
+  `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or a print-only
   `sed -n`; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
   neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
   Claude Code `tool_result_is_error`, Antigravity `status=ERROR`, and the MCP `isError`
-  that Cline and OpenHands keep in a result's JSON content); a JSON-string
+  that Cline and OpenHands put last in a result's JSON content, read from the tail without
+  decoding the body); a JSON-string
   `observation` is decoded first. Claude Code leaves
   the flag off successful Read, Write and Skill results, so every one of its results
   counts as recorded. The native-transcript fallback (`IncrementalClaudeCodeProjector`)
@@ -1193,7 +1194,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   `final_metrics.extra` wins (`FINAL_TOKEN_EXTRAS`: Grok Build, mini-swe-agent and
   Codex's `reasoning_output_tokens`), summed
   over a multi-step trial's source trajectories when every one sealed it;
-  otherwise the turns' `metrics.extra` paths are summed (`STEP_TOKEN_EXTRAS`).
+  otherwise the turns' `metrics.extra` paths are summed (`STEP_TOKEN_EXTRAS`, including
+  Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`).
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete
