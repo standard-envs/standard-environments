@@ -355,7 +355,7 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "hermes": re.compile(r"mcp__(.+?)(?:__|$)"),
 }
 #: A skill loaded by reading its file through the shell, as Codex does.
-SKILL_FILE = re.compile(r"skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
+SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
 _DISCARDED_STDOUT = re.compile(r"(?:^|[\s;&|])(?:1?>|&>)\s*/dev/null")
 #: Harnesses that load a skill by reading its SKILL.md through the shell.

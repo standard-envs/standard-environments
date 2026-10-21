@@ -1063,9 +1063,9 @@ def test_multi_step_sealed_totals_sum_over_each_source_trajectory():
             "agent": {"name": "grok-build"},
             "steps": [{"step_id": 1, "source": "agent"}],
         },
-        source_final_extras=[
-            {"total_reasoning_tokens": 136},
-            {"total_reasoning_tokens": 64},
+        source_finals=[
+            {"extra": {"total_reasoning_tokens": 136}},
+            {"extra": {"total_reasoning_tokens": 64}},
         ],
     )
     assert _values(agent_name="grok-build", trace=trace)["reasoning_tokens"] == (
@@ -1263,3 +1263,11 @@ def test_a_string_observation_over_the_structure_budget_is_refused_undecoded():
                 "observation": huge,
             },
         )
+
+
+def test_a_skill_file_under_a_lookalike_directory_loads_no_skill():
+    """`not-skills/pdf/SKILL.md` is an ordinary file, not a skill directory."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "cat /repo/not-skills/pdf/SKILL.md"})
+    )
+    assert trace["skills"] == {}

@@ -245,8 +245,7 @@ def label_counts(values: list[Any]) -> dict[str, int]:
 def compact_trajectory(
     document: dict[str, Any],
     *,
-    source_final_costs: list[Any] | None = None,
-    source_final_extras: list[Any] | None = None,
+    source_finals: list[Any] | None = None,
     readable_source_names: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Extract ordered agent-turn metrics and counts without transcript text."""
@@ -286,12 +285,9 @@ def compact_trajectory(
     ]
     results = step_results(steps)
     errors = tool_errors(results, harness)
-    # Only the reader supplies per-source costs; artifact extras are untrusted.
-    costs = (
-        source_final_costs
-        if source_final_costs is not None
-        else [mapping(document.get("final_metrics")).get("total_cost_usd")]
-    )
+    # Only the reader supplies per-source finals; a combined document seals none.
+    finals = source_finals or [document.get("final_metrics")]
+    costs = [mapping(final).get("total_cost_usd") for final in finals]
     final_costs = [n for value in costs if (n := metric_number(value)) is not None]
     final_cost = metric_sum(final_costs)
     llm_total = metric_sum(llm, count=True) if covered == eligible else None
@@ -345,12 +341,7 @@ def compact_trajectory(
         result["metrics"]["tool_errors"] = measurement(
             errors[0], "ATIF observation result extra", errors[1], len(results)
         )
-    # Only the reader supplies per-source finals; a combined document seals none.
-    extras = (
-        source_final_extras
-        if source_final_extras
-        else [mapping(document.get("final_metrics")).get("extra")]
-    )
+    extras = [mapping(final).get("extra") for final in finals]
     for key in STEP_TOKEN_EXTRAS:
         total = sealed_total(extras, FINAL_TOKEN_EXTRAS[key])
         if total is not None:
@@ -447,16 +438,7 @@ def extract_metrics_result(
     document = source.document if source is not None else None
     terminal_refusal = source.terminal_refusal if source is not None else False
     readable_source_names = source.readable_source_names if source is not None else ()
-    source_final_costs = (
-        [mapping(final).get("total_cost_usd") for final in source.source_final_metrics]
-        if source is not None
-        else []
-    )
-    source_final_extras = (
-        [mapping(final).get("extra") for final in source.source_final_metrics]
-        if source is not None
-        else []
-    )
+    source_finals = list(source.source_final_metrics) if source is not None else []
     if (
         not step_names
         and projection_eligible(resolved.agent_name)
@@ -470,8 +452,7 @@ def extract_metrics_result(
         )
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
-            source_final_costs.clear()
-            source_final_extras.clear()
+            source_finals.clear()
             readable_source_names = ("root",)
             terminal_refusal = False
     projection = (
@@ -480,8 +461,7 @@ def extract_metrics_result(
                 json.dumps(
                     compact_trajectory(
                         document,
-                        source_final_costs=source_final_costs or None,
-                        source_final_extras=source_final_extras or None,
+                        source_finals=source_finals or None,
                         readable_source_names=readable_source_names,
                     )
                 )
