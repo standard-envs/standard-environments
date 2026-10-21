@@ -18,3 +18,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because CLAUDE.md changed; searched the note for Agents rule, dev server, mise run web, 3000 and setsid: none restate the new rules. The note was not re-read."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/detached-dev-server"
+  at: "2026-10-21T16:58:44Z"
+  kind: reread
+  status: pass
+  method: "Under a real tty (script + interactive zsh and bash) the old form left the server on the terminal (tty ttys017, setsid returned -1) and the new form detached it (tty ??); ran the documented launch from an interactive shell that then closed and the documented stop on :3090, which left nothing running while :3000 kept serving; read the GE_ values against web/src/lib/auth-config.ts. Other sections were not re-read."
+  details: "Review round 1: the launch command forks before setsid and checks > 0, carries GE_WEB_ORIGIN and GE_API_INTERNAL_URL for the worktree API, and the stop command finds this worktree's web_dev.py by path."

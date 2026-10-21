@@ -101,7 +101,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 1. Agents a Claude Code session delegates to run on Sonnet 5.5 unless the principal names another model, and never spawn subagents, teams or workflows, unless requested.  When spawning agents, always make sure they do not spawn additional agents under them.  You are the main orchestrator.
 2. Codex sessions follow the Codex workflow below and are not bound by rule 1.
 3. No long command holds a session in the foreground: the gate, a push that runs it, a test suite, a build, a server or a headless review is started as a background process with a watcher on its output, and the session stays free while it runs.
-4. A dev server meant to outlive the command that starts it runs in its own session, `nohup perl -MPOSIX -e 'setsid() or die; exec @ARGV' mise run web >/dev/null 2>&1 &`, and is stopped with `kill -TERM -<that session's pid>`, because a server whose launching shell exits loses its log pipe and hangs every request.
+4. A dev server meant to outlive the command that starts it runs in its own session, `nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' mise run web >/dev/null 2>&1 &`, and is stopped with `kill -TERM -<pid of its mise run web>`.
 5. Only the root checkout serves web on :3000 and the API on :8001; a worktree server takes its own ports from `okf/runbooks/isolated-worktree-dev-stack.md` (`PORT=3090` before the command above), and a session working in a worktree never stops or restarts the root checkout's servers.
 
 

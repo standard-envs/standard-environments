@@ -84,9 +84,18 @@ it, and stop it through that session; a worktree session never stops or restarts
 the main checkout's servers:
 
 ```
-PORT=3090 nohup perl -MPOSIX -e 'setsid() or die; exec @ARGV' mise run web >/dev/null 2>&1 &
-kill -TERM -<pid of that mise run web>   # stops web_dev.py, tee and the Next server
+PORT=3090 GE_WEB_ORIGIN=http://localhost:3090 GE_API_INTERNAL_URL=http://localhost:8020 \
+  nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
+  mise run web >/dev/null 2>&1 &
+# from the worktree root: stops this worktree's web_dev.py, tee and Next server
+kill -TERM -"$(ps -o pgid= -p "$(pgrep -f "$PWD/.venv/bin/python ../scripts/web_dev.py")" | tr -d ' ')"
 ```
+
+The two `GE_` values point the `/api/ge` bridge at the worktree's API (section 2);
+without them it reads the main checkout's API on :8001. Perl forks before
+`setsid()` because an interactive shell makes a background job its own process-group
+leader, and `setsid()` refuses a leader; Perl returns -1 then, which `or die` would
+not catch, so the check is `> 0`.
 
 `scripts/web_dev.py` starts the Next server in a process group of its own, so
 killing the shell that ran a plain `mise run web` kills `web_dev.py` and the log
