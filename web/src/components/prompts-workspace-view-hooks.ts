@@ -49,6 +49,7 @@ export function useViewSaver(benchmarkId: string, devUserId: string) {
       if (saved.current) cache(saved.current);
     };
   }, [cache]);
+  /** Saves queued views serially, retaining the latest view while a save is in flight. */
   const save = useCallback(
     (view: PromptView) => {
       pending.current = view;
