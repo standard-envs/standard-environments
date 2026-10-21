@@ -4,6 +4,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import * as qa from "@/data/task-qa-client";
 import { TaskQa } from "../task-qa";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import type { TaskQaProps } from "./types";
 
 export const context = {
   task_ids: ["task"],
@@ -128,7 +129,7 @@ export function setupTaskQaTest(
 export let queryClient: QueryClient;
 
 /** Render the Task QA drawer against a fresh query cache. */
-export function mount(benchmarkId?: string, availableTasks = [{ id: "unrunnable", title: "Broken runtime task" }]) {
+export function mount(benchmarkId?: string, availableTasks = [{ id: "unrunnable", title: "Broken runtime task" }], props: Partial<TaskQaProps> = {}) {
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -137,6 +138,7 @@ export function mount(benchmarkId?: string, availableTasks = [{ id: "unrunnable"
       <TaskQa
         benchmarkId={benchmarkId}
         availableTasks={availableTasks}
+        {...props}
       />
     </QueryClientProvider>,
   );

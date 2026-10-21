@@ -1,0 +1,19 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-bulk-preflight"
+  at: "2026-10-20T22:41:44Z"
+  kind: reread
+  status: pass
+  method: "Read bulk membership validation, batch task visibility, the shared manifest/config transfer allowance, root-only request cache inputs against Harbor declaration and ManifestTree semantics, and the real-import performance, aggregate, authorization and tree-variant regressions. Subsequent draft authoring was checked through focused existing contracts; other workspace flows were not reread."
+  details: "Bulk preflight authorizes every selected task before storage, bounds unique manifest/config transfer, and reuses root decisions only for identical config entries and root kinds; preserve 100k IDs through one UUID-array query."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-bulk-preflight"
+  at: "2026-10-20T22:41:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names the dependent QA note and task_tree coverage in UI Lab. Searched body references to bulk edits, task trees and manifest readers; task visibility and generic manifest transfer semantics remain, while bulk preflight behavior is documented in prompt-workspaces. These notes and UI implementation were not fully reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01-bulk-preflight"
+  at: "2026-10-20T22:41:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names the dependent QA note and task_tree coverage in UI Lab. Searched body references to bulk edits, task trees and manifest readers; task visibility and generic manifest transfer semantics remain, while bulk preflight behavior is documented in prompt-workspaces. These notes and UI implementation were not fully reread."

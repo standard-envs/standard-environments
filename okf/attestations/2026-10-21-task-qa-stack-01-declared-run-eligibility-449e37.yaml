@@ -1,0 +1,49 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:16Z"
+  kind: reread
+  status: pass
+  method: "Read listing metadata and Running the edits against the sole PromptTaskRead projection, client wire mapping and RunEdits arms, readiness and stale-key consumers. API root/step/unchanged/legacy/grader controls pass; four UI regressions fail before and pass after, with 83 focused web cases passing. Other workspace sections and live Harbor/browser execution were not reverified."
+  details: "Expose exact declared-instruction edit eligibility and include only those revisions in prompt arms; legacy-only and grader-only drafts cannot enable Run or enter a skill-enabled Edited arm. Preserve declared draft warnings, retained recovery and other_changes semantics."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names Task QA through schema, shared prompt listing and prompt-workspaces. Searched discovery and comparison declaration rules and found its existing declared-only selection and stricter whole-draft admission unchanged. Full QA/runtime code and unrelated note sections were not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names these notes through generated openapi.json. Searched their OpenAPI, schema, prompt and task-tree references, and inspected the generated diff: only optional PromptTaskRead instruction_edited metadata and the existing task-tree description change. Outcome, launch, authoring, dataset, authentication and roster behavior are unchanged; their complete notes and implementations were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names these notes through generated openapi.json. Searched their OpenAPI, schema, prompt and task-tree references, and inspected the generated diff: only optional PromptTaskRead instruction_edited metadata and the existing task-tree description change. Outcome, launch, authoring, dataset, authentication and roster behavior are unchanged; their complete notes and implementations were not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names these notes through generated openapi.json. Searched their OpenAPI, schema, prompt and task-tree references, and inspected the generated diff: only optional PromptTaskRead instruction_edited metadata and the existing task-tree description change. Outcome, launch, authoring, dataset, authentication and roster behavior are unchanged; their complete notes and implementations were not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names these notes through generated openapi.json. Searched their OpenAPI, schema, prompt and task-tree references, and inspected the generated diff: only optional PromptTaskRead instruction_edited metadata and the existing task-tree description change. Outcome, launch, authoring, dataset, authentication and roster behavior are unchanged; their complete notes and implementations were not reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names these notes through generated openapi.json. Searched their OpenAPI, schema, prompt and task-tree references, and inspected the generated diff: only optional PromptTaskRead instruction_edited metadata and the existing task-tree description change. Outcome, launch, authoring, dataset, authentication and roster behavior are unchanged; their complete notes and implementations were not reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:12:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names these notes through generated openapi.json. Searched their OpenAPI, schema, prompt and task-tree references, and inspected the generated diff: only optional PromptTaskRead instruction_edited metadata and the existing task-tree description change. Outcome, launch, authoring, dataset, authentication and roster behavior are unchanged; their complete notes and implementations were not reread."

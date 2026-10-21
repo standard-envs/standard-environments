@@ -32,7 +32,7 @@ async def prompt_sources(
 ) -> tuple[dict[str, str], list[str]]:
     """Return eligible overlay sources alongside their actual enabled skill roots."""
     base = await workspace.load_base(db, principal, benchmark_id)
-    repo = await workspace.open_repo(db, base, github)
+    repo = await workspace.open_repo(db, base, github, principal)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
     return {
         path: source

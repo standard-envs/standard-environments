@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T09:38:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Published Task Bundle Inspector section against task tree/file routes and task_tree helpers; searched the repository for both removed wrappers and found no callers."
+  details: "Removed unused read_task_tree and read_task_file wrappers after routes adopted direct authorization and manifest helpers; route behavior and caller-owned transactions are unchanged."

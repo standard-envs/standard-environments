@@ -91,6 +91,10 @@ covers:
   - "services/api/src/ge_api/routers/run_groups.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/tests/test_task_qa_prompt_admission_schema.py"
+  - "services/api/tests/test_prompt_experiment_admission.py"
+  - "services/api/tests/test_task_qa_prompt_config_budget.py"
+  - "services/api/tests/test_task_qa_deleted_collection_instruction.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -214,10 +218,13 @@ an oversized group opens the existing evidence picker before any session is crea
 All group sources stay staged locally with their actual run and job-plus-trial counts
 and limits; an explicit nonempty selection within capacity enables creation.
 Model-only narrowing preserves the current task scope; explicit task filters replace
-that scope and All tasks restores it. Prompt permissions stay selected. Neither changes
-changes saved group or execution settings. Creation waits for benchmark member
-discovery when those tasks supply the fallback; failures expose Retry benchmark tasks.
-An empty benchmark can discuss selected Prompts files.
+that scope and All tasks restores it. Prompt permissions stay selected. These choices preserve
+saved group and execution settings. Run evidence within capacity supplies its own
+task scope and permits creation while benchmark member discovery is pending or
+failed. Oversized selections and task-only starts wait for member discovery;
+failures expose Retry benchmark tasks. Creation refreshes run evidence; a failed
+refresh or newly empty group cannot use its older evidence. An empty benchmark
+can discuss selected Prompts files.
 Repository proposal permissions use the caller's saved Prompts selection, including
 an explicit empty selection. Without a saved view, enabled skill roots' `SKILL.md`
 entrypoints start selected,
@@ -247,8 +254,9 @@ failure leaves retained history readable with `prompt_selection_error`; the comp
 shows that failure, disables Send, and offers Retry prompt selection. My Tasks and
 ordinary collections retain explicit task-based prompt permissions and validate paths
 against their executable declarations even when the client supplies a baseline.
-Approval rechecks the current shared selection and holds its view lock through apply,
-so revocation cannot commit between the permission check and writing the candidate.
+Approval rechecks the current shared selection and holds source/import and view locks
+through byte validation and apply, including repository reads, so revocation or an
+import switch cannot commit between the permission check and writing the candidate.
 The session/history/proposal routes live in `routers/task_qa_sessions.py`; runtime,
 evidence and refinement routes retain their existing router and public paths.
 Open questions can be sent with no selected evidence. The composer and message API
@@ -574,20 +582,49 @@ bytes and exact diff. Approval compares every base before writing the existing
 draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
+Repository approval and comparison preparation lock the source and import before
+workspace prompt reads. Prompts refinement snapshots use the same source-before-link
+row order as picked-root updates, preventing either flow from holding a dependent row
+while waiting for an earlier source lock.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
-Repository and My Tasks pickers exclude undeclared step-shaped files. Repository
-discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
-its separate instruction-array JSON output allowance also applies to QA discovery.
-the generic task-manifest reader retains its per-object cap without that listing policy.
+Repository and My Tasks pickers exclude undeclared step-shaped files.
+For My Tasks and ordinary collections, a declared instruction missing from the
+authorized current draft reads as empty and can be restored by proposal approval.
+Reads capture one immutable revision; approval retains its digest checks and passes
+the read revision to the existing compare-and-swap write.
+Prompts may expose an existing changed legacy instruction for recovery, but that
+compatibility does not grant QA selection or proposal permission. Repository
+discovery shares the Prompts listing and its explicit 404/409/429 failures.
+Session creation/selection, prompt listing, proposal approval/comparison preparation
+and runtime prompt tools declare 429 in OpenAPI; busy replies retain `Retry-After: 30`.
+Benchmark refinement targets, preparation and reviewed draft application use that
+same repository admission and declare its retryable 429 response.
+Repository discovery refuses with 409 while Prompts reports a retained rebase
+conflict; recover the old edits before selecting current QA prompts. Prompt discovery
+has no aggregate task-count, manifest/configuration-transfer or instruction-output
+threshold. Repository listings release full manifest/configuration inputs between
+batches, while My Tasks and ordinary collections read and release one task's inputs
+at a time. Existing per-object integrity, schema and size checks remain. Complete
+picker metadata still grows with the selected tasks and instructions.
 
+Repository comparison preparation retains one admission after authorization and
+cached-result lookup, through approved-byte checks, listing, overlay construction,
+difference reads and result creation. Nested helpers reuse that admission and retain
+file-worker cancellation draining. Authorized cached retries remain available when
+busy, and ordinary overlays keep their commit-before-stream behavior.
+Preparation delegates collection drafts and repository overlays/differences to separate
+helpers; shared authorization, digest checks, admission, locks and result storage stay in
+`prepare_experiment` within the caller's transaction.
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.
 The review shows all prompt differences in those arms, including existing workspace
-edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
-launcher accepts one target version for QA and submits committed and edited arms
+edits. Only instructions declared by the immutable task base appear as prompt
+differences. Every draft change remains in admission checks, including a manual
+root edit on a step task; undeclared root/step, code/grading and unlisted skill
+changes refuse preparation. The existing launcher accepts one target version for QA and submits committed and edited arms
 with the same model, effort, judge,
 repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains

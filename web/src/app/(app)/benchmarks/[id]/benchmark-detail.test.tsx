@@ -103,6 +103,9 @@ import {
   task,
 } from "./benchmark-detail.test-support";
 
+/** A batch page as the server sends it when it has no totals to report. */
+const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
+
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
@@ -1151,7 +1154,7 @@ describe("BenchmarkDetail", () => {
             } },
           }),
         ],
-        hasMore: false,
+        ...NO_RUN_TOTALS, hasMore: false,
         limit: 20,
         offset: 0,
       }])),
@@ -1208,12 +1211,12 @@ describe("BenchmarkDetail", () => {
     });
     const pages = new Map(tasks.map((item) => [
       item.id,
-      { items: [run({ taskId: item.id })], hasMore: item.id === tasks[0].id, limit: 20, offset: 0 },
+      { items: [run({ taskId: item.id })], ...NO_RUN_TOTALS, hasMore: item.id === tasks[0].id, limit: 20, offset: 0 },
     ]));
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset = 0) =>
       offset ? new Map([[tasks[0].id, {
         items: [run({ jobId: "older", taskId: tasks[0].id })],
-        hasMore: false, limit: 20, offset,
+        ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset,
       }]]) : pages,
     );
     const individual = vi.spyOn(runsApi, "fetchRuns");
@@ -1261,7 +1264,7 @@ describe("BenchmarkDetail", () => {
     });
     const expected = truncated ? [tasks[0], tasks[2]] : [tasks[0]];
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map(expected.map((item) => [
-      item.id, { items: [run({ taskId: item.id })], hasMore: false, limit: 20, offset: 0 },
+      item.id, { items: [run({ taskId: item.id })], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 },
     ])));
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
@@ -1289,7 +1292,7 @@ describe("BenchmarkDetail", () => {
       visibleTask.id,
       {
         items: [run({ taskId: visibleTask.id })],
-        hasMore: false,
+        ...NO_RUN_TOTALS, hasMore: false,
         limit: 20,
         offset: 0,
       },
@@ -1319,7 +1322,7 @@ describe("BenchmarkDetail", () => {
     }));
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async () => new Map([[
       visibleTask.id,
-      { items: count ? [run({ taskId: visibleTask.id })] : [], hasMore: false, limit: 20, offset: 0 },
+      { items: count ? [run({ taskId: visibleTask.id })] : [], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 },
     ]]));
 
     renderDetail(APEX_AGENTS_ID);
@@ -1402,7 +1405,7 @@ describe("BenchmarkDetail", () => {
           ],
         }),
       ],
-      hasMore: false,
+      ...NO_RUN_TOTALS, hasMore: false,
       limit: 20,
       offset: 0,
     }]]));
@@ -1434,7 +1437,7 @@ describe("BenchmarkDetail", () => {
       runCounts: new Map([[qualifiedTaskName(task(1)), grades.length]]), gradedTrialCounts: new Map([[qualifiedTaskName(task(1)), grades.length]]), truncated: false,
     }));
     const results = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async () => new Map([[task(1).id, {
-      items: [...grades], hasMore: false, limit: 20, offset: 0,
+      items: [...grades], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
     const mounted = renderDetail(APEX_AGENTS_ID);
     await vi.waitFor(() => expect(screen.getByText("0 graded trials")).toBeInTheDocument());
@@ -1472,7 +1475,7 @@ describe("BenchmarkDetail", () => {
     });
     const load = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset = 0) =>
       new Map(taskIds.map((taskId) => [taskId, {
-        items: offset ? [] : [run()], hasMore: offset === 0,
+        items: offset ? [] : [run()], ...NO_RUN_TOTALS, hasMore: offset === 0,
         limit: 20, offset,
       }])),
     );

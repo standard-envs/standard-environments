@@ -627,9 +627,18 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   reopening reuses the viewer's cached details.
   Summaries retain aggregate tokens and costs with partial coverage; only actual
   jobs offer deletion, on their first child row for grouped histories and on the
-  summary for a single job. Opening a trial expansion loads remaining history
-  pages serially so matching older rounds join the aggregate; counts say loaded rounds while
-  more pages remain, and aggregate grades and costs say partial history. Mixed or unresolved
+  summary for a single job. Since 2026-10-20 a group's round count, best grade and
+  pass@k come from the server's per-configuration totals (`POST /runs/by-tasks`
+  `configurations`), so they cover every run the viewer may see before older pages
+  load. There is no "partial history" or "loaded rounds" label any more. Opening a
+  trial expansion still loads remaining pages serially so every child row can be listed. The
+  pass@k columns are Harbor's ladder (pass@1, powers of two, pass@n), the same as
+  the leaderboards. A run with several configurations, or an unresolved one, has no
+  total and shows no pass@k. A regraded trial shows its grade count ("· 2 grades").
+  "Scores are still updating" or "may be stale" appears when the family's stored
+  outcomes are queued or their last update failed. A group is one task version and one
+  public configuration digest, the same key the totals use; the digest carries frozen
+  sampling and whether the run continued, so neither splits a group on its own. Mixed or unresolved
   configurations stay separate; speed-only load settings and lane counts do not split rounds.
   Skill content identity comes from the public configuration digest; owner-only upload
   metadata does not split groups, and upload labels remain on individual rounds.

@@ -1,0 +1,21 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-01-decoder-pool"
+  at: "2026-10-21T06:05:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names this note because security-threat-model.md changed. Searched security-threat-model, decoder, task_tree and pool; only the existing source/dependency links and unrelated spool cancellation matched. Skill2Env implementation and the rest of this note were not reread."
+  details: "Published task tree/file route connection release does not change Skill2Env conversion or execution."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01-decoder-pool"
+  at: "2026-10-21T06:05:04Z"
+  kind: reread
+  status: pass
+  method: "Final scoped reread of published inspector and decoder connection control against task tree/file routes, digest helper, path validator, request-session and auth dependencies. Both real-route baselines failed twice; after detachment 26 selected controls pass, covering blocked-decoder pool availability, visibility, response parity, path-validation precedence, shared-reader pending writes, admission/cancellation and loop collection. Other UI, provider-auth, threat-model and aggregate-memory behavior was not reverified."
+  details: "Read-only task tree/file routes release their database checkout before decoder/storage waits; shared service callers keep pending writes and transaction ownership. No new workload quota or aggregate memory cap."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/task-qa-stack-01-decoder-pool"
+  at: "2026-10-21T06:05:04Z"
+  kind: reread
+  status: pass
+  method: "Final scoped reread of published inspector and decoder connection control against task tree/file routes, digest helper, path validator, request-session and auth dependencies. Both real-route baselines failed twice; after detachment 26 selected controls pass, covering blocked-decoder pool availability, visibility, response parity, path-validation precedence, shared-reader pending writes, admission/cancellation and loop collection. Other UI, provider-auth, threat-model and aggregate-memory behavior was not reverified."
+  details: "Read-only task tree/file routes release their database checkout before decoder/storage waits; shared service callers keep pending writes and transaction ownership. No new workload quota or aggregate memory cap."
