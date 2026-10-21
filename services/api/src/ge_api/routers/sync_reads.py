@@ -48,7 +48,9 @@ async def authorize(
     epoch = await authorization_epoch(session, lock=True)
     if epoch != before:
         raise HTTPException(503, "authorization changed; retry the read")
-    allowed = await grant_resources(session, principal, body.resources, epoch)
+    allowed = await grant_resources(
+        session, principal, body.resources, epoch, services.storage
+    )
     response.headers["Cache-Control"] = "no-store"
     return {
         "user_id": principal.user_id,

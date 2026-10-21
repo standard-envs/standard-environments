@@ -1144,9 +1144,13 @@ publisher. Nothing is written to the host's disk.
 Publishing needs the contributor role (or admin), as `POST /bundles` does, so a `lab` or
 `dev` member gets 403. Any signed-in member reads every analysis, as they read the leaderboard;
 a visitor gets 401. `GET /rounds/{round_id}/analyses` lists all of them (or the newest `limit`, when asked) newest first with `stale`
-once the round's revision has moved on, `GET /analyses/{id}` adds the file tree, and
-`GET /analyses/{id}/files/content` returns one bounded UTF-8 file through the task
-tree's manifest reader. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then
+once the round's revision has moved on, `GET /analyses/{id}` adds the target's details, and
+`GET /analyses/{id}/files/content` returns one bounded UTF-8 file found by its row. Since
+2026-10-21 an analysis's files are rows in `analysis_files`, written when it is filed or
+uploaded, and `GET /analyses/{id}/files?after=&limit=` returns them a page at a time by path
+(1,000 at most, `next` naming where the following page starts), evidence only to its readers;
+an analysis filed before rows existed is indexed from its manifest on its first read. The
+detail no longer lists files. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then
 the newest upload, and the table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
 capability group's reports and `results.csv` as a filterable table; images in a report
@@ -1155,7 +1159,7 @@ and the results table mounts 500 rows at a time and offers a filter only for a c
 most 100 distinct values. A publisher whose account is later deleted reads as "Contributor",
 since only contributors publish. The plugin itself stays
 on the analyst's machine: only its report is uploaded, never the run files it read.
-Both reads still answer at their first paths, `/round-analyses/{id}` and its `/files/content`.
+Every read still answers at its first path, `/round-analyses/{id}` with its `/files` and `/files/content`.
 
 An analysis can also target a run group or a chosen set of jobs (ge-analyze, 2026-10-10), so
 an entire run (an opened run group), a task's run and a trial's own run get reports too.

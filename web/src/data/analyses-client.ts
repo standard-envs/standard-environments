@@ -201,7 +201,7 @@ export function targetQuery(target: AnalysisTarget): URLSearchParams {
 }
 
 /** Every file of an analysis the caller may read, walked a page at a time. */
-async function fetchAnalysisFiles(analysisId: string, signal?: AbortSignal): Promise<ManifestEntry[]> {
+export async function fetchAnalysisFiles(analysisId: string, signal?: AbortSignal): Promise<ManifestEntry[]> {
   const files: ManifestEntry[] = [];
   let after: string | null = null;
   do {
@@ -217,14 +217,16 @@ async function fetchAnalysisFiles(analysisId: string, signal?: AbortSignal): Pro
   return files;
 }
 
-/** One analysis with every file it holds; a queued or failed one has none. */
+/** One analysis with every file it holds (none when *withFiles* is false, for a caller that
+ *  reads them itself); a queued or failed one has none. */
 export async function fetchAnalysis(
   analysisId: string,
   signal?: AbortSignal,
+  { withFiles = true }: { withFiles?: boolean } = {},
 ): Promise<AnalysisDetail> {
   const [wire, files] = await Promise.all([
     datasetJson(`/analyses/${encodeURIComponent(analysisId)}`, signal).then((body) => analysisDetailWireSchema.parse(body)),
-    fetchAnalysisFiles(analysisId, signal),
+    withFiles ? fetchAnalysisFiles(analysisId, signal) : Promise.resolve([]),
   ]);
   return {
     ...analysisFromWire(wire),

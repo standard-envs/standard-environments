@@ -13,7 +13,7 @@ import os
 from sqlalchemy.engine import make_url
 from ge_api.testing import migrate_test_database
 
-migrate_test_database(make_url(f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{os.environ['GE_ZERO_TEST_DATABASE']}"))
+migrate_test_database(make_url(f"postgresql+asyncpg://ge:ge@127.0.0.1:{os.environ.get('PGPORT', '5432')}/{os.environ['GE_ZERO_TEST_DATABASE']}"))
 
 PY
 # Keep the test role, replication flag and publication inside a rolled-back transaction.
@@ -44,7 +44,7 @@ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='sync_authorization_update' AND NOT tgisinternal) THEN
   RAISE EXCEPTION 'Authorization statement triggers were not installed';
  END IF;
- IF names IS DISTINCT FROM ARRAY['comparison_reads','job_submissions','run_groups','sync_authorization_epoch','sync_read_grants','task_display_projections','tasks','trial_display_projections','trials','users'] THEN
+ IF names IS DISTINCT FROM ARRAY['analysis_files','comparison_reads','job_submissions','run_groups','sync_authorization_epoch','sync_read_grants','task_display_projections','tasks','trial_display_projections','trials','users'] THEN
   RAISE EXCEPTION 'Unexpected publication tables: %', names;
  END IF;
  SELECT array_agg(column_name ORDER BY column_name) INTO comparison_columns

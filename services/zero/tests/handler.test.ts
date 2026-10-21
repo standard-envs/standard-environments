@@ -212,3 +212,51 @@ test('comparison work stays bounded before calling the authorization bridge', as
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
 });
+
+test('analysis files require the read grant, and evidence rows its evidence grant', async () => {
+  const response = await handleRequest(request('analyses.files', {analysisId: taskId, after: 'SUMMARY.md'}),
+    'https://api.example.test', authorize([{kind: 'analysis', id: taskId}]));
+  assert.equal(response.status, 200);
+  const ast: QueryAST & {limit?: number; start?: unknown; orderBy?: unknown} = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'analysis_files');
+  requireScalar(ast, 'analysis_id', '=', taskId);
+  requireAuthorization(ast, 'analysis_id', 'analysis');
+  const evidence = conjuncts(ast.where).find(condition => condition.type === 'or');
+  assert.ok(evidence, 'files must be narrative or evidence the viewer may read');
+  requireScalar({table: ast.table, where: {type: 'and', conditions: evidence.conditions}}, 'narrative', '=', true);
+  const guard = evidence.conditions!.find(condition => condition.type === 'and');
+  assert.ok(guard, 'evidence rows need the evidence list and grant together');
+  const guarded: QueryAST = {table: ast.table, where: guard};
+  requireScalar(guarded, 'analysis_id', 'IN', []);
+  const grant = requireExists(guarded, 'sync_read_grants', ['analysis_id'], ['resource_id']);
+  requireScalar(grant, 'resource_kind', '=', 'analysis_evidence');
+  requireScalar(grant, 'user_id', '=', 'verified-account');
+  assert.deepEqual(ast.orderBy, [['path', 'asc']]);
+  assert.deepEqual(ast.start, {row: {analysis_id: taskId, path: 'SUMMARY.md'}, exclusive: true});
+  assert.equal(ast.limit, 1000);
+});
+
+test('an evidence grant from the bridge admits evidence rows', async () => {
+  const response = await handleRequest(request('analyses.files', {analysisId: taskId}), 'https://api.example.test',
+    authorize([{kind: 'analysis', id: taskId}, {kind: 'analysis_evidence', id: taskId}]));
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  const evidence = conjuncts(ast.where).find(condition => condition.type === 'or')!;
+  const guard = evidence.conditions!.find(condition => condition.type === 'and')!;
+  requireScalar({table: ast.table, where: guard}, 'analysis_id', 'IN', [taskId]);
+});
+
+test('a client evaluating without the server lists keeps the rows the server synced', async () => {
+  // Found end to end (2026-10-21): the client ran the query with an empty evidence
+  // list and hid metrics.json from its owner although zero-cache had synced it.
+  const {mustGetQuery} = await import('@rocicorp/zero');
+  const {handleQueryRequest} = await import('@rocicorp/zero/server');
+  const {queries} = await import('../src/queries.ts');
+  const {schema} = await import('../src/schema.ts');
+  const result = await handleQueryRequest({schema, userID: 'verified-account', query: new URLSearchParams(),
+    body: ['transform', [{id: 'q1', name: 'analyses.files', args: [{analysisId: taskId}]}]],
+    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
+  const ast = (result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast;
+  const evidence = conjuncts(ast.where).find(condition => condition.type === 'or')!;
+  const guard = evidence.conditions!.find(condition => condition.type === 'and')!;
+  requireScalar({table: ast.table, where: guard}, 'analysis_id', 'IN', [taskId]);
+});

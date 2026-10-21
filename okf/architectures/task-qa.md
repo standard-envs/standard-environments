@@ -641,7 +641,9 @@ this change does not make cloud artifact downloads lazy.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
-source kinds. Selected analyses with private overrides stage the actually executed
+source kinds. The `analysis_files` tool pages a report's files 100 at a time from its
+`analysis_files` rows (`{items, next_offset}`, as `task_files` pages), narrative files only
+when the asker may not read the evidence, and `analysis_file` finds its file by row (2026-10-21). Selected analyses with private overrides stage the actually executed
 overlay manifest and full files as owned `executed_skill` evidence, separately from
 the editable baseline. Execution receipts name both overlays and manifest digests,
 flag content mismatches, and never infer execution identity from the current pointer.

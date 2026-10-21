@@ -4,11 +4,20 @@ and never decoded from a manifest once indexed (principal, 2026-10-21)."""
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyses_api import GZIP, OWNER, _job
+from test_analyses_api import (  # noqa: F401 (fixture)
+    GZIP,
+    OWNER,
+    STRANGER,
+    _job,
+    public_metric_reports,
+)
+from test_dataset_reads_api import two_publications  # noqa: F401 (fixture)
 from test_plugin_results import REPORT, _filed
+from test_sync_reads import _token, sync_enabled  # noqa: F401 (fixture)
 
 from ge_api.db.tables import AnalysisFile
 from ge_api.testing import as_user
@@ -171,3 +180,88 @@ async def test_an_analysis_without_rows_is_indexed_once_on_first_read(
 
     assert len(decoded) == 1
     assert len(await _rows(session, analysis_id)) == 5
+
+
+async def test_authorizing_an_analysis_grants_its_files_and_indexes_it(
+    client,
+    session,
+    users,
+    public_metric_reports,  # noqa: F811
+    sync_enabled,  # noqa: F811
+) -> None:
+    """Every reader of a public round report is granted its narrative, only its owner
+    its evidence, and an analysis filed before rows existed is indexed then."""
+    analysis = public_metric_reports[0]
+    request = {
+        "resources": [
+            {"kind": "analysis", "id": str(analysis.analysis_id)},
+            {"kind": "analysis", "id": str(uuid4())},
+        ]
+    }
+    for viewer, kinds in (
+        (OWNER, {"analysis", "analysis_evidence"}),
+        (STRANGER, {"analysis"}),
+    ):
+        token = await _token(client, viewer)
+        response = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json=request,
+        )
+        assert response.status_code == 200, response.text
+        allowed = response.json()["allowed"]
+        assert {r["id"] for r in allowed} == {str(analysis.analysis_id)}
+        assert {r["kind"] for r in allowed} == kinds
+
+    assert len(await _rows(session, analysis.analysis_id)) == 10
+
+
+PUBLISHED = {"analysis_id", "path", "digest", "size_bytes", "narrative"}
+
+
+def _bootstrap():  # noqa: ANN202
+    """The Zero bootstrap script, loaded as the release runs it."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[3] / "infra" / "zero" / "bootstrap.py"
+    spec = importlib.util.spec_from_file_location("analysis_files_bootstrap", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_the_zero_upgrade_publishes_the_file_rows_once(session) -> None:
+    """The analysis-files upgrade grants and publishes the rows' columns on an existing
+    publication, a second run changes nothing, and a new bootstrap names the same."""
+    module = _bootstrap()
+    # A predefined non-superuser proves column grants without CREATEROLE.
+    runtime_user = "pg_signal_backend"
+    sql = module.bootstrap_sql(runtime_user, "unused", upgrade="analysis-files")
+    assert "REPLICATION" not in sql and "set_sync_authorization_enabled" not in sql
+    await session.execute(
+        sa.text("CREATE PUBLICATION ge_zero_display FOR TABLE sync_read_grants")
+    )
+    raw = await (await session.connection()).get_raw_connection()
+    statements = sql.replace("BEGIN;", "").replace("COMMIT;", "")
+    await raw.driver_connection.execute(statements)
+    await raw.driver_connection.execute(statements)
+
+    columns = await session.scalar(
+        sa.text(
+            "SELECT attnames FROM pg_publication_tables "
+            "WHERE pubname='ge_zero_display' AND tablename='analysis_files'"
+        )
+    )
+    granted = await session.scalars(
+        sa.text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name='analysis_files' AND has_column_privilege("
+            ":role, 'analysis_files', column_name, 'SELECT')"
+        ),
+        {"role": runtime_user},
+    )
+    assert set(columns) == PUBLISHED
+    assert set(granted) == PUBLISHED
+    fresh = module.bootstrap_sql(runtime_user, "unused")
+    assert "analysis_files (analysis_id,path,digest,size_bytes,narrative)" in fresh

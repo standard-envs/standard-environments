@@ -76,6 +76,7 @@ __all__ = [
     "analysis_facts",
     "analysis_file_page",
     "find_analysis_file",
+    "index_analysis_files",
     "iter_analysis_files",
     "list_analyses",
     "read_analysis_file",
@@ -927,7 +928,7 @@ async def _insert_file_rows(session: AsyncSession, rows: list[dict[str, Any]]) -
     await session.execute(pg_insert(AnalysisFile).values(rows).on_conflict_do_nothing())
 
 
-async def _index_once(
+async def index_analysis_files(
     session: AsyncSession, storage: ObjectStorage, analysis: Analysis
 ) -> None:
     """Rows for a ready analysis filed before rows existed, from its manifest, once;
@@ -957,7 +958,7 @@ async def analysis_file_page(
 ) -> list[AnalysisFile]:
     """Up to *limit* files of the analysis after path *after* (or past the first
     *offset*), sorted by path; only the narrative ones when *narrative_only*."""
-    await _index_once(session, storage, analysis)
+    await index_analysis_files(session, storage, analysis)
     query = (
         sa.select(AnalysisFile)
         .where(AnalysisFile.analysis_id == analysis.analysis_id)
@@ -1001,7 +1002,7 @@ async def find_analysis_file(
     session: AsyncSession, storage: ObjectStorage, analysis: Analysis, path: str
 ) -> AnalysisFile | None:
     """The row of one file of the analysis, or None when it has no such file."""
-    await _index_once(session, storage, analysis)
+    await index_analysis_files(session, storage, analysis)
     return await session.get(AnalysisFile, (analysis.analysis_id, path))
 
 

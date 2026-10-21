@@ -2091,6 +2091,13 @@ Purge and owned-run deletion remove the derived rows. Raw evidence remains in it
 existing store, and live playback keeps the existing stream. See
 [prepared display reads](prepared-display-reads.md) for freshness and access rules.
 
+An analysis's report files stay in shared CAS under its `manifest_digest`; since
+2026-10-21 Cloud SQL also holds one `analysis_files` row per file (path, digest, size,
+whether every reader sees it), written in the transaction that files or uploads the
+analysis. Every reader pages those rows and opens a file by its row's digest, so no read
+decodes the manifest; an older analysis is indexed from its manifest once, on first read.
+The rows cascade with the analysis, and the manifest stays the root the content sweep walks.
+
 Skill refinement retains complete baseline/candidate overlays and its immutable
 input packet in shared CAS, rooted by `skill_overlays.manifest_digest` and
 `skill_refinements.packet_digest`/`inputs_digest`. Selected analyst native/ATIF

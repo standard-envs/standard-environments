@@ -17,7 +17,8 @@ import {
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
-import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
+import { useAnalysisFiles } from "@/data/analysis-files-hooks";
+import { analysesQuery, analysisSummaryQuery } from "@/data/analysis-queries";
 import { formatViewerDate } from "@/lib/utils";
 
 /** The target an analysis read, as the list routes name it. */
@@ -64,7 +65,7 @@ function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title
 export function AnalysisView({ analysisId }: { analysisId: string }) {
   const { identity } = useIdentity();
   const analysis = useQuery({
-    ...analysisQuery(identity.userId, analysisId),
+    ...analysisSummaryQuery(identity.userId, analysisId),
     // A launched analysis fills when its run is filed; until then, check back.
     refetchInterval: (query) => (query.state.data?.status === "queued" ? 5000 : false),
   });
@@ -77,6 +78,8 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   const [opened, setOpened] = useState<{ analysisId: string; path: string; fragment?: string } | null>(null);
   const ready = analysis.data?.status === "ready";
   const detail = analysis.data;
+  // A ready analysis's files come from the replica when one is mounted, else from REST.
+  const files = useAnalysisFiles(identity.userId, analysisId, ready);
   const target = detail ? targetOf(detail) : null;
   const others = useQuery({
     ...analysesQuery(identity.userId, target!),
@@ -179,16 +182,23 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
         </p>
       ) : null}
       {detail && !ready && othersNav ? <div className="px-4">{othersNav}</div> : null}
-      {detail && ready ? (
+      {detail && ready && files.files ? (
         <div className="px-4 py-3">
           <AnalysisReport
             analysisId={analysisId}
-            detail={detail}
+            detail={{ ...detail, files: files.files }}
             opened={opened?.analysisId === analysisId ? opened : null}
             onOpen={(next) => setOpened({ analysisId, ...next })}
             lead={othersNav}
           />
         </div>
+      ) : null}
+      {detail && ready && !files.files ? (
+        files.error ? (
+          <p role="alert" className="px-4 py-3 text-sm text-err">The analysis files could not be read: {files.error.message}</p>
+        ) : (
+          <p role="status" className="px-4 py-3 font-mono text-[12px] text-muted">Loading the analysis files…</p>
+        )
       ) : null}
     </div>
   );
