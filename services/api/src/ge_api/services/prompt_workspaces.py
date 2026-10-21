@@ -14,7 +14,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import aclosing, suppress
+from contextlib import aclosing, nullcontext, suppress
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import partial, wraps
@@ -499,9 +499,11 @@ async def list_prompts(
     principal: Principal,
     benchmark_id: UUID,
     github: GithubApp,
+    *,
+    admitted: bool = False,
 ) -> PromptListingRead:
     """List repository prompts under one complete discovery admission."""
-    with listing_limits.listing_slot(principal.user_id):
+    with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
         return await _list_prompts(session, storage, principal, benchmark_id, github)
 
 
@@ -729,6 +731,20 @@ def _check_file_size(data: bytes) -> None:
         raise WorkspaceInvalid(f"a prompt file is at most {MAX_FILE_BYTES} bytes")
 
 
+async def _prepare_prompt_file[T](
+    principal: Principal,
+    prepare: Callable[[], Awaitable[T]],
+    *,
+    admitted: bool = False,
+) -> T:
+    """Drain owned file preparation under a new or reused admission."""
+    with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
+        (result,) = await gather_without_cancelling([prepare()])
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
 def _admitted_prompt_file[T, **P](
     operation: Callable[
         Concatenate[AsyncSession, ObjectStorage, Principal, P], Awaitable[T]
@@ -745,13 +761,9 @@ def _admitted_prompt_file[T, **P](
         **kwargs: P.kwargs,
     ) -> T:
         """Propagate cancellation after preparation drains; callers own commits."""
-        with listing_limits.listing_slot(principal.user_id):
-            (result,) = await gather_without_cancelling(
-                [operation(session, storage, principal, *args, **kwargs)]
-            )
-            if isinstance(result, BaseException):
-                raise result
-            return result
+        return await _prepare_prompt_file(
+            principal, partial(operation, session, storage, principal, *args, **kwargs)
+        )
 
     return admitted
 
@@ -953,8 +965,35 @@ async def _once(data: bytes) -> AsyncIterator[bytes]:
 
 # Admission covers declaration/recovery preparation, not outbound stream lifetime.
 # The route commits before StreamingResponse consumes the returned transport.
-@_admitted_prompt_file
 async def read_prompt_file(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp,
+    benchmark_id: UUID,
+    path: str,
+    *,
+    recovery: PromptRecoveryPrecondition | None = None,
+    admitted: bool = False,
+) -> AsyncIterator[bytes]:
+    """Prepare an authorized prompt iterator, draining owned work on cancellation."""
+    return await _prepare_prompt_file(
+        principal,
+        partial(
+            _read_prompt_file,
+            session,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            path,
+            recovery=recovery,
+        ),
+        admitted=admitted,
+    )
+
+
+async def _read_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -1130,6 +1169,7 @@ async def build_overlays(
     *,
     key_prefix: str,
     preserve_transaction: bool = False,
+    admitted: bool = False,
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
     when no skill file is edited, and a repository with no skills has neither."""
@@ -1144,7 +1184,7 @@ async def build_overlays(
         workspace = await synchronize_workspace(
             session, storage, principal, base, create=True
         )
-    repo = await open_repo(session, base, github, principal)
+    repo = await open_repo(session, base, github, principal, admitted=admitted)
     folders = skill_files(repo.tree, repo.prompts.skills)
     if not folders:
         return PromptOverlaysRead()
@@ -1498,23 +1538,35 @@ async def push_pull_request(
         raise WorkspaceRefused("edit a prompt before opening a pull request")
     full_name, default = base.source.full_name, base.source.default_branch
     imported = {entry.path: entry.sha for entry in repo.tree}
-    texts: dict[str, bytes] = {}
+    texts: dict[str, bytes | None] = {}
     for row in drafts:
         task = await session.get_one(Task, row.task_id)
         assert task.archive_digest is not None
-        _, changed = await task_draft_changes(
+        revision_id, changed = await task_draft_changes(
             session, storage, row.task_id, row.draft_id
         )
+        prompt_text: str | None
         for path in changed:
             if not is_instruction_path(path):
                 continue
-            prompt_text = await instruction_text(
-                session, storage, principal, workspace, row.path, row.task_id, path
-            )
+            with _authoring_refusals():
+                await get_draft(session, principal, row.draft_id)
+                revision = await session.get_one(DraftRevision, revision_id)
+                try:
+                    prompt_text = (
+                        await read_draft_revision_file(storage, revision, path)
+                    ).content
+                except AuthoringNotFound:
+                    prompt_text = None
             if prompt_text != await _committed_instruction_text(storage, task, path):
-                texts[f"{row.path}/{path}"] = prompt_text.encode()
+                texts[f"{row.path}/{path}"] = (
+                    prompt_text.encode() if prompt_text is not None else None
+                )
     paths = sorted(edits) + list(texts)
-    content = {path: _blob_id(data) for path, data in texts.items()}
+    content: dict[str, str | None] = {
+        path: _blob_id(data) if data is not None else None
+        for path, data in texts.items()
+    }
     for path, edit in edits.items():
         content[path] = await _stored_blob_id(storage, edit.digest, edit.size_bytes)
     # The session stays open over the GitHub writes, as repo_imports.import_task does
@@ -1565,11 +1617,14 @@ async def push_pull_request(
             files: dict[str, tuple[str | None, str]] = {}
             for path in pending:
                 stored = edits.get(path)
-                chunks = (
-                    stored_chunks(storage, stored.digest, stored.size_bytes)
-                    if stored is not None
-                    else _once(texts[path])
-                )
+                chunks: AsyncIterator[bytes]
+                if stored is not None:
+                    chunks = stored_chunks(storage, stored.digest, stored.size_bytes)
+                elif (text := texts[path]) is None:
+                    files[path] = (None, modes.get(path, "100644"))
+                    continue
+                else:
+                    chunks = _once(text)
                 sha = await github.create_blob(user.token, full_name, chunks)
                 files[path] = (sha, modes.get(path, "100644"))
             mirrored = _mirror_targets(

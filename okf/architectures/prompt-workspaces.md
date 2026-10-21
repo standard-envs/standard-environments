@@ -35,6 +35,7 @@ covers:
   - "services/api/tests/test_async_task_batches.py"
   - "services/api/tests/test_manifest_loop_lifetime.py"
   - "services/api/tests/test_prompt_deleted_step_rebase.py"
+  - "services/api/tests/test_prompt_deleted_instruction_publication.py"
   - "services/api/tests/test_prompt_unlisted_output_budget.py"
   - "services/api/src/ge_api/services/prompt_instruction_recovery.py"
   - "services/api/src/ge_api/services/prompt_task_listing.py"
@@ -422,10 +423,14 @@ one that connected the repository, and refuses with the paths when `main`'s copy
 edited file differs from the one the edit started from. An edit `main` already holds (its pull merged)
 has landed: it is neither a conflict nor pushed again, and when every edit has landed
 the push answers that there is nothing left to commit. It then creates a blob per
-edited skill or template file (streamed from the CAS) and per edited instruction (at
-`<task folder>/instruction.md`), one tree on the commit the branch started from, and one
-commit; each file takes its mode from `main` (or the imported tree for a file `main`
-lacks), so an executable stays one and a chmod made on `main` is not undone.
+edited skill or template file (streamed from the CAS) and per present edited
+instruction, one tree on the commit the branch started from, and one commit;
+missing changed instructions use null-sha tree entries without blob uploads.
+Publication authorizes the draft and reads the comparator's exact immutable revision,
+keeping deletion distinct from empty text and preserving upstream conflict checks;
+an already-absent upstream file counts as landed. As before, each file takes its mode
+from `main` (or the imported tree for a file `main` lacks), so an executable stays one
+and a chmod made on `main` is not undone.
 `ge.toml`'s `[prompts].mirrors` names folder globs where the repository bakes a copy
 of each skill (the code-review repo's `evals/team-tasks/*/environment/skills`): each
 edited skill file is written, with the same blob, to `<mirror>/<skill>/<path>` in every

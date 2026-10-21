@@ -78,6 +78,7 @@ covers:
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
   - "services/api/tests/test_task_qa_prompt_admission_schema.py"
+  - "services/api/tests/test_prompt_experiment_admission.py"
   - "services/api/tests/test_task_qa_prompt_config_budget.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
@@ -542,6 +543,11 @@ Repeated configuration digests transfer once through the request's verified cach
 Collections retain their task-count behavior; manifest reads keep their per-object
 cap without an aggregate manifest-transfer or retained-cache limit.
 
+Repository comparison preparation retains one admission after authorization and
+cached-result lookup, through approved-byte checks, listing, overlay construction,
+difference reads and result creation. Nested helpers reuse that admission and retain
+file-worker cancellation draining. Authorized cached retries remain available when
+busy, and ordinary overlays keep their commit-before-stream behavior.
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.
