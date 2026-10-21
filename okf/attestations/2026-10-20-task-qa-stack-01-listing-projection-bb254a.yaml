@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-listing-projection"
+  at: "2026-10-20T23:00:49Z"
+  kind: reread
+  status: pass
+  method: "Read the task projection helper and sole caller against the existing draft/revision, declaration and output allowance behavior. Extracted only listing-wide context and named member inputs; session queries and transaction ownership remain at the original service boundary. Verified existing escaped output, batched config/draft, other-change and legacy instruction listing contracts; unrelated flows were not reread."
+  details: "Replace nine cross-cutting helper arguments with a listing projection context and named per-task input."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-listing-projection"
+  at: "2026-10-20T23:00:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the dependent QA listing references. The pure task projection extraction preserves listing data and refusals; QA note and runtime were not fully reread."

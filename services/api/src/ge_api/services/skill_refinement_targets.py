@@ -32,7 +32,7 @@ async def prompt_sources(
 ) -> dict[str, str]:
     """Map eligible overlay paths to their exact source paths in Prompts."""
     base = await workspace.load_base(db, principal, benchmark_id)
-    repo = await workspace.open_repo(db, base, github)
+    repo = await workspace.open_repo(db, base, github, principal)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
     return {
         path: source

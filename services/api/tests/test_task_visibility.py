@@ -723,7 +723,7 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
     (
         "GET",
         "/tasks/{task_id}/tree",
-    ): "visible_to in services.task_tree.read_task_tree, before any storage read",
+    ): "visible_to in read_visible_task_digest, before any storage read",
     (
         "GET",
         "/datasets/{dataset_id}/tasks",

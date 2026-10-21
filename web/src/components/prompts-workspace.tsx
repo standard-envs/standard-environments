@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
 import {
@@ -9,10 +9,8 @@ import {
   clearPromptPicks,
   discardPromptFile,
   editInstructions,
-  PromptFileNotText,
-  savePromptFile,
+  hasDeclaredRootInstruction,
   savePromptPicks,
-  savePromptView,
   startPullRequest,
   type InstructionOutcome,
   type PromptFile,
@@ -22,88 +20,19 @@ import {
 } from "@/data/prompt-workspaces-client";
 import {
   promptWorkspaceKeys,
-  usePromptFile,
   usePromptListing,
   usePromptTree,
 } from "@/data/prompt-workspaces-hooks";
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
+import { PromptEditor } from "./prompts-workspace-editor";
+import { PromptRebaseRecovery } from "./prompts-workspace-recovery";
+import { BUTTON, PANEL } from "./prompts-workspace-styles";
+import { usePromptViewReconciliation, useViewSaver, viewKey } from "./prompts-workspace-view-hooks";
 
-const PANEL = "border-b border-border-soft p-4 text-[13px]";
-
-/** A view as one comparable string, to tell a change from the saved state. */
-const viewKey = (view: PromptView) => JSON.stringify([view.openPaths, view.selectedTaskIds]);
-
-/** Saves the caller's ticks in order: one PUT in flight, then only the latest state, so
- * quick clicks cannot land out of order. Reports the last failure until a save succeeds. */
-function useViewSaver(benchmarkId: string, devUserId: string) {
-  const queryClient = useQueryClient();
-  const pending = useRef<PromptView | null>(null);
-  const inFlight = useRef(false);
-  const mounted = useRef(true);
-  const saved = useRef<PromptView | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  /** Puts *view* in the cached listing, which the next visit seeds from before its fetch. */
-  const cache = useCallback(
-    (view: PromptView) =>
-      queryClient.setQueryData<PromptListing>(
-        promptWorkspaceKeys.listing(devUserId, benchmarkId),
-        (listing) => listing && { ...listing, view: { ...view, saved: true } },
-      ),
-    [benchmarkId, devUserId, queryClient],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    // Written on leaving, not per save: a cache write mid-visit counts as this visit's
-    // fetch and would prune against the cached listing.
-    return () => {
-      mounted.current = false;
-      if (saved.current) cache(saved.current);
-    };
-  }, [cache]);
-  const save = useCallback(
-    (view: PromptView) => {
-      pending.current = view;
-      if (inFlight.current) return;
-      inFlight.current = true;
-      void (async () => {
-        try {
-          for (let next = pending.current; next !== null; next = pending.current) {
-            pending.current = null;
-            try {
-              await savePromptView(benchmarkId, next);
-              setFailure(null);
-              saved.current = next;
-              if (!mounted.current) cache(next);
-              void queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
-            } catch (error) {
-              setFailure(error instanceof Error ? error.message : String(error));
-            }
-          }
-        } finally {
-          inFlight.current = false;
-        }
-      })();
-    },
-    [benchmarkId, cache, queryClient],
-  );
-  return { save, failure };
-}
-
-/** Every path the listing lets an editor open: skill files, templates and instructions. */
-function openablePaths(listing: PromptListing): Set<string> {
-  return new Set([
-    ...listing.skills.flatMap((skill) => skill.files.map((file) => file.path)),
-    ...listing.files.map((file) => file.path),
-    ...listing.tasks.map((task) => task.path),
-  ]);
-}
-const BUTTON =
-  "rounded border border-border-soft px-2 py-1 text-[12px] text-muted hover:bg-elev disabled:opacity-50";
-/** A card's one primary action while it can act: the accent fill. */
-const PRIMARY_BUTTON =
-  "rounded border border-accent bg-accent px-2 py-1 text-[12px] font-semibold text-accent-fg hover:opacity-90";
+const TASKS_PER_PAGE = 25;
+const INSTRUCTIONS_PER_PAGE = 20;
 
 interface PromptsWorkspaceProps {
   readonly benchmarkId: string;
@@ -130,14 +59,14 @@ function BenchmarkPromptsWorkspace({
   readOnly = false,
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
+  const conflict = listing.data?.rebaseConflict;
+  const [recoveryDirty, setRecoveryDirty] = useState(false);
+  const recovering = Boolean(conflict) || recoveryDirty;
   // The caller's ticks, kept in the database per benchmark, so they come back on any
   // browser or port. Seeded from the first listing on screen (cached or fresh).
   const [open, setOpen] = useState<readonly string[]>([]);
+  const [unlistedOpen, setUnlistedOpen] = useState<readonly string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  /** The server's copy as last seen, so seeding alone never sends a save. */
-  const [baseline, setBaseline] = useState<string | null>(null);
-  /** The user ticked something this visit, so a later listing must not replace it. */
-  const [touched, setTouched] = useState(false);
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
   const markDirty = useCallback((path: string, unsaved: boolean) => {
@@ -150,48 +79,33 @@ function BenchmarkPromptsWorkspace({
     });
   }, []);
   const [picking, setPicking] = useState(false);
-  if (listing.data && baseline === null) {
-    setBaseline(viewKey(listing.data.view));
-    setOpen(listing.data.view.openPaths);
-    setSelected(new Set(listing.data.view.selectedTaskIds));
-  }
-  // The first listing fetched this visit drops ticks it no longer lists; untouched ticks
-  // take its view when saved there, and a failed fetch or an unsaved view changes nothing.
-  const [pruned, setPruned] = useState(false);
-  // Not while fetching: the last visit's saver can write the cache first, which already
-  // counts as fetched after mount.
-  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && !pruned) {
-    const fresh = listing.data;
-    const listed = openablePaths(fresh);
-    const tasks = new Set(fresh.tasks.map((task) => task.taskId));
-    const reseed = !touched && fresh.view.saved ? fresh.view : null;
-    setPruned(true);
-    if (reseed) setBaseline(viewKey(fresh.view));
-    setOpen(
-      /** Keeps the ticks the fresh listing still has, and any editor holding a draft. */
-      (paths) => {
-        const base = reseed
-          ? [...reseed.openPaths, ...paths.filter((p) => dirty.has(p) && !reseed.openPaths.includes(p))]
-          : paths;
-        return base.filter((path) => listed.has(path) || dirty.has(path));
-      },
-    );
-    setSelected((ids) => new Set([...(reseed ? reseed.selectedTaskIds : ids)].filter((id) => tasks.has(id))));
-  }
   const viewSaver = useViewSaver(benchmarkId, devUserId);
   const saveView = viewSaver.save;
+  const rebaseView = viewSaver.rebase;
+  const currentKey = viewKey({ openPaths: open, selectedTaskIds: [...selected] });
+  const { baseline, touch: touchView } = usePromptViewReconciliation({
+    listing: recovering ? { ...listing, data: undefined } : listing,
+    currentKey,
+    viewSaver,
+    setOpen,
+    setSelected,
+  });
   const lastSent = useRef<string | null>(null);
+  useEffect(() => {
+    if (!recovering && currentKey === baseline) rebaseView({ openPaths: open, selectedTaskIds: [...selected] });
+  }, [baseline, recovering, currentKey, open, rebaseView, selected]);
   useEffect(
     /** Saves the ticks whenever they differ from what the server last had. */
     () => {
-      if (baseline === null) return;
+      if (recovering || baseline === null) return;
       const view: PromptView = { openPaths: open, selectedTaskIds: [...selected] };
       const key = viewKey(view);
+      if (key === baseline && !viewSaver.saving) { lastSent.current = key; return; }
       if (key === (lastSent.current ?? baseline)) return;
       lastSent.current = key;
       saveView(view);
     },
-    [baseline, open, saveView, selected],
+    [baseline, recovering, open, saveView, selected, viewSaver.saving],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
@@ -203,31 +117,56 @@ function BenchmarkPromptsWorkspace({
   ) : null;
   if (!listing.data) return failed;
   const data = listing.data;
+  const bulkTaskIds = new Set(
+    data.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
+  );
+  const unlistedPaths = new Set(data.unlisted.map((file) => file.path));
+  const recoverableInstructions = new Set(data.unlisted
+    .filter((file) => file.instructionRecovery === true).map((file) => file.path));
+  const writablePaths = new Set([
+    ...data.skills.flatMap((skill) => skill.files.map((file) => file.path)),
+    ...data.files.map((file) => file.path),
+    ...data.tasks.flatMap((task) => task.instructionPaths),
+    ...recoverableInstructions,
+  ]);
+  const editorPaths = [...new Set([...open, ...unlistedOpen.filter((path) => unlistedPaths.has(path)), ...dirty])];
+  /** Opens retained edits without persisting an executable prompt selection. */
+  const openUnlisted = (path: string) => setUnlistedOpen((paths) => paths.includes(path) ? paths : [...paths, path]);
+  /** Closes the single mounted editor while retaining any unsaved text. */
+  const closeEditor = (path: string) => {
+    if (dirty.has(path)) return;
+    if (unlistedOpen.includes(path)) setUnlistedOpen((paths) => paths.filter((value) => value !== path));
+    else toggleOpen(path);
+  };
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
-    setTouched(true);
+    touchView();
     setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
   };
   /** Adds or removes a task from the bulk edit's selection. */
   const toggleSelected = (taskId: string) => {
-    setTouched(true);
+    if (!bulkTaskIds.has(taskId)) return;
+    touchView();
     setSelected((ids) => {
       const next = new Set(ids);
       if (!next.delete(taskId)) next.add(taskId);
       return next;
     });
   };
-  /** Ticks every listed task for the bulk edit, or clears them all. */
+  /** Ticks every task with a declared root instruction, or clears them all. */
   const selectAllTasks = (ticked: boolean) => {
-    setTouched(true);
-    setSelected(new Set(ticked ? (listing.data?.tasks ?? []).map(/** The task's id. */ (task) => task.taskId) : []));
+    touchView();
+    setSelected(new Set(ticked ? bulkTaskIds : []));
   };
 
   return (
     <div>
       <AnalysisRecommendations />
       {failed}
+      <PromptRebaseRecovery benchmarkId={benchmarkId} devUserId={devUserId}
+        conflict={conflict ?? null} readOnly={readOnly} repository={`${data.fullName} at ${data.commit.slice(0, 7)}`} onDirtyChange={setRecoveryDirty} />
+      {recovering ? null : (
       <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-muted")}>
         <span className="min-w-0 flex-1">
           {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}
@@ -249,7 +188,8 @@ function BenchmarkPromptsWorkspace({
           </>
         )}
       </div>
-      {picking && !readOnly ? (
+      )}
+      {picking && !readOnly && !recovering ? (
         <PromptPicker
           benchmarkId={benchmarkId}
           devUserId={devUserId}
@@ -257,52 +197,56 @@ function BenchmarkPromptsWorkspace({
           onClose={() => setPicking(false)}
         />
       ) : null}
-      <div className="grid gap-0 lg:grid-cols-[minmax(16rem,22rem)_1fr]">
-        <PromptTree
+      <div hidden={recovering} className={recovering ? "hidden" : "grid gap-0 lg:grid-cols-[minmax(16rem,22rem)_1fr]"}>
+        {!recovering ? <PromptTree
           listing={data}
           open={open}
           selected={selected}
+          bulkTaskIds={bulkTaskIds}
           onToggleOpen={toggleOpen}
           onToggleSelected={toggleSelected}
           onSelectAll={selectAllTasks}
-        />
+        /> : null}
         <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
-          {open.length === 0 ? (
+          {editorPaths.length === 0 ? (
             <p className="text-[13px] text-muted">
               Tick a file, or Open a task&apos;s instruction, to edit it here.
             </p>
           ) : (
-            open.map((path) => (
+            editorPaths.map((path) => (
               <PromptEditor
                 key={path}
                 benchmarkId={benchmarkId}
                 devUserId={devUserId}
                 path={path}
                 edited={isEdited(data, path)}
-                readOnly={readOnly}
-                onClose={() => toggleOpen(path)}
+                readOnly={readOnly || recovering}
+                recoveryUnavailable={!writablePaths.has(path)}
+                onClose={() => closeEditor(path)}
                 onDirtyChange={markDirty}
               />
             ))
           )}
         </div>
       </div>
-      {data.unlisted.length > 0 ? (
+      {!recovering && data.unlisted.length > 0 ? (
         <UnlistedEdits
           benchmarkId={benchmarkId}
           devUserId={devUserId}
           files={data.unlisted}
           readOnly={readOnly}
+          onOpen={openUnlisted}
+          openable={recoverableInstructions}
         />
       ) : null}
-      {readOnly ? null : (
+      {readOnly || recovering ? null : (
         <>
           <BulkInstructionBar
             benchmarkId={benchmarkId}
             devUserId={devUserId}
-            tasks={data.tasks.filter((task) => selected.has(task.taskId))}
+            tasks={data.tasks.filter((task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId))}
             onOpen={(path) => {
-              setTouched(true);
+              touchView();
               setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]));
             }}
           />
@@ -320,10 +264,13 @@ function BenchmarkPromptsWorkspace({
 
 /** Whether the workspace holds an edit of *path*. */
 function isEdited(listing: PromptListing, path: string): boolean {
-  const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files];
+  const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files, ...listing.unlisted];
   return (
     files.some((file) => file.path === path && file.edited) ||
-    listing.tasks.some((task) => task.path === path && task.edited)
+    listing.tasks.some((task) =>
+      (task.path === path && task.instructionPaths.includes(path) && task.edited) ||
+      (task.instructionPaths.includes(path) && task.otherChanges.includes(path.slice(task.folder.length + 1))),
+    )
   );
 }
 
@@ -332,6 +279,7 @@ function PromptTree({
   listing,
   open,
   selected,
+  bulkTaskIds,
   onToggleOpen,
   onToggleSelected,
   onSelectAll,
@@ -339,13 +287,21 @@ function PromptTree({
   readonly listing: PromptListing;
   readonly open: readonly string[];
   readonly selected: ReadonlySet<string>;
+  readonly bulkTaskIds: ReadonlySet<string>;
   readonly onToggleOpen: (path: string) => void;
   readonly onToggleSelected: (taskId: string) => void;
   readonly onSelectAll: (ticked: boolean) => void;
 }) {
   const total = listing.tasks.length;
-  const ticked = listing.tasks.filter(/** Ticked for the bulk edit. */ (task) => selected.has(task.taskId)).length;
-  const some = ticked > 0 && ticked < total;
+  const [taskPage, setTaskPage] = useState(0);
+  const page = Math.min(taskPage, Math.max(0, Math.ceil(total / TASKS_PER_PAGE) - 1));
+  if (page !== taskPage) setTaskPage(page);
+  const offset = page * TASKS_PER_PAGE;
+  const selectable = bulkTaskIds.size;
+  const ticked = listing.tasks.filter(
+    /** Ticked for the bulk edit. */ (task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId),
+  ).length;
+  const some = ticked > 0 && ticked < selectable;
   return (
     <nav aria-label="Prompts" className="border-r border-border-soft p-4 text-[13px]">
       {listing.skills.map((skill) => (
@@ -369,43 +325,86 @@ function PromptTree({
           <input
             type="checkbox"
             className="accent-accent"
-            aria-label={`Select all ${total} task instructions`}
-            aria-checked={some ? "mixed" : total > 0 && ticked === total}
+            aria-label={`Select all ${selectable} task instructions`}
+            aria-checked={some ? "mixed" : selectable > 0 && ticked === selectable}
             ref={/** Shows the half-tick, which only the DOM property can set. */ (node) => {
               if (node) node.indeterminate = some;
             }}
-            checked={total > 0 && ticked === total}
-            disabled={total === 0}
-            onChange={/** Ticks every listed task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
+            checked={selectable > 0 && ticked === selectable}
+            disabled={selectable === 0}
+            onChange={/** Ticks every eligible task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
           />
           <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
         </div>
-        {listing.tasks.map((task) => (
-          <div key={task.taskId} className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
-            <input
-              type="checkbox"
-              className="accent-accent"
-              aria-label={`Select ${task.name}`}
-              checked={selected.has(task.taskId)}
-              onChange={() => onToggleSelected(task.taskId)}
-            />
-            <span className="min-w-0 flex-1 truncate" title={task.path}>
-              {task.name}
-            </span>
-            {task.edited ? <span className="text-accent">edited</span> : null}
-            <button
-              type="button"
-              className="text-accent underline-offset-2 hover:underline"
-              aria-pressed={open.includes(task.path)}
-              onClick={() => onToggleOpen(task.path)}
-            >
-              Open
-            </button>
-          </div>
+        {total > TASKS_PER_PAGE ? <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          <button className={BUTTON} disabled={page === 0} onClick={() => setTaskPage(page - 1)}>Previous tasks</button>
+          <span role="status">Tasks {offset + 1}–{Math.min(offset + TASKS_PER_PAGE, total)} of {total}</span>
+          <button className={BUTTON} disabled={offset + TASKS_PER_PAGE >= total} onClick={() => setTaskPage(page + 1)}>Next tasks</button>
+        </div> : null}
+        {listing.tasks.slice(offset, offset + TASKS_PER_PAGE).map((task) => (
+          <Fragment key={task.taskId}>
+            <div className={railRow((bulkTaskIds.has(task.taskId) && selected.has(task.taskId)) || open.includes(task.path))}>
+              <input
+                type="checkbox"
+                className="accent-accent"
+                aria-label={`Select ${task.name}`}
+                checked={bulkTaskIds.has(task.taskId) && selected.has(task.taskId)}
+                disabled={!bulkTaskIds.has(task.taskId)}
+                onChange={() => onToggleSelected(task.taskId)}
+              />
+              <span className="min-w-0 flex-1 truncate" title={task.path}>
+                {task.name}
+              </span>
+              {task.edited ? <span className="text-accent">edited</span> : null}
+              {task.instructionPaths.includes(task.path) ? (
+                <button
+                  type="button"
+                  className="text-accent underline-offset-2 hover:underline"
+                  aria-pressed={open.includes(task.path)}
+                  onClick={() => onToggleOpen(task.path)}
+                >
+                  Open
+                </button>
+              ) : null}
+            </div>
+            <TaskInstructions task={task} open={open} onToggleOpen={onToggleOpen} />
+          </Fragment>
         ))}
       </section>
     </nav>
   );
+}
+
+/** Page a task's declared steps while keeping edit checks within that task. */
+function TaskInstructions({ task, open, onToggleOpen }: {
+  readonly task: PromptTask;
+  readonly open: readonly string[];
+  readonly onToggleOpen: (path: string) => void;
+}) {
+  const paths = task.instructionPaths.filter((path) => path !== task.path);
+  const [instructionPage, setInstructionPage] = useState(0);
+  const page = Math.min(instructionPage, Math.max(0, Math.ceil(paths.length / INSTRUCTIONS_PER_PAGE) - 1));
+  if (page !== instructionPage) setInstructionPage(page);
+  const offset = page * INSTRUCTIONS_PER_PAGE;
+  const edited = new Set(task.otherChanges);
+  return <>
+    {paths.length > INSTRUCTIONS_PER_PAGE ? <div className="mb-1 ml-5 flex flex-wrap items-center gap-2 text-xs">
+      <button className={BUTTON} aria-label={`Previous instructions for ${task.name}`} disabled={page === 0}
+        onClick={() => setInstructionPage(page - 1)}>Previous instructions</button>
+      <span role="status">Instructions {offset + 1}–{Math.min(offset + INSTRUCTIONS_PER_PAGE, paths.length)} of {paths.length}</span>
+      <button className={BUTTON} aria-label={`Next instructions for ${task.name}`} disabled={offset + INSTRUCTIONS_PER_PAGE >= paths.length}
+        onClick={() => setInstructionPage(page + 1)}>Next instructions</button>
+    </div> : null}
+    {paths.slice(offset, offset + INSTRUCTIONS_PER_PAGE).map((path) => (
+      <div key={path} className={cn(railRow(open.includes(path)), "ml-5")}>
+        <span className="min-w-0 flex-1 truncate" title={path}>{path.slice(task.folder.length + 1)}</span>
+        {edited.has(path.slice(task.folder.length + 1)) ? <span className="text-accent">edited</span> : null}
+        <button type="button" className="text-accent underline-offset-2 hover:underline"
+          aria-label={`Open ${path.slice(task.folder.length + 1)}`} aria-pressed={open.includes(path)}
+          onClick={() => onToggleOpen(path)}>Open</button>
+      </div>
+    ))}
+  </>;
 }
 
 /** A rail section's label: small caps in the faint chrome text. */
@@ -441,133 +440,6 @@ function FileRow({
       {file.edited ? <span className="text-accent">edited</span> : null}
       {file.changedUpstream ? <span className="text-warn">changed upstream</span> : null}
     </label>
-  );
-}
-
-/** One file's editor: save, discard or close, warning when it changed underneath. */
-function PromptEditor({
-  benchmarkId,
-  devUserId,
-  path,
-  edited,
-  readOnly,
-  onClose,
-  onDirtyChange,
-}: {
-  readonly benchmarkId: string;
-  readonly devUserId: string;
-  readonly path: string;
-  readonly edited: boolean;
-  readonly readOnly: boolean;
-  readonly onClose: () => void;
-  /** Told whether this editor holds unsaved text, so the page can hold a GitHub push. */
-  readonly onDirtyChange: (path: string, dirty: boolean) => void;
-}) {
-  const queryClient = useQueryClient();
-  const file = usePromptFile(devUserId, benchmarkId, path);
-  const [draft, setDraft] = useState<string | null>(null);
-  // The text the draft started from, to tell when the file changed under it.
-  const [draftBase, setDraftBase] = useState<string | null>(null);
-  /** Refetches the listing and this file after a save or discard. */
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
-      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.file(devUserId, benchmarkId, path) }),
-    ]);
-  const save = useMutation({
-    mutationFn: (text: string) => savePromptFile(benchmarkId, path, text),
-    onSuccess: async () => {
-      await refresh();
-      setDraft(null);
-    },
-  });
-  const discard = useMutation({
-    mutationFn: () => discardPromptFile(benchmarkId, path),
-    onSuccess: async () => {
-      await refresh();
-      setDraft(null);
-    },
-  });
-  const dirty = draft !== null;
-  useEffect(() => {
-    onDirtyChange(path, dirty);
-    return () => onDirtyChange(path, false);
-  }, [dirty, onDirtyChange, path]);
-  const notText = file.error instanceof PromptFileNotText;
-  const text = draft ?? file.data ?? "";
-  const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
-  const busy = save.isPending || discard.isPending;
-  const error = file.error ?? save.error ?? discard.error;
-  const parts = path.split("/");
-  const fileName = parts.at(-1);
-  // The folder holding the file names its skill or task, which tells two SKILL.md apart.
-  const folderName = parts.at(-2) ?? "";
-  return (
-    <section aria-label={path} className="paper flex flex-col overflow-hidden rounded-xl border text-[13px]">
-      <header className="flex items-center gap-2 border-b border-border-soft px-4 py-2.5">
-        <span className="flex min-w-0 flex-1 items-baseline gap-2" title={path}>
-          <span className="shrink-0 font-semibold">{fileName}</span>
-          <span className="min-w-0 truncate text-[12px] text-faint">{folderName}</span>
-        </span>
-        {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
-        {readOnly || notText ? null : (
-          <>
-            <button
-              type="button"
-              className={draft !== null && !busy ? PRIMARY_BUTTON : BUTTON}
-              aria-label={`Save ${path}`}
-              disabled={draft === null || busy}
-              onClick={() => save.mutate(text)}
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              aria-label={`Discard ${path}`}
-              disabled={(!edited && draft === null) || busy}
-              onClick={() => (edited ? discard.mutate() : setDraft(null))}
-            >
-              Discard
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          className={BUTTON}
-          aria-label={`Close ${path}`}
-          disabled={dirty}
-          title={dirty ? "Save or discard first" : undefined}
-          onClick={onClose}
-        >
-          Close
-        </button>
-      </header>
-      {error ? (
-        <p role="alert" className="px-4 py-2 text-err">
-          {error.message}
-        </p>
-      ) : null}
-      {changedUnderDraft ? (
-        <p role="status" className="px-4 py-2 text-warn">
-          This file changed since you started editing; Discard to see it, or Save to
-          overwrite it.
-        </p>
-      ) : null}
-      {notText ? null : (
-        <textarea
-          aria-label={`Edit ${path}`}
-          className="min-h-64 resize-y bg-panel px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-          value={text}
-          readOnly={readOnly}
-          disabled={file.isPending || busy}
-          onChange={(event) => {
-            if (draft === null) setDraftBase(file.data ?? "");
-            setDraft(event.target.value);
-          }}
-        />
-      )}
-    </section>
   );
 }
 
@@ -709,7 +581,7 @@ function RunEdits({
 }) {
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const included = listing.tasks.filter((task) => !excluded.has(task.taskId));
-  const drafted = included.filter((task) => task.draftId && task.revisionId);
+  const drafted = included.filter((task) => task.instructionEdited && task.draftId && task.revisionId);
   const skillsEdited = listing.skills.some((skill) => skill.files.some((file) => file.edited));
   const ready = included.length > 0 && (drafted.length > 0 || skillsEdited);
   // What the built arms ran from: an edit made after building makes them stale.
@@ -737,7 +609,10 @@ function RunEdits({
         ),
       }
     : null;
-  const widened = drafted.filter((task) => task.otherChanges.length > 0);
+  const widened = drafted.map((task) => ({
+    ...task,
+    otherChanges: task.otherChanges.filter((path) => !task.instructionPaths.includes(`${task.folder}/${path}`)),
+  })).filter((task) => task.otherChanges.length > 0);
   return (
     <section aria-label="Run the edits" className={PANEL}>
       <div className="flex flex-wrap items-center gap-3">
@@ -837,11 +712,15 @@ function UnlistedEdits({
   devUserId,
   files,
   readOnly,
+  onOpen,
+  openable,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
   readonly files: readonly PromptFile[];
   readonly readOnly: boolean;
+  readonly onOpen: (path: string) => void;
+  readonly openable: ReadonlySet<string>;
 }) {
   const queryClient = useQueryClient();
   const discard = useMutation({
@@ -867,6 +746,16 @@ function UnlistedEdits({
             <span className={file.changedUpstream ? "text-warn" : "text-faint"}>
               {file.changedUpstream ? "gone or changed in the repository" : "not picked"}
             </span>
+            {openable.has(file.path) ? (
+              <button
+                type="button"
+                className={BUTTON}
+                aria-label={`Open ${file.path}`}
+                onClick={() => onOpen(file.path)}
+              >
+                Open
+              </button>
+            ) : null}
             {readOnly ? null : (
               <button
                 type="button"

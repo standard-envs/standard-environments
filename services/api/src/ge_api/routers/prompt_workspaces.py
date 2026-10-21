@@ -3,11 +3,13 @@ edit them on the platform, and build the skill overlays a comparison runs."""
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
+from ge_api import prompt_listing_limits
 from ge_api.deps import (
     Contributor,
     CoreServices,
@@ -17,6 +19,10 @@ from ge_api.deps import (
     GithubCallback,
     Storage,
     UploadSlot,
+)
+from ge_api.prompt_listing_limits import (
+    FILE_ADMISSION_RESPONSES,
+    LISTING_ADMISSION_RESPONSES,
 )
 from ge_api.prompt_workspace_schemas import (
     InstructionsEdit,
@@ -28,6 +34,7 @@ from ge_api.prompt_workspace_schemas import (
     PromptPullRequestPush,
     PromptPullRequestRead,
     PromptPullRequestStart,
+    PromptRecoveryPrecondition,
     PromptTreeRead,
     PromptViewRead,
     PromptViewWrite,
@@ -38,8 +45,10 @@ from ge_api.services.prompt_workspaces import (
     clear_picks,
     discard_prompt_file,
     edit_instructions,
-    list_prompts,
+    fetch_repo_read,
+    list_prepared_prompts,
     load_base,
+    prepare_repo_read,
     prompt_tree,
     push_pull_request,
     read_prompt_file,
@@ -65,6 +74,27 @@ _ERRORS: dict[int | str, dict[str, str]] = {
 }
 
 
+def _recovery_precondition(
+    x_prompt_draft_id: Annotated[UUID | None, Header()] = None,
+    x_prompt_revision_id: Annotated[UUID | None, Header()] = None,
+) -> PromptRecoveryPrecondition | None:
+    """Require both identity headers before treating a request as recovery."""
+    if (x_prompt_draft_id is None) != (x_prompt_revision_id is None):
+        raise HTTPException(
+            422, "Recovery requires both prompt draft and revision headers"
+        )
+    if x_prompt_draft_id is None or x_prompt_revision_id is None:
+        return None
+    return PromptRecoveryPrecondition(
+        draft_id=x_prompt_draft_id, revision_id=x_prompt_revision_id
+    )
+
+
+RecoveryPrecondition = Annotated[
+    PromptRecoveryPrecondition | None, Depends(_recovery_precondition)
+]
+
+
 async def _capped_body(request: Request) -> bytes:
     """The request body, refused with 413 once it passes the draft file cap."""
     chunks: list[bytes] = []
@@ -83,7 +113,7 @@ async def _capped_body(request: Request) -> bytes:
 @router.get(
     "/{benchmark_id}/prompts",
     response_model=PromptListingRead,
-    responses=_ERRORS,
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="The prompts a repository benchmark's repository declares",
 )
 async def read_prompts(
@@ -96,7 +126,18 @@ async def read_prompts(
     """Skill folders and template files at the imported commit, and each task's
     instruction, with the workspace's edits marked."""
     try:
-        listing = await list_prompts(session, storage, principal, benchmark_id, github)
+        prepared = await prepare_repo_read(session, principal, benchmark_id)
+        with prompt_listing_limits.listing_slot(principal.user_id):
+            await session.commit()
+            fetched = await fetch_repo_read(prepared, github, admitted=True)
+            listing = await list_prepared_prompts(
+                session,
+                storage,
+                principal,
+                benchmark_id,
+                github,
+                prepared=fetched,
+            )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
@@ -127,7 +168,7 @@ async def put_view(
 @router.get(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_class=StreamingResponse,
-    responses=_ERRORS,
+    responses=_ERRORS | FILE_ADMISSION_RESPONSES,
     summary="One prompt file as the workspace has it",
 )
 async def read_file(
@@ -137,11 +178,12 @@ async def read_file(
     session: DbSession,
     storage: Storage,
     github: Github,
+    recovery: RecoveryPrecondition,
 ) -> StreamingResponse:
     """The edit when the workspace holds one, else the committed file."""
     try:
         chunks = await read_prompt_file(
-            session, storage, principal, github, benchmark_id, path
+            session, storage, principal, github, benchmark_id, path, recovery=recovery
         )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
@@ -152,7 +194,9 @@ async def read_file(
 @router.put(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_model=PromptEditRead,
-    responses=_ERRORS | {413: {"description": "The body passes the file cap"}},
+    responses=_ERRORS
+    | FILE_ADMISSION_RESPONSES
+    | {413: {"description": "The body passes the file cap"}},
     openapi_extra={
         "requestBody": {
             "content": {
@@ -172,13 +216,21 @@ async def put_file(
     storage: Storage,
     github: Github,
     _slot: UploadSlot,
+    recovery: RecoveryPrecondition,
 ) -> PromptEditRead:
     """The body is the file's whole new content; saving what the commit holds clears
     the edit."""
     data = await _capped_body(request)
     try:
         edit = await save_prompt_file(
-            session, storage, principal, github, benchmark_id, path, data
+            session,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            path,
+            data,
+            recovery=recovery,
         )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
@@ -189,7 +241,7 @@ async def put_file(
 @router.delete(
     "/{benchmark_id}/prompts/files/{path:path}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=_ERRORS,
+    responses=_ERRORS | FILE_ADMISSION_RESPONSES,
     summary="Discard an edit and return the file to its committed content",
 )
 async def discard_file(
@@ -198,10 +250,13 @@ async def discard_file(
     principal: Contributor,
     session: DbSession,
     storage: Storage,
+    recovery: RecoveryPrecondition,
 ) -> Response:
     """Drops the edited copy, or writes an instruction's committed text back."""
     try:
-        await discard_prompt_file(session, storage, principal, benchmark_id, path)
+        await discard_prompt_file(
+            session, storage, principal, benchmark_id, path, recovery=recovery
+        )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()
@@ -211,7 +266,7 @@ async def discard_file(
 @router.post(
     "/{benchmark_id}/prompts/overlays",
     response_model=PromptOverlaysRead,
-    responses=_ERRORS,
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="Build the skill overlays of the committed and the edited prompts",
 )
 async def post_overlays(
@@ -269,7 +324,7 @@ async def post_instructions(
 @router.get(
     "/{benchmark_id}/prompts/tree",
     response_model=PromptTreeRead,
-    responses=_ERRORS,
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="The repository's folders and files at the imported commit",
 )
 async def read_tree(
@@ -290,7 +345,7 @@ async def read_tree(
 @router.put(
     "/{benchmark_id}/prompts/picks",
     response_model=PromptPicks,
-    responses=_ERRORS,
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="Pick the prompts this benchmark edits, in place of ge.toml",
 )
 async def put_picks(
@@ -303,10 +358,24 @@ async def put_picks(
 ) -> PromptPicks:
     """Skill folders and files of the imported commit; each must exist there."""
     try:
-        await set_picks(session, storage, principal, benchmark_id, github, body)
+        prepared = await prepare_repo_read(
+            session, principal, benchmark_id, writable=True
+        )
+        with prompt_listing_limits.listing_slot(principal.user_id):
+            await session.commit()
+            fetched = await fetch_repo_read(prepared, github, admitted=True)
+            await set_picks(
+                session,
+                storage,
+                principal,
+                benchmark_id,
+                github,
+                body,
+                prepared=fetched,
+            )
+            await session.commit()
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
-    await session.commit()
     return body
 
 
@@ -356,7 +425,9 @@ async def start_pull_request(
 @router.post(
     "/{benchmark_id}/prompts/pull-request",
     response_model=PromptPullRequestRead,
-    responses={**_ERRORS, 403: {"description": "The sign-in is not this caller's"}},
+    responses=_ERRORS
+    | LISTING_ADMISSION_RESPONSES
+    | {403: {"description": "The sign-in is not this caller's"}},
     summary="Commit the edits as the owner and open or update the pull request",
 )
 async def post_pull_request(

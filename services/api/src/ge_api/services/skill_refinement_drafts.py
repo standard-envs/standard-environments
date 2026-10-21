@@ -11,8 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     PromptWorkspace,
     PromptWorkspaceFile,
-    RepoBenchmark,
-    RepoSource,
 )
 from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.services import prompt_workspaces as workspace
@@ -43,19 +41,16 @@ async def prompt_snapshot(
     github: GithubApp,
 ) -> PromptSnapshot:
     """Lock source and workspace, retaining provenance and skill edit revisions."""
-    link = await db.get(
-        RepoBenchmark, benchmark_id, with_for_update=True, populate_existing=True
+    await workspace.lock_source(db, benchmark_id)
+    await workspace.lock_source_import(db, benchmark_id)
+    base = await workspace.load_base(
+        db, principal, benchmark_id, writable=True, refresh=True
     )
-    if link is not None:
-        await db.get(
-            RepoSource, link.source_id, with_for_update=True, populate_existing=True
-        )
-    base = await workspace.load_base(db, principal, benchmark_id, writable=True)
     current = await workspace.synchronize_workspace(
         db, storage, principal, base, create=True
     )
     assert current is not None
-    repo = await workspace.open_repo(db, base, github)
+    repo = await workspace.open_repo(db, base, github, principal)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
     paths = workspace.skill_source_paths(folders)
     edits = await db.scalars(

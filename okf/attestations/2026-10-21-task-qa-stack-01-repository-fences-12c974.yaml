@@ -1,0 +1,63 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:11Z"
+  kind: reread
+  status: pass
+  method: "Read the prompt admission, repository discovery, source/import locking, file mutation and refinement snapshot paragraphs against all read_repo/open_repo callers and the affected route declarations. Checked independent import completion, exact draft links and revisions, cancellation, ordinary overlay commit boundaries and the targeted API results. Other sections were not reread."
+  details: "Repository discovery now uses the authenticated caller\u2019s existing admission, with explicit reuse for admitted listing and file requests. File operations, bulk edits, ordinary overlay snapshots and publication refresh their base under source/import locks. Six newly affected routes declare retryable 429 responses; the aggregate retention limit remains undecided."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:11Z"
+  kind: reread
+  status: pass
+  method: "Read the prompt admission, repository discovery, source/import locking, file mutation and refinement snapshot paragraphs against all read_repo/open_repo callers and the affected route declarations. Checked independent import completion, exact draft links and revisions, cancellation, ordinary overlay commit boundaries and the targeted API results. Other sections were not reread."
+  details: "Repository discovery now uses the authenticated caller\u2019s existing admission, with explicit reuse for admitted listing and file requests. File operations, bulk edits, ordinary overlay snapshots and publication refresh their base under source/import locks. Six newly affected routes declare retryable 429 responses; the aggregate retention limit remains undecided."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-mapped notes for the exact busy message, refinement-target route, prompt-tree route, Retry-After and 429. Compared the complete generated schema with HEAD: only six additional 429 declarations differ. The notes do not describe those new declarations; unrelated provider, upload and pool policies are unchanged. Full note bodies were not reread."
+  details: "No claim in these notes changes for the repository discovery admission and mutation fence update. Existing verification metadata remains untouched."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-mapped notes for the exact busy message, refinement-target route, prompt-tree route, Retry-After and 429. Compared the complete generated schema with HEAD: only six additional 429 declarations differ. The notes do not describe those new declarations; unrelated provider, upload and pool policies are unchanged. Full note bodies were not reread."
+  details: "No claim in these notes changes for the repository discovery admission and mutation fence update. Existing verification metadata remains untouched."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-mapped notes for the exact busy message, refinement-target route, prompt-tree route, Retry-After and 429. Compared the complete generated schema with HEAD: only six additional 429 declarations differ. The notes do not describe those new declarations; unrelated provider, upload and pool policies are unchanged. Full note bodies were not reread."
+  details: "No claim in these notes changes for the repository discovery admission and mutation fence update. Existing verification metadata remains untouched."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-mapped notes for the exact busy message, refinement-target route, prompt-tree route, Retry-After and 429. Compared the complete generated schema with HEAD: only six additional 429 declarations differ. The notes do not describe those new declarations; unrelated provider, upload and pool policies are unchanged. Full note bodies were not reread."
+  details: "No claim in these notes changes for the repository discovery admission and mutation fence update. Existing verification metadata remains untouched."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-mapped notes for the exact busy message, refinement-target route, prompt-tree route, Retry-After and 429. Compared the complete generated schema with HEAD: only six additional 429 declarations differ. The notes do not describe those new declarations; unrelated provider, upload and pool policies are unchanged. Full note bodies were not reread."
+  details: "No claim in these notes changes for the repository discovery admission and mutation fence update. Existing verification metadata remains untouched."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-mapped notes for the exact busy message, refinement-target route, prompt-tree route, Retry-After and 429. Compared the complete generated schema with HEAD: only six additional 429 declarations differ. The notes do not describe those new declarations; unrelated provider, upload and pool policies are unchanged. Full note bodies were not reread."
+  details: "No claim in these notes changes for the repository discovery admission and mutation fence update. Existing verification metadata remains untouched."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:13:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependency-mapped notes for the exact busy message, refinement-target route, prompt-tree route, Retry-After and 429. Compared the complete generated schema with HEAD: only six additional 429 declarations differ. The notes do not describe those new declarations; unrelated provider, upload and pool policies are unchanged. Full note bodies were not reread."
+  details: "No claim in these notes changes for the repository discovery admission and mutation fence update. Existing verification metadata remains untouched."

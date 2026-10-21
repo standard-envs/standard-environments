@@ -43,6 +43,7 @@ implements:
 supersedes: []
 covers:
   - "services/api/src/ge_api/services/task_tree.py"
+  - "services/api/tests/test_task_tree_pool.py"
   - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
   - "web/src/app/(app)/trials/[[]id]/trial-review.tsx"
   - "web/src/data/trial-stream.ts"
@@ -205,9 +206,27 @@ against its immutable layer manifest, and reads only that file's content-address
 GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
 UTF-8 text only; directories, binary files, missing blobs, and corrupt content
 return explicit failures. No bucket listing or bundle materialization participates.
+Both task tree and file routes copy the authorized immutable manifest digest, then
+close their read-only request session before storage reads or decoder admission.
+Queued decodes therefore hold no database checkout. Shared service callers retain
+ownership of their transactions. The routes compose the authorization and manifest
+helpers directly; unused task-tree and task-file service wrappers were removed.
 The manifest itself is read with `get_prefix` one byte past `MAX_MANIFEST_BYTES`, so an
 oversized object (a legacy tarball digest included) is refused without being
 transferred whole (SN-U4); the store needs no whole-object read for any of it.
+
+The shared manifest reader can authorize several visible tasks in one query and
+admit unique manifests in batches of at most eight. Eight shared fetch/decode
+pipeline slots per API event loop permit parallel storage I/O; a separate decoder
+slot serializes decoding. Up to eight raw buffers may be retained; later callers
+wait before fetching. Cancellation drains queued or active decoding before releasing
+pipeline slots. Separate loops/processes have separate slots. This scheduling bound
+does not cap entries retained in a caller's cache. Prompt listing callers scope
+full-input caches to one eight-member batch or one draft comparison, releasing
+entries and configuration bytes before the next work unit. The task inspector keeps
+its existing per-manifest limit. Neither reader adds an aggregate workload cap.
+Prompt configuration reads verify content-addressed bytes, and cancellation drains
+active reads and decoder threads. Complete response metadata still grows with selection.
 
 A trial whose `.ge-live` control files exist only in a stored tree replays from them
 the same way (SN-U7): each file is read under `LIVE_CONTROL_CAPS` through the
@@ -458,6 +477,12 @@ queries fetch report metadata only, not unused live snapshots or metric files. S
 findings are labeled with analysis provenance. Individual launches do not implicitly
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.
+
+The Prompts workspace composes retained-draft recovery from
+`prompts-workspace-recovery.tsx`, which owns its open editors, dirty paths and
+discard action. Both recovery and normal files use `prompts-workspace-editor.tsx`;
+that editor keeps unsaved recovery text bound to its original draft version across listing
+refreshes. Shared panel and button classes live in `prompts-workspace-styles.ts`.
 
 The shared analysis detail viewer opens Markdown citations to retained `.md` files
 and the root `results.csv` inside the report. Other CSVs keep ordinary link behavior

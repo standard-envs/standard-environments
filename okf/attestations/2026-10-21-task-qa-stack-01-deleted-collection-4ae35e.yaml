@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T05:05:56Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Task QA instruction discovery and approval paragraphs against the collection prompt reader and focused test logs; unrelated sections were not reread."
+  details: "Documented empty reads and proposal restoration for missing declared instructions in My Tasks and ordinary collection drafts. The shared reader authorizes the draft and captures an immutable revision; approval passes that revision to the existing write CAS. Six new regression cases and nine affected controls passed. Manual edits before proposal or approval retain their exact content and revision on digest refusal. Existing concurrency guarantees were not expanded."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T05:06:17Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Task QA instruction discovery and approval paragraphs against the collection prompt reader and focused test logs; unrelated sections were not reread."
+  details: "Documented empty reads and proposal restoration for missing declared instructions in My Tasks and ordinary collection drafts. The shared reader authorizes the draft and captures an immutable revision; approval passes that revision to the existing write CAS. Six new regression cases and nine affected controls passed. Manual edits before proposal or approval retain their exact content and revision on digest refusal. Existing concurrency guarantees were not expanded."

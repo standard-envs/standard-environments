@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/prepare-experiment-structure"
+  at: "2026-10-21T09:54:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompt changes and comparisons section against prepare_experiment and its collection/repository helpers; other Task QA sections were not reverified."
+  details: "Separated collection draft freezing from repository overlays and GitHub differences; shared authorization, cached-result lookup, approved-byte digest checks, source/import locks, one admission scope and proposal result assignment remain in prepare_experiment under the existing caller transaction."
