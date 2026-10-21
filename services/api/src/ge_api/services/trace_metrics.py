@@ -35,12 +35,14 @@ from ge_api.services.trace_tool_metrics import (
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
+    MAX_TRAJECTORY_STRUCTURE,
     ResolvedTrialArtifacts,
     locate_trial_artifacts,
     project_single_step_transcript,
     projection_eligible,
     read_trajectory_metrics_source,
     resolve_trial_artifacts,
+    trajectory_structure_budget,
     trial_traces_visible_to,
 )
 from ge_core.harbor.trajectory_metrics import (
@@ -190,15 +192,25 @@ def step_token_extra(step: dict[str, Any], key: str) -> int | float | None:
     return None
 
 
-def step_observation(step: dict[str, Any]) -> dict[str, Any]:
-    """A step's observation, decoding the JSON-string shape the combiner keeps."""
-    observation = step.get("observation")
-    if isinstance(observation, str):
-        try:
-            observation = json.loads(observation)
-        except (ValueError, RecursionError):
-            return {}
-    return mapping(observation)
+def step_results(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every step's observation results, decoding JSON-string observations within the
+    combiner's structure budget so one embedded payload cannot balloon on decode."""
+    remaining = MAX_TRAJECTORY_STRUCTURE
+    results: list[dict[str, Any]] = []
+    for step in steps:
+        observation = step.get("observation")
+        if isinstance(observation, str):
+            remaining = trajectory_structure_budget(
+                observation.encode("utf-8", errors="surrogatepass"), remaining
+            )
+            if remaining < 0:
+                raise TraceProjectionLimitExceeded("projection_limit")
+            try:
+                observation = json.loads(observation)
+            except (ValueError, RecursionError):
+                observation = None
+        results.extend(objects(mapping(observation).get("results")))
+    return results
 
 
 def sealed_total(extras: list[Any], names: tuple[str, ...]) -> int | float | None:
@@ -272,7 +284,7 @@ def compact_trajectory(
         else trajectory_model
         for s in agents
     ]
-    results = [r for s in steps for r in objects(step_observation(s).get("results"))]
+    results = step_results(steps)
     errors = tool_errors(results, harness)
     # Only the reader supplies per-source costs; artifact extras are untrusted.
     costs = (

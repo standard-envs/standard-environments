@@ -1248,3 +1248,18 @@ def test_hermes_tool_call_dispatches_name_their_mcp_server():
         _call("tool_search", {"queries": ["write_csv"]}),
     )
     assert trace["mcp_servers"] == {"task_files": 1}
+
+
+def test_a_string_observation_over_the_structure_budget_is_refused_undecoded():
+    """The root-only path budgets embedded JSON as the combiner already does."""
+    from ge_api.services.trace_tool_metrics import TraceProjectionLimitExceeded
+
+    huge = json.dumps({"results": [{}] * 100_001})
+    with pytest.raises(TraceProjectionLimitExceeded):
+        _steps_trace(
+            "claude-code",
+            {
+                "tool_calls": [{"tool_call_id": "t1", "function_name": "Bash"}],
+                "observation": huge,
+            },
+        )

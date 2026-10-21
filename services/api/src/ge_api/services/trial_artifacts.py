@@ -130,7 +130,7 @@ _DOWNLOAD_READ_BYTES = 1024 * 1024
 _FLUSH_CHARS = 1024 * 1024
 _MAX_BUFFER_CHARS = 16 * 1024 * 1024
 
-_MAX_TRAJECTORY_STRUCTURE = 100_000
+MAX_TRAJECTORY_STRUCTURE = 100_000
 _MAX_TRAJECTORY_DEPTH = 64
 _TRAJECTORY_READ_SLOTS = threading.BoundedSemaphore(2)
 _TRAJECTORY_DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
@@ -1562,7 +1562,7 @@ def _read_bounded_trajectories(
         else min(max_bytes, MAX_AUTHORITATIVE_BYTES)
     )
     remaining = source_limit
-    structure_remaining = _MAX_TRAJECTORY_STRUCTURE
+    structure_remaining = MAX_TRAJECTORY_STRUCTURE
     refused = retryable = False
     for entry in entries:
         opened = _open_entry(entry)
@@ -1583,7 +1583,7 @@ def _read_bounded_trajectories(
                 if payload is None:
                     retryable = True
                 else:
-                    structure_remaining = _trajectory_structure_budget(
+                    structure_remaining = trajectory_structure_budget(
                         payload, structure_remaining
                     )
                     if structure_remaining < 0:
@@ -1612,7 +1612,7 @@ def _read_bounded_trajectories(
     )
 
 
-def _trajectory_structure_budget(payload: bytes, remaining: int) -> int:
+def trajectory_structure_budget(payload: bytes, remaining: int) -> int:
     """Count containers and members outside strings before allocating JSON objects."""
     depth = 0
     for match in _JSON_STRUCTURE.finditer(payload):
@@ -1668,7 +1668,7 @@ def _combined_growth_fits(
             observation = step.get("observation")
             encoded_observation = isinstance(observation, str)
             if isinstance(observation, str):
-                structure_remaining = _trajectory_structure_budget(
+                structure_remaining = trajectory_structure_budget(
                     observation.encode("utf-8", errors="surrogatepass"),
                     structure_remaining,
                 )

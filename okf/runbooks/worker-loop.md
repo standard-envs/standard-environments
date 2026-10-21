@@ -1184,7 +1184,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Claude Code `tool_result_is_error`, Antigravity `status=ERROR`, and the MCP `isError`
   that Cline and OpenHands put last in a result's JSON content, read from the tail without
   decoding the body); a JSON-string
-  `observation` is decoded first. Claude Code leaves
+  `observation` is decoded first, within the combiner's structure budget
+  (`MAX_TRAJECTORY_STRUCTURE`), and one over it refuses the projection. Claude Code leaves
   the flag off successful Read, Write and Skill results, so every one of its results
   counts as recorded. The native-transcript fallback (`IncrementalClaudeCodeProjector`)
   writes the same flag from each tool_result's `is_error`, and marks the placeholder
