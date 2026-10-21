@@ -122,10 +122,13 @@ async def test_retained_legacy_file_routes_work_after_reimport(
     assert (
         await _put(client, benchmark, arbitrary, b"No fresh access.\n")
     ).status_code == 422
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    [instruction] = listing.json()["rebase_conflict"]["instructions"]
     recovery_headers = {
         **as_user(OWNER),
-        "X-Prompt-Draft-Id": str(draft_id),
-        "X-Prompt-Revision-Id": str(before[3]),
+        "X-Prompt-Draft-Id": instruction["draft_id"],
+        "X-Prompt-Revision-Id": instruction["revision_id"],
     }
     if action == "read":
         response = await client.get(_files(benchmark, path), headers=recovery_headers)

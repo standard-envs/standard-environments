@@ -38,12 +38,6 @@ async def retired_recovery(
         repo,
         relative,
     )
-    draft = await session.get_one(TaskDraft, draft_id)
-    headers = {
-        **as_user(OWNER),
-        "X-Prompt-Draft-Id": str(draft_id),
-        "X-Prompt-Revision-Id": str(draft.current_revision_id),
-    }
     link = await session.get_one(RepoBenchmark, UUID(benchmark))
     await session.commit()
     config = repo.folders[FOLDER] / "task.toml"
@@ -57,7 +51,15 @@ async def retired_recovery(
     )
     monkeypatch.delitem(api_app.dependency_overrides, get_session)
     monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
-    discarded = await client.delete(_files(benchmark, path), headers=as_user(OWNER))
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    [instruction] = listing.json()["rebase_conflict"]["instructions"]
+    headers = {
+        **as_user(OWNER),
+        "X-Prompt-Draft-Id": instruction["draft_id"],
+        "X-Prompt-Revision-Id": instruction["revision_id"],
+    }
+    discarded = await client.delete(_files(benchmark, path), headers=headers)
     assert discarded.status_code == 204, discarded.text
     listing = await _listing(client, benchmark)
     assert listing.status_code == 200, listing.text
@@ -132,16 +134,17 @@ async def test_recovery_save_clearing_the_link_returns_exact_saved_revision(
         },
     )
     assert reset.status_code == 200, reset.text
-    async with factory() as check:
-        draft = await check.get_one(TaskDraft, draft_id)
-        expected = draft.current_revision_id
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    [instruction] = listing.json()["rebase_conflict"]["instructions"]
+    expected = UUID(instruction["revision_id"])
     saved = await client.put(
         _files(benchmark, path),
         headers={
             **as_user(OWNER),
             "Content-Type": "text/plain",
-            "X-Prompt-Draft-Id": str(draft_id),
-            "X-Prompt-Revision-Id": str(expected),
+            "X-Prompt-Draft-Id": instruction["draft_id"],
+            "X-Prompt-Revision-Id": instruction["revision_id"],
         },
         content=b"Original legacy instruction.\n",
     )
@@ -156,3 +159,41 @@ async def test_recovery_save_clearing_the_link_returns_exact_saved_revision(
     listing = await _listing(client, benchmark)
     assert listing.status_code == 200, listing.text
     assert listing.json()["rebase_conflict"] is None
+
+
+@pytest.mark.parametrize("retained_reimport", ["committed-step"], indirect=True)
+@pytest.mark.parametrize("operation", ["read", "save", "discard"])
+async def test_headerless_retained_request_refuses_newer_revision(
+    client, retained_reimport, operation
+):
+    """An old ordinary editor cannot infer authority for newer retained bytes."""
+    benchmark, path, _, draft_id, _, _, factory = retained_reimport
+    listing = await _listing(client, benchmark)
+    [instruction] = listing.json()["rebase_conflict"]["instructions"]
+    headers = {
+        **as_user(OWNER),
+        "X-Prompt-Draft-Id": instruction["draft_id"],
+        "X-Prompt-Revision-Id": instruction["revision_id"],
+    }
+    saved = await client.put(
+        _files(benchmark, path),
+        headers={**headers, "Content-Type": "text/plain"},
+        content=b"Newer reviewed retained text.\n",
+    )
+    assert saved.status_code == 200, saved.text
+    if operation == "save":
+        response = await _put(client, benchmark, path, b"Stale ordinary editor.\n")
+    elif operation == "discard":
+        response = await client.delete(_files(benchmark, path), headers=as_user(OWNER))
+    else:
+        response = await client.get(_files(benchmark, path), headers=as_user(OWNER))
+    assert response.status_code == 409, response.text
+    assert "reload" in response.text
+    headers["X-Prompt-Revision-Id"] = saved.json()["revision_id"]
+    current = await client.get(_files(benchmark, path), headers=headers)
+    assert (
+        current.status_code == 200 and current.text == "Newer reviewed retained text.\n"
+    )
+    async with factory() as check:
+        draft = await check.get_one(TaskDraft, draft_id)
+        assert str(draft.current_revision_id) == saved.json()["revision_id"]

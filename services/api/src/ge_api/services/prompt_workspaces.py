@@ -638,6 +638,10 @@ def _require_recovery_identity(
     expected: PromptRecoveryPrecondition | None,
 ) -> None:
     """Refuse stale recovery intent before any current-file fallback."""
+    if retained is not None and expected is None:
+        raise WorkspaceRefused(
+            "Retained instruction recovery requires its draft and revision; reload"
+        )
     if expected is not None and (
         retained is None
         or retained.draft_id != expected.draft_id

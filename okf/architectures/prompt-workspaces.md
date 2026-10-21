@@ -251,8 +251,10 @@ local Discard clears it; that action does not delete current task content.
 The last retained discard refreshes the current task projection and migrates remaining
 declared edits. Server migration and publication remain blocked until review completes.
 Recovery GET, PUT and DELETE send both `X-Prompt-Draft-Id` and
-`X-Prompt-Revision-Id`; an incomplete pair returns 422 and a stale identity returns
-409 before current-file fallback. Responses to task saves include their exact
+`X-Prompt-Revision-Id` from the conflict listing. A retained path without the pair
+returns 409 and requires a reload; an incomplete pair returns 422 and a stale
+identity returns 409 before current-file fallback. Ordinary current files still
+accept requests without recovery headers. Responses to task saves include their exact
 `revision_id`, allowing the editor to rebind its own successful save safely.
 
 
