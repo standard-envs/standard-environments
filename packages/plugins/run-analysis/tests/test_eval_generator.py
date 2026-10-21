@@ -1115,7 +1115,6 @@ def test_a_plan_from_other_inputs_stops_generation(tmp_path: Path, capsys: pytes
     assert "--replan" in capsys.readouterr().err
 
 
-@pytest.mark.skipif(not (GENERATOR / "cases/ra-a0f36a11" / generate.LOCAL_INPUTS).is_dir(), reason="no local inputs")
 def upgrade_recorded_analyses(out: Path) -> None:
     """Split each recorded one-file-per-task analysis (before 0.9.0) into the attempt files and the
     summary its task and configuration now has, keeping each attempt's own block and evidence."""
@@ -1138,6 +1137,7 @@ def upgrade_recorded_analyses(out: Path) -> None:
         (out / ra_common.summary_path(index, unit)).write_text("```json\n" + json.dumps(summary) + "\n```\n")
 
 
+@pytest.mark.skipif(not (GENERATOR / "cases/ra-a0f36a11" / generate.LOCAL_INPUTS).is_dir(), reason="no local inputs")
 def test_the_group_check_passes_a_group_whose_analyses_are_valid(tmp_path: Path) -> None:
     """Trials on beast (2026-10-20): with `raw` linked into the copy, every cited run file resolved
     outside it, so valid analyses read as invalid and the group check scored 0.0."""
@@ -1281,3 +1281,9 @@ def test_a_failed_analysis_snapshots_its_target_without_an_oracle() -> None:
     assert snapshot.replayed(ready, required=False) is ready
     with pytest.raises(SystemExit, match="recorded no report"):
         snapshot.replayed(failed, required=True)
+
+
+def test_the_input_bound_group_check_carries_its_skip_mark():
+    """Review (PR 1139): a helper inserted under the mark took it, so the test ran without inputs."""
+    marks = getattr(test_the_group_check_passes_a_group_whose_analyses_are_valid, "pytestmark", [])
+    assert [m.name for m in marks] == ["skipif"]
