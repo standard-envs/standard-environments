@@ -57,7 +57,7 @@ function TaskReport({ report, path, paths, onOpen, what = "task report" }: { rep
 }
 
 /** A recommendation's task, and the configuration it came from when the record names one. */
-const withConfiguration = ({ task, configuration }: { task: string; configuration?: string }) => (configuration ? `${task} · ${configuration}` : task);
+export const withConfiguration = ({ task, configuration }: { task: string; configuration?: string }) => (configuration ? `${task} · ${configuration}` : task);
 
 /** The id a row's task goes by: its task id, or its name in older reports. */
 const taskKey = (row: Record<string, string>) => row.task_id?.trim() || row.task_name;
