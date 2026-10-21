@@ -1,0 +1,27 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/detached-dev-server"
+  at: "2026-10-21T16:43:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 1 paragraph against scripts/web_dev.py (serve starts the server with start_new_session=True; stop signals that group) and the web task in mise.toml; reproduced the hang and the own-session launch and stop on port 3090 from this worktree. Sections 2 to 13 were not re-read."
+  details: "Section 1 gains the own-session launch and kill commands for a worktree web, the rule that a worktree session never restarts the main checkout's servers, and why a plain mise run web from an exiting shell hangs the server."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/detached-dev-server"
+  at: "2026-10-21T16:43:56Z"
+  kind: reread
+  status: pass
+  method: "Read item 11 and the new sentences against CLAUDE.md Agents rules 3 to 5 and the isolated worktree runbook section 1. Other items were not re-read."
+  details: "Item 11 gains CLAUDE.md Agents rules 4 and 5: own-session dev servers, and worktrees off the root checkout's ports."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/detached-dev-server"
+  at: "2026-10-21T16:43:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because CLAUDE.md changed; searched the note for Agents rule, dev server, mise run web, 3000 and setsid: none restate the new rules. The note was not re-read."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/detached-dev-server"
+  at: "2026-10-21T16:58:44Z"
+  kind: reread
+  status: pass
+  method: "Under a real tty (script + interactive zsh and bash) the old form left the server on the terminal (tty ttys017, setsid returned -1) and the new form detached it (tty ??); ran the documented launch from an interactive shell that then closed and the documented stop on :3090, which left nothing running while :3000 kept serving; read the GE_ values against web/src/lib/auth-config.ts. Other sections were not re-read."
+  details: "Review round 1: the launch command forks before setsid and checks > 0, carries GE_WEB_ORIGIN and GE_API_INTERNAL_URL for the worktree API, and the stop command finds this worktree's web_dev.py by path."
