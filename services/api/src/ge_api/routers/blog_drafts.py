@@ -1,4 +1,4 @@
-"""Draft access for the public site: the app's sign-in vouches for admins and devs."""
+"""Draft access for the public site, issued only to signed-in admins and devs."""
 
 from fastapi import APIRouter, Response
 

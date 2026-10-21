@@ -1,4 +1,4 @@
-// /blog/drafts/: served only to someone the app vouched for as an admin or dev, by a signed token.
+// /blog/drafts/: served only to the holder of a token the API signed for an admin or dev.
 
 export interface DraftsEnv {
   BLOG_DRAFT_SECRET?: string;
