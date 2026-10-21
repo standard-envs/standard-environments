@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-03-terminal-review"
+  at: "2026-10-20T21:28:48Z"
+  kind: reread
+  status: pass
+  method: "Read terminal status handling, discussion snapshot SQL count/byte aggregation, bounded role excerpts, queued/running preparation guard, composer objective fallback and real packet/UI regressions against the changed discussion sections. Other refinement lifecycle behavior was not reread."
+  details: "Keep authenticated failed/interrupted user requirements, omit incomplete assistant answers and include capped-out eligible UTF-8 bytes in coverage."

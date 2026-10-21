@@ -1,9 +1,6 @@
 """Coordinate refinement through shared analysis, overlay and proposal services.
 The core packet schema and plugin runtime remain independent of this orchestration."""
 
-# CLAUDE.md sizes PRs, not files; this LOC-only review identifies no broken boundary.
-# Moving these helpers retains their shared authorization and transaction coupling.
-
 from __future__ import annotations
 
 import asyncio
@@ -19,12 +16,17 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, CustomBenchmark, RepoBenchmark, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.skill_refinement_discussion import discussion_answer_contexts
+from ge_api.services.skill_refinement_discussion import (
+    discussion_snapshot as discussion_snapshot,
+)
 from ge_api.services.skill_refinement_drafts import apply_prompt_draft
 from ge_api.services.skill_refinement_drafts import prompt_snapshot as snapshot
 from ge_api.services.skill_refinement_targets import (
@@ -33,7 +35,11 @@ from ge_api.services.skill_refinement_targets import (
     prompt_sources,
     prompt_workspace_baseline,
 )
-from ge_api.services.task_qa import authorize_context, validate_execution_capacity
+from ge_api.services.task_qa import (
+    ACTIVE_TURNS,
+    authorize_context,
+    validate_execution_capacity,
+)
 from ge_api.services.task_tree import (
     TaskTreeError,
     TaskTreeUnavailable,
@@ -150,6 +156,10 @@ async def authorized_refinement(
     conversation = await db.get(TaskQaSession, row.session_id)
     assert conversation
     await authorize_context(db, principal, conversation.benchmark_id, row.context)
+    for context in await discussion_answer_contexts(
+        db, conversation, row.context.get("refinement_discussion", {})
+    ):
+        await authorize_context(db, principal, conversation.benchmark_id, context)
     return row
 
 
@@ -345,6 +355,17 @@ async def create_refinement(
         raise HTTPException(
             409, "Evidence changed; refresh before preparing refinement"
         )
+    if await db.scalar(
+        sa.select(TaskQaTurn.turn_id)
+        .where(
+            TaskQaTurn.session_id == conversation.session_id,
+            TaskQaTurn.status.in_(ACTIVE_TURNS),
+        )
+        .limit(1)
+    ):
+        raise HTTPException(
+            409, "Wait for the active discussion before preparing a refinement"
+        )
     await validate_execution_capacity(db, conversation.context, principal)
     context = await authorize_context(
         db, principal, conversation.benchmark_id, conversation.context
@@ -502,7 +523,10 @@ async def create_refinement(
             if activation and activation.refinement_id
             else None,
         },
-        context=context,
+        context={
+            **context,
+            "refinement_discussion": await discussion_snapshot(db, conversation),
+        },
         objective=request.objective,
         base_overlay_id=baseline.overlay_id,
         feedback=feedback,
@@ -743,6 +767,15 @@ def _packet_bytes(
     sources: list[Source],
 ) -> bytes:
     """Apply the same serialized packet limit before preparation and after evidence."""
+    sources = [
+        *sources,
+        *[
+            Source.model_validate(source)
+            for source in row.context.get("refinement_discussion", {}).get(
+                "sources", []
+            )
+        ],
+    ]
     objective_bytes = row.objective.encode()
     sources.append(
         Source(
@@ -852,14 +885,27 @@ def refinement_record(
     row: SkillRefinement, analysis: Analysis | None = None
 ) -> dict[str, Any]:
     """Expose candidate state separately from execution and adoption."""
+    discussion = row.context.get("refinement_discussion", {})
+    execution_status: str | None = analysis.status if analysis else None
+    if (
+        analysis is not None
+        and analysis.status == AnalysisStatus.QUEUED
+        and analysis.execution
+        and analysis.started_at is not None
+    ):
+        execution_status = "launched"
     return {
+        "discussion": {
+            name: discussion.get(name, [] if name == "turn_ids" else 0)
+            for name in ("turn_ids", "omitted_turns", "omitted_bytes")
+        },
         "refinement_id": str(row.refinement_id),
         "target": row.target,
         "objective": row.objective,
         "status": row.status,
         "candidate": row.candidate,
         "analysis_id": str(row.analysis_id) if row.analysis_id else None,
-        "execution_status": analysis.status if analysis else None,
+        "execution_status": execution_status,
         "error": analysis.error if analysis else None,
         "proposal_id": str(row.proposal_id) if row.proposal_id else None,
         "base_overlay_id": str(row.base_overlay_id),

@@ -58,5 +58,8 @@ not supported.
 
 [Live acceptance](ACCEPTANCE.md) records the exercised workflow and remaining gates.
 
+Version `0.2.1` reads frozen QA discussion alongside the existing objective and evidence.
+Human corrections remain requirements; prior assistant suggestions remain hypotheses.
+
 Version `0.2.0` introduces inventory-only evidence packets. Queued `0.1.0` executions
 and private overrides targeting that version cannot run as the new plugin revision.

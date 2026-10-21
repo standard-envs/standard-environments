@@ -10,6 +10,11 @@ sources:
   - "okf/architectures/run-submission.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/services/skill_refinement_discussion.py"
+  - "services/api/tests/test_skill_refinement_dialogue.py"
+  - "services/api/tests/test_skill_refinement_execution_display.py"
+  - "web/src/components/task-qa/selector-divider.tsx"
+  - "web/src/components/task-qa/refinement-dialogue.test.tsx"
   - "services/api/src/ge_api/routers/task_qa_sessions.py"
   - "services/api/src/ge_api/services/task_qa_prompt_discovery.py"
   - "services/api/src/ge_api/services/task_qa_prompt_types.py"
@@ -45,6 +50,7 @@ covers:
   - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
   - "web/src/components/task-qa/refinement.tsx"
+  - "web/qa/task-qa-short-pane.check.js"
   - "web/src/components/task-qa/prompts-draft-review.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
@@ -190,11 +196,25 @@ The evidence controls, composer action selector, conversation status, export lin
 and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
 dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
 The single composer selects Ask a question or Refine skills without clearing its text.
-Refine skills opens the selector rail and skill-file controls; preparing uses the composer
-text without creating a chat turn or launching execution. Evidence selectors and skill
+Refine skills opens the selector rail and skill-file controls. Send continues the
+conversation with a refinement intent; Prepare proposal separately freezes the draft
+objective and saved discussion. Nonempty composer text takes precedence over the saved
+refinement objective; completed, failed and interrupted refinement turns supply that
+fallback after Send clears the composer. Ordinary questions
+remain background discussion and do not replace that objective; without a saved
+refinement message, preparation requires an explicit objective. Objectives over 16,000
+characters disable Prepare with guidance to enter a concise objective; the saved
+discussion remains unchanged. Launch and reviewed
+application remain separate
+actions. Preparation waits for the active discussion to finish or be stopped. Evidence selectors and skill
 files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
 chat the full width; the saved evidence summary stays above chat with Edit selection.
 The summary reads the saved context, independently of staged selector changes.
+If the pane is shorter than its summary and composer, the conversation column keeps
+a vertical scroll fallback so Send and Stop remain reachable; the transcript retains
+its independent scrollbar at normal heights. `web/qa/task-qa-short-pane.check.js` checks
+actual column overflow, bottom scroll position and action reachability after
+scrolling the column to the bottom; a non-overflowing setup cannot pass the short-pane check.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. The skill-file list shows six
 rows before it scrolls; each folder's header stays pinned with its ticked count, and its
@@ -204,6 +224,11 @@ without reducing chat height. Short chat panes can scroll to reach the composer.
 Edit selection moves focus to Hide selectors; hiding the rail returns it to Edit selection.
 Automatic compact collapse returns focus there only when the rail held focus.
 The panel observer owns the compact breakpoint; CSS follows its data attribute.
+A keyboard-focusable separator resizes the selection rail with captured pointer
+movement, left/right arrows, Home and End. It clamps the rail to available workspace
+width, preserves the chosen width across hide/show, and returns focus to Edit selection
+when compact mode hides the focused divider. Selectors and transcript scroll separately;
+wheel overscroll does not move the other pane.
 `web/qa/task-qa-drawer.check.js` checks actual narrow-screen geometry in a browser;
 jsdom tests cover selection state and focus, not rendered positioning.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
@@ -641,8 +666,30 @@ The no-op merge `e947b79d42e8` joins that history with harness quota head
 usage head `b955d610a015`; runtime expects this single head with all histories retained.
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
-plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
-there is no separate standalone service or database. The initial scope is private
+plugin. Version `0.2.1` includes frozen authenticated discussion beside the objective
+and existing evidence. User messages with saved refine intent are requirements, with later
+corrections taking precedence; ordinary questions remain discussion and prior assistant
+messages remain hypotheses. Discussion grants no permission
+to edit outside the selected files, launch, or apply a candidate.
+The snapshot includes at most 24 recent terminal turns and 128 KiB of dialogue.
+Completed, failed and interrupted turns retain their authenticated user messages;
+only completed turns contribute assistant answers. Partial failed or stopped answers
+are excluded. Queued and running turns continue to block preparation.
+Human excerpts take the budget before assistant excerpts and preserve message tails
+when truncated; assistant excerpts use at most 16 KiB each. Sources retain complete
+message digests and explicit omitted-byte counts. Coverage names included turns and
+omitted turns/bytes; byte totals include eligible messages outside the 24-turn window,
+using a database byte aggregate without loading those older messages. Incomplete
+assistant answers are outside that eligible byte total. The UI reports this coverage
+beside the proposal. Later conversation
+changes do not change an existing packet; a new explicit preparation gets a new snapshot.
+Retained assistant answer excerpts carry their original frozen evidence contexts; every
+refinement read or restaging reauthorizes those contexts as well as the current proposal
+scope. Legacy packets resolve their retained answer turn IDs within the same conversation
+and refuse missing or foreign references. Human-only requirements remain recoverable
+when unrelated historical evidence becomes unavailable. Refinement uses the shared plugin
+settings, harness runner, Cloud SQL and CAS; there is no separate standalone service or
+database. The initial scope is private
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
 `ge.toml` or saved Pick prompts selection. All eligible prose remains available,
@@ -662,6 +709,25 @@ an explicit choice and does not replace that baseline. Refinement history is col
 newest first, and opens one selected revision for evidence review. If refresh removes
 the selected revision, both the selector and details fall back to the first result. Preparing reveals
 history for explicit launch; unreviewed proposals are never activated automatically.
+The current proposal appears in the transcript outside the collapsed controls, stays
+available when history pages or filters change, and scrolls into keyboard focus after
+preparation. A locally prepared proposal stays current until an unfiltered first-page
+server refresh includes it; the newest server revision then becomes current, including
+proposals prepared in another tab. Revising restores its objective and files into the same composer after
+refreshing target choices from the server on every action, including a fresh cache.
+A failed refresh refuses restoration instead of falling back to cached choices; removed
+files show an error beside the action. Each ready proposal exposes one revise control,
+including Prompts candidates before and after draft application.
+A lost-response preparation retry reuses its request ID only while the objective,
+selection and terminal discussion turn IDs are unchanged; completed, failed and
+interrupted user corrections all start a new preparation identity.
+Current-proposal refresh failures stay visible outside collapsed controls with Retry
+current proposal, including when no candidate was cached. The same refresh failure is
+not repeated inside the history controls.
+The current proposal and unfiltered first history page share one five-second refresh
+schedule; filtered history and later pages keep their own execution refresh. Opening
+the default saved history explicitly refreshes that shared page even while its cache
+is fresh, so newer cross-tab proposals are discoverable without focus polling.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
@@ -762,7 +828,12 @@ This acceptance does not cover substituting another user’s private instruction
 which admission and execution reject through the credential-owner check.
 
 GET lists saved revisions without mutation in newest-first pages (20 by default,
-50 maximum). The panel exposes older/newer pages and an Activated revisions only
+50 maximum). A queued analysis with an execution handle and launch timestamp reports
+`execution_status: launched`, which confirms submission rather than provider start.
+Ready, failed and cancelled statuses take precedence. The current card refreshes
+queued revisions and queued/launched/running executions or unavailable artifacts;
+history refreshes execution and unavailable-artifact states without polling an
+unlaunched preparation alone. The panel exposes older/newer pages and an Activated revisions only
 filter using current activation pointers. The panel automatically POSTs refresh
 for the displayed page while polling; collection commits each revision separately and marks malformed outputs
 invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep

@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-03-poll-scroll-review"
+  at: "2026-10-20T21:36:51Z"
+  kind: reread
+  status: pass
+  method: "Read first-page/history refresh ownership, pending-row interval rules, the conversation overflow CSS and browser check against the changed note sections. Repeated controlled timers showed 4/4/4 versus 3/3/3 first-page requests per 15 seconds; 26 affected cases and two closed-history phases pass with scoped ESLint and browser-script syntax checks. Actual localhost:3105 short-pane browser baseline reproduced clipped Send; post-integration browser green remains pending. Other note sections were not re-verified."
+  details: "One first-page scheduler serves current/default history, continues for older pending rows only while history controls are open, and retains current-row polling when closed. Outer vertical scrolling restores the short-pane composer fallback while normal transcript scrolling stays independent."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-03-poll-scroll-review"
+  at: "2026-10-20T21:36:51Z"
+  kind: reread
+  status: pass
+  method: "Read first-page/history refresh ownership, pending-row interval rules, the conversation overflow CSS and browser check against the changed note sections. Repeated controlled timers showed 4/4/4 versus 3/3/3 first-page requests per 15 seconds; 26 affected cases and two closed-history phases pass with scoped ESLint and browser-script syntax checks. Actual localhost:3105 short-pane browser baseline reproduced clipped Send; post-integration browser green remains pending. Other note sections were not re-verified."
+  details: "One first-page scheduler serves current/default history, continues for older pending rows only while history controls are open, and retains current-row polling when closed. Outer vertical scrolling restores the short-pane composer fallback while normal transcript scrolling stays independent."
