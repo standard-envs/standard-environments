@@ -292,21 +292,27 @@ async def check_report_readable(
 ) -> None:
     """Every report file opens as the files route opens it (bounded UTF-8 text);
     `TaskFileUnsupported` names the first that does not."""
-    files = tuple(entries)
-    pool = asyncio.Semaphore(16)
+    pending = iter([entry for entry in entries if not entry.directory])
+    refused = asyncio.Event()
 
-    async def opens(entry: LayerEntry) -> None:
-        """One file read as a reader reads it; its own entry, so no read scans all."""
-        async with pool:
-            await read_manifest_file(
-                storage,
-                (entry,),
-                entry.path,
-                subject="analysis",
-                max_bytes=report_file_limit(entry.path),
-            )
+    async def reader() -> None:
+        """Read files in turn, each through its own entry, until one is refused."""
+        for entry in pending:
+            if refused.is_set():
+                return
+            try:
+                await read_manifest_file(
+                    storage,
+                    (entry,),
+                    entry.path,
+                    subject="analysis",
+                    max_bytes=report_file_limit(entry.path),
+                )
+            except BaseException:
+                refused.set()
+                raise
 
-    await asyncio.gather(*(opens(entry) for entry in files if not entry.directory))
+    await asyncio.gather(*(reader() for _ in range(16)))
 
 
 async def store_analysis(

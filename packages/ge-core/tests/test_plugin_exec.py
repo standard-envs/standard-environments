@@ -531,7 +531,7 @@ async def test_a_report_past_the_bundle_entry_limit_is_refused_before_any_upload
     result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
 
     assert (result.exit_code, result.report) == (0, None)
-    assert result.error == "the report holds more than 1 files"
+    assert result.error == "the report holds more than 1 entries"
 
 
 async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) -> None:
@@ -541,10 +541,38 @@ async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) ->
         "for n in range(5_001):\n    (out / 'sections' / f'a-{n}.md').write_text('x')\n"
     )
 
-    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, then=many)
+    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN, then=many)
 
     assert (result.exit_code, result.error) == (0, None)
     assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert sum(e.path.startswith("sections/a-") for e in entries) == 5_001
+
+
+async def test_a_reports_folders_count_toward_the_bundle_entry_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 1139): a report's folders become manifest entries too, so files alone
+    could pass collection and leave a tree the reader refuses."""
+    import ge_core.plugin_exec as plugin_exec
+
+    nested = (
+        "(out / 'sections' / 'deep').mkdir()\n"
+        "(out / 'sections' / 'deep' / 'a.md').write_text('x')\n"
+    )
+    first, _, storage = await _run(
+        tmp_path / "first", CredentialKind.SIGNIN, then=nested
+    )
+    assert first.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(first.report))
+    files = sum(not e.directory for e in entries)
+    assert files < len(entries)
+    monkeypatch.setattr(plugin_exec, "MAX_BUNDLE_ENTRIES", files)
+
+    result, _, _ = await _run(tmp_path / "second", CredentialKind.SIGNIN, then=nested)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == f"the report holds more than {files} entries"
 
 
 def test_an_order_staged_by_another_version_is_refused() -> None:

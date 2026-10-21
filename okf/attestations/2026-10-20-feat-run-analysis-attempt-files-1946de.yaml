@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the report-cap sentences against plugin_exec collection, plugin_results _report_entries and analyses check_report_readable on this branch."
   details: "Security review: collection and filing keep the 100,000-entry bundle limit; the readable check reads each file through its own entry."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T09:17:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-limit sentence against plugin_exec report_folders and collection, plugin_results _report_entries and analyses check_report_readable on this branch."
+  details: "Codex round 5: folders count toward the entry limit; the readable check uses bounded readers that stop at the first refusal."

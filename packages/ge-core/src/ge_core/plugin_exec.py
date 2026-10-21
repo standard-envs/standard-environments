@@ -317,6 +317,16 @@ def _holds_material(path: Path, material: Sequence[str]) -> bool:
     return False
 
 
+def report_folders(paths: Iterable[str]) -> set[str]:
+    """Every folder above *paths*; each is its own entry in a report's manifest."""
+    return {
+        str(parent)
+        for path in paths
+        for parent in PurePosixPath(path).parents
+        if str(parent) != "."
+    }
+
+
 def report_file_limit(path: str) -> int:
     """The shared publishing and read limit for a report artifact."""
     return REPORT_FILE_LIMITS.get(path, MAX_REPORT_FILE_BYTES)
@@ -328,6 +338,7 @@ def _report_files(
     """The files *found* records from *out*, refused past the report caps or holding a
     *material* value before any file is hashed or uploaded."""
     files: list[LayerEntry] = []
+    folders: set[str] = set()
     total = 0
     for path in sorted(out.rglob("*")):  # never descends a linked folder
         relative = path.relative_to(out).as_posix()
@@ -342,10 +353,11 @@ def _report_files(
                 f"{report_file_limit(relative) // (1024 * 1024)} MiB "
                 "a reader can open"
             )
-        # No report-specific count: the entry limit every bundle upload has.
-        if len(files) == MAX_BUNDLE_ENTRIES:
+        # No report-specific count: every bundle's entry limit, folders included.
+        folders |= report_folders([relative])
+        if len(files) + 1 + len(folders) > MAX_BUNDLE_ENTRIES:
             raise ReportTooLarge(
-                f"the report holds more than {MAX_BUNDLE_ENTRIES} files"
+                f"the report holds more than {MAX_BUNDLE_ENTRIES} entries"
             )
         if total > MAX_REPORT_BYTES:
             raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
@@ -375,12 +387,7 @@ async def store_report(
     for entry in files:
         assert entry.digest is not None
         await storage.put_file(out / entry.path, expected_digest=entry.digest)
-    folders = {
-        str(parent)
-        for entry in files
-        for parent in PurePosixPath(entry.path).parents
-        if str(parent) != "."
-    }
+    folders = report_folders(entry.path for entry in files)
     entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
     manifest = await storage.put_bytes(
         encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),

@@ -537,7 +537,7 @@ async def test_filing_refuses_a_report_past_the_bundle_entry_limit(
     ]
     digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
 
-    with pytest.raises(plugin_results.ReportRefused, match="more than 2 files"):
+    with pytest.raises(plugin_results.ReportRefused, match="more than 2 entries"):
         await plugin_results._report_entries(storage, digest)
 
 
@@ -564,3 +564,52 @@ async def test_the_readable_check_looks_each_report_file_up_once(
     await analyses.check_report_readable(None, files)  # type: ignore[arg-type]
 
     assert seen == [1, 1, 1]
+
+
+async def test_filing_counts_a_reports_folders_toward_the_entry_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 1139): the reader counts folders as entries, so filing does too."""
+    from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+
+    monkeypatch.setattr(plugin_results, "MAX_BUNDLE_ENTRIES", 2)
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    entries = [
+        LayerEntry("deep", directory=True),
+        LayerEntry("deep/a.md", blob.digest, 1, mode=REGULAR_MODE),
+        LayerEntry("deep/b.md", blob.digest, 1, mode=REGULAR_MODE),
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(entries))).digest
+
+    with pytest.raises(plugin_results.ReportRefused, match="more than 2 entries"):
+        await plugin_results._report_entries(storage, digest)
+
+
+async def test_the_readable_check_stops_reading_after_the_first_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 1139): every file was scheduled up front and kept reading after a
+    refusal; a few workers now take files in turn and stop at the first refusal."""
+    from ge_api.services import analyses
+    from ge_api.services.task_tree import TaskFileUnsupported
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
+
+    reads: list[str] = []
+
+    async def refusing(storage, entries, path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Refuse the first file; note every read that starts."""
+        reads.append(path)
+        if path == "a-0.md":
+            raise TaskFileUnsupported("a-0.md is not text")
+
+    monkeypatch.setattr(analyses, "read_manifest_file", refusing)
+    digest = "sha256:" + "0" * 64
+    files = [LayerEntry(f"a-{n}.md", digest, 1, mode=REGULAR_MODE) for n in range(200)]
+
+    with pytest.raises(TaskFileUnsupported):
+        await analyses.check_report_readable(None, files)  # type: ignore[arg-type]
+
+    assert len(reads) <= 32
