@@ -27,7 +27,7 @@ const topicPages = topicsWithPages(posts);
 const authors = await getEntries(data.authors);
 const isArticle = post.kind === "article";
 const related = relatedPosts(post, posts);
-const parts = isArticle ? seriesParts(post, posts) : [];
+const parts = seriesParts(post, posts);
 const hasToc = isArticle && headings.filter((h) => h.depth === 2).length >= 4;
 ---
 <Base title={`${data.title} · General Environments`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={data.canonical ?? post.href}>

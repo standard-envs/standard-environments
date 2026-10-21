@@ -138,6 +138,28 @@ describe("article and lab note pages", () => {
   });
 });
 
+describe("a lab note newer than every article, in a series with one", () => {
+  const site = buildSite("newest-note", "newest-note");
+
+  test("the newest post leads the index, even when it is a lab note", () => {
+    assert.equal(site.status, 0, site.log);
+    const lead = readBuilt(site.out, "blog/index.html").match(/<article class="lead">[\s\S]*?<\/article>/)[0];
+    assert.match(lead, /href="\/blog\/notes\/newer-note\/"/);
+  });
+
+  test("a feed item links to the post's canonical override", () => {
+    const rss = readBuilt(site.out, "blog/rss.xml");
+    assert.match(rss, /<link>https:\/\/example\.com\/elsewhere\/older-article\/<\/link>/);
+    assert.doesNotMatch(rss, /<link>https:\/\/general-environments\.ai\/blog\/older-article\/<\/link>/);
+  });
+
+  test("a lab note in a series links to its other parts", () => {
+    const note = readBuilt(site.out, "blog/notes/newer-note/index.html");
+    assert.match(note, /class="seriesNav"/);
+    assert.match(note, /<a href="\/blog\/older-article\/" rel="prev">/);
+  });
+});
+
 describe("the first article", () => {
   const site = buildSite("real-article");
 

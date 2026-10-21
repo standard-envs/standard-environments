@@ -19,7 +19,7 @@ const topicPages = topicsWithPages(posts);
 const topics = (await getCollection("topics")).filter((t) => topicPages.has(t.id));
 const articles = posts.filter((p) => p.kind === "article");
 const notes = posts.filter((p) => p.kind === "note");
-const lead = articles[0] ?? notes[0];
+const lead = posts[0];
 const moreArticles = articles.filter((p) => p !== lead);
 const moreNotes = notes.filter((p) => p !== lead);
 ---
