@@ -216,6 +216,51 @@ async def test_authorizing_an_analysis_grants_its_files_and_indexes_it(
     assert len(await _rows(session, analysis.analysis_id)) == 10
 
 
+async def test_a_queued_analysis_is_granted_nothing_until_it_is_ready(
+    client,
+    session,
+    users,
+    public_metric_reports,  # noqa: F811
+    sync_enabled,  # noqa: F811
+) -> None:
+    """Security review (2026-10-21): staging can make a queued analysis owner-only
+    without moving the epoch, so a grant taken while queued would outlive it."""
+    from ge_api.analysis_targets import AnalysisStatus
+    from ge_api.db.tables import Analysis
+
+    analysis = public_metric_reports[0]
+    request = {"resources": [{"kind": "analysis", "id": str(analysis.analysis_id)}]}
+
+    async def granted() -> list[dict[str, str]]:
+        """What the owner is granted for the analysis right now."""
+        token = await _token(client, OWNER)
+        response = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json=request,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["allowed"]
+
+    tree = {
+        "manifest_digest": analysis.manifest_digest,
+        "file_count": analysis.file_count,
+        "unpacked_bytes": analysis.unpacked_bytes,
+    }
+    untreed = dict.fromkeys(tree)
+    for status, columns, expected in (
+        (AnalysisStatus.QUEUED, untreed, 0),
+        (AnalysisStatus.READY, tree, 2),
+    ):
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis.analysis_id)
+            .values(status=status, **columns)
+        )
+        await session.commit()
+        assert len(await granted()) == expected
+
+
 PUBLISHED = {"analysis_id", "path", "digest", "size_bytes", "narrative"}
 
 

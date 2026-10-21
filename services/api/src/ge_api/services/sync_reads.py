@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.comparison_contracts import ComparisonSelection
 from ge_api.db.tables import Analysis, JobSubmission, RunGroup, Task, Trial
 from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
@@ -181,10 +182,16 @@ async def _analysis_grants(
     principal: Principal,
     ids: set[UUID],
 ) -> tuple[set[UUID], set[UUID]]:
-    """The analyses *principal* may read and those whose evidence it may read; a
-    readable analysis filed before file rows existed is indexed here."""
+    """The ready analyses *principal* may read and those whose evidence it may read;
+    a readable analysis filed before file rows existed is indexed here."""
+    # Ready only: staging can make a queued analysis owner-only without moving the
+    # epoch; a ready one's policy columns no longer change (review, 2026-10-21).
     rows = list(
-        await session.scalars(sa.select(Analysis).where(Analysis.analysis_id.in_(ids)))
+        await session.scalars(
+            sa.select(Analysis).where(
+                Analysis.analysis_id.in_(ids), Analysis.status == AnalysisStatus.READY
+            )
+        )
     )
     facts = await analysis_facts(session, rows, principal)
     readable = [row for row in rows if row.analysis_id in facts.readable]

@@ -69,3 +69,10 @@
   status: pass
   method: "Read the Shared analysis reads section against analysis-view.tsx, analysis-files-hooks.ts, analysis-queries.ts and zero-reads useZeroAnalysisFiles; did not re-read the rest of the note."
   details: "The standalone report reads files from the Zero replica or the paged REST route."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T11:00:42Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected readability sentence against sync_reads._analysis_grants (ready-only filter) and plugin_runs staging (owner_only/public_inputs set while queued)."
+  details: "Grants only ready analyses; corrected the claim that policy columns never change after creation."
