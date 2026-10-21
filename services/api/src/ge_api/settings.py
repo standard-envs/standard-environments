@@ -89,6 +89,8 @@ class ApiSettings(BaseSettings):
     #: Optional internal Zero pilot; tokens are scoped to read authorization only.
     zero_enabled: bool = False
     zero_signing_secret: SecretStr | None = None
+    #: Signs the token that lets admins and devs open the public site's draft posts.
+    blog_draft_signing_secret: SecretStr | None = None
     #: Pool sizing is deliberately small: the API is IO-bound on Postgres and a
     #: large pool on a laptop mostly buys connection-limit errors.
     database_pool_size: int = 10
