@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 POLL_SECONDS = 2.0
-#: Runs a server under a guard process in its group (see `guard`).
+#: The flag that makes this script the guard of a server's process group (see `guard`).
 GUARD = "--guard"
 STOP_GRACE_SECONDS = 10.0
 #: Signals that arrived while a server was being stopped; None when none is.
@@ -99,7 +99,7 @@ def serve(
         seen = head(cwd)
         if before:
             prepare(before, cwd)
-        # The guard holds this pipe open; it ends the server's group if we die.
+        # We hold the write end of the guard's stdin; it closes when we die.
         server = subprocess.Popen(
             [sys.executable, os.path.abspath(__file__), GUARD, *command],
             cwd=cwd,
