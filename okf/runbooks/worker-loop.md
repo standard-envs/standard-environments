@@ -1159,9 +1159,11 @@ prints `unknown_tool harness=… name=… trials=N` for every tool name in a sto
 the listing is a data gap and does not change the exit code. The migration does not
 seed the queue: it runs before the deploy replaces the worker, so the old worker would
 drain the seed without writing values. Instead `projection_versions` records
-`PROJECTION_VERSION`, a hash of `score_projection.py`, `metric_registry.py` and
-`trace_tool_metrics.py`; when the control worker's projector starts with a different
-hash it re-queues every run family once (`requeue_on_new_projection`) and records its
+`PROJECTION_VERSION`, a hash of `PROJECTION_SOURCES`: `score_projection.py` and every
+`ge_api.services` module it imports, followed through their imports (PR 1140; it was a
+fixed list that missed `leaderboard_usage.py` and `agent_receipts.py`, which shape stored
+usage). Over-including only costs one extra re-projection. When the control worker's
+projector starts with a different hash it re-queues every run family once (`requeue_on_new_projection`) and records its
 own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
 after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
 control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
@@ -1169,8 +1171,8 @@ saved trace that is stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a
 that never saved is left to cold reads and the backfill CLI) through the same
 saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
 and the score projector starts draining only after that pass, so each family re-projects
-once. `PROJECTION_VERSION` also hashes `trace_metrics.py`, whose freshness rules decide
-which traces count.
+once. `trace_metrics.py`, whose freshness rules decide which traces count, is among
+those sources.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

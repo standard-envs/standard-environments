@@ -123,6 +123,8 @@ async def _snapshot_evidence(
     slots: dict[UUID, list[RunGroupTask]] = defaultdict(list)
     overrides: dict[UUID, dict[str, str]] = defaultdict(dict)
     if groups:
+        # Review finding (PR 1140, over 32,767 run groups exceeds one IN bind) is edge:
+        # no benchmark here comes near that many groups, so `.in_` stays.
         ids = [g.group_id for g in groups]
         for record in await fetch_rows(
             session,

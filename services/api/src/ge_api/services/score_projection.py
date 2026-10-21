@@ -3,6 +3,7 @@ live readers' own eligibility, lineage and outcome expressions so the two agree.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import hashlib
@@ -33,7 +34,6 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
-from ge_api.services import metric_registry, trace_metrics, trace_tool_metrics
 from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
 from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.metric_registry import (
@@ -61,18 +61,41 @@ logger = logging.getLogger(__name__)
 
 #: A leased family returns to the queue after this long if its worker died mid-run.
 LEASE_SECONDS = 300
-#: The projector, registry, tool-table and trace-freshness sources plus the gateway
-#: payload key, hashed: a deploy that changes any of them re-projects every family.
+
+
+def _service_sources(root: Path) -> tuple[Path, ...]:
+    """This module's source and every `ge_api.services` module it imports, followed
+    through their imports, so a helper reached only indirectly still counts."""
+    found: dict[str, Path] = {}
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        if path.name in found:
+            continue
+        found[path.name] = path
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.ImportFrom) or node.module is None:
+                continue
+            if node.module == "ge_api.services":
+                stems = [alias.name for alias in node.names]
+            elif node.module.startswith("ge_api.services."):
+                stems = [node.module.split(".")[2]]
+            else:
+                continue
+            pending.extend(
+                candidate
+                for stem in stems
+                if (candidate := root.parent / f"{stem}.py").is_file()
+            )
+    return tuple(sorted(found.values()))
+
+
+#: Every service source the projection reads, found from the imports rather than
+#: listed, so a deploy that changes any of them re-projects every family.
+PROJECTION_SOURCES = _service_sources(Path(__file__))
+#: Those sources plus the gateway payload key, hashed.
 PROJECTION_VERSION = hashlib.sha256(
-    b"".join(
-        Path(path).read_bytes()
-        for path in (
-            __file__,
-            metric_registry.__file__,
-            trace_tool_metrics.__file__,
-            trace_metrics.__file__,
-        )
-    )
+    b"".join(path.read_bytes() for path in PROJECTION_SOURCES)
     + GATEWAY_USAGE_KEY.encode()
 ).hexdigest()[:16]
 #: Failures before a family stops retrying and waits for its next source change.

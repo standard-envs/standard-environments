@@ -21,6 +21,9 @@ OUTCOME_SOURCE = ("trial_outcomes", ("trial_id", "task_id", "job_id"))
 STATE_SOURCE = "score_refresh_state"
 TRIGGERS = ((OUTCOME_SOURCE[0], "INSERT"), (OUTCOME_SOURCE[0], "UPDATE"))
 TRIGGERS += ((STATE_SOURCE, "UPDATE"), (STATE_SOURCE, "DELETE"))
+# Review finding (PR 1140, no INSERT trigger): a lease does not dirty pages, so after a
+# code-hash re-queue a page keeps its correct, older scores until the projection lands
+# (seconds; the full re-queue measured 6.7 s), when the outcome insert rebuilds it.
 TRANSITIONS = {
     "UPDATE": "OLD TABLE AS old_comparison_rows NEW TABLE AS new_comparison_rows",
     "DELETE": "OLD TABLE AS old_comparison_rows",

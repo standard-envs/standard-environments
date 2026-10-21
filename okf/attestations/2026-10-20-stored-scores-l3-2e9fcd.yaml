@@ -103,3 +103,10 @@
   status: pass
   method: "Wrote the sentence from useCustomBenchmarkRounds and useDatasetLeaderboard (refetchInterval), useLeaderboardComparison's 10/30 s poll and task-graded-runs' interval; the two hook tests failed before and pass after. Only the stored-scores flags paragraph was re-read."
   details: "Pages showing updating reread until it clears."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T12:39:04Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentences from score_projection._service_sources and PROJECTION_SOURCES; test_the_projection_version_covers_every_module_the_projector_reads failed before (no PROJECTION_SOURCES) and passes after. Read the projection-versions paragraph only."
+  details: "The version hashes the projector's whole services import closure."
