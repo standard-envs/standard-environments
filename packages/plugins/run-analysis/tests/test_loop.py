@@ -86,7 +86,7 @@ def test_the_brief_lists_each_tasks_earlier_suggestions(api, out, tmp_path, caps
     assert ra_plan.main(["--out", str(out), "--json"]) == 0
     capsys.readouterr()
 
-    briefs = "".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md"))
+    briefs = "".join(p.read_text() for p in (out / "briefs").glob("helper-*.md"))
     assert f"`{earlier}` (task_prompt, task version 1): Name the output file in the first sentence." in briefs
 
 
@@ -96,7 +96,7 @@ def test_the_task_brief_keeps_the_graders_answers_out_of_suggestions(api, out, c
     fetch(out, EARLY)
     assert ra_plan.main(["--out", str(out), "--json"]) == 0
     capsys.readouterr()
-    task = " ".join("".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md")).split())
+    task = " ".join("".join(p.read_text() for p in (out / "briefs").glob("helper-*.md")).split())
     assert "## Keep the grader's answers out " + " ".join(ra_common.suggestion_rules().split()) in task
     assert "Do not count anything yourself" in task
 

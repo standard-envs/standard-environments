@@ -6,7 +6,7 @@ multi_step_reward_strategy = "final"
 
 [task]
 name = "run-analysis/ra-6596d796"
-version = "0.2.0"
+version = "0.3.0"
 description = "GE Analyze explains one recorded benchmark run; the report is graded on the run-analysis quality rubric."
 keywords = ["run-analysis", "rubric", "rewardkit", "judge-grading", "ge-analyze"]
 
@@ -35,7 +35,7 @@ allowed_hosts = ["deb.debian.org", "downloads.claude.ai", "files.pythonhosted.or
 timeout_sec = 21600.0
 user = "analyst"
 
-# A group step's check runs in the agent's container and reads no key; there is no task-level
+# A helper step's check runs in the agent's container and reads no key; there is no task-level
 # tests/ folder. Its reward is a diagnostic, since the trial reward is the last step's.
 [verifier]
 timeout_sec = 600.0
@@ -52,7 +52,7 @@ memory_mb = 8192
 storage_mb = 20480
 
 [[steps]]
-name = "group-unclassified"
+name = "helper-1"
 [steps.agent]
 timeout_sec = 21600.0
 

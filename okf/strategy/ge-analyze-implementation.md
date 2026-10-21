@@ -352,6 +352,24 @@ no tasks. Cause: the 2026-10-13 Haiku analysis (96892312) held each execution's 
 minutes in `metrics.json`, but no summary-level agent saw them, so neither `SUMMARY.md` nor the
 Argon analysis said anything about cost or speed.
 
+Run-analysis 0.8.0 shares each analysis among at most 6 helper agents (`ra_plan.MAX_HELPERS`,
+the principal's number, 2026-10-20). `ra_plan.py` orders the pending tasks by capability group,
+then name, and cuts them into even shares by attempt count (`share`, each cut nearest the even
+share of the weight still left, so one heavy task cannot leave the rest in one helper), one helper per 3 tasks
+(`MIN_TASKS_PER_HELPER`, so a 10-task row gets 3) up to 6, one brief each
+(`helper-<n>.md`); the helper holding a group's last task writes that group's reports, and the
+plan's `helpers` lists each brief with its `reports`. A larger run gives each helper more tasks,
+never more helpers. The skill starts exactly those agents, at most three at once, and resumes a
+helper that returns with tasks still pending as long as each pass writes a valid analysis; the
+0.6.0 re-plan of one group (`ra_plan.py --capability`) is removed. The eval generator makes one
+step per helper from the same plan. Every brief opens with what the analysis is for (measuring the
+agent so it can be improved, never helping it pass the task), `SUGGESTION-RULES.md` sits before
+"What you produce", and the task brief says never to stop to save context. Cause: in 2f4c470b
+(240 tasks, 480 trials) a helper "stopped after a partial batch to preserve context" and the skill
+forbade re-briefing, leaving 142 tasks unwritten; across 69 plugin runs no session compacted or
+came near its window. Argon's analyses were flagged for answer-leak in 3 of 3 trials, which the
+reframing targets.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and
