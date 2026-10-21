@@ -140,7 +140,7 @@ The gate selects `contracts-*` targets by their inputs: knowledge and temp-folde
 - [ ] `make lint-py` (`ruff check`, `ruff format --check`) and `make type-py` (mypy).
 - [ ] `make lint-web` and `make test-web` for web changes.
 
-Shell scripts, workflow YAML and JavaScript outside `web/` have no dedicated static linter in the existing gate; Python/web linters do not inspect those files. Mapped tooling retains its reader tests and affected contracts, while unmapped code retains the full gate.
+Shell scripts and workflow YAML have no dedicated static linter in the existing gate; Python/web linters do not inspect those files. A self-contained JavaScript package outside `web/` is a row in `NODE_PACKAGES` in `scripts/run_touched_tests.py`: a change under `landing/` installs its lockfile if needed and runs `pnpm --dir landing run check` and `pnpm --dir landing test`. Mapped tooling retains its reader tests and affected contracts, while unmapped code is refused until it has an owning surface.
 Scoped-contract fallback recognizes actual Makefile rule heads, so comments mentioning a target do not suppress compatibility with an older tree. The pushed tree still needs its own Makefile: shared contracts supplement successful local checks rather than replace a missing build file.
 
 Generic repository guards are selected by declared input patterns alongside literal reader tests. The storage-removal guard covers Dockerfile, compose, environment and project/lock filenames plus retired AWS-script names, including newly added files; an older pushed tree selects only guards it contains.
