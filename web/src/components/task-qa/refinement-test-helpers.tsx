@@ -14,7 +14,10 @@ export function preparedRevision(body: unknown) {
   const request = body as { objective: string; prompt_workspace: boolean; plugin: string | null; overlay_id: string | null; editable_paths: string[] };
   return { refinement_id: "revision", objective: request.objective, status: "prepared",
     target: { key: "target", benchmark_id: "benchmark", request, paths: request.editable_paths },
-    candidate: {}, feedback: [], proposal_id: null, execution_status: null, error: null };
+    candidate: {}, analysis_id: null, execution_status: null, error: null,
+    proposal_id: null, base_overlay_id: "00000000-0000-4000-8000-000000000001",
+    candidate_overlay_id: null, feedback: [],
+    discussion: { turn_ids: [], omitted_turns: 0, omitted_bytes: 0 } };
 }
 
 /** Supply the shared composer contract without the conversation runtime. */
