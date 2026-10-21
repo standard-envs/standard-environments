@@ -1,7 +1,7 @@
 name: Deploy landing
 
-# The apex's coming-soon page (landing/, the ge-coming-soon Worker) ships on every
-# merge that touches it; the VM release chain never carries it.
+# The apex's site (landing/: the landing page and blog, built by Astro into dist/ for the
+# ge-coming-soon Worker) ships on every merge that touches it; the VM release chain never carries it.
 on:
   push:
     branches: [main]
@@ -59,9 +59,15 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
-      - name: Install the lockfile's wrangler
+      - name: Install the lockfile's Astro and wrangler
         if: steps.newest.outputs.deploy == 'true'
         run: pnpm install --frozen-lockfile
+      - name: Check types and content
+        if: steps.newest.outputs.deploy == 'true'
+        run: pnpm run check
+      - name: Build the site into dist
+        if: steps.newest.outputs.deploy == 'true'
+        run: pnpm run build
       - name: Deploy the Worker and its apex custom domain
         if: steps.newest.outputs.deploy == 'true'
         run: pnpm exec wrangler deploy

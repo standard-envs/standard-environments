@@ -1,0 +1,51 @@
+---
+/** Document shell shared by every page: metadata, stylesheet, skip link and page frame. */
+import "../styles/landing.css";
+
+interface Props {
+  title: string;
+  description: string;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogImage?: string;
+  ogImageAlt?: string;
+  ogType?: string;
+}
+
+const site = "https://general-environments.ai";
+const {
+  title,
+  description,
+  ogTitle = title,
+  ogDescription = description,
+  ogImage = "/assets/og-image.png",
+  ogImageAlt = "General Environments, coming soon: Build agentic workflows. Keep evaluations current.",
+  ogType = "website",
+} = Astro.props;
+const image = new URL(ogImage, site).href;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#061121" />
+    <meta name="description" content={description} />
+    <meta property="og:type" content={ogType} />
+    <meta property="og:title" content={ogTitle} />
+    <meta property="og:description" content={ogDescription} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={ogImageAlt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>{title}</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <a class="skipLink" href="#main">Skip to content</a>
+    <div class="page">
+      <slot />
+    </div>
+  </body>
+</html>
