@@ -224,10 +224,10 @@ export async function fetchAnalysis(
   signal?: AbortSignal,
   { withFiles = true }: { withFiles?: boolean } = {},
 ): Promise<AnalysisDetail> {
-  const [wire, files] = await Promise.all([
-    datasetJson(`/analyses/${encodeURIComponent(analysisId)}`, signal).then((body) => analysisDetailWireSchema.parse(body)),
-    withFiles ? fetchAnalysisFiles(analysisId, signal) : Promise.resolve([]),
-  ]);
+  // Files are read after the detail, and only for a ready one: read alongside it, a report
+  // filed between the two requests came back ready with no files (review, #1141).
+  const wire = analysisDetailWireSchema.parse(await datasetJson(`/analyses/${encodeURIComponent(analysisId)}`, signal));
+  const files = withFiles && wire.status === "ready" ? await fetchAnalysisFiles(analysisId, signal) : [];
   return {
     ...analysisFromWire(wire),
     datasetId: wire.dataset_id ?? null,

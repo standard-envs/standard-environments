@@ -143,3 +143,28 @@ it("walks an analysis's file pages and returns them once every page is complete"
   act(() => sync.listeners[1]([row("c.md")], "complete"));
   expect(screen.getByTestId("files")).toHaveTextContent("a.md,b.md,c.md");
 });
+
+it("reopens later file pages when an earlier page's last path moves", async () => {
+  // Review (#1141): a later page kept its old cursor, so a changed first page returned duplicates.
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for one analysis. */
+  function Probe() {
+    const files = useZeroAnalysisFiles("a1", true);
+    return <span data-testid="files">{Array.isArray(files) ? files.map((file) => file.path).join(",") : "pending"}</span>;
+  }
+  const row = (path: string) => ({ analysisId: "a1", path, digest: "sha256:x", sizeBytes: 3, narrative: true });
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([row("a.md"), row("b.md")], "complete"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  act(() => sync.listeners[1]([row("c.md")], "complete"));
+
+  act(() => sync.listeners[0]([row("a.md"), row("c.md")], "complete"));
+
+  await waitFor(() => expect(sync.listeners).toHaveLength(3));
+  expect(sync.queries[2]).toEqual({ analysisId: "a1", after: "c.md" });
+  expect(sync.destroy).toHaveBeenCalledTimes(1);
+  act(() => sync.listeners[2]([], "complete"));
+  expect(screen.getByTestId("files")).toHaveTextContent("a.md,c.md");
+});

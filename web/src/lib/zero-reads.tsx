@@ -126,17 +126,28 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
     let active = true;
     let seen = false;
     const views: FileView[] = [];
+    const cursors: (string | undefined)[] = [];
     const pages: { rows: ZeroAnalysisFile[]; complete: boolean }[] = [];
     /** Watch the page after *after*; a full page opens the one after it. */
     const open = (after?: string) => {
       const index = views.length;
       const view = zero.materialize(queries.analyses.files({ analysisId, ...(after === undefined ? {} : { after }) }), { ttl: 60 }) as FileView;
       views.push(view);
+      cursors.push(after);
       view.addListener((rows, resultType) => {
-        if (!active) return;
+        if (!active || views[index] !== view) return;
         const files = [...(rows as Iterable<ZeroAnalysisFile>)].map(({ path, digest, sizeBytes }) => ({ path, digest, sizeBytes }));
         pages[index] = { rows: files, complete: resultType === "complete" };
-        if (pages[index].complete && files.length === ANALYSIS_FILE_PAGE && views.length === index + 1) open(files[files.length - 1].path);
+        if (pages[index].complete) {
+          // A changed page moves the cursor its successors were opened from: reopen them from it.
+          const next = files.length === ANALYSIS_FILE_PAGE ? files[files.length - 1].path : undefined;
+          if (views.length > index + 1 && cursors[index + 1] !== next) {
+            for (const stale of views.splice(index + 1)) stale.destroy();
+            cursors.splice(index + 1);
+            pages.splice(index + 1);
+          }
+          if (next !== undefined && views.length === index + 1) open(next);
+        }
         const done = pages.length === views.length && pages.every((page) => page?.complete) && pages[pages.length - 1].rows.length < ANALYSIS_FILE_PAGE;
         const all = pages.flatMap((page) => page?.rows ?? []);
         if (all.length) seen = true;

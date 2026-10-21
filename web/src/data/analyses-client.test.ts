@@ -229,3 +229,19 @@ it("assembles an analysis's files by walking the paged files route", async () =>
     ["sections/a.md", false, 4],
   ]);
 });
+
+/** Review (#1141): files read in parallel with the detail could miss a report filed between them. */
+it("reads files only after the detail says the analysis is ready", async () => {
+  const fetch = vi.fn(async (url: string) => {
+    if (new URL(url, "http://test").pathname.endsWith("/files")) {
+      return new Response(JSON.stringify({ files: [], next: null }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ...wire({ status: "queued" }), entry_file: "SUMMARY.md" }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  const detail = await fetchAnalysis("9dda597c-061c-47e5-8280-c8e062e111c1");
+
+  expect(detail.status).toBe("queued");
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("/files"))).toBe(false);
+});
