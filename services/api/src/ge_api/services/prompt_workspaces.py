@@ -311,6 +311,14 @@ async def _workspace(
     return workspace
 
 
+@dataclass(frozen=True, slots=True)
+class _PreparedWorkspaceSync:
+    """Admitted listing members and the shared migration budget they must use."""
+
+    members: Mapping[str, UUID]
+    budget: ManifestReadBudget
+
+
 async def synchronize_workspace(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -318,17 +326,20 @@ async def synchronize_workspace(
     base: WorkspaceBase,
     *,
     create: bool = False,
-    members: Mapping[str, UUID] | None = None,
-    budget: ManifestReadBudget | None = None,
+    prepared: _PreparedWorkspaceSync | None = None,
 ) -> PromptWorkspace | None:
     """The workspace with its task drafts moved onto the benchmark's current import."""
     workspace = await _workspace(session, base, create=create)
     if workspace is not None and workspace.import_id != base.imported.import_id:
-        if members is None:
-            members = {
+        members = (
+            prepared.members
+            if prepared is not None
+            else {
                 folder: task_id
                 for folder, task_id, _, _ in await task_rows(session, base)
             }
+        )
+        budget = prepared.budget if prepared is not None else None
         drafts = await workspace_drafts(
             session,
             workspace,
@@ -592,7 +603,11 @@ async def _listing_workspace(
     try:
         async with session.begin_nested():
             await synchronize_workspace(
-                session, storage, principal, base, members=members, budget=budget
+                session,
+                storage,
+                principal,
+                base,
+                prepared=_PreparedWorkspaceSync(members, budget),
             )
     except _LegacyInstructionConflict as exc:
         workspace = await _workspace(session, base, create=False)
@@ -1339,8 +1354,9 @@ async def set_picks(
         principal,
         base,
         create=True,
-        members={folder: task_id for folder, task_id, _, _ in members},
-        budget=budget,
+        prepared=_PreparedWorkspaceSync(
+            {folder: task_id for folder, task_id, _, _ in members}, budget
+        ),
     )
     assert workspace is not None
     workspace.picked_skills = list(chosen.skills)

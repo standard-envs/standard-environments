@@ -243,8 +243,9 @@ async def test_qa_approves_executable_step_instruction_without_requiring_root(
     assert (await _alpha(client, benchmark))["edited"] is False
 
 
+@pytest.mark.parametrize("entry", ["listing", "file"])
 async def test_step_only_instruction_edits_rebase_to_new_import(
-    client, session, users, repo
+    client, session, users, repo, entry
 ) -> None:
     """A new rootless task version receives its existing executable step edit."""
     _step_instructions(repo, with_root=False)
@@ -256,6 +257,9 @@ async def test_step_only_instruction_edits_rebase_to_new_import(
     repo.install(committed(repo))
     imported = await _import(client, source)
     assert imported.status_code == 202, imported.text
+    if entry == "file":
+        first = await client.get(_files(benchmark, path), headers=as_user(ADMIN))
+        assert first.status_code == 200 and first.text == "Keep this step edit.\n"
     alpha = await _alpha(client, benchmark)
     assert alpha["draft_id"] != saved.json()["draft_id"]
     opened = await client.get(_files(benchmark, path), headers=as_user(ADMIN))

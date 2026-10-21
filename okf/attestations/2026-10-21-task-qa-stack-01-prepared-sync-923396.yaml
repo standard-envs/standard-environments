@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-prepared-sync"
+  at: "2026-10-21T02:24:45Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of synchronization/import migration paragraphs and synchronize_workspace plus all13production callers. Two internal prepared callers now pass a frozen/slotted pair of admitted member map and the existing shared mutable budget;11ordinary callers retain default lookup and create behavior. Before16selected migration/budget/source tests passed, plus new ordinary-first-file variant passed on unchanged runtime; after17passed23.38s. Includes listing/picks member,draft,byte/shared-budget rollback, verified-base reuse, retained savepoint rollback, real import-completion race and prepared source/import refusal. No behavioral bug/red manufactured, new capacity limit, performance claim, broad suite or browser/provider validation."
+  details: "Bundle prepared membership and budget bindings into one mandatory-field input while preserving ordinary synchronization and the same budget object. Extend rootless reimport case to first access through file GET as well as listing."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-prepared-sync"
+  at: "2026-10-21T02:24:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact dependency from prompt-workspaces; searched this note for prompt-workspaces and synchronize_workspace. Direct TaskQA and refinement callers inspected and typechecked for unchanged default invocation; TaskQA model, execution, approval and comparison runtime contracts were not reread or tested."
+  details: "Dependency-only record for internal prepared synchronization representation; no QA behavior, route/schema or aggregate retained manifest cap change."

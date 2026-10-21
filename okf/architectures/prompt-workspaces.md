@@ -161,6 +161,8 @@ named task input holds its folder, task identity, display name and verified entr
 Draft inspection reads manifests through a supplied digest cache when available.
 Listing-driven import rebase shares discovery's input budget and digest cache for
 old and current task manifests, draft comparison manifests and declaration configs.
+Prepared listing synchronization carries its admitted member map and shared budget
+as one input; ordinary callers retain the existing member lookup and per-object limits.
 Other callers seed the rebase comparison cache with the verified old entries.
 Existing migration text reads, authoring manifest rereads, draft creation and write
 verification remain outside that input allowance; it is not a total CAS transfer cap.
