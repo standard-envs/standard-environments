@@ -34,6 +34,7 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import (
     run_group_evidence_allowed,
     trial_evidence_allowed,
@@ -50,6 +51,9 @@ class CustomBenchmarkRounds:
     rows: list[CustomBenchmarkRoundRead]
     total: int
     unattributed: list[CustomBenchmarkUnattributedFailuresRead]
+    #: A round task's family is still queued for projection, or its last one failed.
+    updating: bool = False
+    stale: bool = False
 
 
 def private_group_scope(
@@ -224,8 +228,17 @@ async def custom_benchmark_rounds(
         if group_id in (None, group)
         and (group in shown or (offset == 0 and group not in ranked))
     ]
+    tasks = (
+        sa.select(RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(
+            RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+            *([RunGroup.group_id == group_id] if group_id is not None else []),
+        )
+    )
+    updating, stale = await scores_state(session, list(await session.scalars(tasks)))
     if not page_rows:
-        return CustomBenchmarkRounds([], total, failures)
+        return CustomBenchmarkRounds([], total, failures, updating, stale)
 
     judges = await _round_judges(
         session, eligible, [r["round_pool"] for r in page_rows]
@@ -279,7 +292,7 @@ async def custom_benchmark_rounds(
                 error_rate=error_trials / (error_trials + graded[key]),
             )
         )
-    return CustomBenchmarkRounds(rows, total, failures)
+    return CustomBenchmarkRounds(rows, total, failures, updating, stale)
 
 
 def _count(value: Any) -> int | None:

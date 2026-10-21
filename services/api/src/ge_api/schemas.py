@@ -3546,6 +3546,12 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     unattributed_failures: list[CustomBenchmarkUnattributedFailuresRead] = Field(
         default_factory=list
     )
+    scores_updating: bool = Field(
+        default=False, description="A round task's scores are still being stored."
+    )
+    scores_stale: bool = Field(
+        default=False, description="A round task's last score update failed."
+    )
 
 
 class LeaderboardComparisonGroup(BaseModel):

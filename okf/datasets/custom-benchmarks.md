@@ -512,7 +512,9 @@ evaluation-config digest and one attempt number; nothing is stored, so it writes
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root
 job, because an agent retry job is not a member. The trials, their roots and the
-errored ones come from stored outcomes (`eligible` and `ungraded`). The root is looked up in
+errored ones come from stored outcomes (`eligible` and `ungraded`). Like the leaderboards, the
+page returns `scores_updating` and `scores_stale` for its run groups' tasks and shows them above
+the table. The root is looked up in
 `group_job_membership` (`services/run_group_membership.py`): each task's initial job in
 `run_group_jobs` plus every slot execution in `run_group_attempt_executions`. A slot
 replacement (a group Retry, automatic or by an operator, of a failed attempt) has no
@@ -783,9 +785,9 @@ from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` U
 parameters and query-cache identities. Create, rename, edit and duplicate operate
 on a settings snapshot; saving detects concurrent edits, and archived benchmarks
 are read-only. Group names share the benchmark name limit of 200 characters and
-are unique ignoring case so the dropdown is unambiguous. Serialized settings
-responses share the 8 MiB leaderboard response limit, checked before committing;
-a refusal rolls back the settings write. The initial Group 1 preserves the legacy task-source settings and
+are unique ignoring case so the dropdown is unambiguous. Settings responses, like
+leaderboard responses, have no size limit and a write is never refused on size (L3
+removed the 8 MiB check). The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
 Leaderboard, Analyze Metrics, GE Analyze and Task QA use this same saved-group
 catalog. Active group and partition preferences persist per user and benchmark;

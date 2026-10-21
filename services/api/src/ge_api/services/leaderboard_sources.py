@@ -24,7 +24,9 @@ from ge_core.ports.identity import Principal
 ANY_TASK_VERSION = "*"
 
 
-async def _rows(session: AsyncSession, statement: sa.Select[Any]) -> list[sa.Row[Any]]:
+async def fetch_rows(
+    session: AsyncSession, statement: sa.Select[Any]
+) -> list[sa.Row[Any]]:
     """Every row of `statement`."""
     return list((await session.execute(statement)).all())
 
@@ -46,7 +48,7 @@ async def task_sources(
 ) -> list[BenchmarkLeaderboardTaskSource]:
     """Read bounded launched slots with executed draft overrides."""
     if group_id is None:
-        records = await _rows(
+        records = await fetch_rows(
             session,
             sa.select(
                 RunGroup.group_id,
@@ -100,7 +102,7 @@ async def task_sources(
         .order_by(RunGroup.created_at.desc(), RunGroup.group_id, RunGroupTask.ordinal)
     )
     sources: dict[UUID, BenchmarkLeaderboardTaskSource] = {}
-    for record in await _rows(session, statement):
+    for record in await fetch_rows(session, statement):
         gid, created, tid, digest, name = record[:5]
         if gid not in sources:
             sources[gid] = BenchmarkLeaderboardTaskSource(
@@ -130,7 +132,7 @@ async def comparison_members(
         .table_valued("key")
         .render_derived()
     )
-    rows = await _rows(
+    rows = await fetch_rows(
         session,
         sa.select(Task.task_id, Task.org, Task.name)
         .join(selected, Task.task_id == sa.cast(selected.c.key, sa.Uuid))

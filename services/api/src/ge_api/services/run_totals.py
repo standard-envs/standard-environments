@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     Trial,
@@ -66,11 +67,6 @@ class _Tally:
             self.best_reward, self.best_trial_id = top, top_id
 
 
-def _uuids(ids: Sequence[UUID]) -> sa.BindParameter[list[UUID]]:
-    """One array bind, so a large page never nears asyncpg's parameter limit."""
-    return sa.literal(list(ids), sa.ARRAY(sa.Uuid))
-
-
 async def _configuration_totals(
     session: AsyncSession,
     principal: Principal,
@@ -102,7 +98,7 @@ async def _configuration_totals(
             TrialOutcome.eligible,
             # The family names the indexed rows; the version narrows within them.
             sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(families),
-            TrialOutcome.task_id == sa.any_(_uuids(task_ids)),
+            TrialOutcome.task_id == sa.any_(uuid_array(task_ids)),
             # The run list files a run under its job's task, so only those runs count.
             JobSubmission.task_id == TrialOutcome.task_id,
             TrialOutcome.evaluation_config_digest.is_not(None),
@@ -154,7 +150,7 @@ async def _grade_counts(
         .join(Trial, Trial.trial_id == TrialGrade.grade_trial_id)
         .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
         .where(
-            TrialOutcome.trial_id == sa.any_(_uuids(trial_ids)),
+            TrialOutcome.trial_id == sa.any_(uuid_array(trial_ids)),
             job_visible_to(principal),
             trial_visible_to(principal),
         )

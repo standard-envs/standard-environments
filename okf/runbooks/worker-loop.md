@@ -1134,10 +1134,19 @@ names no task is refused with exit 2 rather than reported clean. The runs table,
 leaderboard and the `round-registry` sweep read these tables; the sweep stays a sweep
 because round membership also turns on visibility inputs (task publicity, `owner_only`,
 drafts, skill2env approval) that queue no family. The 2026-10-21 migration added
-`ungraded` and `usage` and queued every family again to fill them. The same change reads each
+`ungraded`, `usage` and `projection_version`, and queues nothing itself: an old worker still
+running between Migrate and Deploy would drain such a queue with its old projection. Each
+row records the `PROJECTION_VERSION` that wrote it (0 for rows from before), and the
+projector re-queues every family holding an older row when it starts; the next shape change
+bumps the constant instead of adding a backfill. The same change reads each
 retry root job's first finish once per job instead of once per trial. A 5,000-trial job's
 projection test went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600
-joined rows to 40.
+joined rows to 40. The family read turns off nested loops for its own two statements
+(`enable_nestloop`, restored after): its lineage CTEs have no index, and when the
+statistics still say a table is near empty (a big new family before autovacuum analyzes)
+the planner nested those CTE scans and the 5,000-trial projection never finished. Under
+those statistics the runs-page 5,000-trial test now passes in 3.2 s, and
+`test_a_large_new_family_projects_under_stale_planner_statistics` (setup included) in 18 s.
 
 
 ## Stall watchdog (2026-10-18)

@@ -111,6 +111,7 @@ async def test_migration_round_trip_restores_activation_source_barriers(
     comparison = run_path(str(migrations / "20261019_comparison_reads.py"))
     authorization = run_path(str(migrations / "20261018_sync_reads.py"))
     stored = run_path(str(migrations / "20261021_stored_leaderboard_reads.py"))
+    stored_sources = (stored["OUTCOME_SOURCE"][0], stored["STATE_SOURCE"])
     definition = sa.text(
         "SELECT pg_get_functiondef("
         "'set_sync_authorization_enabled(boolean)'::regprocedure)"
@@ -138,7 +139,7 @@ async def test_migration_round_trip_restores_activation_source_barriers(
             )
             stored["upgrade"]()
             assert (
-                f"LOCK TABLE {','.join((*combined_sources, 'trial_outcomes'))} "
+                f"LOCK TABLE {','.join((*combined_sources, *stored_sources))} "
                 "IN SHARE ROW EXCLUSIVE MODE;" in connection.scalar(definition)
             )
 

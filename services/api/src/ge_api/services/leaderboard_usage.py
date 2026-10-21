@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import Trial, TrialOutcome
 from ge_api.schemas import (
     BenchmarkLeaderboardRow,
@@ -277,7 +278,7 @@ async def usage_by_root(
         sa.select(
             Trial.trial_id.label("root_trial_id"), Trial.job_id.label("root_job_id")
         )
-        .where(Trial.trial_id == sa.any_(sa.literal(list(root_ids), sa.ARRAY(sa.Uuid))))
+        .where(Trial.trial_id == sa.any_(uuid_array(root_ids)))
         .cte("leaderboard_root_jobs")
     )
     receipts, _ = agent_receipt_lineage(roots)
@@ -344,8 +345,7 @@ async def populate_usage(
         root_id: usage
         for root_id, usage in await session.execute(
             sa.select(TrialOutcome.trial_id, TrialOutcome.usage).where(
-                TrialOutcome.trial_id
-                == sa.any_(sa.literal(list(root_ids), sa.ARRAY(sa.Uuid))),
+                TrialOutcome.trial_id == sa.any_(uuid_array(root_ids)),
                 TrialOutcome.usage.is_not(None),
             )
         )

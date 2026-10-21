@@ -12,6 +12,7 @@ import {
 } from "@/lib/leaderboard-format";
 import type { CustomBenchmarkRound } from "@/data/custom-benchmark-rounds-client";
 import { useCustomBenchmarkRounds } from "@/data/custom-benchmarks-hooks";
+import { ScoresStatus } from "@/components/scores-status";
 import { cn, formatSeconds, formatViewerDate } from "@/lib/utils";
 
 const HEADINGS = [
@@ -95,9 +96,11 @@ export function CustomBenchmarkRounds({
       never resolved a configuration, so no row below counts them.
     </p>
   ));
+  const status = <ScoresStatus updating={page.scoresUpdating} stale={page.scoresStale} />;
   if (page.items.length === 0) {
     return (
       <div className="p-4 font-mono text-[11.5px]">
+        {status}
         {failures}
         <p className="text-faint">
           No scored runs yet. Launch this benchmark from the Tasks tab to compare targets here.
@@ -113,6 +116,7 @@ export function CustomBenchmarkRounds({
         scoring 1.0 or more; a dash means no trial reported the value. Judge cost is not
         included in cost.
       </p>
+      {status}
       {failures}
       <div className="overflow-x-auto">
         <table aria-label="Run scores" className="w-full text-left">

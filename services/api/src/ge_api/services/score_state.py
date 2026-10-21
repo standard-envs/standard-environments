@@ -7,6 +7,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import ScoreRefreshQueue, ScoreRefreshState, Task
 
 
@@ -27,7 +28,7 @@ async def family_states(
     rows = await session.execute(
         sa.select(
             Task.task_id, sa.exists().where(queued), sa.exists().where(failed)
-        ).where(Task.task_id == sa.any_(sa.literal(list(task_ids), sa.ARRAY(sa.Uuid))))
+        ).where(Task.task_id == sa.any_(uuid_array(task_ids)))
     )
     return {task_id: (is_queued, stale) for task_id, is_queued, stale in rows}
 

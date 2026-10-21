@@ -1,7 +1,9 @@
 """Stored outcomes match the live eligibility rules, keep every grade, and recover
 from projector failures."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -13,6 +15,7 @@ from ge_api.db.tables import (
     JobSubmission,
     ScoreRefreshQueue,
     ScoreRefreshState,
+    Trial,
     TrialGrade,
     TrialOutcome,
     TrialReward,
@@ -21,9 +24,11 @@ from ge_api.services import score_projection
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 from ge_api.services.score_projection import (
     MAX_ATTEMPTS,
+    PROJECTION_VERSION,
     project_family,
     project_once,
     projection_differences,
+    run_score_projection,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
@@ -318,6 +323,28 @@ async def test_a_new_change_revives_a_failed_family(session, users):
     assert await session.get(ScoreRefreshState, (task.org, task.name)) is None
 
 
+async def test_a_family_an_older_projector_wrote_is_requeued_at_start(session, users):
+    """Rows an older projector wrote, say between Migrate and Deploy, are queued
+    again when the current projector starts; current rows are left alone."""
+    _benchmark_row, task, group = await _family(session)
+    _other_benchmark, other_task, other_group = await _family(session)
+    for family_task, family_group in ((task, group), (other_task, other_group)):
+        await _trial(session, family_group, family_task, reward=0.5)
+    while await project_once(_sessions(session)):
+        pass
+    # The older projector's insert names no version, so its rows keep the default.
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.task_name == task.name)
+        .values(projection_version=PROJECTION_VERSION - 1)
+    )
+    stop = asyncio.Event()
+    stop.set()
+    await run_score_projection(_sessions(session), stop)
+    queued = await session.scalars(sa.select(ScoreRefreshQueue.task_name))
+    assert list(queued) == [task.name]
+
+
 async def test_drift_check_finds_a_hand_edited_row_and_skips_queued_families(
     session, users
 ):
@@ -468,3 +495,48 @@ async def test_errors_are_stored_ungraded_and_only_counted_runs_store_usage(
         error = await _outcome(session, trial)
         assert error.ungraded and not error.eligible
         assert error.usage is None
+
+
+async def test_a_large_new_family_projects_under_stale_planner_statistics(
+    session, users
+):
+    """A family's first big job projects in seconds while the planner still believes
+    the tables are nearly empty, as it does before autovacuum next analyzes them."""
+    _benchmark_row, task, group = await _family(session)
+    job, trial = await _trial(session, group, task, reward=0.5)
+    await session.execute(
+        sa.text("ANALYZE trials, trial_rewards, job_submissions, jobs, tasks")
+    )
+    template = {
+        column.key: getattr(trial, column.key)
+        for column in Trial.__table__.columns
+        if column.key not in ("trial_id", "trial_name")
+    }
+    added = [uuid4() for _ in range(4999)]
+    await session.execute(
+        sa.insert(Trial),
+        [
+            {**template, "trial_id": trial_id, "trial_name": f"large-{index}"}
+            for index, trial_id in enumerate(added)
+        ],
+    )
+    await session.execute(
+        sa.insert(TrialReward),
+        [
+            {
+                "trial_id": trial_id,
+                "dimension": "reward",
+                "value": 0.5,
+                "status": RewardStatus.SCORED,
+            }
+            for trial_id in added
+        ],
+    )
+    await session.execute(
+        sa.update(Job)
+        .where(Job.job_id == job.job_id)
+        .values(n_total_trials=5000, n_completed_trials=5000)
+    )
+    await session.execute(sa.text("SET LOCAL statement_timeout = '30s'"))
+    projection = await project_family(session, task.org, task.name)
+    assert len(projection.outcomes) == 5000

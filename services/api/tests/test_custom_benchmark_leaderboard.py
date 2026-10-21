@@ -481,6 +481,9 @@ async def test_many_historical_snapshots_still_score(
     monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 3)
     response = await _read(client, benchmark)
     assert response.status_code == 200, response.text
+    revisions = response.json()["revisions"]
+    shown = [(revision["task_count"], revision["current"]) for revision in revisions]
+    assert shown == [(0, True), (2, False)]
 
 
 async def test_small_retained_revisions_survive_current_membership_growth(

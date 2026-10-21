@@ -1469,6 +1469,8 @@ it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", asyn
     items: [],
     total: 0,
     unattributedFailures: new Map(),
+    scoresUpdating: false,
+    scoresStale: false,
   });
   const user = userEvent.setup();
   renderDetail();
@@ -1489,6 +1491,8 @@ it("opens on the Run scores tab when the URL asks for it", async () => {
     items: [],
     total: 0,
     unattributedFailures: new Map(),
+    scoresUpdating: false,
+    scoresStale: false,
   });
 
   renderDetail("scores");

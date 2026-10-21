@@ -40,3 +40,38 @@
   status: pass
   method: "Read that sentence against task_qa_choices.task_qa_choices, leaderboard_settings.read_settings and leaderboard_groups.read_groups; the rest of the note was not re-read."
   details: "The choices paragraph says legacy settings and saved-group metadata are read without the ReadBudget; eligible trials, execution inventory and the legacy projection still share it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T01:12:58Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentences from score_projection.run_score_projection, PROJECTION_VERSION, the TrialOutcome column and the migration; test_a_family_an_older_projector_wrote_is_requeued_at_start failed before and passes after. Only the Stored score projection section was re-read."
+  details: "Review round: the migration queues nothing; rows carry projection_version and the projector re-queues older families at start."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T01:12:59Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against the migration's TRIGGERS and _fields, project_once's insert/update/delete of score_refresh_state, and _activation_sql; test_a_failed_projection_dirties_the_published_comparison failed before and passes after, and the activation round trip expects both tables. Only the paragraph naming trial_outcomes was re-read."
+  details: "Review round: score_refresh_state is an UPDATE source keyed by its family's task ids, and activation locks it with trial_outcomes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T01:12:59Z"
+  kind: reread
+  status: pass
+  method: "Read the Run scores sentence against custom_benchmark_run_scores, the rounds route and custom-benchmark-rounds.tsx (test_rounds_say_when_scores_are_updating_or_stale red then green), and the settings sentence against the routes with ReadBudget removed. The rest of the note was not re-read."
+  details: "Review round: Run scores carries scores_updating/scores_stale; settings and leaderboard responses have no size limit."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T01:13:00Z"
+  kind: reread
+  status: pass
+  method: "Read the follow-up paragraph against routers/custom_benchmarks.py (leaderboard_response, no MAX_RESPONSE_BYTES), the settings routes, page clamping to max_page_size and leaderboard_admission's slot and deadline. The rest of the threat model was not re-read."
+  details: "TM-14/TM-15 follow-up: settings and leaderboard responses no longer have the 8 MiB limit."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T11:36:56Z"
+  kind: reread
+  status: pass
+  method: "Wrote the paragraph from score_projection._round_trials; test_a_large_new_family_projects_under_stale_planner_statistics hit its 30 s statement timeout before the fix and passed after (18 s), and test_large_trial_inventory_stays_deferred_and_details_stay_bounded passed in 3.2 s. Only the Stored score projection section was re-read."
+  details: "The family read turns off nested loops for its two statements so stale low row estimates cannot nest the unindexed lineage CTE scans."

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Sequence
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -45,6 +44,7 @@ from ge_api.services.leaderboard_settings import selected_members
 from ge_api.services.leaderboard_sources import (
     ANY_TASK_VERSION,
     comparison_members,
+    fetch_rows,
     task_sources,
 )
 from ge_api.services.leaderboard_usage import populate_usage
@@ -57,11 +57,6 @@ from ge_api.services.run_groups import (
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
-
-
-async def _rows(session: AsyncSession, statement: sa.Select[Any]) -> list[sa.Row[Any]]:
-    """Every row of `statement`."""
-    return list((await session.execute(statement)).all())
 
 
 def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
@@ -128,7 +123,7 @@ async def _snapshot_evidence(
     overrides: dict[UUID, dict[str, str]] = defaultdict(dict)
     if groups:
         ids = [g.group_id for g in groups]
-        for record in await _rows(
+        for record in await fetch_rows(
             session,
             sa.select(RunGroupTask)
             .where(RunGroupTask.group_id.in_(ids))
@@ -136,7 +131,7 @@ async def _snapshot_evidence(
         ):
             slot: RunGroupTask = record[0]
             slots[slot.group_id].append(slot)
-        for record in await _rows(
+        for record in await fetch_rows(
             session,
             sa.select(RunGroupTaskRevision).where(
                 RunGroupTaskRevision.group_id.in_(ids)
@@ -157,7 +152,7 @@ async def _snapshot_evidence(
             known[proof] = base
     retained: dict[str, list[dict[str, str]]] = {
         record[0].digest: record[0].members
-        for record in await _rows(
+        for record in await fetch_rows(
             session,
             sa.select(BenchmarkMembershipSnapshot).where(
                 BenchmarkMembershipSnapshot.benchmark_id == benchmark_id,
@@ -180,7 +175,7 @@ async def leaderboard_snapshots(
     """Resolve full membership using snapshots or matching historical digests."""
     members: list[CustomBenchmarkTask] = [
         record[0]
-        for record in await _rows(
+        for record in await fetch_rows(
             session,
             sa.select(CustomBenchmarkTask)
             .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
@@ -212,7 +207,7 @@ async def leaderboard_snapshots(
     known = {source: full_current}
     groups: list[RunGroup] = [
         record[0]
-        for record in await _rows(
+        for record in await fetch_rows(
             session,
             sa.select(RunGroup)
             .where(
@@ -381,7 +376,7 @@ async def benchmark_leaderboard(
         source_unavailable,
     ) = await leaderboard_snapshots(session, benchmark, revision, principal)
     counts = {key: len(value) for key, value in snapshots.items()}
-    for snapshot_record in await _rows(
+    for snapshot_record in await fetch_rows(
         session,
         sa.select(
             BenchmarkMembershipSnapshot.digest,

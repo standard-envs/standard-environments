@@ -1,5 +1,6 @@
 """Comparison source invalidation follows activation and ordered counter locking."""
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     Job,
     JobSubmission,
+    ScoreRefreshState,
     Trial,
     TrialReward,
 )
@@ -228,6 +230,25 @@ async def test_a_score_projection_dirties_the_published_comparison(session, user
     _selection, row = await _ready(session, benchmark)
     generation = row.generation
     await project_family(session, task.org, task.name)
+    await session.refresh(row)
+    assert row.generation == generation + 1
+    assert row.dirty_since is not None
+
+
+async def test_a_failed_projection_dirties_the_published_comparison(session, users):
+    """A page built while its family was queued says "updating"; the failure writes
+    no outcome, so the projector's failure record must rebuild it as stale."""
+    benchmark, task, _group, _job, _trial = await _seed(session)
+    session.add(ScoreRefreshState(task_org=task.org, task_name=task.name))
+    await session.flush()
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, row = await _ready(session, benchmark)
+    generation = row.generation
+    await session.execute(
+        sa.update(ScoreRefreshState)
+        .where(ScoreRefreshState.task_name == task.name)
+        .values(attempts=5, failed_at=datetime.now(UTC), last_error="RuntimeError")
+    )
     await session.refresh(row)
     assert row.generation == generation + 1
     assert row.dirty_since is not None

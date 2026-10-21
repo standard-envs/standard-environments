@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
@@ -45,6 +46,8 @@ logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
 #: Failures before a family stops retrying and waits for its next source change.
 MAX_ATTEMPTS = 5
+#: Bump when the projected shape changes; rows below it are re-projected at start.
+PROJECTION_VERSION = 1
 
 OUTCOME_FIELDS = tuple(
     column.name
@@ -97,11 +100,6 @@ def _family_scope(org: str, name: str) -> RoundScope:
     )
 
 
-def _uuids(ids: Iterable[UUID]) -> Any:
-    """One array parameter for any number of ids (asyncpg binds at most 32767)."""
-    return sa.literal(list(ids), sa.ARRAY(sa.Uuid))
-
-
 def _has_reward(status: str) -> sa.ColumnElement[bool]:
     """Whether the selected trial has any reward dimension in `status`."""
     return (
@@ -139,7 +137,17 @@ async def _round_trials(
             _family_scope(org, name), ungraded=ungraded, include_sample_order=True
         )
     )
-    return {row.trial_id: row for row in (await session.execute(statement)).all()}
+    # Its lineage CTEs have no index; under a stale low row estimate (a new big family)
+    # nested loops rescan them per row and never finish, so a family read hash-joins.
+    previous = await session.scalar(
+        sa.select(sa.func.current_setting("enable_nestloop"))
+    )
+    await session.execute(sa.select(sa.func.set_config("enable_nestloop", "off", True)))
+    rows = (await session.execute(statement)).all()
+    await session.execute(
+        sa.select(sa.func.set_config("enable_nestloop", previous, True))
+    )
+    return {row.trial_id: row for row in rows}
 
 
 async def compute_family(
@@ -194,7 +202,7 @@ async def compute_family(
                     TrialReward.dimension,
                     TrialReward.value,
                     TrialReward.status,
-                ).where(TrialReward.trial_id == sa.any_(_uuids(trial_ids)))
+                ).where(TrialReward.trial_id == sa.any_(uuid_array(trial_ids)))
             )
         ).all():
             rewards[row.trial_id].append(row)
@@ -210,7 +218,8 @@ async def compute_family(
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 sa.or_(
                     JobSubmission.task_id.in_(family_tasks),
-                    JobSubmission.job_id == sa.any_(_uuids({t.job_id for t in trials})),
+                    JobSubmission.job_id
+                    == sa.any_(uuid_array({t.job_id for t in trials})),
                 ),
             )
         )
@@ -241,6 +250,7 @@ async def compute_family(
             "task_name": name,
             "task_version": trial.task_version,
             "task_digest": trial.task_digest,
+            "projection_version": PROJECTION_VERSION,
             "root_trial_id": ranked.root_trial_id if ranked is not None else root,
             "authoritative": bool(trial.authoritative),
             "eligible": trial.trial_id in eligible,
@@ -291,7 +301,7 @@ async def compute_family(
     # The run list's own best-reward rule, so the stored value matches its column.
     summary = best_reward_summary(
         sa.select(JobSubmission.job_id).where(
-            JobSubmission.job_id == sa.any_(_uuids(job.job_id for job in jobs))
+            JobSubmission.job_id == sa.any_(uuid_array(job.job_id for job in jobs))
         )
     )
     best: dict[UUID, float | None] = {
@@ -340,7 +350,7 @@ async def project_family(
         sa.delete(TrialGrade).where(
             sa.or_(
                 TrialGrade.grade_trial_id.in_(stored),
-                TrialGrade.grade_trial_id == sa.any_(_uuids(projection.grades)),
+                TrialGrade.grade_trial_id == sa.any_(uuid_array(projection.grades)),
             )
         )
     )
@@ -349,7 +359,7 @@ async def project_family(
         sa.delete(TrialOutcome).where(
             sa.or_(
                 sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name),
-                TrialOutcome.trial_id == sa.any_(_uuids(projection.outcomes)),
+                TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
             )
         )
     )
@@ -466,7 +476,17 @@ RETURNING s.task_org, s.task_name, s.attempts
 async def run_score_projection(
     sessions: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Drain the refresh queue until stopped, polling each second when it is empty."""
+    """Re-queue families an older projector wrote, then drain the refresh queue
+    until stopped, polling each second when it is empty."""
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.insert(ScoreRefreshQueue).from_select(
+                ["task_org", "task_name"],
+                sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+                .where(TrialOutcome.projection_version < PROJECTION_VERSION)
+                .distinct(),
+            )
+        )
     while not stop.is_set():
         try:
             worked = await project_once(sessions)
@@ -556,7 +576,7 @@ async def projection_differences(
             for row in await session.scalars(
                 sa.select(TrialGrade).where(
                     TrialGrade.grade_trial_id
-                    == sa.any_(_uuids([*outcomes, *expected.outcomes]))
+                    == sa.any_(uuid_array([*outcomes, *expected.outcomes]))
                 )
             )
         }

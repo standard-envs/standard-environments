@@ -36,6 +36,8 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
+    ScoreRefreshQueue,
+    ScoreRefreshState,
     Task,
     TaskDraft,
     Trial,
@@ -907,3 +909,35 @@ async def test_same_task_siblings_keep_their_own_retained_usage(client, session,
         100,
         200,
     ]
+
+
+async def test_rounds_say_when_scores_are_updating_or_stale(
+    client, session, users
+) -> None:
+    """Run scores carry the leaderboards' flags: a queued round task is updating,
+    and one whose last projection failed is stale."""
+    session.info["score_projector"] = False
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    for task in tasks:
+        await _trial(session, group, task, reward=1.0)
+    await drain_score_queue(session)
+    page = (await _rounds(client, benchmark)).json()
+    assert (page["scores_updating"], page["scores_stale"]) == (False, False)
+
+    session.add(ScoreRefreshQueue(task_org=tasks[0].org, task_name=tasks[0].name))
+    await session.flush()
+    page = (await _rounds(client, benchmark)).json()
+    assert (page["scores_updating"], page["scores_stale"]) == (True, False)
+
+    session.add(
+        ScoreRefreshState(
+            task_org=tasks[1].org,
+            task_name=tasks[1].name,
+            attempts=5,
+            failed_at=datetime.now(UTC),
+            last_error="RuntimeError: bad source row",
+        )
+    )
+    await session.flush()
+    assert (await _rounds(client, benchmark)).json()["scores_stale"] is True

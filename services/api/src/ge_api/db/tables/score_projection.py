@@ -23,6 +23,7 @@ class TrialOutcome(Base):
         ),
         sa.Index("ix_trial_outcomes_family", "task_org", "task_name"),
         sa.Index("ix_trial_outcomes_job", "job_id"),
+        sa.Index("ix_trial_outcomes_projection_version", "projection_version"),
         sa.Index(
             "ix_trial_outcomes_eligible_config",
             "evaluation_config_digest",
@@ -38,6 +39,8 @@ class TrialOutcome(Base):
     task_name: Mapped[str] = mapped_column(sa.Text)
     task_version: Mapped[int] = mapped_column(sa.Integer)
     task_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: The projector shape that wrote this row; an older one is re-queued at start.
+    projection_version: Mapped[int] = mapped_column(sa.SmallInteger, server_default="0")
     #: The regrade root: the run this trial's grade belongs to.
     root_trial_id: Mapped[UUID] = mapped_column(sa.Uuid)
     authoritative: Mapped[bool] = mapped_column(sa.Boolean)
@@ -48,8 +51,8 @@ class TrialOutcome(Base):
     display_reward: Mapped[float | None] = mapped_column(sa.Float)
     evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
     contributor_user_id: Mapped[str | None] = mapped_column(sa.Text)
-    #: Sample order (eligible trials only): agent-root finish, root agent job, root
-    #: finish, then `root_trial_id`, exactly as `eligible_round_trials` ranks.
+    #: Sample order (eligible only): agent-root finish, root agent job, root finish,
+    #: `root_trial_id`; `compute_round_trials` ranks, `eligible_round_trials` re-sorts.
     order_started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

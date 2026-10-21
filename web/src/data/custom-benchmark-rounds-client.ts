@@ -51,6 +51,8 @@ const roundsPageWireSchema = z.object({
   unattributed_failures: z.array(
     z.object({ group_id: z.string().uuid(), failed_trials: z.number().int().positive() }),
   ),
+  scores_updating: z.boolean().default(false),
+  scores_stale: z.boolean().default(false),
 });
 
 /** One run group's attempt at one target configuration, scored over its tasks so far. */
@@ -94,6 +96,9 @@ export interface CustomBenchmarkRoundsPage {
   readonly total: number;
   /** Failed trials per group that never resolved a configuration, so no row owns them. */
   readonly unattributedFailures: ReadonlyMap<string, number>;
+  /** A round task's scores are still being stored, or their last update failed. */
+  readonly scoresUpdating: boolean;
+  readonly scoresStale: boolean;
 }
 
 /** The benchmark's rounds, complete ones first, as `GET /custom-benchmarks/{id}/rounds`. */
@@ -105,6 +110,8 @@ export async function fetchCustomBenchmarkRounds(
   const items: z.infer<typeof roundsPageWireSchema>["items"] = [];
   const unattributed = new Map<string, number>();
   let total = 0;
+  let scoresUpdating = false;
+  let scoresStale = false;
   do {
     const offset = items.length;
     const wire = roundsPageWireSchema.parse(
@@ -114,6 +121,8 @@ export async function fetchCustomBenchmarkRounds(
       ),
     );
     total = wire.total;
+    scoresUpdating ||= wire.scores_updating;
+    scoresStale ||= wire.scores_stale;
     for (const entry of wire.unattributed_failures) {
       unattributed.set(entry.group_id, entry.failed_trials);
     }
@@ -123,6 +132,8 @@ export async function fetchCustomBenchmarkRounds(
   return {
     total,
     unattributedFailures: unattributed,
+    scoresUpdating,
+    scoresStale,
     items: items.map((item) => ({
       groupId: item.group_id,
       groupSubmittedAt: item.group_submitted_at,

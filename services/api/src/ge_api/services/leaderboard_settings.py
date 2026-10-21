@@ -1,7 +1,6 @@
 """Persist task selection without changing benchmark membership or run evidence."""
 
 from datetime import UTC, datetime
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -26,6 +25,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.leaderboard_sources import (
     comparison_members,
+    fetch_rows,
     source_group_access,
     task_sources,
 )
@@ -35,11 +35,6 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.visibility import run_group_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
-
-
-async def _rows(session: AsyncSession, statement: sa.Select[Any]) -> list[sa.Row[Any]]:
-    """Every row of `statement`."""
-    return list((await session.execute(statement)).all())
 
 
 def selected_members(
@@ -61,7 +56,7 @@ async def read_settings(
     source_group_id: UUID | None = None,
 ) -> BenchmarkLeaderboardSettings:
     """Return bounded task choices and a membership/selection concurrency token."""
-    records = await _rows(
+    records = await fetch_rows(
         session,
         sa.select(
             CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest, Task.name

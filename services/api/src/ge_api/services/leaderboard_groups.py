@@ -51,6 +51,7 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.leaderboard_sources import fetch_rows
 from ge_api.services.leaderboard_usage import populate_usage
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
@@ -58,11 +59,6 @@ from ge_api.services.visibility import run_group_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
 
 LEGACY_GROUP_ID = UUID(int=0)
-
-
-async def _rows(session: AsyncSession, statement: sa.Select[Any]) -> list[sa.Row[Any]]:
-    """Every row of `statement`."""
-    return list((await session.execute(statement)).all())
 
 
 TaskVersionVector = dict[str, list[tuple[int, str]]]
@@ -96,13 +92,13 @@ async def _evidence(
         benchmark_evaluation_access(principal),
         run_group_evidence_allowed(principal),
     )
-    runs = await _rows(
+    runs = await fetch_rows(
         session,
         sa.select(RunGroup)
         .where(*scope)
         .order_by(RunGroup.created_at, RunGroup.group_id),
     )
-    slots = await _rows(
+    slots = await fetch_rows(
         session,
         sa.select(
             RunGroupTask.group_id,
@@ -151,7 +147,7 @@ async def _visible_tasks(
     slots: list[Any],
 ) -> list[Task]:
     """Read the task families visible through current membership or authorized slots."""
-    tasks = await _rows(
+    tasks = await fetch_rows(
         session,
         sa.select(Task).where(
             visible_to(principal),
@@ -269,7 +265,7 @@ async def read_groups(
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
-        await _rows(
+        await fetch_rows(
             session,
             sa.select(Task, visible_to(principal)).where(Task.task_id.in_(saved_ids)),
         )
@@ -472,7 +468,7 @@ async def _version_vectors(
 ) -> dict[str, TaskVersionVector]:
     """Reconstruct full selected revision sets, then apply matching slot overrides."""
     revisions: dict[str, dict[UUID, tuple[str, int, str]]] = defaultdict(dict)
-    snapshots = await _rows(
+    snapshots = await fetch_rows(
         session,
         sa.select(BenchmarkMembershipSnapshot).where(
             BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
@@ -488,7 +484,7 @@ async def _version_vectors(
     snapshot_tasks = (
         {
             str(r[0].task_id): r[0]
-            for r in await _rows(
+            for r in await fetch_rows(
                 session, sa.select(Task).where(Task.task_id.in_(snapshot_ids))
             )
         }
@@ -712,7 +708,7 @@ async def comparison_leaderboard(
     """Filter stored eligible attempts in SQL and score the chosen partition there,
     keeping each attempt's original configuration as provenance."""
     evidence, slots, runs = await _evidence(session, benchmark, principal)
-    chosen = await _rows(
+    chosen = await fetch_rows(
         session,
         sa.select(Task, visible_to(principal)).where(Task.task_id.in_(group.task_ids)),
     )
@@ -821,6 +817,9 @@ async def comparison_leaderboard(
         await populate_usage(
             session, ranked[offset : offset + limit], sample_roots(scored)
         )
+    # Review finding (each statement re-reads the stored CTE) answered by measurement:
+    # on Cloud SQL, c01beb85's three group pages read 1.65/0.91/1.14 s against main's
+    # 2.09/2.61/1.45 s with identical output; the reads stay apart until one is slow.
     eligible_run_ids = set(
         await session.scalars(sa.select(evidence.c.round_pool).distinct())
     )

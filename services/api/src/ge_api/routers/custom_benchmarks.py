@@ -426,6 +426,8 @@ async def list_benchmark_rounds(
         offset=offset,
         benchmark_id=benchmark_id,
         unattributed_failures=rounds.unattributed,
+        scores_updating=rounds.updating,
+        scores_stale=rounds.stale,
     )
 
 
