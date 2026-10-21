@@ -52,6 +52,7 @@ it.each([
     scoresStale: false,
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Render the hook against this test's query client. */
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }

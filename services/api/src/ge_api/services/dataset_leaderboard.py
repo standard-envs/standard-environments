@@ -792,12 +792,16 @@ async def dataset_leaderboard(
     )
     if task_count == 0:
         return DatasetLeaderboard([], 0, 0, None)
+    # Only public members, as the community rounds use, so a hidden task's projection
+    # never shows through the public page's status.
     updating, stale = await scores_state(
         session,
         list(
             await session.scalars(
-                sa.select(CanonicalDatasetTask.task_id).where(
-                    CanonicalDatasetTask.dataset_id == dataset_id
+                sa.select(CanonicalDatasetTask.task_id)
+                .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+                .where(
+                    CanonicalDatasetTask.dataset_id == dataset_id, public_task_clause()
                 )
             )
         ),

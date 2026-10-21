@@ -57,6 +57,7 @@ from ge_api.db.tables import (
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
+    ScoreRefreshQueue,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
@@ -5035,3 +5036,28 @@ async def test_dataset_leaderboard_reads_its_status_before_its_scores(
         )
     assert response.status_code == 200, response.text
     assert status_read_first(statements)
+
+
+async def test_dataset_leaderboard_status_ignores_hidden_member_tasks(
+    client, session, two_publications
+) -> None:
+    """A member task its author made private never sets the public page's status, so
+    a visitor cannot learn whether that hidden family is being projected."""
+    session.info["score_projector"] = False
+    members = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask).where(
+                CanonicalDatasetTask.dataset_id == two_publications["alpha"]
+            )
+        )
+    )
+    hidden = await session.get(Task, members[0].task_id)
+    hidden.visibility = TaskVisibility.PRIVATE
+    await drain_score_queue(session)
+    session.add(ScoreRefreshQueue(task_org=hidden.org, task_name=hidden.name))
+    await session.flush()
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["scores_updating"] is False
