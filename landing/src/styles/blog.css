@@ -1,4 +1,4 @@
-/* Blog and contact pages: a calm reading column inside the landing's frame of rules and outlines. */
+/* Blog and contact pages: a 46rem reading column inside the landing's rules and outlined panels. */
 .blogIndex, .post, .contactPage { padding-bottom: 72px; }
 .back { font-size: 14px; }
 .back a { color: var(--muted); text-decoration: underline; text-underline-offset: 4px; }

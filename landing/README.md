@@ -1,29 +1,103 @@
-# General Environments coming-soon site
+# General Environments public site
 
-This is the standalone public page for `general-environments.ai`. It has no
-application runtime or account signup. The teaser presents community benchmarks and
-bespoke services for individuals, teams and businesses, joined by an evaluation,
-analysis and reviewed-improvement loop. Section navigation stays on this page.
-Developer sign-in links to
-`https://dev.general-environments.ai/auth/sign-in`.
+The public site for `general-environments.ai`: the coming-soon landing page, the blog
+and the contact page. It has no application runtime or account signup. Developer
+sign-in links to `https://dev.general-environments.ai/auth/sign-in`. Astro builds it
+from `src/` into `dist/`, which the `ge-coming-soon` Worker serves as static assets;
+the Worker script itself only answers `POST /api/contact`.
 
-From the repository root, run `python3 -m http.server 3203 --directory landing/public`
-and open `http://127.0.0.1:3203` to preview the page.
+## Preview
 
-The link-preview image `public/assets/og-image.png` is a 1200×630 screenshot of
+From `landing/`: `corepack pnpm install --frozen-lockfile`, then `corepack pnpm dev`
+and open the URL it prints. Hidden posts show only here. To see the production build
+with the Worker, run `corepack pnpm build`, then `corepack pnpm exec wrangler dev`.
+`corepack pnpm check` type-checks pages and content; `corepack pnpm test` builds each
+fixture under `tests/fixtures/` into `~/.cache/ge-landing-tests/` and checks the output.
+
+## Writing
+
+An article is a folder `src/content/articles/<slug>/` holding `index.mdx` and any CSV
+or image files it uses; it is served at `/blog/<slug>/`. A lab note is one file
+`src/content/notes/<slug>.md` (or `.mdx`) with a single result, served at
+`/blog/notes/<slug>/`. Frontmatter, checked by `src/content.config.ts`:
+
+```yaml
+title: The title
+dek: One sentence under the title and on cards.
+published: 2026-10-21
+status: draft          # hidden, draft or published
+authors: [david]       # rows in src/content/authors.yaml
+topics: [evaluations]  # rows in src/content/topics.yaml
+series: { id: closing-loops, part: 2 }   # optional, rows in series.yaml
+revisions:             # optional; the latest date shows as "Updated"
+  - { date: 2026-10-30, note: Reran Round 2 with the fixed answer keys. }
+reproduce: { repo: https://github.com/davidbzyk/code_review, commands: ["harbor run ..."] }
+syndication: [{ site: Medium, url: https://medium.com/... }]
+ogImage: /blog/og/<slug>.png   # optional share image under public/
+```
+
+- **hidden** posts appear only under `corepack pnpm dev`. **draft** posts are public
+  everywhere a published post is, with a Draft badge and a "Draft, in progress" banner.
+  To publish, change `status` to `published`. Until at least one post is draft or
+  published, the build writes no blog, feed or Blog link.
+- A topic gets a page at `/blog/topics/<id>/` once it has a published post; drafts
+  alone do not create one. A new topic, author or series is a row in its YAML file;
+  naming one that is not there fails the build with the post and the name.
+- Charts: put the CSV in the article folder, import it with `?raw`, and wrap one or more
+  `Chart` components in a `Figure` with a caption and source (see the first article).
+  `kind` is `bars`, `intervals` or `scatter`; keep a chart to three series.
+
+## Share images and syndication
+
+The site preview image `public/assets/og-image.png` is a 1200×630 screenshot of
 `og-image.html`, which stays outside `public/` so it is not deployed. Regenerate it
 from `landing/` with
 `chrome --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=public/assets/og-image.png og-image.html`.
+A post without `ogImage` uses that image; for its own, take the same kind of
+screenshot into `public/blog/og/<slug>.png` and name it in frontmatter.
+
+The blog is the canonical home. On Medium, use Import a story with the post's URL,
+which sets the canonical link back to the blog, then add the Medium URL to the post's
+`syndication`. For X, post the URL so the card uses the share image.
+
+The first article, `evaluation-refinement-loops`, was exported from its Claude Doc
+(`14fd8384-e2d6-4059-81e7-2e6530d339dd`) as Markdown and finished by hand: the three
+chart embeds became `Chart` components fed by the CSVs beside it, code fences got a
+language, and the doc's "Open items before publishing" notes were left out. While the
+doc remains the draft, re-export it before publishing and carry the changes over the
+same way.
+
+## Contact form
+
+`/contact/` posts to `/api/contact` (`worker/contact.ts`), which checks the fields,
+verifies Cloudflare Turnstile, sends one email with the visitor as reply-to, and
+stores nothing. Until it is set up, the page says the form is not switched on and the
+endpoint answers 503. One-time setup in the Cloudflare dashboard:
+
+1. Turnstile: add a widget for `general-environments.ai`; put its site key in
+   `TURNSTILE_SITE_KEY` in `wrangler.jsonc` and set the secret with
+   `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`.
+2. Email Sending: onboard `general-environments.ai` (`wrangler email sending enable
+   general-environments.ai`), set `CONTACT_FROM` to an address on it, and set
+   `CONTACT_TO` to the inbox that receives requests, verified as a destination.
+
+For a local run of the whole flow, Cloudflare's always-pass Turnstile test keys go in
+an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`, plus
+`CONTACT_TO` and `CONTACT_FROM`) and the build:
+`TURNSTILE_SITE_KEY=1x00000000000000000000AA corepack pnpm build`, then
+`corepack pnpm exec wrangler dev`; the email is written under `.wrangler/`, not sent.
+
+## Deploy
 
 Every owner merge to `main` that touches `landing/**` deploys it:
-`.github/workflows/deploy-landing.yml` installs the lockfile's wrangler and runs
-`wrangler deploy`, which uploads `public/` as Workers Static Assets using
-`wrangler.jsonc`. The workflow needs, in the repository's `landing` environment, the
-secret `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template, scoped to this
-account and the `general-environments.ai` zone) and the variable
+`.github/workflows/deploy-landing.yml` installs the lockfile, runs `pnpm run check` and
+`pnpm run build`, then `wrangler deploy`, which uploads `dist/` and the Worker script
+using `wrangler.jsonc`. The workflow needs, in the repository's `landing` environment,
+the secret `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template, scoped to
+this account and the `general-environments.ai` zone) and the variable
 `CLOUDFLARE_ACCOUNT_ID`. By hand from `landing/`: `corepack pnpm install --frozen-lockfile`,
-then `corepack pnpm exec wrangler deploy`. A run that finds a newer `landing/` on `main`
-steps aside for that change's own run.
+`corepack pnpm build`, then `corepack pnpm exec wrangler deploy`. A run that finds a
+newer `landing/` on `main` steps aside for that change's own run.
 
 Before moving the apex hostname:
 

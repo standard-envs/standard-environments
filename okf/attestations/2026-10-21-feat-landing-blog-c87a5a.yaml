@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-blog"
+  at: "2026-10-21T13:00:25Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site paragraph against .github/workflows/deploy-landing.yml (install, check, build, deploy steps), landing/wrangler.jsonc (main, assets dir ./dist, run_worker_first /api/*, CONTACT_EMAIL binding, vars, custom-domain route), landing/worker/index.ts and worker/contact.ts (503 until configured), and landing/README.md's setup steps; wrangler deploy --dry-run from landing/ read 18 assets with the CONTACT_EMAIL and ASSETS bindings. The rest of the runbook was not re-read."
+  details: "The coming-soon Worker paragraph now says deploy-landing.yml checks and builds with Astro into landing/dist/ before deploying, adds the build step to the by-hand commands, and says the Worker serves the landing, the blog and /contact while its script answers only POST /api/contact."

@@ -1,71 +1,89 @@
 ---
-name: General Environments public landing
-description: Coming soon teaser using the established landing identity
+name: General Environments public site
+description: Coming soon landing, blog and contact page sharing one identity in a dark and a light theme
 colors:
-  ink: "#061121"
-  paper: "#eff4f4"
-  muted: "#bdcbd4"
-  blue: "#9cd8f2"
-  lime: "#bfdb86"
-  rule: "#284256"
-  illustration-border: "#52768b"
+  dark:
+    bg: "#061121"
+    raised: "#0b1a2e"
+    fg: "#eff4f4"
+    muted: "#bdcbd4"
+    blue: "#9cd8f2"
+    lime: "#bfdb86"
+    rule: "#284256"
+    frame: "#52768b"
+    draft: "#f2c46d"
+    code-bg: "#0b1a2e"
+    grid: "#1c3044"
+    mark-muted: "#5c7487"
+  light:
+    bg: "#f5f8f7"
+    raised: "#ffffff"
+    fg: "#0a1a2c"
+    muted: "#3e5061"
+    blue: "#155f84"
+    lime: "#4b6512"
+    rule: "#cfd9dd"
+    frame: "#6b8492"
+    draft: "#8a5a00"
+    code-bg: "#eaf0f1"
+    grid: "#dde5e8"
+    mark-muted: "#748894"
+charts:
+  dark: ["#3987e5", "#d95926", "#199e70"]
+  light: ["#2a78d6", "#d4561f", "#14936a"]
 typography:
-  display:
-    fontFamily: '"Avenir Next", Avenir, "Segoe UI", sans-serif'
-    fontSize: "clamp(32px, 3.4vw, 50px)"
-    fontWeight: 650
-    lineHeight: 1.08
-    letterSpacing: "-.035em"
-  body:
-    fontFamily: '"Avenir Next", Avenir, "Segoe UI", sans-serif'
-    fontSize: "16px"
-    lineHeight: 1.5
+  family: '"Avenir Next", Avenir, "Segoe UI", sans-serif'
+  mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'
+  display: "clamp(32px, 3.6vw, 52px) / 1.08, weight 650, -.035em"
+  scale: ["12px", "13px", "14px", "15px", "16px", "17px", "18px", "20px", "21px", "22px", "28px"]
+  body: "18px / 1.7 in articles, 16px / 1.5 elsewhere"
 rounded:
-  illustration: "8px"
-  evaluation: "14px"
+  control: "6px"
+  frame: "8px"
+  chart: "10px"
+  panel: "14px"
+  pill: "999px"
 ---
 
-# Public landing design
+# Public site design
 
 ## Overview
 
-This documents the public teaser in [index.html](public/index.html) and [styles.css](public/styles.css). It extends the existing landing palette and typography; application styles remain separate.
+The public site is the landing page, the blog (index, topic pages, articles, lab notes) and the contact page, built by Astro from `src/`. Tokens live in [tokens.css](src/styles/tokens.css); the landing layout in [landing.css](src/styles/landing.css); blog, chart and contact styles in [blog.css](src/styles/blog.css). Application styles remain separate.
 
-The tokens and layout descriptions below were checked against source. Rendered appearance and responsive usability have not been verified through automated browser checks.
+Values below were read from source and checked in Chrome on 2026-10-21 at 1440px and 390px wide in both themes. Contrast ratios were computed with the WCAG formula; the chart palette was checked with the dataviz validator.
+
+## Themes
+
+Dark is the landing identity: pale paper text on navy ink. Light inverts the ground to a cool off-white and darkens the accents, because the dark theme's lime fails 4.5:1 on a pale ground. Every text token clears 4.5:1 on `bg` in both themes (dark muted 11.4:1, light muted 7.8:1, light blue 6.6:1, light lime 6.2:1); `frame` clears 3:1 for control borders (3.9 and 3.7).
+
+The device setting chooses the theme. The header button cycles System, Light and Dark; Light and Dark are stored under `ge-theme` and applied by a head script before first paint, and System clears the stored choice. With JavaScript off the button is hidden and the device decides.
+
+In light mode the landscape artwork is shown inverted and hue-rotated (`--landscape-filter`) at 55% opacity, so its navy backdrop becomes a pale field instead of a grey block.
 
 ## Colors
 
-Blue identifies the community heading, line illustrations and evaluation connectors; lime identifies the workflow heading, selected illustration strokes and keyboard focus. Pale paper text and muted supporting copy sit on a navy ink ground. Fine rules separate sections; the brighter illustration border outlines artwork frames and loop steps.
+Blue marks links, the community heading, line illustrations and connectors; lime marks keyboard focus, selected choices, Updated dates and the current table-of-contents section. `draft` is reserved for the Draft badge, the draft banner and form errors. Rules separate rows and sections; `frame` outlines panels, inputs and illustration tiles.
+
+## Charts
+
+Charts are drawn at build time from a post's CSV as HTML and CSS, so labels keep their size at any width and no script runs. Series take `--series-1`, `--series-2`, `--series-3` in fixed order, never cycled; each series also has its own marker shape (circle, square, triangle) and a direct label, so identity never rests on color alone. Unhighlighted bars use `mark-muted` (3.9:1 dark, 3.5:1 light). The three-slot palette passes the validator in both modes on all pairs: worst colorblind separation ΔE 9.4 dark and 10.5 light, normal-vision ΔE 20.9 and 20.5, all slots at least 3:1 against `bg`. More than three series fold into an "Other" row or a second chart. Every chart has a title used as its accessible name, a caption with its source, and a data table.
 
 ## Typography
 
-Avenir and its system fallbacks carry all copy. The two-line display heading leads into section headings (25–32px, weight 650), row titles (18px, weight 600), and supporting copy capped at 65ch. Intro copy is 18px; loop descriptions are 14px. No font files are loaded.
+Avenir and its system fallbacks carry all copy; no font files are loaded. Display headings step from the landing's 50px to 52px on articles. Article body text is 18px at 1.7 line height in a 46rem column (about 70 characters); headings within it are 28px and 21px, with more space above than below. Supporting text uses the 12–22px scale in the frontmatter. Monospace is for code only. Dates and table numbers use tabular figures.
 
 ## Layout
 
-A centered container (maximum 1536px) has fluid horizontal padding (24–80px). A slim header and left-aligned introduction precede two equal editorial columns, each with three illustrated rows. Blue and lime curves converge toward a wide evaluation panel containing three linked steps and a return line.
-
-At 1150px and below, column spacing and illustrations shrink. At 850px, navigation moves to a separate row, the two paths stack, the divider becomes horizontal, and the footer stacks. At 520px, the evaluation steps stack with downward arrows and smaller illustrations. Artwork fades from 85% opacity to 40%, then 20%, across these layouts.
-
-## Borders and artwork
-
-The page has no shadows or animation. Thin borders and a masked landscape image provide separation and depth. The landscape sits behind the evaluation content, cropped to the right and faded toward the text.
-
-## Shapes
-
-Illustration frames and loop steps share gently rounded corners. The evaluation enclosure uses the larger radius. Curved connecting rules and arrowheads express convergence and repetition without enclosing the editorial columns in cards.
+A centered container (maximum 1536px) has fluid side padding (24–80px). The blog index opens with a title and one-line promise, then the newest post in a framed panel over the landscape artwork, then an Articles column and a Lab notes log; a section with no posts is not rendered. Articles at 1180px and wider get a sticky table of contents in a right rail; narrower screens show it as a bordered list above the body. Wide tables scroll inside their own focusable region. The contact page sets its introduction beside the form and stacks below 850px.
 
 ## Components
 
-The header keeps “Coming soon” visible beside the brand. Navigation links target the community and workflow sections; developer sign-in remains a separate destination. Hover turns links blue and underlines them; keyboard focus uses a lime outline (2px, offset 5px). A focus-revealed skip link targets the main content.
-
-Line icons and the landscape are decorative: the SVG wrappers are hidden from assistive technology and the image has empty alt text. Preserve the existing landscape asset and its provenance; it illustrates the offering and is not evidence of product results.
-
-The ordered evaluation loop reads Evaluate, Analyze, Improve, followed by reviewed changes and re-evaluation. The teaser describes planned services for individuals, teams and businesses; it does not establish shipped scheduling, case-update automation or autonomous self-improvement.
+The header is shared by every page: brand, Coming soon, the landing's section links (`/#community`, `/#workflow`), Blog once any post is public, Contact, Developer sign in and the theme button. Topic chips are pills; topics with no published post show as plain text, not links. Code blocks carry a copy button that appears only when the clipboard is available. Every post ends with a framed next-step block: Get in touch (the one filled button style, lime on `bg`), Built for your workflow, Developer sign in and RSS. The contact form uses a radio group of bordered choices, labeled inputs with inline errors, a Turnstile check and a live status line for sent, refused and try-again.
 
 ## Usage
 
-- Do preserve equal prominence for community participation and bespoke services.
-- Do retain the landing artwork, Avenir family and navy, blue and lime identity.
-- Do keep the Coming soon status and review-before-adoption meaning explicit.
-- Don't substitute application theme tokens or imply the artwork is a product screenshot.
+- Do keep the landing's Coming soon status, artwork, and equal weight for community and bespoke services.
+- Do keep charts to three series, with direct labels, markers and a data table.
+- Do use `draft` only for in-progress and error states.
+- Don't carry meaning in color alone, or imply the artwork is a product screenshot.

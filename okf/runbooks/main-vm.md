@@ -210,10 +210,14 @@ re-mints every client.
   (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
   only route, `dev.general-environments.ai` → `http://127.0.0.1:3000`, lives in Cloudflare,
   not on the VM; any other hostname gets 404. The main domain is not a tunnel route: it
-  is the coming-soon Worker `ge-coming-soon` (`landing/`), which `deploy-landing.yml` deploys
-  on every owner merge touching `landing/**` (by hand from `landing/`: `corepack pnpm install
-  --frozen-lockfile`, then `corepack pnpm exec wrangler deploy`),
-  and which claims `general-environments.ai` as its custom domain. The teaser invites existing tasks or workflows and presents community benchmarks and bespoke workflow, harness and evaluation services, joined by an evaluation, analysis and reviewed-improvement loop; it retains Coming soon status without signup or a sales form. There is no Cloudflare Access app: WorkOS invite-only sign-in is
+  is the public-site Worker `ge-coming-soon` (`landing/`), which `deploy-landing.yml` checks,
+  builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`
+  (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
+  then `corepack pnpm exec wrangler deploy`), and which claims `general-environments.ai` as its
+  custom domain. It serves the coming-soon landing page (Coming soon status, no signup), the
+  blog under `/blog/` and `/contact/`; its script answers only `POST /api/contact`, which
+  verifies Turnstile and sends one email through the `CONTACT_EMAIL` binding, storing nothing,
+  and returns 503 until the one-time setup in `landing/README.md` is done. There is no Cloudflare Access app: WorkOS invite-only sign-in is
   the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
   whose client the web uses. Until the secret has a version, the boot
   script logs that the tunnel stays down and starts everything else. The
