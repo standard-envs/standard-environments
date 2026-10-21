@@ -4370,6 +4370,8 @@
             "anyOf": [
               {
                 "items": {
+                  "maxLength": 256,
+                  "minLength": 1,
                   "type": "string"
                 },
                 "maxItems": 8,
@@ -15978,6 +15980,18 @@
             "title": "Path",
             "type": "string"
           },
+          "revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
           "size": {
             "title": "Size",
             "type": "integer"
@@ -16031,6 +16045,69 @@
         "title": "PromptFileRead",
         "type": "object"
       },
+      "PromptInstructionRecoveryRead": {
+        "description": "A retained instruction and its exact old draft identity.",
+        "properties": {
+          "changed_upstream": {
+            "default": false,
+            "title": "Changed Upstream",
+            "type": "boolean"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "edited": {
+            "default": false,
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "folder",
+          "task_id",
+          "draft_id",
+          "revision_id"
+        ],
+        "title": "PromptInstructionRecoveryRead",
+        "type": "object"
+      },
       "PromptListingRead": {
         "description": "What a benchmark's repository declares as prompts at the imported commit.",
         "properties": {
@@ -16063,6 +16140,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PromptPullRequestLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rebase_conflict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptRebaseConflictRead"
               },
               {
                 "type": "null"
@@ -16269,6 +16356,41 @@
           "authorize_url"
         ],
         "title": "PromptPullRequestStart",
+        "type": "object"
+      },
+      "PromptRebaseConflictRead": {
+        "description": "Legacy edits that must be reviewed before the workspace changes imports.",
+        "properties": {
+          "import_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Id"
+          },
+          "instructions": {
+            "items": {
+              "$ref": "#/components/schemas/PromptInstructionRecoveryRead"
+            },
+            "title": "Instructions",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "import_id",
+          "instructions"
+        ],
+        "title": "PromptRebaseConflictRead",
         "type": "object"
       },
       "PromptSkillRead": {
@@ -30502,6 +30624,40 @@
               "title": "Path",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-draft-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Draft-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-revision-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Revision-Id"
+            }
           }
         ],
         "responses": {
@@ -30516,6 +30672,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt preparation is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -30548,6 +30707,40 @@
               "title": "Path",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-draft-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Draft-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-revision-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Revision-Id"
+            }
           }
         ],
         "responses": {
@@ -30562,6 +30755,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt preparation is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -30593,6 +30789,40 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-draft-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Draft-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-revision-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Revision-Id"
             }
           }
         ],
@@ -30629,6 +30859,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt preparation is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"

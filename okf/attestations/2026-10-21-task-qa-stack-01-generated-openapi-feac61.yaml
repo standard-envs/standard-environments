@@ -1,0 +1,36 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-stack-01-generated-openapi"
+  at: "2026-10-21T00:31:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: shared openapi.json maps these notes. Compared changed schemas and paths: PromptListingRead/recovery types, PromptEditRead.revision_id, file recovery headers/429 and existing ComparisonSelection item string bounds. Searched note bodies for exact recovery schema/header names, ComparisonSelection and prompt file route; none describes these changed contracts. Existing primary workspace/QA notes were updated in the preceding implementation commit. These dependent notes and unrelated runtime flows were not fully reread or tested; root owns exporter check and format."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-stack-01-generated-openapi"
+  at: "2026-10-21T00:31:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: shared openapi.json maps these notes. Compared changed schemas and paths: PromptListingRead/recovery types, PromptEditRead.revision_id, file recovery headers/429 and existing ComparisonSelection item string bounds. Searched note bodies for exact recovery schema/header names, ComparisonSelection and prompt file route; none describes these changed contracts. Existing primary workspace/QA notes were updated in the preceding implementation commit. These dependent notes and unrelated runtime flows were not fully reread or tested; root owns exporter check and format."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-01-generated-openapi"
+  at: "2026-10-21T00:31:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: shared openapi.json maps these notes. Compared changed schemas and paths: PromptListingRead/recovery types, PromptEditRead.revision_id, file recovery headers/429 and existing ComparisonSelection item string bounds. Searched note bodies for exact recovery schema/header names, ComparisonSelection and prompt file route; none describes these changed contracts. Existing primary workspace/QA notes were updated in the preceding implementation commit. These dependent notes and unrelated runtime flows were not fully reread or tested; root owns exporter check and format."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-stack-01-generated-openapi"
+  at: "2026-10-21T00:31:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: shared openapi.json maps these notes. Compared changed schemas and paths: PromptListingRead/recovery types, PromptEditRead.revision_id, file recovery headers/429 and existing ComparisonSelection item string bounds. Searched note bodies for exact recovery schema/header names, ComparisonSelection and prompt file route; none describes these changed contracts. Existing primary workspace/QA notes were updated in the preceding implementation commit. These dependent notes and unrelated runtime flows were not fully reread or tested; root owns exporter check and format."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-stack-01-generated-openapi"
+  at: "2026-10-21T00:31:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: shared openapi.json maps these notes. Compared changed schemas and paths: PromptListingRead/recovery types, PromptEditRead.revision_id, file recovery headers/429 and existing ComparisonSelection item string bounds. Searched note bodies for exact recovery schema/header names, ComparisonSelection and prompt file route; none describes these changed contracts. Existing primary workspace/QA notes were updated in the preceding implementation commit. These dependent notes and unrelated runtime flows were not fully reread or tested; root owns exporter check and format."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-stack-01-generated-openapi"
+  at: "2026-10-21T00:31:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: shared openapi.json maps these notes. Compared changed schemas and paths: PromptListingRead/recovery types, PromptEditRead.revision_id, file recovery headers/429 and existing ComparisonSelection item string bounds. Searched note bodies for exact recovery schema/header names, ComparisonSelection and prompt file route; none describes these changed contracts. Existing primary workspace/QA notes were updated in the preceding implementation commit. These dependent notes and unrelated runtime flows were not fully reread or tested; root owns exporter check and format."
