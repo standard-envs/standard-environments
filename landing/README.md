@@ -78,8 +78,10 @@ endpoint answers 503. One-time setup in the Cloudflare dashboard:
    `TURNSTILE_SITE_KEY` in `wrangler.jsonc` and set the secret with
    `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`.
 2. Email Sending: onboard `general-environments.ai` (`wrangler email sending enable
-   general-environments.ai`), set `CONTACT_FROM` to an address on it, and set
-   `CONTACT_TO` to the inbox that receives requests, verified as a destination.
+   general-environments.ai`). Requests are sent from `CONTACT_FROM`
+   (`contact@general-environments.ai`) to `CONTACT_TO` (`info@general-environments.ai`),
+   both set in `wrangler.jsonc`; verify `info@general-environments.ai` as a destination
+   address in the account.
 
 For a local run of the whole flow, Cloudflare's always-pass Turnstile test keys go in
 an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`, plus

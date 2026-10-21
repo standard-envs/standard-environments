@@ -14,8 +14,8 @@
   "vars": {
     // Turnstile's public site key; the page reads it at build time. TURNSTILE_SECRET is a Worker secret.
     "TURNSTILE_SITE_KEY": "",
-    "CONTACT_FROM": "",
-    "CONTACT_TO": ""
+    "CONTACT_FROM": "contact@general-environments.ai",
+    "CONTACT_TO": "info@general-environments.ai"
   },
   // The apex is this Worker's custom domain; dev.general-environments.ai stays on the tunnel.
   "routes": [{ "pattern": "general-environments.ai", "custom_domain": true }]
