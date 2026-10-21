@@ -39,7 +39,6 @@ covers:
   - "services/api/tests/test_prompt_unlisted_output_budget.py"
   - "services/api/src/ge_api/services/prompt_instruction_recovery.py"
   - "services/api/src/ge_api/services/prompt_task_listing.py"
-  - "services/api/src/ge_api/prompt_listing_limits.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
   - "services/api/src/ge_api/services/skill_refinement_drafts.py"
