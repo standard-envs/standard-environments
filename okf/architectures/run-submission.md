@@ -424,7 +424,7 @@ covers:
 
 # Run Submission and Durable Run Groups
 
-Worker schema readiness now expects stored-outcome migration `a7c3e9b14d20` (previously comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
+Worker schema readiness now expects trial-metric-values migration `c4e81d27a9f5` (previously stored-outcome `a7c3e9b14d20`, before that comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
 
 ## Inline launch presentation
 
@@ -2127,8 +2127,10 @@ Analysis-only projections continue to exclude agent evidence. Analyze charts and
 exports consume compact numeric projections in `trial_metric_projections`. The worker
 populates them for each finished harbor-run trial at the end of `finish`, the job
 workflow's last step, reading the trial's trajectory from its shipped output as the API does
-(`save_trial_metrics`); `ge-ingest trace-metrics-backfill` fills older trials, and a
-cold authorized read still fills any it missed. Cache entries bind to the retained
+(`save_trial_metrics`); the control worker re-reads every saved stale one once per
+start (`refresh_stale_metrics`, so an `EXTRACTOR_VERSION` bump fills itself after deploy),
+`ge-ingest trace-metrics-backfill` does the same by hand, and a cold authorized read
+still fills any it missed. Cache entries bind to the retained
 source revision and extractor version; changed, unreadable and purged sources do not
 reuse them. Private and public reads apply the existing trace-visibility predicate
 before every cache lookup. The final write check locks the job against purge after
