@@ -159,6 +159,9 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
     return () => { active = false; for (const view of views) view.destroy(); };
   }, [zero, enabled, analysisId]);
   if (!enabled) return undefined;
+  // Review (#1141), shown invalid: the provider sets revokedAt only while dropping the
+  // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
+  // a completed walk under a set revokedAt comes from the reauthorized client.
   if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { zeroReadRevokedAt: providerRevokedAt };
   if (!zero || walk?.zero !== zero || walk.analysisId !== analysisId) return undefined;
   return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;

@@ -192,7 +192,7 @@ class AnalysisFile(Base):
         sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
         primary_key=True,
     )
-    #: Byte order ("C"), so a page ends and the next starts where Python and JS compare.
+    #: Byte order ("C"), so SQL pages and their `after` cursor follow one fixed order.
     path: Mapped[str] = mapped_column(sa.Text(collation="C"), primary_key=True)
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     size_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
