@@ -1,6 +1,7 @@
 """Overall private scores preserve membership, configuration and attempt lineage."""
 
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -24,7 +25,12 @@ from ge_api.services.run_groups import (
     custom_benchmark_digest,
     retain_benchmark_snapshot,
 )
-from ge_api.testing import as_user
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    status_read_first,
+)
 
 
 async def _launch(session, benchmark, tasks, full):
@@ -329,6 +335,24 @@ async def test_legacy_draft_override_retains_full_revision(client, session, user
     assert row["mean_score"] == pytest.approx(0.6)
 
 
+async def test_retained_wildcard_of_a_deleted_task_reads_as_empty(
+    client, session, users
+):
+    """A retained legacy `*` member whose task was deleted matches no samples, so its
+    revision reads as an empty page instead of failing."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    deleted = str(uuid4())
+    group.benchmark_snapshot_digest = await retain_benchmark_snapshot(
+        session, benchmark.benchmark_id, {deleted: "*"}
+    )
+    await _trial(session, group, tasks[0], reward=0.5)
+    await session.flush()
+    response = await _read(client, benchmark, revision=snapshot_digest({deleted: "*"}))
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
 async def test_equal_means_tie_despite_float_representation(client, session, users):
     """Equivalent decimal means keep one rank even across different round counts."""
     benchmark, tasks = await _benchmark(session, 1)
@@ -601,3 +625,16 @@ async def test_private_unconfigured_failures_do_not_leak_through_rounds(
     ]
     assert peer.json()["unattributed_failures"] == []
     assert peer.json()["total"] == 0
+
+
+async def test_leaderboard_reads_its_status_before_its_scores(client, session, users):
+    """A projection that commits mid-read leaves the page saying "updating", never
+    calling replaced scores current: the status is read before any stored outcome."""
+    session.info["score_projector"] = False
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0], reward=0.5)
+    await drain_score_queue(session)
+    with statement_log(session) as statements:
+        assert (await _read(client, benchmark)).status_code == 200
+    assert status_read_first(statements)

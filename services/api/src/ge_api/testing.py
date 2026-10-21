@@ -768,6 +768,30 @@ async def published_corpus_images(session: AsyncSession) -> None:
     await session.flush()
 
 
+@contextmanager
+def statement_log(session: AsyncSession) -> Iterator[list[str]]:
+    """Every SQL statement the test's connection runs inside the block, in order."""
+    statements: list[str] = []
+    engine = session.bind.engine.sync_engine
+
+    def record(_conn, _cursor, statement, _params, _context, _many) -> None:
+        """Append one statement's text."""
+        statements.append(statement)
+
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+
+def status_read_first(statements: Sequence[str]) -> bool:
+    """Whether a page read its projection status before its first stored outcome."""
+    status = next(i for i, s in enumerate(statements) if "score_refresh_state" in s)
+    scores = next(i for i, s in enumerate(statements) if "trial_outcomes" in s)
+    return status < scores
+
+
 async def drain_score_queue(session: AsyncSession) -> None:
     """Project every queued task family and clear the queue, as the worker does."""
     from ge_api.db.tables import ScoreRefreshQueue

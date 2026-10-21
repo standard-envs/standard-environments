@@ -49,7 +49,12 @@ from ge_api.services.custom_benchmark_run_scores import (
     private_group_scope,
 )
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    status_read_first,
+)
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
@@ -922,8 +927,10 @@ async def test_rounds_say_when_scores_are_updating_or_stale(
     for task in tasks:
         await _trial(session, group, task, reward=1.0)
     await drain_score_queue(session)
-    page = (await _rounds(client, benchmark)).json()
+    with statement_log(session) as statements:
+        page = (await _rounds(client, benchmark)).json()
     assert (page["scores_updating"], page["scores_stale"]) == (False, False)
+    assert status_read_first(statements)
 
     session.add(ScoreRefreshQueue(task_org=tasks[0].org, task_name=tasks[0].name))
     await session.flush()

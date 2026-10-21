@@ -75,3 +75,10 @@
   status: pass
   method: "Wrote the paragraph from score_projection._round_trials; test_a_large_new_family_projects_under_stale_planner_statistics hit its 30 s statement timeout before the fix and passed after (18 s), and test_large_trial_inventory_stays_deferred_and_details_stay_bounded passed in 3.2 s. Only the Stored score projection section was re-read."
   details: "The family read turns off nested loops for its two statements so stale low row estimates cannot nest the unindexed lineage CTE scans."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T11:57:17Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentence from score_state.family_states and the five readers (custom_benchmark_leaderboard, leaderboard_groups, dataset_leaderboard, custom_benchmark_run_scores, run_totals); each reader's statement-order test failed before the move and passes after. Only the stored-scores paragraph was re-read."
+  details: "Readers take projection status before stored outcomes."

@@ -16,7 +16,12 @@ from test_custom_benchmark_rounds_api import (
 )
 
 from ge_api.db.tables import CustomBenchmarkTask
-from ge_api.testing import as_user
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    status_read_first,
+)
 
 
 async def _settings(client, benchmark):
@@ -970,3 +975,22 @@ async def test_a_missing_value_fails_its_group_boundary(session, missing, reason
         executions, {("org", "task"): "task"}, group, {run}
     ).subquery()
     assert await session.scalar(sa.select(classified.c.exclusion)) == reason
+
+
+async def test_saved_group_reads_its_status_before_its_scores(client, session, users):
+    """A saved group's flags are read before its stored outcomes, so a projection that
+    commits mid-read shows as updating rather than as current."""
+    session.info["score_projector"] = False
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0], reward=1)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    document = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert (await _save(client, benchmark, settings, document)).status_code == 200
+    with statement_log(session) as statements:
+        page = await _read(client, benchmark, group_id=document["group_id"])
+    assert page.status_code == 200, page.text
+    assert status_read_first(statements)

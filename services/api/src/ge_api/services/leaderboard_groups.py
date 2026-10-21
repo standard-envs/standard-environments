@@ -724,6 +724,7 @@ async def comparison_leaderboard(
     aliases = _visible_aliases(selected_families, visible_tasks, chosen)
     families = {family: aliases[family] for family in selected_families.values()}
     task_keys = list(dict.fromkeys(families.values()))
+    updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     selected_runs = (
         None if group.run_group_ids is None else set(map(str, group.run_group_ids))
     )
@@ -823,7 +824,6 @@ async def comparison_leaderboard(
     eligible_run_ids = set(
         await session.scalars(sa.select(evidence.c.round_pool).distinct())
     )
-    updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     exclusions["Runs without eligible graded attempts"] = sum(
         str(run[0].group_id) not in eligible_run_ids
         for run in runs

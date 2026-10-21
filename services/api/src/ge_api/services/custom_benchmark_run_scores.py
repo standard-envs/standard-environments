@@ -152,6 +152,15 @@ async def custom_benchmark_rounds(
     """Rank the benchmark's rounds, complete ones first; unknown cost, tokens or
     runtime reduce coverage, never eligibility."""
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    tasks = (
+        sa.select(RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(
+            RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+            *([RunGroup.group_id == group_id] if group_id is not None else []),
+        )
+    )
+    updating, stale = await scores_state(session, list(await session.scalars(tasks)))
     # Review finding (a never-retried failure shifts later attempts into its round)
     # stands: rounds number the trials currently eligible, as the public leaderboard
     # does (dataset_leaderboard.py ordinal note); a slot-based numbering would change
@@ -228,15 +237,6 @@ async def custom_benchmark_rounds(
         if group_id in (None, group)
         and (group in shown or (offset == 0 and group not in ranked))
     ]
-    tasks = (
-        sa.select(RunGroupTask.task_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-        .where(
-            RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-            *([RunGroup.group_id == group_id] if group_id is not None else []),
-        )
-    )
-    updating, stale = await scores_state(session, list(await session.scalars(tasks)))
     if not page_rows:
         return CustomBenchmarkRounds([], total, failures, updating, stale)
 

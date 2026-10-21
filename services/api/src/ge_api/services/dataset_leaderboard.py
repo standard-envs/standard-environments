@@ -792,6 +792,16 @@ async def dataset_leaderboard(
     )
     if task_count == 0:
         return DatasetLeaderboard([], 0, 0, None)
+    updating, stale = await scores_state(
+        session,
+        list(
+            await session.scalars(
+                sa.select(CanonicalDatasetTask.task_id).where(
+                    CanonicalDatasetTask.dataset_id == dataset_id
+                )
+            )
+        ),
+    )
 
     eligible = eligible_round_trials(
         community_scope(dataset_id), include_run_metrics=section != "progress"
@@ -1193,16 +1203,6 @@ async def dataset_leaderboard(
             ],
         )
     incomplete_total = int(result_rows[0]["progress_total"]) if result_rows else 0
-    updating, stale = await scores_state(
-        session,
-        list(
-            await session.scalars(
-                sa.select(CanonicalDatasetTask.task_id).where(
-                    CanonicalDatasetTask.dataset_id == dataset_id
-                )
-            )
-        ),
-    )
     return DatasetLeaderboard(
         rows,
         total,

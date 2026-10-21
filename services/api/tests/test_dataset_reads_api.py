@@ -73,7 +73,13 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     round_identity_digest,
 )
-from ge_api.testing import as_user, drain_score_queue, recorded_disk_writes
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    recorded_disk_writes,
+    statement_log,
+    status_read_first,
+)
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -5005,3 +5011,27 @@ async def _register(session):
     """Project queued families, then run the round sweep, as the worker does."""
     await drain_score_queue(session)
     return await register_completed_rounds(session)
+
+
+async def test_dataset_leaderboard_reads_its_status_before_its_scores(
+    client, session, two_publications
+) -> None:
+    """The public page's flags are read before its stored outcomes, so a projection
+    that commits mid-read shows as updating rather than as current."""
+    session.info["score_projector"] = False
+    member = await session.scalar(
+        sa.select(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.dataset_id == two_publications["alpha"]
+        )
+    )
+    task = await session.get(Task, member.task_id)
+    job = await _run(session, task, status=RunStatus.SUCCEEDED)
+    await _score(session, job, task, seed="order", value=0.5, config_version="1.0.0")
+    await drain_score_queue(session)
+    with statement_log(session) as statements:
+        response = await client.get(
+            f"/datasets/{two_publications['alpha']}/leaderboard",
+            headers=as_user(READER),
+        )
+    assert response.status_code == 200, response.text
+    assert status_read_first(statements)

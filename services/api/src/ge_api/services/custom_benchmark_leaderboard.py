@@ -335,6 +335,9 @@ async def _matching_samples(
                 ),
             )
         )
+    if not statements:
+        # Only legacy `*` members whose tasks were deleted: nothing can match.
+        return None
     return sa.union_all(*statements).cte("leaderboard_samples")
 
 
@@ -391,6 +394,7 @@ async def benchmark_leaderboard(
     if chosen not in snapshots:
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
     members = snapshots[chosen]
+    updating, stale = await scores_state(session, [UUID(key) for key in members])
     samples = await _matching_samples(session, benchmark, principal, members, pools)
     scored = (
         await score_samples(session, samples, list(members))
@@ -410,7 +414,6 @@ async def benchmark_leaderboard(
         (row for row in rows if row.mean_score is None),
         key=lambda row: (-row.covered_tasks, row.configuration_id),
     )
-    updating, stale = await scores_state(session, [UUID(key) for key in members])
     return BenchmarkLeaderboardPage(
         items=ranked[offset : offset + limit],
         total=len(ranked),

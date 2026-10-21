@@ -174,11 +174,11 @@ async def task_run_totals(
     versions = list({row.task.task_id for row in rows if row.task is not None})
     families = list({(row.task.org, row.task.name) for row in rows if row.task})
     trial_ids = [trial_id for row in rows for trial_id in row.trial_ids]
-    totals = await _configuration_totals(session, principal, versions, families)
-    grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     states = await family_states(
         session, [task_id for task_id in pages if pages[task_id]]
     )
+    totals = await _configuration_totals(session, principal, versions, families)
+    grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     result: dict[UUID, TaskRunTotals] = {}
     for task_id, page in pages.items():
         keys = dict.fromkeys(

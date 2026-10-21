@@ -14,8 +14,8 @@ from ge_api.db.tables import ScoreRefreshQueue, ScoreRefreshState, Task
 async def family_states(
     session: AsyncSession, task_ids: Sequence[UUID]
 ) -> dict[UUID, tuple[bool, bool]]:
-    """Per task: is its family still queued for projection (scores updating), and
-    did its last projection fail (scores stale)."""
+    """Per task: queued for projection (updating), last projection failed (stale). Read
+    before the scores it labels, so a projection landing mid-read shows as updating."""
     queued = sa.and_(
         ScoreRefreshQueue.task_org == Task.org,
         ScoreRefreshQueue.task_name == Task.name,
