@@ -47,6 +47,10 @@ class WorkspaceRefused(ValueError):
     benchmark, or a task version that can no longer be edited."""
 
 
+#: The 413 detail for a prompt past the 2 MiB file cap, on every read and save.
+PROMPT_TOO_LARGE = "Prompt exceeds 2 MiB"
+
+
 class BlobTooLarge(WorkspaceRefused):
     """GitHub sent more bytes for a blob than a prompt file may hold."""
 

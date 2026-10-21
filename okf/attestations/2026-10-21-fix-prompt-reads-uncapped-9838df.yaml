@@ -96,3 +96,10 @@
   status: pass
   method: "PR 1148 review round: re-read the kept-tree and blob-copy paragraph against prompt_discovery (load_base without RepoImportTree; _repo_read_input loads it for prepare_repo_read/read_repo; keep_import_tree skips reads served from the kept row) and repo_blobs.committed_blob (BlobTooLarge refused, 413 via workspace_error and task_qa_proposals._prompt_content); test_loading_a_base_leaves_the_kept_tree_unread and test_a_blob_larger_than_the_prompt_cap_is_refused_and_not_kept red then green; rest of note not re-read"
   details: "Kept tree loads only for repository reads; oversized GitHub bytes refused with 413"
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:58:13Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 3: re-read the deleted-source sentence against impact.check_impact (the deleted-with-notes branch now continues past the missing and unmapped checks, and tests deletion with os.path.lexists); test_deleted_required_source_may_leave_covers_with_its_note_edit and test_retargeted_dangling_symlink_keeps_its_coverage red then green, 54 impact tests pass; rest of note not re-read"
+  details: "Deleted source with its notes changed is not required-unmapped; a dangling symlink is not a deletion"

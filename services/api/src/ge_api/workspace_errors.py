@@ -3,7 +3,7 @@
 import httpx
 from fastapi import HTTPException, status
 
-from ge_api.services.prompt_discovery import BlobTooLarge
+from ge_api.services.prompt_discovery import PROMPT_TOO_LARGE, BlobTooLarge
 from ge_api.services.prompt_workspaces import (
     WorkspaceInvalid,
     WorkspaceNotFound,
@@ -26,9 +26,7 @@ def workspace_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (WorkspaceNotFound, TaskTreeNotFound)):
         return HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, BlobTooLarge):
-        return HTTPException(
-            status.HTTP_413_CONTENT_TOO_LARGE, detail="Prompt exceeds 2 MiB"
-        )
+        return HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=PROMPT_TOO_LARGE)
     if isinstance(exc, (WorkspaceRefused, TaskTreeError)):
         return HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, WorkspaceInvalid):

@@ -77,8 +77,12 @@ needs no OKF update.
 changed critical sources to have a mapping and governed changes to update a
 covering concept. Removing mappings or narrowing policy in the same diff cannot
 silently erase the merge-base requirement, except for a source the diff deletes: its
-mapping may go when every note that covered it changes in the same diff (`check_impact`,
-`test_deleted_source_may_leave_covers_with_its_note_edit`). Each revision applies its own exclusions;
+mapping may go when every note that covered it changes in the same diff, and it is then
+neither a missing update nor an unmapped required path (`check_impact`,
+`test_deleted_source_may_leave_covers_with_its_note_edit`,
+`test_deleted_required_source_may_leave_covers_with_its_note_edit`). A symlink whose target
+is missing still exists, so it keeps its mapping
+(`test_retargeted_dangling_symlink_keeps_its_coverage`). Each revision applies its own exclusions;
 a new or broader exclusion cannot waive a merge-base requirement in the same diff.
 Explicit exclusions apply only to
 unmapped paths; they cannot waive an existing document obligation. Tests and

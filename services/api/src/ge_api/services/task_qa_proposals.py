@@ -26,7 +26,7 @@ from ge_api.services.authoring import (
     read_draft_revision_file,
     write_draft_file,
 )
-from ge_api.services.prompt_discovery import BlobTooLarge
+from ge_api.services.prompt_discovery import PROMPT_TOO_LARGE, BlobTooLarge
 from ge_api.services.task_qa import (
     append_event,
     authorize_context,
@@ -278,7 +278,7 @@ async def _workspace_prompt(read: Awaitable[AsyncGenerator[bytes]]) -> bytes:
     try:
         chunks = await read
     except BlobTooLarge as exc:
-        raise HTTPException(413, "Prompt exceeds 2 MiB") from exc
+        raise HTTPException(413, PROMPT_TOO_LARGE) from exc
     return await _prompt_content(chunks)
 
 
@@ -288,7 +288,7 @@ async def _prompt_content(chunks: AsyncGenerator[bytes]) -> bytes:
     async with aclosing(chunks) as source:
         async for chunk in source:
             if len(data) + len(chunk) > MAX_FILE_BYTES:
-                raise HTTPException(413, "Prompt exceeds 2 MiB")
+                raise HTTPException(413, PROMPT_TOO_LARGE)
             data.extend(chunk)
     return bytes(data)
 
@@ -433,7 +433,7 @@ async def prompt_tool(
         if before == after:
             raise HTTPException(422, "A proposal must change the selected prompt")
         if len(after) > MAX_FILE_BYTES:
-            raise HTTPException(413, "Prompt exceeds 2 MiB")
+            raise HTTPException(413, PROMPT_TOO_LARGE)
         changes.append(
             {
                 **change.model_dump(),

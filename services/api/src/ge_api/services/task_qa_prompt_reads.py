@@ -11,6 +11,7 @@ from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import repo_blobs
 from ge_api.services import task_qa_prompt_discovery as discovery_service
+from ge_api.services.prompt_discovery import PROMPT_TOO_LARGE
 from ge_api.services.task_qa_prompt_types import PromptInputs
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
@@ -75,7 +76,7 @@ async def prepare_prompt_inputs(
                     github, prepared.token, prepared.full_name, sha
                 )
             except repo_blobs.BlobTooLarge as exc:
-                raise HTTPException(413, "Prompt exceeds 2 MiB") from exc
+                raise HTTPException(413, PROMPT_TOO_LARGE) from exc
             except workspace.WorkspaceRefused as exc:
                 raise workspace.WorkspaceRefused(
                     f"Prepared prompt base changed: {path}"
