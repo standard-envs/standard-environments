@@ -1,9 +1,8 @@
 """Bounded replica authorization using the application's existing read policies."""
 
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import jwt
 import sqlalchemy as sa
@@ -15,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.comparison_contracts import ComparisonSelection
 from ge_api.db.tables import JobSubmission, RunGroup, Task, Trial
 from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
+from ge_api.services import signed_tokens
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.task_access import visible_to
@@ -23,7 +23,7 @@ from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
 
 TOKEN_AUDIENCE = "ge-zero"
-TOKEN_ISSUER = "ge-api"
+TOKEN_ISSUER = signed_tokens.ISSUER
 TOKEN_SECONDS = 300
 ResourceKind = Literal["task", "trial", "job", "run_group"]
 
@@ -44,32 +44,19 @@ class SyncAuthorizationRequest(BaseModel):
 
 def signing_key(settings: ApiSettings) -> str:
     """Refuse the optional pilot unless a dedicated signing key is configured."""
-    secret = settings.zero_signing_secret
-    if not settings.zero_enabled or secret is None:
-        raise HTTPException(503, "replicated reads are not enabled")
-    key = secret.get_secret_value()
-    if len(key.encode()) < 32:
-        raise HTTPException(503, "replicated read signing key is not configured")
-    return key
+    secret = settings.zero_signing_secret if settings.zero_enabled else None
+    return signed_tokens.signing_key(
+        secret,
+        unset="replicated reads are not enabled",
+        short="replicated read signing key is not configured",
+    )
 
 
 def issue_token(principal: Principal, settings: ApiSettings) -> dict[str, str | int]:
     """Mint a short-lived read-only token with no provider credentials or roles."""
-    now = datetime.now(UTC)
-    expires = now + timedelta(seconds=TOKEN_SECONDS)
-    token = jwt.encode(
-        {
-            "sub": principal.user_id,
-            "aud": TOKEN_AUDIENCE,
-            "iss": TOKEN_ISSUER,
-            "iat": now,
-            "exp": expires,
-            "jti": str(uuid4()),
-        },
-        signing_key(settings),
-        algorithm="HS256",
+    return signed_tokens.mint(
+        principal.user_id, TOKEN_AUDIENCE, TOKEN_SECONDS, signing_key(settings)
     )
-    return {"token": token, "expires_at": int(expires.timestamp())}
 
 
 def token_subject(authorization: str, settings: ApiSettings) -> str:
