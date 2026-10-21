@@ -226,9 +226,10 @@ benchmark-link row locks in the same order as picked-root updates, before worksp
 locks. Locked inputs are refreshed before use. Prompts GET retains one admission slot
 across remote fetch and database projection, so later arrivals cannot take its capacity
 between phases. Shared helpers never commit caller-owned writes.
-Prompts listing holds source-row then benchmark-link locks before refreshing its
-base and members through migration; resetting picks uses the same fence and refuses
-a stale workspace until listing synchronization and any retained recovery finish.
+Prompts listing holds source-row then benchmark-link locks before unconditionally
+refreshing its base and members through migration; resetting picks uses the same
+fence and refuses a stale workspace until listing synchronization and any retained
+recovery finish.
 File read/save/discard, bulk instruction edits, ordinary overlay snapshots and
 publication authorize first, then take the source advisory, source-row and
 benchmark-link locks before refreshing the base and locking the workspace.

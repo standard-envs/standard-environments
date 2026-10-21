@@ -541,9 +541,7 @@ async def _list_prompts(
         )
     await lock_source(session, benchmark_id)
     await lock_source_import(session, benchmark_id)
-    base = await load_base(
-        session, principal, benchmark_id, refresh=prepared is not None
-    )
+    base = await load_base(session, principal, benchmark_id, refresh=True)
     repo = await open_repo(session, base, github, principal, prepared=prepared)
     members = await listed_task_rows(session, base)
     budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
