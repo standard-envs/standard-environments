@@ -180,6 +180,14 @@ def test_share_cuts_nearest_each_helpers_target_and_spreads_a_tail_after_a_heavy
     assert len(runs) == 4 and runs[0] == ["t00"] and max(len(r) for r in runs[1:]) <= 4
 
 
+def test_share_cuts_at_a_tie_so_later_helpers_keep_their_share():
+    """Review (Codex, PR 1129): [1, 1, 1, 1, 1, 4, 4, 4, 4] over 3 gave [9, 8, 4] by taking the
+    task at an equal-distance tie; cutting there gives [5, 8, 8]."""
+    weights = dict(zip("abcdefghi", (1, 1, 1, 1, 1, 4, 4, 4, 4), strict=True))
+    runs = ra_plan.share(list(weights), weights, 3)
+    assert [sum(weights[t] for t in run) for run in runs] == [5, 8, 8]
+
+
 def test_a_small_run_gets_few_helpers_and_a_large_one_at_most_six():
     """One helper per MIN_TASKS_PER_HELPER pending tasks, at least one and at most MAX_HELPERS."""
     assert [ra_plan.helper_count(n) for n in (1, 2, 6, 10, 18, 240)] == [1, 1, 2, 3, 6, 6]
@@ -411,6 +419,17 @@ def test_a_host_without_resume_replaces_a_helper_at_most_once():
     assert "at most once per helper" in fallback and "name" in fallback
     # Review (Codex, PR 1129): the reports still need a session after the replacement is used.
     assert "one more fresh agent for its reports, with all of its report briefs" in fallback
+    # Review (Codex, PR 1129): each group brief limits writes to its own files, so the one prompt
+    # takes the briefs in turn and each limit binds only its own step.
+    assert "in turn" in fallback and "only its own step" in fallback
+
+
+def test_a_helper_stopped_with_tasks_left_does_not_hold_back_the_group_reports():
+    """Review (Codex, PR 1129): a helper stopped with tasks left never 'finished' them, so the
+    barrier waited forever; a stopped helper now counts as settled."""
+    skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
+    barrier = next(line for line in skill.splitlines() if "Once every helper" in line)
+    assert "or been stopped with tasks left" in barrier
 
 
 def test_a_trajectory_that_is_not_an_object_is_read_as_no_outline(api, out, capsys):

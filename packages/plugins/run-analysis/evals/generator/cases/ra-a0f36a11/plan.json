@@ -14,16 +14,16 @@
    "tasks": 3
   },
   {
-   "attempts": 4,
+   "attempts": 3,
    "brief": "helper-2.md",
    "capabilities": [
     "unclassified"
    ],
    "reports": [],
-   "tasks": 4
+   "tasks": 3
   },
   {
-   "attempts": 3,
+   "attempts": 4,
    "brief": "helper-3.md",
    "capabilities": [
     "unclassified"
@@ -31,7 +31,7 @@
    "reports": [
     "unclassified"
    ],
-   "tasks": 3
+   "tasks": 4
   }
  ],
  "master_agents": 1,

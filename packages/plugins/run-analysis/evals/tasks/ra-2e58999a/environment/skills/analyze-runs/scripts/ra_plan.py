@@ -198,8 +198,8 @@ def share(task_ids: list[str], weights: dict[str, int], helpers: int) -> list[li
         target = sum(weights[t] for t in rest) / left
         run: list[str] = []
         done = 0.0
-        # Keep a task for each later run; take the next one while it lands nearer the target.
-        while len(rest) > left - 1 and (not run or left == 1 or done + weights[rest[0]] / 2 <= target):
+        # Keep a task for each later run; take the next one while it lands nearer the target (a tie cuts).
+        while len(rest) > left - 1 and (not run or left == 1 or done + weights[rest[0]] / 2 < target):
             done += weights[rest[0]]
             run.append(rest.pop(0))
         runs.append(run)
