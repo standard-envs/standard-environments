@@ -3546,6 +3546,12 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     unattributed_failures: list[CustomBenchmarkUnattributedFailuresRead] = Field(
         default_factory=list
     )
+    scores_updating: bool = Field(
+        default=False, description="A round task's scores are still being stored."
+    )
+    scores_stale: bool = Field(
+        default=False, description="A round task's last score update failed."
+    )
 
 
 class LeaderboardComparisonGroup(BaseModel):
@@ -3757,6 +3763,12 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     unresolved_group_ids: list[UUID]
     ignore_task_versions: bool = False
     source_unavailable: bool = False
+    scores_updating: bool = Field(
+        default=False, description="A member task's scores are still being stored."
+    )
+    scores_stale: bool = Field(
+        default=False, description="A member task's last score update failed."
+    )
 
 
 class CompletedRoundMemberRead(BaseModel):
@@ -3849,6 +3861,12 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     nearest_incomplete_round: DatasetLeaderboardProgressRead | None = None
     incomplete_round_total: int = Field(default=0, ge=0)
     incomplete_round_offset: int = Field(default=0, ge=0)
+    scores_updating: bool = Field(
+        default=False, description="A dataset task's scores are still being stored."
+    )
+    scores_stale: bool = Field(
+        default=False, description="A dataset task's last score update failed."
+    )
 
 
 class SelfHostedReasoningRead(BaseModel):

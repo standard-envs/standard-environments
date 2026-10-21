@@ -29,7 +29,7 @@ from ge_api.services.comparison_reads import (
     register_comparisons,
 )
 from ge_api.services.sync_reads import authorization_epoch
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.identity import Role
 
 
@@ -272,6 +272,9 @@ async def test_source_before_initial_registration_cannot_publish_old_payload(
             await writer.commit()
             if task is not None:
                 assert await asyncio.wait_for(task, timeout=10)
+    # The worker's projector stores the committed write, as it does in production.
+    async with factory() as projector, projector.begin():
+        await drain_score_queue(projector)
     async with factory() as session, session.begin():
         row = await session.scalar(sa.select(ComparisonRead))
         assert row.document is None
@@ -310,6 +313,8 @@ async def test_source_commit_before_initial_registration_commit_is_detected(
                 .values(value=0.75)
             )
         await registration.commit()
+    async with factory() as projector, projector.begin():
+        await drain_score_queue(projector)
     assert await prepare_comparison_once(factory, AsyncMock(return_value=PRINCIPAL))
     async with factory() as session:
         row = await session.scalar(sa.select(ComparisonRead))
@@ -467,13 +472,19 @@ async def test_private_counter_schema_round_trip_matches_orm(isolated_engine):
     spec = importlib.util.spec_from_file_location("comparison_revision", path)
     revision = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(revision)
+    stored_path = path.with_name("20261021_stored_leaderboard_reads.py")
+    stored_spec = importlib.util.spec_from_file_location("stored_revision", stored_path)
+    stored = importlib.util.module_from_spec(stored_spec)
+    stored_spec.loader.exec_module(stored)
 
     def round_trip(connection):
-        """Downgrade and recreate only this unmerged revision on a private database."""
+        """Round-trip this revision inside the stored one, whose triggers use it."""
         with Operations.context(MigrationContext.configure(connection)):
+            stored.downgrade()
             revision.downgrade()
             assert not sa.inspect(connection).has_table("comparison_source_versions")
             revision.upgrade()
+            stored.upgrade()
         inspector = sa.inspect(connection)
         for name, selected in revision.SOURCES.items():
             actual_names = {column["name"] for column in inspector.get_columns(name)}

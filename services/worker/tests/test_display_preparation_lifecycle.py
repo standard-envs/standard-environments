@@ -5,7 +5,7 @@ import signal
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 
@@ -120,8 +120,11 @@ async def lifecycle(monkeypatch, tmp_path):
     state.comparison_consumer = AsyncMock(side_effect=prepare_comparison)
     state.score_started = asyncio.Event()
 
-    async def project_scores(_factory, stop):
-        """Hold the score projector until shutdown, as the real loop does."""
+    async def project_scores(_factory, stop, after=None):
+        """Wait for the start-up refresh, then drain until shutdown, as the real loop
+        does once it has queued every family."""
+        if after is not None:
+            await after
         state.score_started.set()
         await stop.wait()
 
@@ -235,7 +238,7 @@ async def test_score_projector_runs_on_the_control_queue_only(lifecycle, scope, 
         if starts:
             await asyncio.wait_for(lifecycle.score_started.wait(), 2)
             lifecycle.score_consumer.assert_awaited_once_with(
-                lifecycle.sessionmaker, lifecycle.stop
+                lifecycle.sessionmaker, lifecycle.stop, after=ANY
             )
         else:
             lifecycle.score_consumer.assert_not_called()
@@ -480,7 +483,8 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
 
 async def test_score_projection_waits_for_the_start_up_trace_refresh(lifecycle):
     """Each refreshed trace re-queues its family; draining only after the refresh
-    projects each family once instead of once per refreshed trial."""
+    projects each family once instead of once per refreshed trial. The projector
+    starts at once, so it can queue every family before it waits."""
     lifecycle.settings.serves = ["control"]
     release = asyncio.Event()
 
@@ -494,7 +498,8 @@ async def test_score_projection_waits_for_the_start_up_trace_refresh(lifecycle):
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
         await asyncio.sleep(0.05)
-        lifecycle.score_consumer.assert_not_called()
+        lifecycle.score_consumer.assert_called_once()
+        assert not lifecycle.score_started.is_set()
         release.set()
         await asyncio.wait_for(lifecycle.score_started.wait(), 2)
         lifecycle.signals[signal.SIGTERM]()

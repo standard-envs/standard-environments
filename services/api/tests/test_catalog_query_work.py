@@ -8,6 +8,7 @@ from test_dataset_reads_api import _member, _publication, _scored_run
 
 from ge_api.db.tables import CanonicalDatasetTask
 from ge_api.services.dataset_reads import list_publications
+from ge_api.testing import drain_score_queue
 
 
 def _plan_nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -53,6 +54,7 @@ async def test_publication_counts_do_not_rescan_jobs_per_publication(session, us
         """Retain the actual service query and its bound parameters."""
         statements.append((statement, parameters))
 
+    await drain_score_queue(session)
     sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
     try:
         listing = await list_publications(session, None, limit=10, offset=0)
@@ -98,16 +100,20 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
     await session.execute(
         sa.text("ANALYZE job_submissions, trials, canonical_dataset_tasks")
     )
-    statements = []
-
+    projected: list[tuple[str, Any]] = []
+    read: list[str] = []
     connection = await session.connection()
 
     def capture(_conn, _cursor, statement, parameters, _context, _many):
-        """Retain the service aggregation and its bound parameters."""
-        statements.append((statement, parameters))
+        """Retain the projector's attempt counting and the read's statements."""
+        if "regrade_job" in statement:
+            projected.append((statement, parameters))
+        read.append(statement)
 
     sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
     try:
+        await drain_score_queue(session)
+        read.clear()
         result = await dataset_leaderboard(
             session,
             None,
@@ -121,14 +127,17 @@ async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, user
     finally:
         sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
     assert result.total == 1
-    sql, parameters = statements[-1]
-    plan = (
-        await connection.exec_driver_sql(
-            "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
-        )
-    ).scalar_one()[0]["Plan"]
-    work = _scan_work(plan, "regrade_job")
-    assert work <= task_count * history_length, work
+    # Attempts are counted once, when stored; the read recounts nothing.
+    assert not any("regrade_job" in statement for statement in read)
+    assert projected
+    for sql, parameters in projected:
+        plan = (
+            await connection.exec_driver_sql(
+                "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
+            )
+        ).scalar_one()[0]["Plan"]
+        work = _scan_work(plan, "regrade_job")
+        assert work <= task_count * history_length, work
 
 
 async def test_current_task_pages_use_ordered_indexes(session, users):
@@ -268,6 +277,7 @@ async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
         """Retain the route's real aggregation for an execution-work budget."""
         statements.append((statement, parameters))
 
+    await drain_score_queue(session)
     sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
     try:
         for principal in (
@@ -305,3 +315,66 @@ async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
     for node in counts:
         input_rows = sum(child["Actual Rows"] for child in node.get("Plans", []))
         assert input_rows <= benchmark_count * 2, input_rows
+
+
+async def test_projection_orders_retry_roots_once_per_job(session, users):
+    """A job's first finish is read once, not once per trial it holds."""
+    from uuid import uuid4
+
+    from test_custom_benchmark_rounds_api import _trial
+    from test_score_projection import _family
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.score_projection import project_family
+
+    trial_count = 40
+    _benchmark, task, group = await _family(session)
+    job, first = await _trial(session, group, task, reward=1.0)
+    await session.execute(
+        sa.insert(Trial),
+        [
+            {
+                "trial_id": uuid4(),
+                "job_id": job.job_id,
+                "trial_name": f"same-job-{index}",
+                "task_id": task.task_id,
+                "task_name": first.task_name,
+                "agent_name": first.agent_name,
+                "model_name": first.model_name,
+                "model_provider": first.model_provider,
+                "submitted_by": first.submitted_by,
+                "credential_source": first.credential_source,
+                "harbor_payload": {},
+            }
+            for index in range(trial_count - 1)
+        ],
+    )
+    statements: list[tuple[str, Any]] = []
+    connection = await session.connection()
+
+    def capture(_conn, _cursor, statement, parameters, _context, _many):
+        """Retain the projector statements that order retry roots."""
+        if "agent_retry_root_order" in statement:
+            statements.append((statement, parameters))
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        await project_family(session, task.org, task.name)
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+    assert statements
+    for sql, parameters in statements:
+        plan = (
+            await connection.exec_driver_sql(
+                "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
+            )
+        ).scalar_one()[0]["Plan"]
+        [order] = [
+            node
+            for node in _plan_nodes(plan)
+            if node.get("Subplan Name") == "CTE agent_retry_root_order"
+        ]
+        produced = max(
+            node["Actual Rows"] * node["Actual Loops"] for node in _plan_nodes(order)
+        )
+        assert produced <= 2 * trial_count, produced

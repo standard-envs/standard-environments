@@ -511,7 +511,10 @@ evaluation-config digest and one attempt number; nothing is stored, so it writes
 `eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root
-job, because an agent retry job is not a member. The root is looked up in
+job, because an agent retry job is not a member. The trials, their roots and the
+errored ones come from stored outcomes (`eligible` and `ungraded`). Like the leaderboards, the
+page returns `scores_updating` and `scores_stale` for its run groups' tasks and shows them above
+the table. The root is looked up in
 `group_job_membership` (`services/run_group_membership.py`): each task's initial job in
 `run_group_jobs` plus every slot execution in `run_group_attempt_executions`. A slot
 replacement (a group Retry, automatic or by an operator, of a failed attempt) has no
@@ -785,9 +788,9 @@ from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` U
 parameters and query-cache identities. Create, rename, edit and duplicate operate
 on a settings snapshot; saving detects concurrent edits, and archived benchmarks
 are read-only. Group names share the benchmark name limit of 200 characters and
-are unique ignoring case so the dropdown is unambiguous. Serialized settings
-responses share the 8 MiB leaderboard response limit, checked before committing;
-a refusal rolls back the settings write. The initial Group 1 preserves the legacy task-source settings and
+are unique ignoring case so the dropdown is unambiguous. Settings responses, like
+leaderboard responses, have no size limit and a write is never refused on size (L3
+removed the 8 MiB check). The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
 Leaderboard, Analyze Metrics, GE Analyze and Task QA use this same saved-group
 catalog. Active group and partition preferences persist per user and benchmark;
@@ -960,14 +963,14 @@ identifies task rules, not a run. Group IDs and private evidence remain filtered
 The benchmark owner retains access to comparison snapshots after source deletion;
 peer admins still need a visible source reference. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
-Settings reads/writes share leaderboard admission, deadline and response limits;
-task choices use the same bounded SQL reads. Settings list group headers and counts,
+Settings reads/writes share leaderboard admission and its deadline;
+task choices use the same SQL reads. Settings list group headers and counts,
 loading tasks only for the saved source and the group requested with
 `source_group_id`. PUT rechecks that group against `source_version`. A deleted or
 unreadable saved source returns an explicit unavailable-source flag, empty current
 scores and readable historical revision choices. Archived benchmarks can navigate
-history without editing their settings. Capacity or deadline refusal is documented
-as 503; deadline responses include Retry-After: 1.
+history without editing their settings. A deadline refusal returns 503 with
+Retry-After: 1.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.
 Background score or settings errors retain the open editor, its edits and its version token.
@@ -981,27 +984,28 @@ member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
 Reads share public leaderboard admission: one request per principal, four per process,
 and a ten-second deadline including the queue and ownership read. A timeout returns
-503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
-8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
-read statement. The size aggregate is a materialized CTE, evaluated once per SQL
-statement rather than once per result row. An empty size probe returns immediately
-at that read snapshot.
-The comparison-group metadata reader accepts a caller-owned budget and previously
-loaded legacy settings; Task QA shares both across its inventory request, while
-standalone comparison-group reads retain their own request budget.
+503 with Retry-After: 1. Since 2026-10-21 (stored scores L3) private leaderboard,
+comparison-group and settings reads have no row, byte, membership-cell or response-size
+cap and never return the capacity 503. Eligibility, lineage and usage come from stored
+outcomes (`okf/architectures/run-outcome-classification.md`, Stored outcomes).
+`score_samples` in `leaderboard_scoring.py` counts rounds, means, coverage and per-task
+full marks in SQL; only Harbor's pass@k estimator runs in Python. Task QA keeps its own
+read budget (`leaderboard_budget.py`). The comparison-group metadata reader accepts
+previously loaded legacy settings, which Task QA shares across its inventory request.
 Exact task/version and namespace/name matching use separate keyed joins over JSON
 membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
 Legacy wildcard family resolution also uses one bounded JSON parameter.
-Snapshot reconstruction and scoring each allow at most 250,000
-actual reconstructed membership cells, independent of later benchmark growth. Serialization stays inside admission and responses cap at 8 MiB.
-Exceeding capacity returns 503 without Retry-After, never partial rankings; individual
-Run scores remain available. These limits apply to every private execution lane.
+Serialization stays inside admission. Saved comparisons filter, partition and count
+their evidence in SQL too, with the exclusion reasons in this precedence: run group,
+task family, version range, harness, harness version. A missing run, harness or version
+fails its boundary, and Task QA matches its choices with the same `classify_executions`.
+These rules apply to every private execution lane.
 Cross-launch sample ranking is opt-in; public leaderboard
 and Run scores queries do not compute that extra ordering window.
 Private scores, previews and comparison-group choices keep score-only eligible-trial
-reads. After scoring, a bounded query reads only the displayed page's included roots
-and their agent receipts, using the same shared retry traversal and unambiguous
-same-task receipt matching as public leaderboards and Run scores. Shared predecessor
+reads. After scoring, one query reads the stored `usage` of the displayed page's included
+roots; the projector wrote it from the root's agent receipts, using the same shared retry
+traversal and unambiguous same-task receipt matching as public leaderboards and Run scores. Shared predecessor
 receipts count once within a row; each attempt's complete lineage still controls its
 coverage. Known one-sided token counts remain in partial totals.
 Model, harness/version, reasoning, sampling, quantization, load settings and other

@@ -3,11 +3,14 @@ live readers' own eligibility, lineage and outcome expressions so the two agree.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
+import functools
 import hashlib
+import importlib.util
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,6 +20,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
@@ -32,8 +36,8 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
-from ge_api.services import metric_registry, trace_metrics, trace_tool_metrics
-from ge_api.services.dataset_leaderboard import RoundScope, eligible_round_trials
+from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
+from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.metric_registry import (
     CriterionInput,
     RewardInput,
@@ -41,7 +45,10 @@ from ge_api.services.metric_registry import (
     extract_metrics,
 )
 from ge_api.services.results import GATEWAY_USAGE_KEY
-from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
+from ge_api.services.retained_metrics import (
+    RETAINED_METRIC_FIELDS,
+    RETAINED_METRIC_LABELS,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import best_reward_summary
@@ -59,20 +66,61 @@ logger = logging.getLogger(__name__)
 
 #: A leased family returns to the queue after this long if its worker died mid-run.
 LEASE_SECONDS = 300
-#: The projector, registry, tool-table and trace-freshness sources plus the gateway
-#: payload key, hashed: a deploy that changes any of them re-projects every family.
-PROJECTION_VERSION = hashlib.sha256(
-    b"".join(
-        Path(path).read_bytes()
-        for path in (
-            __file__,
-            metric_registry.__file__,
-            trace_tool_metrics.__file__,
-            trace_metrics.__file__,
-        )
-    )
-    + GATEWAY_USAGE_KEY.encode()
-).hexdigest()[:16]
+
+
+def _module_path(name: str) -> Path | None:
+    """The source file of module `name`, or None when it is not a module (a name
+    imported from one) or has no Python source."""
+    try:
+        spec = importlib.util.find_spec(name)
+    except (ImportError, ValueError):
+        return None
+    origin = spec.origin if spec else None
+    return Path(origin) if origin and origin.endswith(".py") else None
+
+
+def _projection_sources(root: Path) -> tuple[Path, ...]:
+    """This module's source and every `ge_api` or `ge_core` module it imports,
+    followed through their imports, so a helper reached only indirectly still counts."""
+    found: set[Path] = set()
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        if path in found:
+            continue
+        found.add(path)
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
+            else:
+                continue
+            pending.extend(
+                module
+                for name in names
+                if name.split(".")[0] in ("ge_api", "ge_core")
+                and (module := _module_path(name)) is not None
+            )
+    return tuple(sorted(found))
+
+
+@functools.cache
+def projection_sources() -> tuple[Path, ...]:
+    """Every app source the projection reads, found from its imports, so a deploy that
+    changes any of them re-projects every family; parsed once, on first use."""
+    return _projection_sources(Path(__file__))
+
+
+@functools.cache
+def projection_version() -> str:
+    """Those sources plus the gateway payload key, hashed: the stored version."""
+    return hashlib.sha256(
+        b"".join(path.read_bytes() for path in projection_sources())
+        + GATEWAY_USAGE_KEY.encode()
+    ).hexdigest()[:16]
+
+
 #: Failures before a family stops retrying and waits for its next source change.
 MAX_ATTEMPTS = 5
 
@@ -130,11 +178,6 @@ def _family_scope(org: str, name: str) -> RoundScope:
     )
 
 
-def _uuids(ids: Iterable[UUID]) -> Any:
-    """One array parameter for any number of ids (asyncpg binds at most 32767)."""
-    return sa.literal(list(ids), sa.ARRAY(sa.Uuid))
-
-
 def _has_reward(status: str) -> sa.ColumnElement[bool]:
     """Whether the selected trial has any reward dimension in `status`."""
     return (
@@ -163,12 +206,34 @@ def _grade_status(rewards: Sequence[Any]) -> str:
     return str(primary[0].status) if primary else "missing"
 
 
+async def _round_trials(
+    session: AsyncSession, org: str, name: str, *, ungraded: bool
+) -> dict[UUID, Any]:
+    """The family's eligible trials, or its unpositioned errors, rebuilt from source."""
+    statement = sa.select(
+        compute_round_trials(
+            _family_scope(org, name), ungraded=ungraded, include_sample_order=True
+        )
+    )
+    # Its lineage CTEs have no index; under a stale low row estimate (a new big family)
+    # nested loops rescan them per row and never finish, so a family read hash-joins.
+    previous = await session.scalar(
+        sa.select(sa.func.current_setting("enable_nestloop"))
+    )
+    await session.execute(sa.select(sa.func.set_config("enable_nestloop", "off", True)))
+    rows = (await session.execute(statement)).all()
+    await session.execute(
+        sa.select(sa.func.set_config("enable_nestloop", previous, True))
+    )
+    return {row.trial_id: row for row in rows}
+
+
 async def _metric_values(
     session: AsyncSession, trials: Sequence[Any], rewards: dict[UUID, list[Any]]
 ) -> dict[tuple[UUID, str], dict[str, Any]]:
     """Every registry metric each trial has a value for, from its own stored facts;
     trace projections stream through one at a time so a family never sits in memory."""
-    ids = _uuids(t.trial_id for t in trials)
+    ids = uuid_array(t.trial_id for t in trials)
     criteria: dict[UUID, list[CriterionInput]] = {}
     for row in await session.execute(
         sa.select(
@@ -195,7 +260,7 @@ async def _metric_values(
         row.job_id: row.n
         for row in await session.execute(
             sa.select(Trial.job_id, sa.func.count().label("n"))
-            .where(Trial.job_id == sa.any_(_uuids({t.job_id for t in trials})))
+            .where(Trial.job_id == sa.any_(uuid_array({t.job_id for t in trials})))
             .group_by(Trial.job_id)
         )
     }
@@ -257,13 +322,10 @@ async def compute_family(
     session: AsyncSession, org: str, name: str
 ) -> FamilyProjection:
     """Recompute one family's rows from source tables without writing anything."""
-    eligible_cte = eligible_round_trials(
-        _family_scope(org, name), include_sample_order=True
+    eligible, ungraded = (
+        await _round_trials(session, org, name, ungraded=False),
+        await _round_trials(session, org, name, ungraded=True),
     )
-    eligible = {
-        row.trial_id: row
-        for row in (await session.execute(sa.select(eligible_cte))).all()
-    }
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     trials = (
         await session.execute(
@@ -314,7 +376,7 @@ async def compute_family(
                     TrialReward.dimension,
                     TrialReward.value,
                     TrialReward.status,
-                ).where(TrialReward.trial_id == sa.any_(_uuids(trial_ids)))
+                ).where(TrialReward.trial_id == sa.any_(uuid_array(trial_ids)))
             )
         ).all():
             rewards[row.trial_id].append(row)
@@ -330,7 +392,8 @@ async def compute_family(
                 JobSubmission.kind == HARBOR_RUN_KIND,
                 sa.or_(
                     JobSubmission.task_id.in_(family_tasks),
-                    JobSubmission.job_id == sa.any_(_uuids({t.job_id for t in trials})),
+                    JobSubmission.job_id
+                    == sa.any_(uuid_array({t.job_id for t in trials})),
                 ),
             )
         )
@@ -349,7 +412,8 @@ async def compute_family(
             ),
             None,
         )
-        ranked = eligible.get(trial.trial_id)
+        # Order, root and run metrics are lineage facts both sets carry alike.
+        ranked = eligible.get(trial.trial_id) or ungraded.get(trial.trial_id)
         root = _root(trial.trial_id, parents)
         runtime = trial.runtime_seconds
         outcomes[trial.trial_id] = {
@@ -362,7 +426,8 @@ async def compute_family(
             "task_digest": trial.task_digest,
             "root_trial_id": ranked.root_trial_id if ranked is not None else root,
             "authoritative": bool(trial.authoritative),
-            "eligible": ranked is not None,
+            "eligible": trial.trial_id in eligible,
+            "ungraded": trial.trial_id in ungraded,
             "outcome_class": trial.outcome_class,
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
@@ -386,7 +451,7 @@ async def compute_family(
                 f"retained_{field}": (
                     (ranked.retained_metrics or {}).get(field) if ranked else None
                 )
-                for field in RETAINED_METRIC_FIELDS
+                for field in (*RETAINED_METRIC_FIELDS, *RETAINED_METRIC_LABELS)
             },
         }
         # A regrade's trial is a grade even without a reward: stored, not counted.
@@ -398,12 +463,18 @@ async def compute_family(
                 "reward": score,
                 "status": _grade_status(trial_rewards),
                 "submitted_at": trial.submitted_at,
-                "counted": ranked is not None,
+                "counted": trial.trial_id in eligible,
             }
+    # Usage is read once per scored run here, so leaderboards never rebuild receipts.
+    usage = await usage_by_root(
+        session, {row.root_trial_id for row in eligible.values()}
+    )
+    for trial_id, outcome in outcomes.items():
+        outcome["usage"] = usage.get(trial_id)
     # The run list's own best-reward rule, so the stored value matches its column.
     summary = best_reward_summary(
         sa.select(JobSubmission.job_id).where(
-            JobSubmission.job_id == sa.any_(_uuids(job.job_id for job in jobs))
+            JobSubmission.job_id == sa.any_(uuid_array(job.job_id for job in jobs))
         )
     )
     best: dict[UUID, float | None] = {
@@ -457,7 +528,7 @@ async def project_family(
         sa.delete(TrialMetricValue).where(
             sa.or_(
                 TrialMetricValue.trial_id.in_(stored),
-                TrialMetricValue.trial_id == sa.any_(_uuids(projection.outcomes)),
+                TrialMetricValue.trial_id == sa.any_(uuid_array(projection.outcomes)),
             )
         )
     )
@@ -465,7 +536,7 @@ async def project_family(
         sa.delete(TrialGrade).where(
             sa.or_(
                 TrialGrade.grade_trial_id.in_(stored),
-                TrialGrade.grade_trial_id == sa.any_(_uuids(projection.grades)),
+                TrialGrade.grade_trial_id == sa.any_(uuid_array(projection.grades)),
             )
         )
     )
@@ -474,7 +545,7 @@ async def project_family(
         sa.delete(TrialOutcome).where(
             sa.or_(
                 sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name),
-                TrialOutcome.trial_id == sa.any_(_uuids(projection.outcomes)),
+                TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
             )
         )
     )
@@ -600,15 +671,15 @@ async def requeue_on_new_projection(
             .where(ProjectionVersion.name == "score")
             .with_for_update()
         )
-        if stored == PROJECTION_VERSION:
+        if stored == projection_version():
             return False
         queued = await requeue_families(session)
         await session.execute(
             insert(ProjectionVersion)
-            .values(name="score", version=PROJECTION_VERSION)
+            .values(name="score", version=projection_version())
             .on_conflict_do_update(
                 index_elements=[ProjectionVersion.name],
-                set_={"version": PROJECTION_VERSION},
+                set_={"version": projection_version()},
             )
         )
     logger.info("score projection version changed; requeued_families=%s", queued)
@@ -616,11 +687,20 @@ async def requeue_on_new_projection(
 
 
 async def run_score_projection(
-    sessions: async_sessionmaker[AsyncSession], stop: asyncio.Event
+    sessions: async_sessionmaker[AsyncSession],
+    stop: asyncio.Event,
+    after: Awaitable[object] | None = None,
 ) -> None:
-    """Drain the refresh queue until stopped, polling each second when it is empty;
-    first re-queue every family when this code projects differently."""
+    """Re-queue every family when this code projects differently, wait for `after`
+    (the start-up trace refresh), then drain the queue until stopped."""
     versioned = False
+    with contextlib.suppress(Exception):
+        # Queued first, so pages say "updating" while `after` runs; drained once after.
+        await requeue_on_new_projection(sessions)
+        versioned = True
+    if after is not None:
+        with contextlib.suppress(Exception):
+            await after
     while not stop.is_set():
         try:
             if not versioned:
@@ -713,7 +793,7 @@ async def projection_differences(
             for row in await session.scalars(
                 sa.select(TrialGrade).where(
                     TrialGrade.grade_trial_id
-                    == sa.any_(_uuids([*outcomes, *expected.outcomes]))
+                    == sa.any_(uuid_array([*outcomes, *expected.outcomes]))
                 )
             )
         }
@@ -732,7 +812,7 @@ async def projection_differences(
             for row in await session.scalars(
                 sa.select(TrialMetricValue).where(
                     TrialMetricValue.trial_id
-                    == sa.any_(_uuids([*outcomes, *expected.outcomes]))
+                    == sa.any_(uuid_array([*outcomes, *expected.outcomes]))
                 )
             )
         }

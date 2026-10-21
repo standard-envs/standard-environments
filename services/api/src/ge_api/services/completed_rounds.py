@@ -100,6 +100,10 @@ async def _register_dataset(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"round-registry:{dataset_id}"},
     )
+    # Review finding (PR 1140: the sweep reads outcomes a queued projection replaces)
+    # stands: rows track current coverage in place, so the next sweep marks a round that
+    # lost it incomplete or bumps its revision, as after a regrade. Waiting on the queue
+    # would freeze a dataset's registry while any family stays failed.
     eligible = eligible_round_trials(community_scope(dataset_id))
     complete = await session.execute(
         sa.select(

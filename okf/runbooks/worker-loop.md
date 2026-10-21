@@ -1130,8 +1130,22 @@ deploy fills the tables (measured read-only on Cloud SQL: 21 families, 695 trial
 `ge-ingest score-projection-check [--family ORG/NAME]` compares every stored field with
 a fresh projection and skips families still queued; it exits 1 on any difference or any
 skipped family, so a reader switch waits until the queue has drained. A `--family` that
-names no task is refused with exit 2 rather than reported clean. No page
-reads these tables yet; readers move to them in later layers, each after a clean check.
+names no task is refused with exit 2 rather than reported clean. The runs table, every
+leaderboard and the `round-registry` sweep read these tables; the sweep stays a sweep
+because round membership also turns on visibility inputs (task publicity, `owner_only`,
+drafts, skill2env approval) that queue no family. The 2026-10-21 migration added
+`ungraded` and `usage`, and queues nothing itself: an old worker still running between
+Migrate and Deploy would drain such a queue with its old projection. The new projector's
+`projection_version()` hash differs (next paragraph), so `requeue_on_new_projection`
+re-queues every family when it starts and the columns fill then. The same change reads each
+retry root job's first finish once per job instead of once per trial. A 5,000-trial job's
+projection test went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600
+joined rows to 40. The family read turns off nested loops for its own two statements
+(`enable_nestloop`, restored after): its lineage CTEs have no index, and when the
+statistics still say a table is near empty (a big new family before autovacuum analyzes)
+the planner nested those CTE scans and the 5,000-trial projection never finished. Under
+those statistics the runs-page 5,000-trial test now passes in 3.2 s, and
+`test_a_large_new_family_projects_under_stale_planner_statistics` (setup included) in 18 s.
 
 The same pass writes `trial_metric_values` (2026-10-20, one row per trial and metric
 key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.
@@ -1145,9 +1159,13 @@ prints `unknown_tool harness=… name=… trials=N` for every tool name in a sto
 the listing is a data gap and does not change the exit code. The migration does not
 seed the queue: it runs before the deploy replaces the worker, so the old worker would
 drain the seed without writing values. Instead `projection_versions` records
-`PROJECTION_VERSION`, a hash of `score_projection.py`, `metric_registry.py` and
-`trace_tool_metrics.py`; when the control worker's projector starts with a different
-hash it re-queues every run family once (`requeue_on_new_projection`) and records its
+`projection_version()`, a hash of `projection_sources()`: `score_projection.py` and every
+`ge_api` or `ge_core` module it imports, followed through their imports (PR 1140; it was a
+fixed list that missed `leaderboard_usage.py`, `agent_receipts.py` and ge_core's
+`trajectory_metrics.py`, which shape stored usage). Parsing those ~300 files takes about
+half a second, so both are cached functions the projector and the check call, not
+import-time constants. Over-including only costs one extra re-projection. When the control worker's
+projector starts with a different hash it re-queues every run family once (`requeue_on_new_projection`) and records its
 own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
 after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
 control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
@@ -1155,8 +1173,9 @@ saved trace that is stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a
 that never saved is left to cold reads and the backfill CLI) through the same
 saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
 and the score projector starts draining only after that pass, so each family re-projects
-once. `PROJECTION_VERSION` also hashes `trace_metrics.py`, whose freshness rules decide
-which traces count.
+once. The projector queues its version re-queue before it waits on that pass, so pages
+read "updating" through it instead of showing new columns' defaults as current (PR 1140). `trace_metrics.py`, whose freshness rules decide which traces count, is among
+those sources.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

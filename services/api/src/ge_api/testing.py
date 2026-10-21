@@ -768,6 +768,48 @@ async def published_corpus_images(session: AsyncSession) -> None:
     await session.flush()
 
 
+@contextmanager
+def statement_log(session: AsyncSession) -> Iterator[list[str]]:
+    """Every SQL statement the test's connection runs inside the block, in order."""
+    statements: list[str] = []
+    engine = session.bind.engine.sync_engine
+
+    def record(_conn, _cursor, statement, _params, _context, _many) -> None:
+        """Append one statement's text."""
+        statements.append(statement)
+
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+
+def status_read_first(statements: Sequence[str]) -> bool:
+    """Whether a page read its projection status before its first stored outcome."""
+    status = next(i for i, s in enumerate(statements) if "score_refresh_state" in s)
+    scores = next(i for i, s in enumerate(statements) if "trial_outcomes" in s)
+    return status < scores
+
+
+async def drain_score_queue(session: AsyncSession) -> None:
+    """Project every queued task family and clear the queue, as the worker does."""
+    from ge_api.db.tables import ScoreRefreshQueue
+    from ge_api.services.score_projection import project_family
+
+    families = (
+        await session.execute(
+            sa.select(
+                ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name
+            ).distinct()
+        )
+    ).all()
+    for org, name in families:
+        await project_family(session, org, name)
+    if families:
+        await session.execute(sa.delete(ScoreRefreshQueue))
+
+
 @pytest.fixture
 def api_app(
     session: AsyncSession, bundle_storage, published_corpus_images, tmp_path: Path
@@ -799,6 +841,14 @@ def api_app(
         # A request begins on a fresh session in production, with earlier work
         # committed: what the test set up is written before the route runs.
         await session.flush()
+        # The worker projects queued families within seconds; a test that reads a
+        # still-queued state sets `session.info["score_projector"] = False`.
+        if session.info.get("score_projector", True):
+            fresh = not session.in_transaction()
+            await drain_score_queue(session)
+            # Close the transaction the drain opened, so the route starts without one.
+            if fresh:
+                await session.commit()
         yield SuiteSession(session)  # type: ignore[misc]
         # Production commits when the route succeeds, so its edits are written.
         await session.flush()

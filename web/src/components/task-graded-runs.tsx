@@ -12,6 +12,7 @@ import {
 } from "@/data/runs-client";
 import { useTaskRunBatch } from "@/data/runs-hooks";
 import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
+import { ScoresStatus } from "@/components/scores-status";
 
 const GRADED_RUN_PAGE_SIZE = 20;
 const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
@@ -219,8 +220,7 @@ export function TaskRunExpansion({
   return (
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
       <h3 className="section-label">completed graded runs</h3>
-      {stale ? <p role="status" className="text-warn">Scores may be stale: their last update failed.</p>
-        : updating ? <p role="status" className="text-faint">Scores are still updating.</p> : null}
+      <ScoresStatus updating={updating} stale={stale} />
       <FourRowScroll
         viewportRef={viewport}
         label={`Graded runs for task ${taskId}`}

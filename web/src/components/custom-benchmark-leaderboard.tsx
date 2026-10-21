@@ -10,6 +10,7 @@ import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderbo
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
+import { ScoresStatus } from "@/components/scores-status";
 
 /** Show the model and its uniform or mixed execution-setting labels. */
 function modelLabel(configuration: BenchmarkLeaderboardRow["configuration"]) {
@@ -121,6 +122,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
         {" "}Tokens, completion time and cost are means per complete round, so rows with more rounds compare evenly.
         {" "}Pass@k estimates the chance of a full-mark score (≥ 1) in k attempts; fractional grades remain unchanged in the mean.
       </p>
+      <ScoresStatus updating={data.scores_updating ?? false} stale={data.scores_stale ?? false} />
       {data.unresolved_group_ids.length > 0 ? (
         <details className="text-sm text-muted">
           <summary>{data.unresolved_group_ids.length} historical runs have no verifiable full benchmark revision and are excluded.</summary>

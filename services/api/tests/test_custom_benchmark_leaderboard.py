@@ -1,6 +1,7 @@
 """Overall private scores preserve membership, configuration and attempt lineage."""
 
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -24,7 +25,12 @@ from ge_api.services.run_groups import (
     custom_benchmark_digest,
     retain_benchmark_snapshot,
 )
-from ge_api.testing import as_user
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    status_read_first,
+)
 
 
 async def _launch(session, benchmark, tasks, full):
@@ -329,6 +335,41 @@ async def test_legacy_draft_override_retains_full_revision(client, session, user
     assert row["mean_score"] == pytest.approx(0.6)
 
 
+async def test_retained_wildcard_of_a_deleted_task_reads_as_empty(
+    client, session, users
+):
+    """A retained legacy `*` member whose task was deleted matches no samples, so its
+    revision reads as an empty page instead of failing."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    deleted = str(uuid4())
+    group.benchmark_snapshot_digest = await retain_benchmark_snapshot(
+        session, benchmark.benchmark_id, {deleted: "*"}
+    )
+    await _trial(session, group, tasks[0], reward=0.5)
+    await session.flush()
+    response = await _read(client, benchmark, revision=snapshot_digest({deleted: "*"}))
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
+async def test_a_wildcard_revision_past_the_bind_limit_still_reads(
+    client, session, users
+):
+    """Legacy `*` members are looked up through one array bind, so a revision with more
+    than asyncpg's 32,767 parameters still reads instead of failing to bind."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    members = {str(uuid4()): "*" for _ in range(32_768)}
+    group.benchmark_snapshot_digest = await retain_benchmark_snapshot(
+        session, benchmark.benchmark_id, members
+    )
+    await session.flush()
+    response = await _read(client, benchmark, revision=snapshot_digest(members))
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
 async def test_equal_means_tie_despite_float_representation(client, session, users):
     """Equivalent decimal means keep one rank even across different round counts."""
     benchmark, tasks = await _benchmark(session, 1)
@@ -448,10 +489,11 @@ async def test_private_leaderboard_deadline_includes_ownership_and_queue(
     "bound",
     ["MAX_READ_ROWS", "MAX_READ_BYTES", "MAX_AGGREGATION_CELLS", "MAX_RESPONSE_BYTES"],
 )
-async def test_capacity_limits_refuse_instead_of_truncating(
+async def test_leaderboard_has_no_capacity_limit(
     client, session, users, monkeypatch, bound
 ):
-    """Every synchronous workload boundary returns an explicit capacity failure."""
+    """The leaderboard reads stored outcomes with no row, byte or cell cap; the
+    bounds that remain belong to task QA alone."""
     from ge_api import leaderboard_budget
 
     benchmark, tasks = await _benchmark(session, 1)
@@ -459,15 +501,14 @@ async def test_capacity_limits_refuse_instead_of_truncating(
     await _trial(session, group, tasks[0])
     monkeypatch.setattr(leaderboard_budget, bound, 0)
     response = await _read(client, benchmark)
-    assert response.status_code == 503
-    assert "capacity" in response.json()["detail"]
-    assert "retry-after" not in response.headers
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 1
 
 
-async def test_historical_snapshot_cells_are_cumulative(
+async def test_many_historical_snapshots_still_score(
     client, session, users, monkeypatch
 ):
-    """Small current membership cannot hide expensive repeated historical snapshots."""
+    """Repeated historical snapshots no longer count against an aggregation cap."""
     from ge_api import leaderboard_budget
 
     benchmark, tasks = await _benchmark(session, 2)
@@ -480,8 +521,10 @@ async def test_historical_snapshot_cells_are_cumulative(
     )
     monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 3)
     response = await _read(client, benchmark)
-    assert response.status_code == 503
-    assert "capacity" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    revisions = response.json()["revisions"]
+    shown = [(revision["task_count"], revision["current"]) for revision in revisions]
+    assert shown == [(0, True), (2, False)]
 
 
 async def test_small_retained_revisions_survive_current_membership_growth(
@@ -599,3 +642,16 @@ async def test_private_unconfigured_failures_do_not_leak_through_rounds(
     ]
     assert peer.json()["unattributed_failures"] == []
     assert peer.json()["total"] == 0
+
+
+async def test_leaderboard_reads_its_status_before_its_scores(client, session, users):
+    """A projection that commits mid-read leaves the page saying "updating", never
+    calling replaced scores current: the status is read before any stored outcome."""
+    session.info["score_projector"] = False
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0], reward=0.5)
+    await drain_score_queue(session)
+    with statement_log(session) as statements:
+        assert (await _read(client, benchmark)).status_code == 200
+    assert status_read_first(statements)

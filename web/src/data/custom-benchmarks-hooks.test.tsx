@@ -3,8 +3,13 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import * as roundsApi from "./custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
-import { useTaxonomyRegistry } from "./custom-benchmarks-hooks";
+import {
+  customBenchmarkKeys,
+  useCustomBenchmarkRounds,
+  useTaxonomyRegistry,
+} from "./custom-benchmarks-hooks";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -31,4 +36,36 @@ it("lets the taxonomy registry go stale so a later deploy's registry is read", a
   vi.setSystemTime(Date.now() + 60 * 60_000);
   renderHook(() => useTaxonomyRegistry(), { wrapper: Wrapper });
   await waitFor(() => expect(fetchRegistry).toHaveBeenCalledTimes(2));
+});
+
+// Code review, PR 1140: rounds read while their projection was queued said "updating"
+// and stopped polling, so the banner and the old scores stayed until a reload.
+it.each([
+  [true, 10_000],
+  [false, false],
+])("rereads rounds while their scores are updating (%s)", async (updating, expected) => {
+  vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockResolvedValue({
+    items: [],
+    total: 0,
+    unattributedFailures: new Map(),
+    scoresUpdating: updating,
+    scoresStale: false,
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Render the hook against this test's query client. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  const mounted = renderHook(() => useCustomBenchmarkRounds("dev-contributor", "b-1"), {
+    wrapper: Wrapper,
+  });
+  await waitFor(() => expect(mounted.result.current.data).toBeDefined());
+  const query = client
+    .getQueryCache()
+    .find({ queryKey: customBenchmarkKeys.rounds("dev-contributor", "b-1") });
+  const options = query?.options as unknown as {
+    refetchInterval: (current: unknown) => number | false;
+  };
+  expect(options.refetchInterval(query)).toBe(expected);
+  mounted.unmount();
 });

@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import leaderboard_admission, leaderboard_budget
+from ge_api import leaderboard_admission
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
@@ -25,7 +25,6 @@ from ge_api.deps import (
     DbSession,
     LiveRelays,
 )
-from ge_api.leaderboard_budget import LeaderboardCapacityExceeded, capacity_error
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
@@ -427,6 +426,8 @@ async def list_benchmark_rounds(
         offset=offset,
         benchmark_id=benchmark_id,
         unattributed_failures=rounds.unattributed,
+        scores_updating=rounds.updating,
+        scores_stale=rounds.stale,
     )
 
 
@@ -531,11 +532,13 @@ async def append_benchmark_tasks(
 
 
 def leaderboard_response(page: BaseModel) -> Response:
-    """Serialize bounded leaderboard results while still inside admission."""
-    content = page.model_dump_json().encode()
-    if len(content) > leaderboard_budget.MAX_RESPONSE_BYTES:
-        raise capacity_error()
-    return Response(content=content, media_type="application/json")
+    """Serialize leaderboard results while still inside admission."""
+    # No response-size cap: the plan removed it (L3) for want of a recorded incident.
+    # Rows page to settings.max_page_size, scoring aggregates in SQL, and each read
+    # holds a per-principal admission slot under DEADLINE_SECONDS.
+    return Response(
+        content=page.model_dump_json().encode(), media_type="application/json"
+    )
 
 
 @router.get(
@@ -543,7 +546,7 @@ def leaderboard_response(page: BaseModel) -> Response:
     response_model=BenchmarkLeaderboardPage,
     responses={
         **_ERRORS,
-        503: {"description": "Leaderboard query deadline or capacity exceeded"},
+        503: {"description": "Leaderboard query deadline exceeded"},
     },
 )
 async def read_benchmark_leaderboard(
@@ -576,8 +579,6 @@ async def read_benchmark_leaderboard(
                     offset=offset,
                 )
                 return leaderboard_response(page)
-    except LeaderboardCapacityExceeded as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     except BenchmarkRevisionNotFound as exc:
@@ -595,7 +596,7 @@ async def read_benchmark_leaderboard(
     response_model=BenchmarkLeaderboardSettings,
     responses={
         **_ERRORS,
-        503: {"description": "Leaderboard settings deadline or capacity exceeded"},
+        503: {"description": "Leaderboard settings deadline exceeded"},
     },
 )
 async def read_leaderboard_settings(
@@ -621,8 +622,6 @@ async def read_leaderboard_settings(
                 )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    except LeaderboardCapacityExceeded as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(
             503,
@@ -636,7 +635,7 @@ async def read_leaderboard_settings(
     response_model=BenchmarkLeaderboardSettings,
     responses={
         **_ERRORS,
-        503: {"description": "Leaderboard settings deadline or capacity exceeded"},
+        503: {"description": "Leaderboard settings deadline exceeded"},
     },
 )
 async def update_leaderboard_settings(
@@ -668,8 +667,6 @@ async def update_leaderboard_settings(
         raise http_error(exc) from exc
     except RunGroupRefused as exc:
         raise HTTPException(409, detail=str(exc)) from exc
-    except LeaderboardCapacityExceeded as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(
             503,
@@ -797,8 +794,6 @@ async def comparison_group_operation(
         raise http_error(exc) from exc
     except BenchmarkRevisionNotFound as exc:
         raise HTTPException(404, detail=str(exc)) from exc
-    except LeaderboardCapacityExceeded as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
     except TimeoutError as exc:
         raise HTTPException(
             503,

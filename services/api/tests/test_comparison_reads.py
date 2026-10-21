@@ -30,7 +30,7 @@ from ge_api.services.comparison_reads import (
     renew_comparisons,
 )
 from ge_api.services.sync_reads import authorization_epoch
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.identity import Principal, Role
 
 pytestmark = pytest.mark.usefixtures("sync_enabled")
@@ -44,6 +44,7 @@ async def _seed(session):
     benchmark, tasks = await _benchmark(session, 1)
     group = await _launch(session, benchmark, tasks, tasks)
     job, trial = await _trial(session, group, tasks[0], reward=0.25)
+    await drain_score_queue(session)
     return benchmark, tasks[0], group, job, trial
 
 

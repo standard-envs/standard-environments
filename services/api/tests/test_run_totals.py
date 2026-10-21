@@ -16,7 +16,7 @@ from test_score_projection import _regrade
 from ge_api.db.tables import ScoreRefreshQueue, ScoreRefreshState
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.score_projection import project_family
-from ge_api.testing import as_user
+from ge_api.testing import as_user, statement_log, status_read_first
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -139,10 +139,13 @@ async def test_a_regraded_run_is_listed_once_with_its_grade_count(
 
 async def test_queued_and_failed_families_are_flagged(client, session, users):
     """Totals still being stored say so, and so do totals whose update failed."""
+    session.info["score_projector"] = False
     task, group = await _public_family(session)
     await _trial(session, group, task, reward=1.0)
     await _project(session, task)
-    assert (await _page(client, task, OWNER, 20))["scores_updating"] is False
+    with statement_log(session) as statements:
+        assert (await _page(client, task, OWNER, 20))["scores_updating"] is False
+    assert status_read_first(statements)
 
     session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()

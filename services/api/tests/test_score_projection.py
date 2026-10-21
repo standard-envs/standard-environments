@@ -2,8 +2,10 @@
 from projector failures."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 
@@ -13,12 +15,17 @@ from ge_api.db.tables import (
     JobSubmission,
     ScoreRefreshQueue,
     ScoreRefreshState,
+    Trial,
     TrialGrade,
     TrialOutcome,
     TrialReward,
 )
 from ge_api.services import score_projection
-from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
+from ge_api.services.retained_metrics import (
+    RETAINED_METRIC_FIELDS,
+    RETAINED_METRIC_LABELS,
+    retained_metric_columns,
+)
 from ge_api.services.score_projection import (
     MAX_ATTEMPTS,
     project_family,
@@ -26,7 +33,8 @@ from ge_api.services.score_projection import (
     projection_differences,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
-from ge_core.models.trial import RewardStatus
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.runner import RunStatus
 
 
@@ -350,7 +358,63 @@ def test_stored_retained_columns_are_the_aggregated_fields():
         for column in TrialOutcome.__table__.columns
         if column.name.startswith("retained_")
     ]
-    assert stored == list(RETAINED_METRIC_FIELDS)
+    assert stored == [*RETAINED_METRIC_FIELDS, *RETAINED_METRIC_LABELS]
+
+
+def test_every_aggregated_retained_column_is_stored():
+    """Each column a round aggregates from a lineage's retained metrics, labels
+    included, has a stored column, so the stored reader can rebuild that object."""
+    lineage = sa.table(
+        "lineage",
+        sa.column("retained_metrics", JSONB),
+        sa.column("cost_usd", sa.Float),
+    )
+    aggregated = {column.name for column in retained_metric_columns(lineage)}
+    stored = {c.name for c in TrialOutcome.__table__.columns}
+    assert aggregated <= stored
+
+
+def test_stored_pricing_basis_lists_each_basis_in_a_fixed_order():
+    """A lineage with several pricing bases stores them sorted, so re-projecting an
+    unchanged family writes the same label and the projection check stays clean."""
+    from sqlalchemy.dialects import postgresql
+
+    lineage = sa.table(
+        "lineage",
+        sa.column("retained_metrics", JSONB),
+        sa.column("cost_usd", sa.Float),
+    )
+    basis = next(
+        column
+        for column in retained_metric_columns(lineage)
+        if column.name == "retained_pricing_basis"
+    )
+    sql = str(basis.compile(dialect=postgresql.dialect()))
+    assert "string_agg(DISTINCT" in sql and " ORDER BY " in sql
+
+
+async def test_retained_labels_survive_projection(session, users):
+    """Recorded job-cost authority and pricing provenance are stored with the totals."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=1.0)
+    trial.cost_usd = 1.5
+    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        RETAINED_METRICS_KEY: {
+            "total_trajectories": 1,
+            "known_cost_usd": 1.5,
+            "cost_usd_covered_trajectories": 1,
+            "recorded_cost_scope": "job",
+            "pricing_basis": "catalog rates",
+        },
+    }
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    outcome = await _outcome(session, trial)
+    assert outcome.retained_recorded_cost_scope == "job"
+    assert outcome.retained_pricing_basis == "catalog rates"
+    assert outcome.retained_missing_trajectory_inventory is False
 
 
 async def test_purged_job_is_not_stored_eligible(session, users):
@@ -433,3 +497,103 @@ async def test_errored_regrade_in_a_succeeded_job_keeps_the_earlier_grade(
     assert not (await _outcome(session, errored)).eligible
     stored_job = await session.get(JobOutcome, (job.job_id, task.org, task.name))
     assert stored_job.eligible and stored_job.best_display_reward == 0.4
+
+
+async def test_errors_are_stored_ungraded_and_only_counted_runs_store_usage(
+    session, users
+):
+    """Run scores' error rate and leaderboard usage both read the stored row."""
+    _benchmark_row, task, group = await _family(session)
+    _ok_job, ok = await _trial(session, group, task, reward=1.0)
+    _errored_job, errored = await _trial(session, group, task, reward=0.5)
+    session.add(
+        TrialReward(
+            trial_id=errored.trial_id,
+            dimension="style",
+            value=None,
+            status=RewardStatus.ERRORED,
+            error="judge timed out",
+            kind="aggregate",
+            attempts=3,
+        )
+    )
+    failed_job, failed = await _trial(session, group, task, reward=None)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == failed_job.job_id)
+        .values(status=RunStatus.FAILED)
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    counted = await _outcome(session, ok)
+    assert counted.eligible and not counted.ungraded
+    assert "usage_receipts" in counted.usage
+    for trial in (errored, failed):
+        error = await _outcome(session, trial)
+        assert error.ungraded and not error.eligible
+        assert error.usage is None
+
+
+async def test_a_large_new_family_projects_under_stale_planner_statistics(
+    session, users
+):
+    """A family's first big job projects in seconds while the planner still believes
+    the tables are nearly empty, as it does before autovacuum next analyzes them."""
+    _benchmark_row, task, group = await _family(session)
+    job, trial = await _trial(session, group, task, reward=0.5)
+    await session.execute(
+        sa.text("ANALYZE trials, trial_rewards, job_submissions, jobs, tasks")
+    )
+    template = {
+        column.key: getattr(trial, column.key)
+        for column in Trial.__table__.columns
+        if column.key not in ("trial_id", "trial_name")
+    }
+    added = [uuid4() for _ in range(4999)]
+    await session.execute(
+        sa.insert(Trial),
+        [
+            {**template, "trial_id": trial_id, "trial_name": f"large-{index}"}
+            for index, trial_id in enumerate(added)
+        ],
+    )
+    await session.execute(
+        sa.insert(TrialReward),
+        [
+            {
+                "trial_id": trial_id,
+                "dimension": "reward",
+                "value": 0.5,
+                "status": RewardStatus.SCORED,
+            }
+            for trial_id in added
+        ],
+    )
+    await session.execute(
+        sa.update(Job)
+        .where(Job.job_id == job.job_id)
+        .values(n_total_trials=5000, n_completed_trials=5000)
+    )
+    await session.execute(sa.text("SET LOCAL statement_timeout = '30s'"))
+    projection = await project_family(session, task.org, task.name)
+    assert len(projection.outcomes) == 5000
+
+
+async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):
+    """A run's receipts are stored sorted by trial id, so an unchanged family projects
+    the same usage whatever order the database returns them in."""
+    _benchmark_row, task, group = await _family(session)
+    job, _first = await _trial(session, group, task, reward=None, failed=True)
+    for _ in range(4):
+        job, _retry = await _trial(
+            session, group, task, reward=None, failed=True, retry_of=job, member=False
+        )
+    await _trial(session, group, task, reward=0.5, retry_of=job, member=False)
+    await project_family(session, task.org, task.name)
+    stored = await session.scalars(
+        sa.select(TrialOutcome.usage).where(TrialOutcome.task_name == task.name)
+    )
+    [usage] = [value for value in stored if value]
+    receipts = [r["receipt_trial_id"] for r in usage["usage_receipts"]]
+    assert len(receipts) == 6
+    assert receipts == sorted(receipts)

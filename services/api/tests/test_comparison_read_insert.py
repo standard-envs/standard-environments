@@ -21,6 +21,7 @@ from ge_api.services.comparison_reads import (
 )
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.sync_reads import authorization_epoch
+from ge_api.testing import drain_score_queue
 
 pytestmark = pytest.mark.usefixtures("sync_enabled")
 
@@ -93,7 +94,7 @@ async def test_new_run_insert_invalidates_and_rebuilds_published_comparison(
     )
     await session.flush()
     await _trial(session, new_run, task, reward=0.75)
-    await session.flush()
+    await drain_score_queue(session)
     # Run topology changes the conservative global epoch; reauthorize before publish.
     await renew_comparisons(
         session,

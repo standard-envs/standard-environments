@@ -36,6 +36,8 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
+    ScoreRefreshQueue,
+    ScoreRefreshState,
     Task,
     TaskDraft,
     Trial,
@@ -47,7 +49,12 @@ from ge_api.services.custom_benchmark_run_scores import (
     private_group_scope,
 )
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.testing import as_user
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    status_read_first,
+)
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
@@ -745,6 +752,24 @@ async def test_rounds_require_benchmark_access_and_include_all_its_submitters(
     assert admin["items"] == owner["items"]
 
 
+async def test_hidden_run_groups_do_not_set_the_rounds_status(
+    client, session, users
+) -> None:
+    """Another user's owner-only group never colours the page's status, so its queued
+    family can neither mislabel the scores nor reveal that hidden work is running."""
+    session.info["score_projector"] = False
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks[:1])
+    await _trial(session, group, tasks[0], reward=1.0)
+    hidden = await _group(session, benchmark, tasks[1:], submitted_by=STRANGER)
+    hidden.owner_only = True
+    await drain_score_queue(session)
+    session.add(ScoreRefreshQueue(task_org=tasks[1].org, task_name=tasks[1].name))
+    await session.flush()
+    page = (await _rounds(client, benchmark)).json()
+    assert page["scores_updating"] is False
+
+
 async def test_reading_rounds_writes_no_round_registry_rows(
     client, session, users
 ) -> None:
@@ -767,6 +792,7 @@ async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
 
+    await drain_score_queue(session)
     private = eligible_round_trials(
         private_group_scope(
             benchmark.benchmark_id,
@@ -906,3 +932,37 @@ async def test_same_task_siblings_keep_their_own_retained_usage(client, session,
         100,
         200,
     ]
+
+
+async def test_rounds_say_when_scores_are_updating_or_stale(
+    client, session, users
+) -> None:
+    """Run scores carry the leaderboards' flags: a queued round task is updating,
+    and one whose last projection failed is stale."""
+    session.info["score_projector"] = False
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    for task in tasks:
+        await _trial(session, group, task, reward=1.0)
+    await drain_score_queue(session)
+    with statement_log(session) as statements:
+        page = (await _rounds(client, benchmark)).json()
+    assert (page["scores_updating"], page["scores_stale"]) == (False, False)
+    assert status_read_first(statements)
+
+    session.add(ScoreRefreshQueue(task_org=tasks[0].org, task_name=tasks[0].name))
+    await session.flush()
+    page = (await _rounds(client, benchmark)).json()
+    assert (page["scores_updating"], page["scores_stale"]) == (True, False)
+
+    session.add(
+        ScoreRefreshState(
+            task_org=tasks[1].org,
+            task_name=tasks[1].name,
+            attempts=5,
+            failed_at=datetime.now(UTC),
+            last_error="RuntimeError: bad source row",
+        )
+    )
+    await session.flush()
+    assert (await _rounds(client, benchmark)).json()["scores_stale"] is True

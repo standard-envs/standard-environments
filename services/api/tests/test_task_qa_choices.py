@@ -264,6 +264,36 @@ async def test_group_choices_keep_failures_and_fixed_versions(client, session, u
     assert benchmark.leaderboard_groups == before
 
 
+async def test_legacy_membership_past_the_bind_limit_still_lists_choices(
+    session, client, users, monkeypatch
+):
+    """A legacy selection with more members than asyncpg's 32,767 parameters is looked
+    up through one array bind, so Task QA lists choices instead of failing to bind."""
+    from uuid import uuid4
+
+    from ge_api.services import task_qa_choices as choices
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    read_settings = choices.read_settings
+
+    async def wide(*args):
+        """The real legacy settings, with a membership past the bind limit."""
+        legacy = await read_settings(*args)
+        template = legacy.tasks[0]
+        tasks = [
+            template.model_copy(update={"task_id": uuid4()}) for _ in range(32_768)
+        ]
+        return legacy.model_copy(
+            update={"tasks": tasks, "source_group_id": None, "task_ids": None}
+        )
+
+    monkeypatch.setattr(choices, "read_settings", wide)
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    assert any(group["id"] == "all" for group in result["groups"])
+
+
 async def test_group_choices_cannot_read_foreign_benchmark(session, client, users):
     """Another contributor cannot read a private comparison preset."""
     benchmark, _, _ = await seed_comparison_evidence(session)
@@ -883,7 +913,7 @@ async def test_inventory_agent_matching_budget_is_shared_across_jobs(
 @pytest.mark.parametrize(
     "metric,limit", [("rows", "MAX_READ_ROWS"), ("bytes", "MAX_READ_BYTES")]
 )
-async def test_inventory_metadata_and_execution_reads_share_capacity(
+async def test_execution_and_selection_reads_share_capacity(
     client,
     session,
     users,
@@ -898,35 +928,35 @@ async def test_inventory_metadata_and_execution_reads_share_capacity(
 
     benchmark, _, _ = await seed_comparison_evidence(session)
     original_read = choices.ReadBudget.read
-    original_groups = choices.read_groups
-    in_groups = False
-    group_usage = 0
+    original_load = choices._load_executions
+    in_executions = False
+    execution_usage = 0
 
     async def read(self, *args, **kwargs):
-        """Measure actual SQL-admitted group metadata for a smaller request budget."""
-        nonlocal group_usage
+        """Measure the SQL-admitted execution inventory for a smaller request budget."""
+        nonlocal execution_usage
         before = getattr(self, metric)
         result = await original_read(self, *args, **kwargs)
-        if in_groups:
-            group_usage += getattr(self, metric) - before
+        if in_executions:
+            execution_usage += getattr(self, metric) - before
         return result
 
-    async def groups(*args, **kwargs):
-        """Identify group metadata work without replacing any database reads."""
-        nonlocal in_groups
-        in_groups = True
+    async def load(*args, **kwargs):
+        """Identify execution inventory work without replacing any database reads."""
+        nonlocal in_executions
+        in_executions = True
         try:
-            return await original_groups(*args, **kwargs)
+            return await original_load(*args, **kwargs)
         finally:
-            in_groups = False
+            in_executions = False
 
     monkeypatch.setattr(choices.ReadBudget, "read", read)
-    monkeypatch.setattr(choices, "read_groups", groups)
+    monkeypatch.setattr(choices, "_load_executions", load)
     path = f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices"
     baseline = await client.get(path, headers=as_user("dev-admin"))
     assert baseline.status_code == 200, baseline.text
-    assert group_usage > 0
-    monkeypatch.setattr(leaderboard_budget, limit, group_usage)
+    assert execution_usage > 0
+    monkeypatch.setattr(leaderboard_budget, limit, execution_usage)
     response = await client.get(path, headers=as_user("dev-admin"))
     assert response.status_code == 413, response.text
     assert "executions" not in response.json()

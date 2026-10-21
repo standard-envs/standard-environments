@@ -17,7 +17,7 @@ from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_qa import authorize_context, selected_context
 from ge_api.services.task_qa_analyze import analyze_context, retain_analyze_snapshot
 from ge_api.task_qa_schemas import QaAnalyzeSelection, QaContext
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.identity import Principal, Role
 
 
@@ -40,6 +40,7 @@ async def selected(client, session, users):
     assert (await _save(client, benchmark, settings, group)).status_code == 200
     await session.refresh(benchmark)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    await drain_score_queue(session)
     page = await benchmark_leaderboard(
         session,
         benchmark,
@@ -280,15 +281,12 @@ async def test_analyze_analysis_ids_require_matching_scope_and_authorization(
 
 
 @pytest.mark.parametrize("comparison", [False, True])
-async def test_small_handoff_skips_unrelated_usage_at_the_shared_read_budget(
-    client, session, users, monkeypatch, comparison
+async def test_small_handoff_skips_unrelated_usage(
+    client, session, users, request, comparison
 ):
     """An off-page row resolves without the receipt reads for 59 sibling models."""
     from test_custom_benchmark_leaderboard import _launch
     from test_custom_benchmark_rounds_api import _benchmark
-
-    from ge_api import leaderboard_budget
-    from ge_api.leaderboard_budget import ReadBudget
 
     benchmark, tasks = await _benchmark(session, 1)
     run = await _launch(session, benchmark, tasks, tasks)
@@ -303,29 +301,27 @@ async def test_small_handoff_skips_unrelated_usage_at_the_shared_read_budget(
     await session.refresh(benchmark)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     usage_reads = []
-    budgets = []
-    original = ReadBudget.read
 
-    async def record_read(budget, db, statement):
-        """Observe real receipt queries and the cumulative request budget."""
-        budgets.append(budget)
-        records = await original(budget, db, statement)
-        if "leaderboard_usage_root" in str(statement):
-            usage_reads.append(len(records))
-        return records
+    def record_read(_conn, _cursor, statement, parameters, *_args):
+        """Count the run roots each stored-usage read asks for."""
+        if "trial_outcomes.usage" in statement:
+            usage_reads.append(
+                next(len(value) for value in parameters if isinstance(value, list))
+            )
 
-    monkeypatch.setattr(ReadBudget, "read", record_read)
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record_read)
+    request.addfinalizer(
+        lambda: sa.event.remove(sa.engine.Engine, "before_cursor_execute", record_read)
+    )
     arguments = {"revision": None, "group_id": UUID(group["group_id"])}
+    await drain_score_queue(session)
     ordinary = await benchmark_leaderboard(
         session, benchmark, principal, limit=50, offset=0, **arguments
     )
     assert ordinary.total == 60
     assert usage_reads == [50]
-    monkeypatch.setattr(leaderboard_budget, "MAX_READ_ROWS", budgets[-1].rows)
-    ordinary = await benchmark_leaderboard(
-        session, benchmark, principal, limit=50, offset=0, **arguments
-    )
     assert ordinary.items[0].usage.cost_usd == pytest.approx(0.01)
+    await drain_score_queue(session)
     off_page = await benchmark_leaderboard(
         session, benchmark, principal, limit=1, offset=59, **arguments
     )

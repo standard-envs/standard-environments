@@ -2895,6 +2895,18 @@
             "title": "Revisions",
             "type": "array"
           },
+          "scores_stale": {
+            "default": false,
+            "description": "A member task's last score update failed.",
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "description": "A member task's scores are still being stored.",
+            "title": "Scores Updating",
+            "type": "boolean"
+          },
           "source_unavailable": {
             "default": false,
             "title": "Source Unavailable",
@@ -6686,6 +6698,18 @@
             "title": "Offset",
             "type": "integer"
           },
+          "scores_stale": {
+            "default": false,
+            "description": "A round task's last score update failed.",
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "description": "A round task's scores are still being stored.",
+            "title": "Scores Updating",
+            "type": "boolean"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -7367,6 +7391,18 @@
           "offset": {
             "title": "Offset",
             "type": "integer"
+          },
+          "scores_stale": {
+            "default": false,
+            "description": "A dataset task's last score update failed.",
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "description": "A dataset task's scores are still being stored.",
+            "title": "Scores Updating",
+            "type": "boolean"
           },
           "task_count": {
             "minimum": 0.0,
@@ -30492,7 +30528,7 @@
             "description": "A field names a value the benchmark cannot hold"
           },
           "503": {
-            "description": "Leaderboard query deadline or capacity exceeded"
+            "description": "Leaderboard query deadline exceeded"
           }
         },
         "summary": "Read Benchmark Leaderboard",
@@ -30749,7 +30785,7 @@
             "description": "A field names a value the benchmark cannot hold"
           },
           "503": {
-            "description": "Leaderboard settings deadline or capacity exceeded"
+            "description": "Leaderboard settings deadline exceeded"
           }
         },
         "summary": "Read Leaderboard Settings",
@@ -30803,7 +30839,7 @@
             "description": "A field names a value the benchmark cannot hold"
           },
           "503": {
-            "description": "Leaderboard settings deadline or capacity exceeded"
+            "description": "Leaderboard settings deadline exceeded"
           }
         },
         "summary": "Update Leaderboard Settings",

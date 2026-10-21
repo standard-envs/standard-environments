@@ -20,7 +20,7 @@ from ge_api.schemas import ObservabilitySnapshotRead
 from ge_api.services import comparison_reads, sync_reads
 from ge_api.services.comparison_reads import ComparisonSelection, comparison_document
 from ge_api.services.sync_reads import authorization_epoch
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 
 
 async def test_default_saved_group_matches_explicit_page_and_metrics(
@@ -76,6 +76,7 @@ async def test_metrics_budget_stops_before_copying_or_fetching_more_snapshots(
         group = await _launch(session, benchmark, [task], [task])
         _, other = await _trial(session, group, task, model=f"budget-{index}")
         trials.append(other)
+    await drain_score_queue(session)
     selection = ComparisonSelection(
         benchmark_id=benchmark.benchmark_id, candidate_ids=[]
     )

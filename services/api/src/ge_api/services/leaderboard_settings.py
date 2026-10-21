@@ -13,7 +13,6 @@ from ge_api.db.tables import (
     RunGroupTaskRevision,
     Task,
 )
-from ge_api.leaderboard_budget import ReadBudget
 from ge_api.schemas import (
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
@@ -26,6 +25,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.leaderboard_sources import (
     comparison_members,
+    fetch_rows,
     source_group_access,
     task_sources,
 )
@@ -53,12 +53,10 @@ async def read_settings(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
-    budget: ReadBudget | None = None,
     source_group_id: UUID | None = None,
 ) -> BenchmarkLeaderboardSettings:
     """Return bounded task choices and a membership/selection concurrency token."""
-    budget = budget or ReadBudget()
-    records = await budget.read(
+    records = await fetch_rows(
         session,
         sa.select(
             CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest, Task.name
@@ -74,13 +72,11 @@ async def read_settings(
         BenchmarkLeaderboardTask(task_id=r[0], task_digest=r[1], task_name=r[2])
         for r in records
     ]
-    groups = await task_sources(session, benchmark, principal, budget)
+    groups = await task_sources(session, benchmark, principal)
     requested = {source_group_id, benchmark.leaderboard_source_group_id} - {None}
     for group in groups:
         if group.group_id in requested:
-            loaded = await task_sources(
-                session, benchmark, principal, budget, group.group_id
-            )
+            loaded = await task_sources(session, benchmark, principal, group.group_id)
             group.tasks = loaded[0].tasks if loaded else []
             group.version = loaded[0].version if loaded else None
     return settings_document(benchmark, tasks, groups)
@@ -164,10 +160,7 @@ async def write_settings(
             .order_by(RunGroupTaskRevision.group_id, RunGroupTaskRevision.task_id)
             .with_for_update()
         )
-    budget = ReadBudget()
-    current = await read_settings(
-        session, benchmark, principal, budget, body.source_group_id
-    )
+    current = await read_settings(session, benchmark, principal, body.source_group_id)
     if current.version != body.version:
         raise CustomBenchmarkConflict(
             "benchmark tasks or leaderboard settings changed; "
@@ -216,7 +209,7 @@ async def write_settings(
             await retain_benchmark_snapshot(
                 session,
                 benchmark.benchmark_id,
-                await comparison_members(session, selection, ignore, budget),
+                await comparison_members(session, selection, ignore),
                 source_group_id=source_group_id,
                 independent_comparison=source_group_id is None,
             )

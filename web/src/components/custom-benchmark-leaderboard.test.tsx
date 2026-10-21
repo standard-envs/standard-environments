@@ -67,6 +67,14 @@ it("shows unranked coverage and excluded historical runs", async () => {
   expect(screen.queryByText("pass@2")).not.toBeInTheDocument();
 });
 
+it.each([
+  [{ scores_updating: true }, "Scores are still updating."],
+  [{ scores_updating: true, scores_stale: true }, "Scores may be stale: their last update failed."],
+])("says when its stored scores are not current (%o)", async (flags, label) => {
+  mount(() => page(flags));
+  expect(await screen.findByText(label)).toHaveAttribute("role", "status");
+});
+
 it("selects history and resets pagination to its first page", async () => {
   const fetch = mount(() => page({ total: 51 }));
   await screen.findAllByText("0.1400");

@@ -11,11 +11,9 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobSubmission,
-    ScoreRefreshQueue,
-    ScoreRefreshState,
-    Task,
     Trial,
     TrialGrade,
     TrialOutcome,
@@ -24,6 +22,7 @@ from ge_api.schemas import RunConfigurationTotalRead
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import RunRow, public_evaluation_configuration
+from ge_api.services.score_state import family_states
 from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal
 
@@ -68,11 +67,6 @@ class _Tally:
             self.best_reward, self.best_trial_id = top, top_id
 
 
-def _uuids(ids: Sequence[UUID]) -> sa.BindParameter[list[UUID]]:
-    """One array bind, so a large page never nears asyncpg's parameter limit."""
-    return sa.literal(list(ids), sa.ARRAY(sa.Uuid))
-
-
 async def _configuration_totals(
     session: AsyncSession,
     principal: Principal,
@@ -104,7 +98,7 @@ async def _configuration_totals(
             TrialOutcome.eligible,
             # The family names the indexed rows; the version narrows within them.
             sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(families),
-            TrialOutcome.task_id == sa.any_(_uuids(task_ids)),
+            TrialOutcome.task_id == sa.any_(uuid_array(task_ids)),
             # The run list files a run under its job's task, so only those runs count.
             JobSubmission.task_id == TrialOutcome.task_id,
             TrialOutcome.evaluation_config_digest.is_not(None),
@@ -156,7 +150,7 @@ async def _grade_counts(
         .join(Trial, Trial.trial_id == TrialGrade.grade_trial_id)
         .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
         .where(
-            TrialOutcome.trial_id == sa.any_(_uuids(trial_ids)),
+            TrialOutcome.trial_id == sa.any_(uuid_array(trial_ids)),
             job_visible_to(principal),
             trial_visible_to(principal),
         )
@@ -164,29 +158,6 @@ async def _grade_counts(
         .having(count > 1)
     )
     return dict(rows.tuples().all())
-
-
-async def _family_states(
-    session: AsyncSession, task_ids: Sequence[UUID]
-) -> dict[UUID, tuple[bool, bool]]:
-    """Per requested task, whether its family is queued and whether it last failed."""
-    family = sa.and_(
-        ScoreRefreshQueue.task_org == Task.org,
-        ScoreRefreshQueue.task_name == Task.name,
-    )
-    failed = sa.and_(
-        ScoreRefreshState.task_org == Task.org,
-        ScoreRefreshState.task_name == Task.name,
-        ScoreRefreshState.failed_at.is_not(None),
-    )
-    rows = await session.execute(
-        sa.select(
-            Task.task_id,
-            sa.exists().where(family),
-            sa.exists().where(failed),
-        ).where(Task.task_id == sa.any_(_uuids(task_ids)))
-    )
-    return {task_id: (queued, stale) for task_id, queued, stale in rows}
 
 
 async def task_run_totals(
@@ -203,11 +174,11 @@ async def task_run_totals(
     versions = list({row.task.task_id for row in rows if row.task is not None})
     families = list({(row.task.org, row.task.name) for row in rows if row.task})
     trial_ids = [trial_id for row in rows for trial_id in row.trial_ids]
-    totals = await _configuration_totals(session, principal, versions, families)
-    grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
-    states = await _family_states(
+    states = await family_states(
         session, [task_id for task_id in pages if pages[task_id]]
     )
+    totals = await _configuration_totals(session, principal, versions, families)
+    grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     result: dict[UUID, TaskRunTotals] = {}
     for task_id, page in pages.items():
         keys = dict.fromkeys(

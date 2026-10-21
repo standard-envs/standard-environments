@@ -7,9 +7,11 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import HTTPException
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_budget
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
@@ -26,10 +28,14 @@ from ge_api.leaderboard_budget import (
     ReadBudget,
     capacity_error,
 )
-from ge_api.schemas import BenchmarkLeaderboardSettings, LeaderboardGroupsRead
+from ge_api.schemas import (
+    BenchmarkLeaderboardSettings,
+    LeaderboardComparisonGroup,
+    LeaderboardGroupsRead,
+)
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, public_reasoning_effort
-from ge_api.services.leaderboard_groups import comparison_exclusion, read_groups
+from ge_api.services.leaderboard_groups import classify_executions, read_groups
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.runs import config_agent_entries
@@ -57,10 +63,8 @@ async def evidence_choices(
         raise HTTPException(404, "Private benchmark not found") from exc
     try:
         budget = ReadBudget()
-        legacy = await read_settings(db, benchmark, principal, budget)
-        settings = await read_groups(
-            db, benchmark, principal, budget=budget, legacy=legacy
-        )
+        legacy = await read_settings(db, benchmark, principal)
+        settings = await read_groups(db, benchmark, principal, legacy=legacy)
         records = await _load_executions(db, principal, benchmark, budget)
         choices = _execution_choices(records)
         groups = await _group_choices(db, budget, settings, legacy, choices)
@@ -74,6 +78,52 @@ async def evidence_choices(
     except LeaderboardCapacityExceeded as exc:
         raise HTTPException(413, str(exc)) from exc
     return result
+
+
+async def _admitted(
+    db: AsyncSession,
+    choices: list[dict[str, Any]],
+    families: dict[tuple[str, str], str],
+    group: LeaderboardComparisonGroup,
+    runs: set[str] | None,
+) -> set[int]:
+    """Indexes of the choices a saved group admits, by the leaderboard's own rule."""
+    executions = (
+        sa.func.jsonb_to_recordset(
+            sa.literal(
+                [
+                    {
+                        "choice": index,
+                        "task_org": choice["task_org"],
+                        "family_name": choice["task_name"],
+                        "executed_version": choice["task_version"],
+                        "round_pool": choice["run_id"],
+                        "config": {
+                            "harness": choice["harness"],
+                            "harness_version": choice["version"],
+                        },
+                    }
+                    for index, choice in enumerate(choices)
+                ],
+                JSONB,
+            )
+        )
+        .table_valued(
+            sa.column("choice", sa.Integer),
+            sa.column("task_org", sa.Text),
+            sa.column("family_name", sa.Text),
+            sa.column("executed_version", sa.Integer),
+            sa.column("round_pool", sa.Text),
+            sa.column("config", JSONB),
+        )
+        .render_derived(name="task_qa_executions", with_types=True)
+    )
+    classified = classify_executions(executions, families, group, runs).subquery()
+    return set(
+        await db.scalars(
+            sa.select(classified.c.choice).where(classified.c.exclusion.is_(None))
+        )
+    )
 
 
 async def _group_choices(
@@ -111,7 +161,7 @@ async def _group_choices(
             await budget.read(
                 db,
                 sa.select(Task.task_id, Task.org, Task.name).where(
-                    Task.task_id.in_([UUID(t) for t in members])
+                    Task.task_id == sa.any_(uuid_array(UUID(t) for t in members))
                 ),
             )
             if members
@@ -136,6 +186,11 @@ async def _group_choices(
         indices = []
         unavailable = group.unavailable or (group.legacy and legacy.source_unavailable)
         if not unavailable:
+            admitted = (
+                set()
+                if group.legacy
+                else await _admitted(db, choices, allowed, group, runs)
+            )
             for index, choice in enumerate(choices):
                 if group.legacy:
                     match = not legacy.source_unavailable and (
@@ -144,24 +199,7 @@ async def _group_choices(
                         else members.get(choice["task_id"]) == choice["task_digest"]
                     )
                 else:
-                    match = (
-                        comparison_exclusion(
-                            {
-                                "task_org": choice["task_org"],
-                                "family_name": choice["task_name"],
-                                "executed_version": choice["task_version"],
-                                "round_pool": choice["run_id"],
-                                "config": {
-                                    "harness": choice["harness"],
-                                    "harness_version": choice["version"],
-                                },
-                            },
-                            allowed,
-                            group,
-                            runs,
-                        )
-                        is None
-                    )
+                    match = index in admitted
                 if match:
                     indices.append(index)
         groups.append(
