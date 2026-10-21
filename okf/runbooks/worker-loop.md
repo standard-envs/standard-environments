@@ -1172,14 +1172,22 @@ to drop. Each one's source is a data row, so the next harness is a row:
 - **`skills` and `mcp_servers`, by name.** These come from one argument of a dispatcher
   (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, Antigravity `call_mcp_tool.ServerName`),
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose and
-  Grok Build `server__tool`), or from a shell read of `skills/<name>/SKILL.md`.
+  Grok Build `server__tool`), or from a shell line that only reads
+  `skills/<name>/SKILL.md` (a read-only line or a print-only `sed -n`; writing, staging
+  or moving the file is not a load). Skill metrics stay unknown for a harness that is
+  neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
+  name longer than the key limit is shortened (`label_key`) and never refuses the
+  projection.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
-  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`). Results without the
-  flag are unrecorded, so the measurement's `covered` counts only results that have it.
+  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`). Claude Code leaves
+  the flag off successful Read, Write and Skill results, so every one of its results
+  counts as recorded. An Antigravity result without a status is unrecorded, and the
+  measurement's `covered` counts only results that have one.
 - **`reasoning_tokens` and `cache_write_tokens`.** Read from each harness's
   `metrics.extra` path (`STEP_TOKEN_EXTRAS`).
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
-  also carries its `model` and timestamp (`at`).
+  also carries its `model` and timestamp (`at`). `truncated_turns` is complete only
+  when every turn recorded a stop reason.
 
 No other argument text is kept. Codex and OpenCode MCP calls stay unattributed: Codex's
 tool names carry no server, and OpenCode joins server and tool with a single `_`.

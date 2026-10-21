@@ -670,17 +670,19 @@ def test_mcp_servers_come_from_each_harnesss_tool_names_and_dispatcher():
 
 
 def test_tool_errors_come_from_each_harnesss_result_flag():
-    """Claude Code's tool_result_is_error and Antigravity's ERROR status; a result
-    without the field is unrecorded, so the rate covers recorded results only."""
+    """Claude Code flags a result `tool_result_is_error`, and leaves the flag off
+    successful Read, Write and Skill results (prod, 2026-10-21): a result without
+    it succeeded. Antigravity writes a status on every result."""
     claude = _steps_trace(
         "claude-code",
         _call("Bash", {"command": "false"}, tool_result_is_error=True),
         _call("Bash", {"command": "true"}, tool_result_is_error=False),
         _call("Read", {"file_path": "a.py"}, tool_result_metadata={}),
+        _call("Write", {"file_path": "b.py"}, tool_result_metadata={}),
     )
     values = _values(agent_name="claude-code", trace=claude)
-    assert values["tool_errors"] == (1.0, False)
-    assert values["tool_error_rate"] == (0.5, False)
+    assert values["tool_errors"] == (1.0, True)
+    assert values["tool_error_rate"] == (0.25, True)
     agy = _steps_trace(
         "antigravity-cli",
         _call("run_command", {"CommandLine": "x"}, status="ERROR", type="t"),
@@ -692,6 +694,20 @@ def test_tool_errors_come_from_each_harnesss_result_flag():
     assert values["tool_error_rate"] == (pytest.approx(1 / 3), True)
     codex = _steps_trace("codex", _call("exec_command", {"cmd": "false"}))
     assert "tool_error_rate" not in _values(agent_name="codex", trace=codex)
+
+
+def test_claude_code_results_flagged_only_on_failure_rate_over_every_result():
+    """Older Claude Code traces flag only failed results: 1 of 5 results failed."""
+    trace = _steps_trace(
+        "claude-code",
+        _call("Bash", {"command": "false"}, tool_result_is_error=True),
+        *(
+            _call("Read", {"file_path": f"{i}.py"}, tool_result_metadata={})
+            for i in range(4)
+        ),
+    )
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["tool_error_rate"] == (0.2, True)
 
 
 @pytest.mark.parametrize(
@@ -792,3 +808,59 @@ def test_a_glob_over_skill_files_names_no_skill():
         "codex", _call("exec_command", {"cmd": "cat /root/.codex/skills/*/SKILL.md"})
     )
     assert trace["skills"] == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > skills/x/SKILL.md <<EOF",
+        "git add skills/x/SKILL.md",
+        "rm skills/x/SKILL.md",
+        "cp skills/x/SKILL.md /out/",
+    ],
+)
+def test_writing_or_moving_a_skill_file_invokes_no_skill(command):
+    """Authoring a skill touches its SKILL.md without loading it."""
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": command}))
+    assert trace["skills"] == {}
+
+
+def test_a_print_only_sed_of_a_skill_file_loads_that_skill():
+    """Codex reads files with `sed -n`; that loads the skill."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "sed -n '1,200p' skills/pdf/SKILL.md"})
+    )
+    assert trace["skills"] == {"pdf": 1}
+
+
+def test_an_over_long_skill_name_keeps_the_rest_of_the_projection():
+    """A model-written skill name over the key limit is shortened, not a refusal."""
+    trace = _steps_trace(
+        "claude-code",
+        _call("Skill", {"skill": "s" * 400}),
+        _call("Bash", {"command": "ls"}),
+    )
+    assert trace["trace_status"] == "available"
+    assert trace["tools"] == {"Skill": 1, "Bash": 1}
+    (name,) = trace["skills"]
+    assert len(name.encode()) <= 256 and name.startswith("sss")
+
+
+def test_skill_metrics_are_unknown_for_a_harness_that_cannot_record_skills():
+    """Goose has no skill dispatcher and loads no SKILL.md through its shell."""
+    goose = _steps_trace("goose", _call("shell", {"command": "ls"}))
+    values = _values(agent_name="goose", trace=goose)
+    assert "skill_calls" not in values and "skills_used" not in values
+    codex = _steps_trace("codex", _call("exec_command", {"cmd": "ls"}))
+    assert _values(agent_name="codex", trace=codex)["skill_calls"] == (0.0, True)
+
+
+def test_truncated_turns_is_incomplete_when_some_turns_record_no_stop_reason():
+    """One turn of two recorded its stop reason."""
+    trace = _steps_trace(
+        "claude-code", {"extra": {"stop_reason": "max_tokens"}}, {"extra": {}}
+    )
+    assert _values(agent_name="claude-code", trace=trace)["truncated_turns"] == (
+        1.0,
+        False,
+    )

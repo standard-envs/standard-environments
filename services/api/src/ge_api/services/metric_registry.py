@@ -16,6 +16,7 @@ from ge_api.services.trace_tool_metrics import (
     TOOL_CLASS_NAMES,
     has_tool_classes,
     reports_mcp_servers,
+    reports_skills,
     tool_class,
 )
 
@@ -278,11 +279,10 @@ def _invoked(field: str, *, distinct: bool = False):
     """An extractor for calls to skills or MCP servers, or how many distinct ones."""
 
     def extract(source: TrialMetricInput) -> Measured | None:
-        """Unknown for MCP servers when the harness's MCP calls cannot be told apart."""
+        """Unknown when the harness's skill loads or MCP calls do not show apart."""
         counts = _available_map(source, field)
-        if counts is None or (
-            field == "mcp_servers" and not reports_mcp_servers(_harness(source))
-        ):
+        reports = reports_mcp_servers if field == "mcp_servers" else reports_skills
+        if counts is None or not reports(_harness(source)):
             return None
         calls = [n for n in counts.values() if isinstance(n, int)]
         return Measured(float(len(calls) if distinct else sum(calls)))
@@ -295,15 +295,11 @@ def _truncated_turns(source: TrialMetricInput) -> Measured | None:
     reasons = _available_map(source, "stop_reasons")
     if not reasons:
         return None
-    return Measured(
-        float(
-            sum(
-                n
-                for reason, n in reasons.items()
-                if reason in TRUNCATED_STOP_REASONS and isinstance(n, int)
-            )
-        )
-    )
+    counts = {r: n for r, n in reasons.items() if isinstance(n, int)}
+    turns = _mapping(source.trace).get("trace_steps")
+    truncated = sum(n for r, n in counts.items() if r in TRUNCATED_STOP_REASONS)
+    complete = isinstance(turns, list) and sum(counts.values()) == len(turns)
+    return Measured(float(truncated), complete)
 
 
 def _models_used(source: TrialMetricInput) -> Measured | None:

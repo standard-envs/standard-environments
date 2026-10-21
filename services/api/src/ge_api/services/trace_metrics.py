@@ -28,6 +28,7 @@ from ge_api.services.trace_tool_metrics import (
     bounded_key,
     count_key,
     invocations,
+    label_key,
     shell_classes,
     tool_errors,
     tool_usage,
@@ -182,7 +183,7 @@ def label_counts(values: list[Any]) -> dict[str, int]:
     counts: Counter[str] = Counter()
     for value in values:
         if isinstance(value, str) and value:
-            count_key(counts, value)
+            count_key(counts, label_key(value))
     return dict(counts)
 
 

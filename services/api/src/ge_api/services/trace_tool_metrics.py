@@ -348,12 +348,47 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
 }
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"skills/([\w.:@-]+)/SKILL\.md")
-#: Per harness, the observation-result field marking a failed tool call, and the
-#: values that mean failure; a result without the field is unrecorded.
-RESULT_ERROR_FIELDS: dict[str, tuple[str, frozenset[Any]]] = {
-    "claude-code": ("tool_result_is_error", frozenset({True})),
-    "antigravity-cli": ("status", frozenset({"ERROR"})),
+#: Harnesses that load a skill by reading its SKILL.md through the shell.
+SHELL_SKILL_HARNESSES = frozenset({"codex"})
+#: Per harness, the observation-result field marking a failed tool call, the values
+#: that mean failure, and whether a result without the field succeeded (Claude Code
+#: leaves it off successful Read, Write and Skill results) or is unrecorded.
+RESULT_ERROR_FIELDS: dict[str, tuple[str, frozenset[Any], bool]] = {
+    "claude-code": ("tool_result_is_error", frozenset({True}), True),
+    "antigravity-cli": ("status", frozenset({"ERROR"}), False),
 }
+
+
+def label_key(value: str) -> str:
+    """A model-written label cut to the key limit, so it cannot void a projection."""
+    encoded = value.encode("utf-8", "replace")
+    if len(encoded) <= MAX_TOOL_KEY_BYTES:
+        return value
+    return encoded[: MAX_TOOL_KEY_BYTES - 3].decode("utf-8", "ignore") + "…"
+
+
+def reports_skills(harness: str | None) -> bool:
+    """Whether this harness's skill loads show in its trace."""
+    return (harness or "") in SHELL_SKILL_HARNESSES or any(
+        h == harness and kind == "skills"
+        for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()
+    )
+
+
+def reads_skill_file(line: str) -> bool:
+    """A shell line that only reads, or a print-only `sed -n`, so a SKILL.md in it
+    is loaded rather than written, staged or moved."""
+    if shell_class(line) is not None:
+        return True
+    words = line.split()
+    return (
+        shell_program(line) == "sed"
+        and "-n" in words
+        and not any(w.startswith(("-i", "--in-place")) for w in words)
+        and ">" not in _HARMLESS_REDIRECT.sub("", line)
+        and not _HIDDEN_COMMAND.search(line)
+        and not re.search(r"&&|\|\||[;|\n]", line)
+    )
 
 
 def reports_mcp_servers(harness: str | None) -> bool:
@@ -378,11 +413,13 @@ def invocations(
         if row is not None:
             value = args.get(row[1])
             if isinstance(value, str) and value:
-                count_key(found[row[0]], value)
+                count_key(found[row[0]], label_key(value))
         elif pattern is not None and (match := pattern.match(name)):
             count_key(found["mcp_servers"], match[1])
     for _tool, line in _entries(calls):
-        for skill in dict.fromkeys(SKILL_FILE.findall(line or "")):
+        if line is None or not reads_skill_file(line):
+            continue
+        for skill in dict.fromkeys(SKILL_FILE.findall(line)):
             count_key(found["skills"], skill)
     return {kind: dict(counts) for kind, counts in found.items()}
 
@@ -394,14 +431,15 @@ def tool_errors(
     row = RESULT_ERROR_FIELDS.get(harness or "")
     if row is None:
         return None
-    field, failures = row
+    field, failures, unflagged_succeeds = row
     errored = recorded = 0
     for result in results:
-        extra = result.get("extra")
-        if isinstance(extra, dict) and field in extra:
+        raw_extra = result.get("extra")
+        extra = raw_extra if isinstance(raw_extra, dict) else {}
+        if field in extra or unflagged_succeeds:
             recorded += 1
-            value = extra[field]
-            errored += isinstance(value, (bool, str)) and value in failures
+        value = extra.get(field)
+        errored += isinstance(value, (bool, str)) and value in failures
     return errored, recorded
 
 
