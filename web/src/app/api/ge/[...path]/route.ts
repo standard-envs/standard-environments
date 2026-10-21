@@ -1,22 +1,9 @@
 import { authkit, withAuth } from "@workos-inc/authkit-nextjs";
-import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 
 import { authConfiguration, workosEnabled } from "@/lib/auth-config";
 import { forwardApiKeyRequest, forwardAuthenticatedRequest, forwardDevHeaderRequest, isUploadRoute, presentedApiKey } from "@/lib/api-transport";
-import { devUserCookieName } from "@/lib/identity-store";
-
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** TM-01: the dev bridge answers loopback callers only; `next dev -H 127.0.0.1` is the first fence. */
-function loopbackCaller(request: Request): boolean {
-  return LOOPBACK_HOSTS.has(callerHost(request).replace(/:\d+$/, ""));
-}
-
-/** The host and port the browser addressed, which is the origin its identity belongs to. */
-function callerHost(request: Request): string {
-  return request.headers.get("host") ?? new URL(request.url).host;
-}
+import { devUserFor, loopbackCaller } from "@/lib/dev-bridge";
 
 /** AuthKit's sign-in verifier cookie: only a redirect to sign-in needs it, as in the proxy. */
 const PKCE_COOKIE = "wos-auth-verifier";
@@ -65,9 +52,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
   if (!loopbackCaller(request)) return Response.json({ detail: "The development identity bridge serves loopback callers only" }, {
     status: 403, headers: { "Cache-Control": "no-store" },
   });
-  const port = /:(\d+)$/.exec(callerHost(request))?.[1] ?? "";
-  const devUserId = (await cookies()).get(devUserCookieName(port))?.value ?? "dev-contributor";
-  return forwardDevHeaderRequest(request, path, authConfiguration(), devUserId);
+  return forwardDevHeaderRequest(request, path, authConfiguration(), await devUserFor(request));
 }
 
 export { handle as GET, handle as HEAD, handle as POST, handle as PUT, handle as PATCH, handle as DELETE };
