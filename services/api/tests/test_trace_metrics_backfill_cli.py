@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import sqlalchemy as sa
+
 from ge_api import cli
 from ge_api.services import trace_metrics
 
@@ -56,15 +58,20 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
         """A session and its `begin()` as plain async contexts."""
 
         def __init__(self) -> None:
+            """A session whose rollback and commit are recorded."""
             self.rollback = AsyncMock()
+            self.commit = AsyncMock()
 
         def begin(self) -> "_Session":
+            """Itself, as a transaction context."""
             return self
 
         async def __aenter__(self) -> "_Session":
+            """Enter as itself."""
             return self
 
         async def __aexit__(self, *exc: object) -> bool:
+            """Let any exception propagate."""
             return False
 
     outcomes = await refresh_stale_metrics(
@@ -73,3 +80,29 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     assert save.await_count == 2
     assert outcomes == {"failed": 1, "available": 1}
     assert str(ids[0]) in caplog.text
+
+
+async def test_the_worker_refresh_survives_a_save_that_closes_its_session(
+    session, monkeypatch
+):
+    """`save_trial_metrics` closes its session for artifact I/O; the refresh's own
+    per-trial scope must still finish on a real sessionmaker."""
+    from test_score_projection import _sessions
+
+    from ge_api.services.trace_metrics import refresh_stale_metrics
+
+    async def save(trial_session, trial_id, **_kwargs):
+        """Close for artifact I/O, then read and commit, as `_project_metrics` does."""
+        await trial_session.close()
+        await trial_session.execute(sa.text("SELECT 1"))
+        await trial_session.commit()
+        return {"state": "available"}
+
+    monkeypatch.setattr(
+        trace_metrics, "trials_missing_metrics", AsyncMock(return_value=[uuid4()])
+    )
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+    outcomes = await refresh_stale_metrics(
+        _sessions(session), storage=None, lane_output_storage=None
+    )
+    assert outcomes == {"available": 1}

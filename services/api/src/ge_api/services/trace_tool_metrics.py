@@ -299,7 +299,9 @@ def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, i
 
 
 #: Output redirections that write no file: to /dev/null or onto another descriptor.
-_HARMLESS_REDIRECT = re.compile(r"\d*>>?\s*(?:/dev/null\b|&\s*\d+)")
+_HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null\b|&\s*\d+)")
+#: Flags that make a searching program change files or run other commands.
+_WRITING_FLAGS = frozenset(("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint"))
 #: A lone `&` starts a command the program split misses, so the call stays a run.
 _BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])")
 
@@ -315,6 +317,8 @@ def shell_class(line: str) -> str | None:
         if (program := shell_program(segment))
         and program not in {"cd", "export", "set", "source", "."}
     ]
+    if set(line.split()) & _WRITING_FLAGS:
+        return None
     classes = [COMMAND_CLASSES.get(program) for program in programs]
     if not classes or None in classes:
         return None

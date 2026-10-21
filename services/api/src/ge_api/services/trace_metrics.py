@@ -529,9 +529,11 @@ async def refresh_stale_metrics(
 
     @asynccontextmanager
     async def scope() -> AsyncIterator[AsyncSession]:
-        """One committed session per trial."""
-        async with sessions() as session, session.begin():
+        """One session per trial that commits on success, as `session_scope` does;
+        the saver closes and commits it itself, so no `begin()` block wraps it."""
+        async with sessions() as session:
             yield session
+            await session.commit()
 
     outcomes = await refresh_metrics(
         scope,

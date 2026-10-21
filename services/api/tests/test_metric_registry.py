@@ -482,3 +482,24 @@ def test_a_background_command_chain_stays_a_run():
     trace = _trace("claude-code", ("Bash", {"command": "cat a.py & rm generated.py"}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command", ["find . -name '*.pyc' -delete", "find . -exec rm {} +"]
+)
+def test_a_find_that_deletes_or_executes_stays_a_run(command):
+    """`find -delete` and `find -exec` change files, so the call is not a search."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+def test_a_long_digit_run_classifies_in_linear_time():
+    """A model-controlled command of 40,000 digits must not backtrack quadratically."""
+    import time
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    started = time.perf_counter()
+    shell_class("cat " + "1" * 40_000)
+    assert time.perf_counter() - started < 0.5
