@@ -121,7 +121,7 @@ from ge_core.github_app import (
 )
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.repo_manifest import Prompts
 from ge_core.repo_tasks import REGULAR_MODES
 from ge_core.storage_stream import TooLarge, stored_chunks
@@ -846,8 +846,10 @@ async def save_prompt_file(
     data: bytes,
     *,
     recovery: PromptRecoveryPrecondition | None = None,
+    prepared: RepoPrompts | None = None,
 ) -> PromptEditRead:
-    """Save declared prompt bytes through task drafts or the shared workspace."""
+    """Save declared prompt bytes through task drafts or the shared workspace.
+    Approval may reuse a repository already authorized under its source lock."""
     _check_file_size(data)
     base = await _locked_base(session, principal, benchmark_id)
     retained = await _retained_instruction(session, storage, principal, base, path)
@@ -890,7 +892,7 @@ async def save_prompt_file(
             if saved_draft_id
             else None,
         )
-    repo = await open_repo(session, base, github, principal, admitted=True)
+    repo = prepared or await open_repo(session, base, github, principal, admitted=True)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
@@ -1028,7 +1030,7 @@ async def discard_prompt_file(
             )
 
 
-async def _once(data: bytes) -> AsyncIterator[bytes]:
+async def _once(data: bytes) -> AsyncGenerator[bytes]:
     """*data* as one chunk of a stream."""
     yield data
 
@@ -1044,8 +1046,10 @@ async def read_prompt_file(
     path: str,
     *,
     recovery: PromptRecoveryPrecondition | None = None,
+    prepared: RepoPrompts | None = None,
+    committed_blobs: Mapping[str, StoredObject] | None = None,
     admitted: bool = False,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes]:
     """Prepare an authorized prompt iterator, draining owned work on cancellation."""
     return await _prepare_prompt_file(
         principal,
@@ -1058,6 +1062,8 @@ async def read_prompt_file(
             benchmark_id,
             path,
             recovery=recovery,
+            prepared=prepared,
+            committed_blobs=committed_blobs,
         ),
         admitted=admitted,
     )
@@ -1072,7 +1078,9 @@ async def _read_prompt_file(
     path: str,
     *,
     recovery: PromptRecoveryPrecondition | None = None,
-) -> AsyncIterator[bytes]:
+    prepared: RepoPrompts | None = None,
+    committed_blobs: Mapping[str, StoredObject] | None = None,
+) -> AsyncGenerator[bytes]:
     """Read current edits or committed bytes from an authorized repository."""
     base = await _locked_base(session, principal, benchmark_id, writable=False)
     retained = await _retained_instruction(session, storage, principal, base, path)
@@ -1096,7 +1104,7 @@ async def _read_prompt_file(
             missing_as_empty=True,
         )
         return _once(text.encode())
-    repo = await open_repo(session, base, github, principal, admitted=True)
+    repo = prepared or await open_repo(session, base, github, principal, admitted=True)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
@@ -1104,6 +1112,13 @@ async def _read_prompt_file(
     edit = (await _edited_files(session, workspace)).get(path)
     if edit is not None:
         return stored_chunks(storage, edit.digest, edit.size_bytes)
+    if committed_blobs is not None:
+        if entry.sha not in committed_blobs:
+            raise WorkspaceRefused(
+                "Prepared prompt base is unavailable; retry the request"
+            )
+        stored = committed_blobs[entry.sha]
+        return stored_chunks(storage, stored.digest, stored.size_bytes)
     return github.blob(repo.token, base.source.full_name, entry.sha)
 
 

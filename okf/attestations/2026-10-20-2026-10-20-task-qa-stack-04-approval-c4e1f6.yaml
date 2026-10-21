@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/rebuild-task-qa-04-approval"
+  at: "2026-10-20T20:15:40Z"
+  kind: reread
+  status: pass
+  method: "Reread the Task QA conversation/evidence, runtime and prompt approval sections and the Prompt workspaces selection/read paragraphs against runtime_tool, prepare_prompt_inputs, approval_state, approve_proposal, the approve route and prepared CAS read/save paths. Confirmed detached GitHub reads, source/import and runtime/session revalidation, shared view permission locks, Git blob hash/size validation and atomic writes in the changed code. Unchanged refinement, execution and comparison sections were not reverified. Applied ce-noslop author checks to added comments, docstrings and documentation. Focused tests are queued for the shared serial test slot; none has run for this checkpoint."
+  details: "Layer 4 restores detached verified prompt bases, source-bound runtime tools and atomic approval; comparison flow and budget-aware authoring APIs remain in layer 5."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/rebuild-task-qa-04-approval"
+  at: "2026-10-20T20:15:40Z"
+  kind: reread
+  status: pass
+  method: "Reread the Task QA conversation/evidence, runtime and prompt approval sections and the Prompt workspaces selection/read paragraphs against runtime_tool, prepare_prompt_inputs, approval_state, approve_proposal, the approve route and prepared CAS read/save paths. Confirmed detached GitHub reads, source/import and runtime/session revalidation, shared view permission locks, Git blob hash/size validation and atomic writes in the changed code. Unchanged refinement, execution and comparison sections were not reverified. Applied ce-noslop author checks to added comments, docstrings and documentation. Focused tests are queued for the shared serial test slot; none has run for this checkpoint."
+  details: "Layer 4 restores detached verified prompt bases, source-bound runtime tools and atomic approval; comparison flow and budget-aware authoring APIs remain in layer 5."

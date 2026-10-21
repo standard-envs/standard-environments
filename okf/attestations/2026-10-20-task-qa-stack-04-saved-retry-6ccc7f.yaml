@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-04-saved-retry"
+  at: "2026-10-20T22:20:24Z"
+  kind: reread
+  status: pass
+  method: "Read runtime prompt preflight path selection, real discovery and committed blob fetching, saved proposal payload replay, postread principal/lease/active-turn/source fences and missing prepared-base refusal against the runtime discovery and concurrency contracts. Approval and unrelated refinement lifecycle were not reread."
+  details: "Known proposal retries skip committed blob reads while retaining current payload, authorization, lease and source revalidation; a concurrently missing proposal cannot create from unprepared bytes."

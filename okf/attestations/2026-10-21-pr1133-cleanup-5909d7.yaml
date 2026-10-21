@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1133-cleanup"
+  at: "2026-10-21T13:38:04Z"
+  kind: reread
+  status: pass
+  method: "Read the shared missing-base refusal, approval source binding and both changed prompt contract paragraphs. Confirmed open_repo synchronously revalidates non-None prepared inputs before any await or mutation; configuration failure retains its prior source-check ordering. Read the discarded-edit detail assertion and selected approval source/import/concurrent regression coverage. Applied ce-noslop guidance to added prose; unrelated note sections were not re-read."
+  details: "Use a request-neutral retry message, eliminate duplicate configured-path source validation while preserving exception order, and remove change-history prose from the architecture contract."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1133-cleanup"
+  at: "2026-10-21T13:38:04Z"
+  kind: reread
+  status: pass
+  method: "Read the shared missing-base refusal, approval source binding and both changed prompt contract paragraphs. Confirmed open_repo synchronously revalidates non-None prepared inputs before any await or mutation; configuration failure retains its prior source-check ordering. Read the discarded-edit detail assertion and selected approval source/import/concurrent regression coverage. Applied ce-noslop guidance to added prose; unrelated note sections were not re-read."
+  details: "Use a request-neutral retry message, eliminate duplicate configured-path source validation while preserving exception order, and remove change-history prose from the architecture contract."

@@ -113,6 +113,10 @@ open Task QA conversations, and QA Apply refreshes Prompts and refinement target
 Mounted editors reconcile refreshed saved ticks after local saves settle and keep
 unsaved text mounted independently of proposal permissions.
 
+Task QA's [prompt preparation and approval contract](task-qa.md#prompt-changes-and-comparisons)
+owns detached source reads and revalidation. Applying a proposal reads current
+workspace CAS edits and saves all selected changes atomically.
+
 ## What is listed
 
 `ge.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are

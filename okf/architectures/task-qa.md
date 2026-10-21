@@ -18,6 +18,13 @@ covers:
   - "services/api/src/ge_api/routers/task_qa_sessions.py"
   - "services/api/src/ge_api/services/task_qa_prompt_discovery.py"
   - "services/api/src/ge_api/services/task_qa_prompt_types.py"
+  - "services/api/src/ge_api/services/task_qa_prompt_reads.py"
+  - "services/api/src/ge_api/services/task_qa_approval.py"
+  - "services/api/tests/test_task_qa_runtime_prompt_discovery.py"
+  - "services/api/tests/test_task_qa_prompt_read_streams.py"
+  - "services/api/tests/test_task_qa_edited_prompt_inputs.py"
+  - "services/api/tests/test_prompt_lock_order.py"
+  - "services/api/tests/test_task_qa_approval_discovery.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_selection.py"
   - "services/api/tests/test_task_qa_prompt_discovery.py"
@@ -611,6 +618,38 @@ Repository approval and comparison preparation lock the source and import before
 workspace prompt reads. Prompts refinement snapshots use the same source-before-link
 row order as picked-root updates, preventing either flow from holding a dependent row
 while waiting for an earlier source lock.
+
+Prompt-call arguments are parsed once and carried through detached preparation and
+execution; runtime listings contain exactly the active turn's selected editable paths.
+Prompt tools and approval fetch authorized repository trees and selected committed
+blobs before taking conversation write locks, with no database transaction during
+GitHub reads. Committed blobs must match their Git object IDs and fit the existing
+2 MiB prompt limit before CAS retention. Each GitHub blob iterator closes on normal
+completion, size refusal and cancellation, releasing its HTTP response immediately.
+The shared prompt-content consumer closes current workspace iterators on every exit.
+Discovery-side writes are rolled back. Discovery retains current skill-edit paths
+internally, so edited prompts skip committed-base fetches and read current CAS bytes
+under the final source locks. If an edit disappears, missing prepared bytes refuse
+with 409; changed edits still face proposal and approval digest checks. No remote
+fallback runs under those locks.
+A saved proposal request skips committed blob
+fetches on retry; the runtime still discovers and revalidates its current authorized
+source, lease, active turn and exact saved payload. If that saved proposal disappears
+during preflight, missing prepared bytes refuse creation instead of fetching under locks.
+After detached reads, runtime tools recheck the principal, lease, active turn and
+frozen context; approval refreshes and locks the session and displayed proposal.
+Both bind fetched data to the current import and picked roots before reading drafts
+or applying changes. Approval keeps current prompt permissions locked through its
+base checks and atomic draft writes; a concurrent manual edit refuses the candidate.
+Prompt reads roll back speculative source/workspace writes before the final lease,
+Stop and context checks. The final broker holds its session row lock through commit,
+serializing concurrent citation merges. Successful reads revalidate the prepared
+source/import and picked roots under that lock, then bind source metadata without
+repeating GitHub or prompt-content reads. Refused reads cannot commit those metadata changes.
+Repository listing admission applies only to repository-backed prompt inputs;
+My Tasks and ordinary collections retain local manifest budgets without taking a
+GitHub listing slot. Workspace conflicts keep their shared 409 response, while
+invalid tool arguments remain 422.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
