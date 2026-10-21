@@ -41,6 +41,7 @@ from ge_api.routers import (
     agents,
     analyses,
     authoring,
+    blog_drafts,
     bundles,
     catalog,
     compute_usage,
@@ -585,6 +586,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(identity.router)
     app.include_router(sync_reads.router)
+    app.include_router(blog_drafts.router)
     app.include_router(agents.router)
     app.include_router(harnesses.router)
     app.include_router(bundles.router)

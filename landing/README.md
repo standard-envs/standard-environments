@@ -4,12 +4,12 @@ The public site for `general-environments.ai`: the coming-soon landing page, the
 and the contact page. It has no application runtime or account signup. Developer
 sign-in links to `https://dev.general-environments.ai/auth/sign-in`. Astro builds it
 from `src/` into `dist/`, which the `ge-coming-soon` Worker serves as static assets;
-the Worker script itself only answers `POST /api/contact`.
+the Worker script itself answers `POST /api/contact` and gates `/blog/drafts/`.
 
 ## Preview
 
 From `landing/`: `corepack pnpm install --frozen-lockfile`, then `corepack pnpm dev`
-and open the URL it prints. Hidden posts show only here. To see the production build
+and open the URL it prints; drafts are open at `/blog/drafts/` there with no sign-in. To see the production build
 with the Worker, run `corepack pnpm build`, then `corepack pnpm exec wrangler dev`.
 `corepack pnpm check` type-checks pages and content; `corepack pnpm test` builds each
 fixture under `tests/fixtures/` into `~/.cache/ge-landing-tests/` and checks the output.
@@ -25,7 +25,7 @@ or image files it uses; it is served at `/blog/<slug>/`. A lab note is one file
 title: The title
 dek: One sentence under the title and on cards.
 published: 2026-10-21
-status: draft          # hidden, draft or published
+status: draft          # draft (the default) or published
 authors: [david]       # rows in src/content/authors.yaml
 topics: [evaluations]  # rows in src/content/topics.yaml
 series: { id: closing-loops, part: 2 }   # optional, rows in series.yaml
@@ -36,10 +36,11 @@ syndication: [{ site: Medium, url: https://medium.com/... }]
 ogImage: /blog/og/<slug>.png   # optional share image under public/
 ```
 
-- **hidden** posts appear only under `corepack pnpm dev`. **draft** posts are public
-  everywhere a published post is, with a Draft badge and a "Draft, in progress" banner.
-  To publish, change `status` to `published`. Until at least one post is draft or
-  published, the build writes no blog, feed or Blog link.
+- A **draft** is built only at `/blog/drafts/<slug>/` (a lab note at
+  `/blog/drafts/notes/<slug>/`), listed at `/blog/drafts/`, marked "Draft, in progress"
+  and `noindex`, and kept out of the index, topics, feed and sitemap. To publish, change
+  `status` to `published`; to take a post back, set it to `draft`. Until a post is
+  published, the build writes no blog, feed, RSS link or Blog link.
 - A topic gets a page at `/blog/topics/<id>/` once it has a published post; drafts
   alone do not create one. A new topic, author or series is a row in its YAML file;
   naming one that is not there fails the build with the post and the name.
@@ -54,7 +55,10 @@ The site preview image `public/assets/og-image.png` is a 1200×630 screenshot of
 from `landing/` with
 `chrome --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=public/assets/og-image.png og-image.html`.
 A post without `ogImage` uses that image; for its own, take the same kind of
-screenshot into `public/blog/og/<slug>.png` and name it in frontmatter.
+screenshot into `public/blog/og/<slug>.png` and name it in frontmatter. Everything
+under `public/` is served to anyone, drafts' images included, so add a post's image when
+publishing it. A draft's CSVs are built into its gated page; images it imports from its
+folder are emitted under hashed `/_astro/` names that no public page links to, not gated.
 
 The blog is the canonical home. On Medium, use Import a story with the post's URL,
 which sets the canonical link back to the blog, then add the Medium URL to the post's
@@ -88,6 +92,29 @@ an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`
 `CONTACT_TO` and `CONTACT_FROM`) and the build:
 `TURNSTILE_SITE_KEY=1x00000000000000000000AA corepack pnpm build`, then
 `corepack pnpm exec wrangler dev`; the email is written under `.wrangler/`, not sent.
+
+## Drafts
+
+Only admins and devs see drafts, through the app's sign-in. `/blog/drafts/*` runs the
+Worker first (`worker/drafts.ts`): with a valid `ge_drafts` cookie it serves the page
+privately; otherwise it redirects to `APP_ORIGIN/blog/draft-access`. That app route,
+behind WorkOS sign-in, asks the API's `POST /blog/draft-access` for a twelve-hour
+token, which the API signs only for the admin and dev roles. The route then sends the
+browser to `/blog/drafts/_access?return=<path>#t=<token>`. The token sits after the `#`,
+so no server, edge log or Referer header records it; that page posts it to the Worker,
+which checks it and sets the cookie, scoped to `/blog/drafts`, for the token's remaining
+life. Other roles see "Drafts are visible to
+admins and devs only."
+
+One-time setup: generate one random value of at least 32 bytes
+(`openssl rand -base64 48`) and store it twice. Set it as
+`GE_API_BLOG_DRAFT_SIGNING_SECRET` in the API's runtime env (Secret Manager
+`ge-main-control-plane-env`, `infra/main-vm/env.example`), and as the Worker secret with
+`corepack pnpm exec wrangler secret put BLOG_DRAFT_SECRET`. Until both hold it, the API
+answers 503 and `/blog/drafts/` says drafts are not switched on. For a local run, start
+the API with the variable set, the web with `GE_PUBLIC_SITE_ORIGIN` pointing at
+`wrangler dev`, and `wrangler dev --var BLOG_DRAFT_SECRET:<value> --var
+APP_ORIGIN:<web origin>`.
 
 ## Deploy
 

@@ -29625,6 +29625,39 @@
         ]
       }
     },
+    "/blog/draft-access": {
+      "post": {
+        "description": "Give an admin or dev, by session or API key, a twelve-hour draft token.",
+        "operationId": "draftAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "title": "Response Draftaccess",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Draft Access",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
     "/bundles": {
       "post": {
         "description": "Store a bundle file by file and index it under Harbor's per-file digest; a file\nthat looks like a credential refuses it unless an `allow` glob names its path.",

@@ -215,9 +215,14 @@ re-mints every client.
   (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
   then `corepack pnpm exec wrangler deploy`), and which claims `general-environments.ai` as its
   custom domain. It serves the coming-soon landing page (Coming soon status, no signup), the
-  blog under `/blog/` and `/contact/`; its script answers only `POST /api/contact`, which
-  verifies Turnstile and sends one email through the `CONTACT_EMAIL` binding, storing nothing,
-  and returns 503 until the one-time setup in `landing/README.md` is done. There is no Cloudflare Access app: WorkOS invite-only sign-in is
+  blog under `/blog/` once a post is published, and `/contact/`; its script answers
+  `POST /api/contact`, which verifies Turnstile and sends one email through the `CONTACT_EMAIL`
+  binding, storing nothing, and returns 503 until the one-time setup in `landing/README.md` is
+  done. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
+  a token the API signed for an admin or dev, checked against the Worker secret
+  `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
+  to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
+  until both are set drafts answer 503 ("Drafts" in `landing/README.md`). There is no Cloudflare Access app: WorkOS invite-only sign-in is
   the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
   whose client the web uses. Until the secret has a version, the boot
   script logs that the tunnel stays down and starts everything else. The

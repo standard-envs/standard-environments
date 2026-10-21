@@ -10,7 +10,7 @@ const post = z.object({
   title: z.string(),
   dek: z.string(),
   published: z.coerce.date(),
-  status: z.enum(["hidden", "draft", "published"]),
+  status: z.enum(["draft", "published"]).default("draft"),
   authors: z.array(reference("authors")).min(1),
   topics: z.array(reference("topics")).default([]),
   series: z.object({ id: reference("series"), part: z.number().int().positive() }).optional(),

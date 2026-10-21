@@ -1,0 +1,34 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-blog-private-drafts"
+  at: "2026-10-21T17:26:41Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site Worker paragraph against landing/wrangler.jsonc (run_worker_first /api/*, /blog/drafts, /blog/drafts/*; APP_ORIGIN var), landing/worker/index.ts and worker/drafts.ts (cookie check, _access handler, 503 when unconfigured), services/api/src/ge_api/settings.py (blog_draft_signing_secret) and landing/README.md's Drafts section; walked the flow under wrangler dev with the worktree API and web. The rest of the runbook was not re-read."
+  details: "The paragraph now says the blog appears once a post is published, and that the Worker gates /blog/drafts/ with an API-signed token kept as the ge_drafts cookie, sends others to dev.general-environments.ai/blog/draft-access, and answers 503 until BLOG_DRAFT_SECRET and GE_API_BLOG_DRAFT_SIGNING_SECRET hold one value."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-blog-private-drafts"
+  at: "2026-10-21T17:26:42Z"
+  kind: reread
+  status: pass
+  method: "Read the new Blog drafts section against services/api/src/ge_api/services/blog_drafts.py and routers/blog_drafts.py, deps._READ_POSTS, web/src/app/blog/draft-access/route.ts and web/src/lib/api-transport.ts's origin check; test_blog_drafts.py and route.test.ts cover each sentence. The rest of the note was not re-read; the openapi.json and settings.py changes are this route and setting only."
+  details: "Adds Blog drafts (2026-10-21): the admin-and-dev-only draft rule, POST /blog/draft-access and its token, 403/503 answers, the read-POST listing, and the web handoff route's sign-in, Origin, return-path and loopback rules."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-blog-private-drafts"
+  at: "2026-10-21T17:26:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for services/api/src/ge_api/deps.py (one path added to _READ_POSTS) and main.py (one router included). Searched the note for _READ_POSTS, routers and the read-POST list: none described. The note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-blog-private-drafts"
+  at: "2026-10-21T17:38:54Z"
+  kind: reread
+  status: pass
+  method: "Read the token-minting paragraph against services/sync_reads.py (signing_key, issue_token, token_subject) and services/signed_tokens.py; test_sync_reads.py passes unchanged, including the claim-set test. The rest of the note was not re-read."
+  details: "The minting paragraph now says the key check and HS256 mint live in services/signed_tokens.py, shared with blog-draft tokens; the enable flag, 32-byte floor, claims and five-minute lifetime are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-blog-private-drafts"
+  at: "2026-10-21T17:55:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Blog drafts section's redirect sentence against web/src/app/blog/draft-access/route.ts (fragment token, return path) and landing/worker/drafts.ts (accessPage, the POST handler, the query token ignored); walked the flow under wrangler dev, whose log shows GET _access 200, POST _access 303 and no token. The rest of the note was not re-read."
+  details: "The redirect sentence now says the token rides after the # where no server or edge log records it, and the Worker's page posts it back to set the cookie."
