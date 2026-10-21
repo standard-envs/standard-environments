@@ -3,11 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  GroupPicker,
   executionContext,
   filterExecutions,
   type EvidenceChoices,
-} from "./group-picker";
+} from "./evidence-selection";
+import { GroupPicker } from "./group-picker";
 import { type QaContext } from "@/data/task-qa-client";
 vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => catalog() }));
 vi.mock("@/lib/identity", () => ({

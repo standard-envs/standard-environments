@@ -3,6 +3,7 @@
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY, _create
 from test_plugin_runs_api import ADMIN
 from test_prompt_lock_order import session as session
@@ -13,7 +14,7 @@ from test_task_qa_api import candidate
 from test_task_qa_api import qa as qa  # noqa: F401
 
 from ge_api.db.tables import Task, TaskDraft
-from ge_api.db.tables.task_qa import TaskQaProposal
+from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.services.authoring import _stored_harbor_digest, create_or_resume_draft
 from ge_api.services.task_qa_proposals import comparison_diffs
 from ge_api.testing import as_user
@@ -22,7 +23,7 @@ from ge_core.ports.identity import Principal, Role
 
 @pytest.mark.parametrize("retained_reimport", ["declared-step"], indirect=True)
 async def test_qa_discovery_refuses_retained_conflict_at_current_declared_path(
-    client, qa, retained_reimport
+    client, session, qa, retained_reimport
 ):
     """A current declared path cannot hide a conflicting retained old draft."""
     benchmark, path, _, _, _, _, _ = retained_reimport
@@ -42,13 +43,16 @@ async def test_qa_discovery_refuses_retained_conflict_at_current_declared_path(
             "context": {"task_ids": [task["task_id"]], "editable_paths": []},
         },
     )
-    assert created.status_code == 201, created.text
-    response = await client.get(
-        f"/task-qa/sessions/{created.json()['session_id']}/prompts",
-        headers=as_user(ADMIN),
+    assert created.status_code == 409, created.text
+    assert "recover" in created.json()["detail"].lower()
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TaskQaSession)
+            .where(TaskQaSession.benchmark_id == UUID(benchmark))
+        )
+        == 0
     )
-    assert response.status_code == 409, response.text
-    assert "recover" in response.text.lower()
 
 
 @pytest.fixture(params=[False, True], ids=["my-tasks", "collection"])

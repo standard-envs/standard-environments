@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api import prompt_listing_limits as listing_limits
 from ge_api.db.tables import (
     CustomBenchmark,
+    PromptWorkspace,
     RepoBenchmark,
     RepoImport,
     RepoSource,
@@ -114,6 +115,16 @@ class RepoRead:
     full_name: str
     default_branch: str
     reports: tuple[ManifestReport, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PromptSourceIdentity:
+    """The exact import and configured roots used for prompt discovery."""
+
+    source_id: UUID
+    import_id: UUID | None
+    picked_skills: tuple[str, ...] | None
+    picked_files: tuple[str, ...] | None
 
 
 _SOURCE_FIELDS = (
@@ -268,3 +279,35 @@ def revalidate_repo_read(base: WorkspaceBase, read: RepoRead) -> None:
         raise WorkspaceRefused(
             "Repository source or import changed; reload before continuing"
         )
+
+
+async def read_prompt_source_identity(
+    session: AsyncSession, benchmark_id: UUID
+) -> PromptSourceIdentity | None:
+    """Read current configured source values without ORM identity-map caching."""
+    row = (
+        await session.execute(
+            sa.select(
+                RepoBenchmark.source_id,
+                RepoBenchmark.import_id,
+                PromptWorkspace.picked_skills,
+                PromptWorkspace.picked_files,
+            )
+            .outerjoin(
+                PromptWorkspace,
+                PromptWorkspace.benchmark_id == RepoBenchmark.benchmark_id,
+            )
+            .where(RepoBenchmark.benchmark_id == benchmark_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    chosen = (
+        prompts_from_picks(row[2] or [], row[3] or []) if row[2] is not None else None
+    )
+    return PromptSourceIdentity(
+        row[0],
+        row[1],
+        tuple(chosen.skills) if chosen is not None else None,
+        tuple(chosen.files) if chosen is not None else None,
+    )

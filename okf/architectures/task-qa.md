@@ -10,6 +10,20 @@ sources:
   - "okf/architectures/run-submission.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/routers/task_qa_sessions.py"
+  - "services/api/src/ge_api/services/task_qa_prompt_discovery.py"
+  - "services/api/src/ge_api/services/task_qa_prompt_types.py"
+  - "services/api/tests/task_qa_prompt_concurrency_support.py"
+  - "services/api/tests/test_task_qa_prompt_selection.py"
+  - "services/api/tests/test_task_qa_prompt_discovery.py"
+  - "services/api/tests/test_task_qa_prompt_submission.py"
+  - "services/api/tests/test_task_qa_prompt_picker_concurrency.py"
+  - "services/api/tests/test_task_qa_prompt_discovery_concurrency.py"
+  - "services/api/tests/test_task_qa_prompt_session_concurrency.py"
+  - "web/src/components/task-qa/benchmark-start.test.tsx"
+  - "web/src/components/task-qa/evidence-selection.ts"
+  - "web/src/components/task-qa/evidence-picker.test.tsx"
+  - "web/src/components/task-qa/test-setup.tsx"
   - "images/plugin-run/Dockerfile"
   - "infra/gcpbatch/main.tf"
   - "infra/main-vm/env.example"
@@ -197,6 +211,54 @@ messages; sequence numbers replay events without duplicating text. Stop interrup
 the native turn and preserves the conversation. A closed SSE transport reconnects
 from the last delivered event; older history responses cannot rewind streamed text. A saved scope revision belongs to
 each turn. Changing the task, run, report or editable-file selection requires Apply.
+
+New benchmark conversations use the active shared leaderboard group and available
+tasks when no Analyze selection is staged. An unavailable group blocks creation;
+an oversized group opens the existing evidence picker before any session is created.
+All group sources stay staged locally with their actual run and job-plus-trial counts
+and limits; an explicit nonempty selection within capacity enables creation.
+Model-only narrowing preserves the current task scope; explicit task filters replace
+that scope and All tasks restores it. Prompt permissions stay selected. These choices preserve
+saved group and execution settings. Run evidence within capacity supplies its own
+task scope and permits creation while benchmark member discovery is pending or
+failed. Oversized selections and task-only starts wait for member discovery;
+failures expose Retry benchmark tasks. Creation refreshes run evidence; a failed
+refresh or newly empty group cannot use its older evidence. An empty benchmark
+can discuss selected Prompts files.
+Repository proposal permissions use the caller's saved Prompts selection, including
+an explicit empty selection. Without a saved view, enabled skill roots' `SKILL.md`
+entrypoints start selected,
+or executable task instructions when no eligible root entrypoint exists. Nested
+support files, including another `SKILL.md`, start unchecked. Templates and other
+non-executable paths remain available in Prompts without granting QA proposal access.
+
+Session creation, restoration, Apply, and Send discover repository files before
+taking conversation write locks. GitHub reads run without an open database transaction.
+The final transaction validates the same source/import and normalized picked roots,
+then locks the shared view before projecting current permissions. Source changes
+require a reload. Apply carries `prompt_selection` as its baseline: editing stale
+prompt ticks returns 409, while an evidence-only Apply preserves newer Prompts ticks.
+Both `editable_paths` and the client `prompt_selection` baseline are limited to
+200 paths, including contexts without repository prompts.
+Legacy Apply requests without `prompt_selection` use the stored conversation
+baseline, falling back to its stored editable paths for older conversations.
+When refreshed ticks differ from a touched draft, Reload prompt selection replaces
+only the staged prompt choices and baseline, preserving other staged evidence for Apply.
+Send snapshots current permissions into its turn without rewriting older turns.
+Message retries compare content, context revision and optional intent before discovery;
+the default intent is `question` and accepted retries do not repeat source reads.
+
+QA permits at most 200 selected executable prompt files. A larger Prompts selection
+returns 409 with narrowing guidance and preserves the complete saved view. Discovery
+failure leaves retained history readable with `prompt_selection_error`; the composer
+shows that failure, disables Send, and offers Retry prompt selection. My Tasks and
+ordinary collections retain explicit task-based prompt permissions and validate paths
+against their executable declarations even when the client supplies a baseline.
+Approval rechecks the current shared selection and holds source/import and view locks
+through byte validation and apply, including repository reads, so revocation or an
+import switch cannot commit between the permission check and writing the candidate.
+The session/history/proposal routes live in `routers/task_qa_sessions.py`; runtime,
+evidence and refinement routes retain their existing router and public paths.
 Open questions can be sent with no selected evidence. The composer and message API
 accept an empty scope; ownership, revision and credential checks still apply.
 While Apply saves, evidence controls and Send stay disabled until the saved revision
@@ -229,7 +291,9 @@ Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 
 Leaderboard, Analyze Metrics, GE Analyze and Task QA share the canonical saved-group
-catalog and active group/partition preference per user and benchmark. Explicit URL
+catalog and active group/partition preference per user and benchmark. Evidence types
+and pure selection calculations live in `evidence-selection.ts`, shared by conversation
+creation and the picker. Explicit URL
 selections take precedence over the browser preference; navigation and storage events
 refresh mounted pickers. Canonical group definitions key the private inventory, so cross-tab
 group edits refresh choices without persisting execution evidence. Group saves refresh
@@ -303,7 +367,8 @@ discovery fails or is cancelled. Report discovery
 runs four requests at a time and stops on cancellation. The inventory publishes both
 limits; retained clients use the same compatibility defaults. The My Tasks picker remains
 task-based and also offers Clear run evidence. Switching derived task scope clears old
-prompt editing permissions; clearing only runs preserves task and prompt choices.
+task-based prompt permissions; repository Prompts permissions remain independent.
+Clearing only runs preserves task and prompt choices.
 An empty or over-budget group preview retains the current task and prompt choices,
 so Clear followed by Apply cannot erase them while recovering from rejected staging.
 
@@ -583,7 +648,7 @@ that benchmark's enabled Prompts skill folders, using the imported eval set's
 `ge.toml` or saved Pick prompts selection. All eligible prose remains available,
 and the caller's database-backed Prompts view defines initial editable files through
 exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
-without a saved view, all eligible prose starts selected. Successful Prompts view saves
+without a saved view, enabled skill entrypoints start selected. Successful Prompts view saves
 start target invalidation without waiting for active refetches, so queued selection
 saves proceed. In-flight saves still refresh targets after the user leaves Prompts;
 returning from another browser tab also refreshes these defaults. Users can adjust

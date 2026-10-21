@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1131-projection-test-structure"
+  at: "2026-10-21T11:43:13Z"
+  kind: reread
+  status: pass
+  method: "Read the session-discovery-before-write-lock and approval serialization paragraphs against test_prompt_projection_releases_workspace_before_session_lock and its extracted proposal setup and reader-route helpers. Compared AST assertion multisets and parameter decorators before and after; other note sections were not re-read."
+  details: "Review4336320446: two narrow test helpers separate approval setup and reader dispatch from race orchestration; all assertions and four send/restore-versus-update/approval cases remain unchanged. The four affected cases passed in10.84s on fresh ge_test_pr1131_projection_test_structure. No runtime or architecture behavior changed."

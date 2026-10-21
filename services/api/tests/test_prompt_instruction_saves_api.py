@@ -14,6 +14,7 @@ from test_repo_imports_api import _import
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_repo_sources_api import STRANGER
 from test_task_qa_api import qa as qa  # noqa: F401
+from test_task_qa_prompt_selection import conversation
 from test_task_qa_prompt_sources import read_selected
 
 from ge_api.db.tables import PromptWorkspace, PromptWorkspaceDraft, Task, TaskDraft
@@ -195,13 +196,7 @@ async def test_qa_approves_executable_step_instruction_without_requiring_root(
     _step_instructions(repo, with_root)
     benchmark, _ = await _linked(client, repo, manifest=None)
     path = f"{FOLDER}/{STEPS[0]}"
-    created = await client.post(
-        "/task-qa/sessions",
-        headers=as_user(ADMIN),
-        json={"benchmark_id": benchmark, "context": {"editable_paths": [path]}},
-    )
-    assert created.status_code == 201, created.text
-    row = created.json()
+    row = await conversation(client, benchmark)
     turn, route, headers, value = await read_selected(client, session, row, path)
     prepared = await client.post(
         route + "/tools",

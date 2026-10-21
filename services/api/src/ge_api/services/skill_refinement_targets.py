@@ -29,8 +29,8 @@ def editable_overlay_path(path: str) -> bool:
 
 async def prompt_sources(
     db: AsyncSession, principal: Principal, benchmark_id: UUID, github: GithubApp
-) -> dict[str, str]:
-    """Map eligible overlay paths to their exact source paths in Prompts."""
+) -> tuple[dict[str, str], list[str]]:
+    """Return eligible overlay sources alongside their actual enabled skill roots."""
     base = await workspace.load_base(db, principal, benchmark_id)
     repo = await workspace.open_repo(db, base, github, principal)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
@@ -38,7 +38,25 @@ async def prompt_sources(
         path: source
         for path, source in workspace.skill_source_paths(folders).items()
         if editable_overlay_path(path)
-    }
+    }, list(folders)
+
+
+async def prompt_default_paths(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    sources: dict[str, str],
+    *,
+    skill_roots: list[str],
+) -> list[str]:
+    """Project the shared saved selection or entrypoint defaults onto skill paths."""
+    view = await workspace.read_view(db, principal, benchmark_id)
+    selected = set(
+        workspace.effective_prompt_paths(
+            view, list(sources.values()), [], skill_roots=skill_roots
+        )
+    )
+    return [path for path, source in sources.items() if source in selected]
 
 
 async def prompt_workspace_baseline(
