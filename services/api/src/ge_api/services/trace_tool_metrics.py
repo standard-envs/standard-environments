@@ -435,8 +435,12 @@ def invocations(
     for _tool, line in _entries(calls):
         if line is None or not reads_skill_file(line):
             continue
-        for skill in dict.fromkeys(SKILL_FILE.findall(line)):
-            count_key(found["skills"], label_key(skill))
+        seen: set[str] = set()
+        # Lazily, so a hostile line hits the map cap before every match is built.
+        for match in SKILL_FILE.finditer(line):
+            if (skill := label_key(match[1])) not in seen:
+                seen.add(skill)
+                count_key(found["skills"], skill)
     return {kind: dict(counts) for kind, counts in found.items()}
 
 

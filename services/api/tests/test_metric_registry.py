@@ -1101,3 +1101,28 @@ def test_a_json_string_observation_still_counts_tool_errors():
         },
     )
     assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (1.0, True)
+
+
+def test_skill_names_stop_at_the_map_cap_without_reading_every_match(monkeypatch):
+    """The 1,025th distinct name refuses; later matches are never produced."""
+    from ge_api.services import trace_tool_metrics
+
+    produced = []
+    pattern = trace_tool_metrics.SKILL_FILE
+
+    class Counting:
+        def finditer(self, line):
+            for match in pattern.finditer(line):
+                produced.append(match)
+                yield match
+
+        def findall(self, line):
+            matches = pattern.findall(line)
+            produced.extend(matches)
+            return matches
+
+    monkeypatch.setattr(trace_tool_metrics, "SKILL_FILE", Counting())
+    line = "cat " + " ".join(f"skills/s{i}/SKILL.md" for i in range(5000))
+    with pytest.raises(trace_tool_metrics.TraceProjectionLimitExceeded):
+        _steps_trace("codex", _call("exec_command", {"cmd": line}))
+    assert len(produced) == 1025
