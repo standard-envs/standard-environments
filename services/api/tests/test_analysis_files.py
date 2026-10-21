@@ -261,6 +261,56 @@ async def test_a_queued_analysis_is_granted_nothing_until_it_is_ready(
         assert len(await granted()) == expected
 
 
+async def test_an_unreadable_legacy_manifest_drops_only_its_own_grant(
+    client,
+    session,
+    users,
+    public_metric_reports,  # noqa: F811
+    sync_enabled,  # noqa: F811
+) -> None:
+    """Review (2026-10-21): one older analysis whose manifest is gone from CAS failed
+    the whole authorize batch; now REST answers it and the others are granted."""
+    from ge_api.db.tables import Analysis
+
+    gone, kept = public_metric_reports[0], public_metric_reports[1]
+    await session.execute(
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == gone.analysis_id)
+        .values(manifest_digest="sha256:" + "0" * 64)
+    )
+    await session.commit()
+    token = await _token(client, OWNER)
+    response = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={
+            "resources": [
+                {"kind": "analysis", "id": str(gone.analysis_id)},
+                {"kind": "analysis", "id": str(kept.analysis_id)},
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert {r["id"] for r in response.json()["allowed"]} == {str(kept.analysis_id)}
+
+
+@pytest.mark.parametrize(
+    "query", ["files/content?path=sections/g/a%00.md", "files?after=sections%00"]
+)
+async def test_a_path_with_a_nul_is_refused_before_the_database(
+    client, session, users, tmp_path: Path, query: str
+) -> None:
+    """Review (2026-10-21): a NUL path reached Postgres and failed with 500."""
+    analysis_id = await _upload(client, session, tmp_path)
+
+    response = await client.get(
+        f"/analyses/{analysis_id}/{query}", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 404, response.text
+
+
 PUBLISHED = {"analysis_id", "path", "digest", "size_bytes", "narrative"}
 
 

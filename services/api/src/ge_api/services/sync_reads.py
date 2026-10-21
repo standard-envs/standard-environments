@@ -24,6 +24,7 @@ from ge_api.services.analyses import (
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.task_access import visible_to
+from ge_api.services.task_tree import TaskTreeError
 from ge_api.services.visibility import trial_readable_to
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
@@ -194,9 +195,15 @@ async def _analysis_grants(
         )
     )
     facts = await analysis_facts(session, rows, principal)
-    readable = [row for row in rows if row.analysis_id in facts.readable]
-    for row in readable:
-        await index_analysis_files(session, storage, row)
+    readable = []
+    for row in rows:
+        if row.analysis_id not in facts.readable:
+            continue
+        try:
+            await index_analysis_files(session, storage, row)
+        except TaskTreeError:
+            continue  # REST answers an analysis whose manifest cannot be read
+        readable.append(row)
     return (
         {row.analysis_id for row in readable},
         {

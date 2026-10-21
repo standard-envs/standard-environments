@@ -50,6 +50,7 @@ from ge_api.services.task_tree import (
     TaskTreeError,
     read_manifest,
     read_manifest_file,
+    requested_manifest_path,
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
@@ -985,6 +986,8 @@ async def analysis_file_page(
 ) -> list[AnalysisFile]:
     """Up to *limit* files of the analysis after path *after* (or past the first
     *offset*), sorted by path; only the narrative ones when *narrative_only*."""
+    if after is not None:
+        requested_manifest_path(after, "analysis")
     await index_analysis_files(session, storage, analysis)
     query = (
         sa.select(AnalysisFile)
@@ -1028,7 +1031,9 @@ async def iter_analysis_files(
 async def find_analysis_file(
     session: AsyncSession, storage: ObjectStorage, analysis: Analysis, path: str
 ) -> AnalysisFile | None:
-    """The row of one file of the analysis, or None when it has no such file."""
+    """The row of one file of the analysis, or None when it has no such file; a path
+    that cannot name a file (NUL, absolute, dot segments) is refused first."""
+    requested_manifest_path(path, "analysis")
     await index_analysis_files(session, storage, analysis)
     return await session.get(AnalysisFile, (analysis.analysis_id, path))
 
@@ -1042,6 +1047,8 @@ async def read_analysis_file(
     row = await find_analysis_file(session, storage, analysis, path)
     if row is None:
         raise TaskFileNotFound(f"analysis has no file {path}")
+    # Review (2026-10-21), shown edge-case: rows keep no file mode. Report files are
+    # Markdown, CSV and JSON read as text and never executed, so each reads as 0644.
     entry = LayerEntry(row.path, row.digest, row.size_bytes, mode=REGULAR_MODE)
     return await read_manifest_file(
         storage, (entry,), path, subject="analysis", max_bytes=report_file_limit(path)

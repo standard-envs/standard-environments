@@ -76,3 +76,10 @@
   status: pass
   method: "Read the corrected readability sentence against sync_reads._analysis_grants (ready-only filter) and plugin_runs staging (owner_only/public_inputs set while queued)."
   details: "Grants only ready analyses; corrected the claim that policy columns never change after creation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T12:07:37Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against sync_reads._analysis_grants (TaskTreeError skip) and analyses.find_analysis_file/analysis_file_page (requested_manifest_path first)."
+  details: "Unreadable legacy manifest drops only its own grant; NUL paths refused with 404."

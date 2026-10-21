@@ -540,6 +540,10 @@ async def list_analysis_files(
             limit=limit + 1,
             narrative_only=not may_read_analysis_metrics(row, principal),
         )
+    except TaskFileNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
     except TaskTreeUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
