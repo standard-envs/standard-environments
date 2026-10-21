@@ -30,6 +30,7 @@ import ge_core.adapters.factory as storage_factory
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.config import Settings, StorageBackend
+from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.layer_manifest import LayerEntry
 from ge_core.storage_stream import CorruptObject
 
@@ -131,7 +132,7 @@ def test_factory_selects_native_gcs_with_the_configured_bucket(monkeypatch) -> N
             {
                 "project": PROJECT,
                 "signing_service_account": SIGNING_ACCOUNT,
-                "http_pool_size": 100,
+                "http_pool_size": DEFAULT_HTTP_POOL_SIZE,
                 "upload_concurrency": 32,
                 "upload_chunk_bytes": 8 * 1024 * 1024,
             },
@@ -314,10 +315,13 @@ async def test_replay_is_singleflight_per_digest() -> None:
     assert len(bucket.upload_calls) == 1
 
 
-async def test_remote_operations_are_bounded_to_sixteen() -> None:
+async def test_remote_operations_respect_an_explicit_call_bound() -> None:
+    """A caller-set `max_concurrency` still bounds provider calls in flight."""
     client = FakeStorageClient(delay_seconds=0.02)
     bucket = client.bucket(BUCKET)
-    storage = gcs_storage(client, BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, max_concurrency=16
+    )
 
     await asyncio.gather(
         *(storage.put_bytes(f"blob-{index}".encode()) for index in range(48))
@@ -1649,3 +1653,28 @@ async def test_a_metadata_refresh_failure_on_gce_is_retried_and_transient() -> N
     assert await storage.get_prefix(stored.digest, 4) == b"task"
     assert storage.is_transient(_metadata_refresh_failure())
     assert not storage.is_transient(RefreshError("invalid_grant"))
+
+
+async def test_two_hundred_overlapping_calls_reach_the_provider_at_once() -> None:
+    """The adapter admits as many concurrent calls as its connection pool holds."""
+    storage = gcs_storage(FakeStorageClient())
+    calls = 200
+    arrived = threading.Barrier(calls, timeout=5)
+
+    def provider_call() -> None:
+        """Block until every call is inside the provider at the same time."""
+        arrived.wait()
+
+    await asyncio.gather(*(storage._call(provider_call) for _ in range(calls)))
+
+
+async def test_blocking_calls_see_the_callers_context_variables() -> None:
+    """The shared blocking pool carries context variables as `to_thread` did."""
+    import contextvars
+
+    from ge_core.storage_stream import run_blocking
+
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar("marker")
+    marker.set("request-7")
+
+    assert await run_blocking(marker.get) == "request-7"

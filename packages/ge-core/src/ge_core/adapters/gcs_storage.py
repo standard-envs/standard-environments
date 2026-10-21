@@ -64,6 +64,7 @@ from ge_core.storage_stream import (
     HashingReader,
     VerifyingReader,
     read_exactly,
+    run_blocking,
     validate_upload_chunk,
 )
 
@@ -286,7 +287,7 @@ class GcsStorage:
         credentials: Credentials | None = None,
         signing_service_account: str | None = None,
         http_pool_size: int = DEFAULT_HTTP_POOL_SIZE,
-        max_concurrency: int = 16,
+        max_concurrency: int | None = None,
         upload_concurrency: int = 32,
         upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES,
     ) -> None:
@@ -295,6 +296,8 @@ class GcsStorage:
             raise ValueError("GCS bucket must be nonempty")
         if not project.strip():
             raise ValueError("GCS project must be nonempty")
+        if max_concurrency is None:
+            max_concurrency = http_pool_size
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be positive")
         if upload_concurrency < 1:
@@ -314,10 +317,8 @@ class GcsStorage:
         self._credentials = credentials
         self._signing_service_account = signing_service_account
         self._bucket = self._client.bucket(bucket)
-        #: Raw API calls in flight. Unchanged, and deliberately not widened by
-        #: the object pool: it is the provider-facing rate bound and it governs
-        #: reads and materialisations too, so raising it is a bigger decision
-        #: than parallelising one upload path.
+        #: Provider calls in flight, sized to the connection pool by default (the
+        #: principal set both to 10,000 on 2026-10-21 so reads never queue at 16).
         self._operations = asyncio.Semaphore(max_concurrency)
         #: *Objects* in flight in a layered upload -- not requests. The two are
         #: different bounds doing different jobs: an object spends most of its
@@ -333,6 +334,7 @@ class GcsStorage:
             self._validate_bucket()
 
     async def close(self) -> None:
+        """Close the SDK client."""
         await asyncio.to_thread(self._client.close)
 
     def is_transient(self, error: BaseException) -> bool:
@@ -364,7 +366,7 @@ class GcsStorage:
         for attempt in range(_MAX_ATTEMPTS):
             try:
                 async with self._operations:
-                    return await asyncio.to_thread(function, *args, **kwargs)
+                    return await run_blocking(function, *args, **kwargs)
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
@@ -950,7 +952,7 @@ class GcsStorage:
             )
         try:
             async with self._operations:
-                await asyncio.to_thread(
+                await run_blocking(
                     staging.upload_from_file,
                     hashing,
                     size=size,
@@ -1222,7 +1224,7 @@ class GcsStorage:
         await self._delete_staging(blob)
         hashing = HashingReader(reader)
         async with self._operations:
-            await asyncio.to_thread(
+            await run_blocking(
                 blob.upload_from_file,
                 hashing,
                 size=size,

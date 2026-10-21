@@ -1576,11 +1576,14 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
         "GoogleCapacityClient",
         lambda **_kwargs: Closable("capacity"),
     )
-    monkeypatch.setattr(
-        factory_module,
-        "GcsStorage",
-        lambda bucket, *_args, **_kwargs: Closable(f"gcs:{bucket}"),
-    )
+    cas_kwargs: list[dict] = []
+
+    def cas_store(bucket, *_args, **kwargs):
+        """Record the shared-CAS adapter's arguments."""
+        cas_kwargs.append(kwargs)
+        return Closable(f"gcs:{bucket}")
+
+    monkeypatch.setattr(factory_module, "GcsStorage", cas_store)
     settings = Settings(
         data_dir=tmp_path,
         storage=StorageSettings(
@@ -1618,6 +1621,7 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
         == [{"project": PROJECT, "credentials": worker, "http_pool_size": pool_size}]
         * 2
     )
+    assert [kwargs["http_pool_size"] for kwargs in cas_kwargs] == [pool_size]
 
 
 async def test_google_secret_ensure_reuses_only_an_exact_existing_payload() -> None:

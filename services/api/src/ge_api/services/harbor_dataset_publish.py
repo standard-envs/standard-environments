@@ -1026,12 +1026,10 @@ class PostgresDatasetPublisher:
         #
         # What bounds them, stated correctly: `put_file` reaches
         # `_upload_file` without ever acquiring the adapter's `_object_uploads`
-        # semaphore, so these are bounded by **`max_concurrency` (16)**, the
-        # adapter's API-call bound -- *not* by `upload_concurrency`, which only
-        # governs `put_dir_layered`. An earlier version of this comment said
-        # otherwise and was wrong. The fan-out here is one coroutine per
-        # object with no cap of its own; the call bound is what keeps the
-        # provider from seeing more than sixteen requests at once.
+        # semaphore, so these are bounded by the adapter's API-call bound
+        # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which only
+        # governs `put_dir_layered`. The fan-out here is one coroutine per
+        # object with no cap of its own.
         #
         # `TaskGroup` rather than `gather`: `gather` hands the first exception
         # to its awaiter and leaves every sibling *running*, so a publication
