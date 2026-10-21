@@ -65,6 +65,10 @@ async def editable_prompts(
         listing = await workspace.list_prompts(
             db, storage, principal, benchmark_id, github
         )
+        if listing.rebase_conflict is not None:
+            raise HTTPException(
+                409, "Recover retained prompt edits in Prompts before using Task QA"
+            )
         for skill in listing.skills:
             for file in skill.files:
                 if file.path.endswith(PROMPT_SUFFIXES) and not file.changed_upstream:
@@ -370,12 +374,11 @@ async def comparison_diffs(
         assert task.archive_digest is not None
         before = await bundle_entries(storage, task.archive_digest)
         after = await bundle_entries(storage, revision.manifest_digest)
+        declared = set(await workspace.instruction_paths(storage, before))
         old = {entry.path: entry for entry in before}
         new = {entry.path: entry for entry in after}
         for path in sorted(old.keys() | new.keys()):
-            if old.get(path) == new.get(path) or not workspace.is_instruction_path(
-                path
-            ):
+            if old.get(path) == new.get(path) or path not in declared:
                 continue
             previous = (
                 (await read_manifest_file(storage, before, path)).content
@@ -448,7 +451,11 @@ async def prepare_experiment(
             revision, other_changes = await workspace.inspect_task_draft(
                 db, storage, UUID(task_id), draft.draft_id
             )
-            if any(not workspace.is_instruction_path(path) for path in other_changes):
+            task_entries = await read_visible_task_manifest(
+                db, storage, principal, UUID(task_id)
+            )
+            declared = set(await workspace.instruction_paths(storage, task_entries))
+            if any(path not in declared for path in other_changes):
                 raise HTTPException(
                     409,
                     "This draft also changes code or grading; use a prompt-only draft",
@@ -486,7 +493,10 @@ async def prepare_experiment(
         )
     drafts = {}
     for task in listing.tasks:
-        if any(not workspace.is_instruction_path(path) for path in task.other_changes):
+        declared = {
+            path.removeprefix(task.folder + "/") for path in task.instruction_paths
+        }
+        if any(path not in declared for path in task.other_changes):
             raise HTTPException(
                 409,
                 "This draft also changes code or grading; use a prompt-only draft",

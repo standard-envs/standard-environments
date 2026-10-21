@@ -105,13 +105,14 @@ Read, save and discard hold admission through declaration, recovery and file
 preparation, including draining owned work after cancellation. Canceled writes drain
 before the router rolls back; preparation never commits. Returned file streams keep
 their existing transport behavior. This adds admission, not a declaration cache.
-Listing refuses with 409 above 1,000 member tasks, including members that share a
-manifest, or 128 MiB plus eight probe bytes of manifest/config input for discovery,
-declaration parsing and draft comparison. The member query reads at most 1,001 rows
+Listing and picked-root migration refuse with 409 above 1,000 member tasks,
+including members that share a manifest, or 128 MiB plus eight probe bytes of
+manifest/config input for discovery, declaration parsing and draft comparison. The member query reads at most 1,001 rows
 to detect excess before any draft migration. A stale workspace also admits at most
 1,000 migration draft rows, including folders removed by the new import, before
-reading their objects or changing draft links. A separate allowance bounds the UTF-8 JSON
-instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
+reading their objects or changing draft links. Pick updates retain the listing slot
+through detached GitHub reads, locked migration and commit. A separate allowance
+bounds the UTF-8 JSON instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
 It counts escaped strings, commas and array brackets before retaining each expanded
 path; overflow returns 409 for the whole listing without truncating selection.
 This component allowance does not cap other response fields or process memory,
@@ -179,6 +180,9 @@ benchmark-link row locks in the same order as picked-root updates, before worksp
 locks. Locked inputs are refreshed before use. Prompts GET retains one admission slot
 across remote fetch and database projection, so later arrivals cannot take its capacity
 between phases. Shared helpers never commit caller-owned writes.
+An open ordinary editor whose path is no longer available keeps its text read-only
+and copyable, disables Save, and offers local Discard without a file mutation.
+Retained paths still listed as unlisted edits remain eligible for their existing recovery.
 Fresh instruction edits reject paths absent from the imported task's declarations.
 Retained changed instructions have the recovery access described below.
 Rebasing preserves only instructions declared by the replacement

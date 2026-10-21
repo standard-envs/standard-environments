@@ -92,6 +92,9 @@ async def retained_reimport(
         draft.current_revision_id,
     )
     await session.commit()
+    if request.param == "declared-step":
+        config = repo.folders[FOLDER] / "task.toml"
+        config.write_text(config.read_text() + '\n[[steps]]\nname = "legacy"\n')
     (repo.folders[FOLDER] / STEPS[1]).write_text("New imported report step.\n")
     repo.install(committed(repo))
     imported = await _import(client, str(link.source_id))

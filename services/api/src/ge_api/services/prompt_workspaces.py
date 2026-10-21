@@ -1538,8 +1538,16 @@ async def set_picks(
     )
     repo = await open_repo(session, base, github, prepared=prepared)
     chosen = _checked_picks(repo.tree, picks)
+    members = await listed_task_rows(session, base)
+    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
     workspace = await synchronize_workspace(
-        session, storage, principal, base, create=True
+        session,
+        storage,
+        principal,
+        base,
+        create=True,
+        members={folder: task_id for folder, task_id, _, _ in members},
+        budget=budget,
     )
     assert workspace is not None
     workspace.picked_skills = list(chosen.skills)

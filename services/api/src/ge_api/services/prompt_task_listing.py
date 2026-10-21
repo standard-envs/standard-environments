@@ -158,11 +158,8 @@ async def inspect_task_draft(
     task_id: UUID,
     draft_id: UUID,
 ) -> tuple[UUID, list[str]]:
-    """A draft's current revision, and the files besides the instruction where its
-    bundle differs from its task's."""
-    revision_id, changed = await task_draft_changes(session, storage, task_id, draft_id)
-    # Keep the public non-root file list; QA recognizes step instructions itself.
-    return revision_id, [path for path in changed if path != INSTRUCTION_FILE]
+    """A draft's current revision and every changed file, including legacy roots."""
+    return await task_draft_changes(session, storage, task_id, draft_id)
 
 
 async def task_draft_changes(

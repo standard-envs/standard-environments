@@ -206,3 +206,36 @@ it("does not rebind a dirty recovery buffer to a background revision", async () 
   await user.click(within(card).getByRole("button", { name: `Save ${paths[0]}` }));
   await waitFor(() => expect(recoveryCalls.some(({ method, revision }) => method === "PUT" && revision === changed)).toBe(true));
 });
+
+/** A locally edited step removed from the next manifest stays copyable without permitting rejected writes. */
+it("keeps a dropped undeclared step buffer read-only with local discard", async () => {
+  fixture.state.listing = normal;
+  fixture.state.fileText = "Current step instruction";
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  let dropped = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (dropped && String(input).endsWith(`/prompts/files/${currentPath}`) && (init?.method ?? "GET") === "GET") {
+      return Response.json({ detail: "This instruction is no longer declared" }, { status: 409 });
+    }
+    return base(input, init);
+  }));
+  const { client } = mount();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Open steps/current/instruction.md" }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${currentPath}` });
+  await user.type(editor, " unsaved correction");
+  dropped = true;
+  fixture.state.listing = { ...normal, tasks: [{ ...normal.tasks[0], instruction_paths: ["evals/tasks/ge-001/steps/remaining/instruction.md"] }] };
+  await act(async () => { await client.invalidateQueries({ queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK) }); });
+  await waitFor(() => expect(editor).toHaveAttribute("readonly"));
+  const card = screen.getByRole("region", { name: currentPath });
+  expect(editor).toHaveValue("Current step instruction unsaved correction");
+  expect(within(card).getByRole("button", { name: `Save ${currentPath}` })).toBeDisabled();
+  expect(within(card).getByRole("status")).toHaveTextContent("no longer declared");
+  await user.type(editor, " cannot add more");
+  expect(editor).toHaveValue("Current step instruction unsaved correction");
+  await user.click(within(card).getByRole("button", { name: `Discard ${currentPath}` }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: `Edit ${currentPath}` })).not.toBeInTheDocument());
+  expect(fixture.state.calls.some(({ method, url }) => ["PUT", "DELETE"].includes(method) && url.endsWith(`/prompts/files/${currentPath}`))).toBe(false);
+  expect(screen.getByRole("button", { name: "Open steps/remaining/instruction.md" })).toBeInTheDocument();
+});

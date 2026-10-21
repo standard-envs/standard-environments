@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from prompt_workspace_helpers import _linked, _listing, _put, committed
+from prompt_workspace_helpers import _linked, _listing, _picks, _put, committed
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_prompt_instruction_saves_api import FOLDER, STEPS, _step_instructions
 from test_prompt_lock_order import session as session
@@ -65,6 +65,7 @@ async def stale_prompt_workspace(client, session, users, repo):
     return benchmark, row.workspace_id, old_import, retained, revisions
 
 
+@pytest.mark.parametrize("operation", ["listing", "picks"])
 @pytest.mark.parametrize("capacity", ["members", "bytes", "drafts", "shared"])
 async def test_listing_capacity_refuses_before_unbounded_rebase_reads(
     client,
@@ -76,6 +77,7 @@ async def test_listing_capacity_refuses_before_unbounded_rebase_reads(
     repo,
     monkeypatch,
     capacity,
+    operation,
 ):
     """Refused requests retain import links and exact draft rows and pointers."""
     benchmark, workspace_id, old_import, retained, revisions = stale_prompt_workspace
@@ -142,7 +144,11 @@ async def test_listing_capacity_refuses_before_unbounded_rebase_reads(
         monkeypatch.setattr(limits, "MAX_TASK_MANIFESTS", 1)
     else:
         monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", allowance)
-    response = await _listing(client, benchmark, OWNER)
+    response = (
+        await _listing(client, benchmark, OWNER)
+        if operation == "listing"
+        else await _picks(client, benchmark, {"skills": [], "files": []})
+    )
     assert response.status_code == 409, response.text
     assert "capacity" in response.json()["detail"]
     if capacity in {"members", "drafts"}:

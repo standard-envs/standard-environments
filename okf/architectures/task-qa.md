@@ -525,8 +525,9 @@ Prompts may expose an existing changed legacy instruction for recovery, but that
 compatibility does not grant QA selection or proposal permission. Repository
 discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
 its separate instruction-array JSON output allowance also applies to My Tasks and
-ordinary collection discovery. The same counter reserves the escaped UTF-8 path
-arrays across tasks before retaining picker items; overflow refuses the whole
+ordinary collection discovery. Repository discovery refuses with 409 while Prompts
+reports a retained rebase conflict; recover the old edits before selecting current
+QA prompts. The same counter reserves the escaped UTF-8 path arrays across tasks before retaining picker items; overflow refuses the whole
 response with 409 through the shared `QaRoute` workspace error handler.
 Other response fields remain outside that component allowance.
 Collections retain their task-count behavior; the generic task-manifest reader
@@ -536,8 +537,10 @@ Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.
 The review shows all prompt differences in those arms, including existing workspace
-edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
-launcher accepts one target version for QA and submits committed and edited arms
+edits. Only instructions declared by the immutable task base appear as prompt
+differences. Every draft change remains in admission checks, including a manual
+root edit on a step task; undeclared root/step, code/grading and unlisted skill
+changes refuse preparation. The existing launcher accepts one target version for QA and submits committed and edited arms
 with the same model, effort, judge,
 repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains

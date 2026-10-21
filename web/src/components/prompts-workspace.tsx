@@ -134,6 +134,12 @@ function BenchmarkPromptsWorkspace({
   const recoverableInstructions = new Set(data.tasks.flatMap((task) => task.otherChanges
     .filter((path) => path === "instruction.md" || /^steps\/[^/]+\/instruction\.md$/.test(path))
     .map((path) => `${task.folder}/${path}`)));
+  const writablePaths = new Set([
+    ...data.skills.flatMap((skill) => skill.files.map((file) => file.path)),
+    ...data.files.map((file) => file.path),
+    ...data.tasks.flatMap((task) => task.instructionPaths),
+    ...unlistedPaths,
+  ]);
   const editorPaths = [...new Set([...open, ...unlistedOpen.filter((path) => unlistedPaths.has(path)), ...dirty])];
   /** Opens retained edits without persisting an executable prompt selection. */
   const openUnlisted = (path: string) => setUnlistedOpen((paths) => paths.includes(path) ? paths : [...paths, path]);
@@ -226,6 +232,7 @@ function BenchmarkPromptsWorkspace({
                 path={path}
                 edited={isEdited(data, path)}
                 readOnly={readOnly || recovering}
+                recoveryUnavailable={!writablePaths.has(path)}
                 onClose={() => closeEditor(path)}
                 onDirtyChange={markDirty}
               />
@@ -587,7 +594,7 @@ function PromptEditor({
           <>
             <button
               type="button"
-              className={draft !== null && !busy ? PRIMARY_BUTTON : BUTTON}
+              className={draft !== null && !busy && !recoveryLost ? PRIMARY_BUTTON : BUTTON}
               aria-label={`Save ${path}`}
               disabled={draft === null || busy || recoveryLost}
               onClick={() => save.mutate(text)}
@@ -621,7 +628,9 @@ function PromptEditor({
           {error.message}
         </p>
       ) : null}
-      {recoveryLost ? <p role="status" className="px-4 py-2 text-warn">This retained draft changed or was cleared elsewhere. Copy or discard the unsaved text; it cannot be saved to the current task.</p> : null}
+      {recoveryLost ? <p role="status" className="px-4 py-2 text-warn">{boundRecovery
+        ? "This retained draft changed or was cleared elsewhere. Copy or discard the unsaved text; it cannot be saved to the current task."
+        : "This file is no longer declared in the workspace. Copy or discard the unsaved text; it cannot be saved here."}</p> : null}
       {changedUnderDraft && !recoveryLost ? (
         <p role="status" className="px-4 py-2 text-warn">
           This file changed since you started editing; Discard to see it, or Save to

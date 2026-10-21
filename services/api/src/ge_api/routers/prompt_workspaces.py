@@ -361,14 +361,21 @@ async def put_picks(
         prepared = await prepare_repo_read(
             session, principal, benchmark_id, writable=True
         )
-        await session.commit()
-        fetched = await fetch_repo_read(prepared, github)
-        await set_picks(
-            session, storage, principal, benchmark_id, github, body, prepared=fetched
-        )
+        with prompt_listing_limits.listing_slot(principal.user_id):
+            await session.commit()
+            fetched = await fetch_repo_read(prepared, github, admitted=True)
+            await set_picks(
+                session,
+                storage,
+                principal,
+                benchmark_id,
+                github,
+                body,
+                prepared=fetched,
+            )
+            await session.commit()
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
-    await session.commit()
     return body
 
 

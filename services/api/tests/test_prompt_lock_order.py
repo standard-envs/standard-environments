@@ -16,6 +16,7 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from ge_api import prompt_listing_limits
 from ge_api.db.tables import PromptWorkspace, RepoBenchmark, RepoSource
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
+from ge_api.prompt_workspace_schemas import PromptPicks
 from ge_api.routers import prompt_workspaces as routes
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import skill_refinement_drafts, task_qa_proposals
@@ -223,8 +224,9 @@ async def test_refinement_source_wait_does_not_hold_the_import_link(
             )
 
 
+@pytest.mark.parametrize("operation", ["listing", "picks"])
 async def test_listing_keeps_admission_between_remote_and_database_phases(
-    isolated_engine, api_app, repository_proposal, monkeypatch
+    isolated_engine, api_app, repository_proposal, monkeypatch, operation
 ):
     """A second request cannot take the first listing's slot between its two phases."""
     benchmark, _, _, _ = repository_proposal
@@ -252,6 +254,15 @@ async def test_listing_keeps_admission_between_remote_and_database_phases(
 
         async def listing(db):
             """Run the real GET handler with independent request transactions."""
+            if operation == "picks":
+                return await routes.put_picks(
+                    benchmark,
+                    PromptPicks(skills=[], files=[]),
+                    Principal(user_id=ADMIN, role=Role.ADMIN),
+                    db,
+                    api_app.state.services.storage,
+                    api_app.state.github_app,
+                )
             return await routes.read_prompts(
                 benchmark,
                 Principal(user_id=ADMIN, role=Role.ADMIN),
@@ -271,5 +282,8 @@ async def test_listing_keeps_admission_between_remote_and_database_phases(
             release.set()
             result = await asyncio.wait_for(pending, timeout=10)
             await second_db.rollback()
-        assert result.skills and result.tasks
+        if operation == "listing":
+            assert result.skills and result.tasks
+        else:
+            assert result == PromptPicks(skills=[], files=[])
     assert prompt_listing_limits._listings_in_flight == {}
