@@ -56,7 +56,7 @@ export async function handleContact(request: Request, env: ContactEnv, verify: t
   const message = String(form.get("message") ?? "").trim();
   if (!name) return reply(400, { status: "refused", field: "name", message: "Add your name." });
   if (!EMAIL_SHAPE.test(email)) return reply(400, { status: "refused", field: "email", message: "Check your email address; it needs a name, an @ and a domain." });
-  if (!(type in REQUEST_TYPES)) return reply(400, { status: "refused", field: "type", message: "Choose what you are asking about." });
+  if (!Object.hasOwn(REQUEST_TYPES, type)) return reply(400, { status: "refused", field: "type", message: "Choose what you are asking about." });
   if (!message) return reply(400, { status: "refused", field: "message", message: "Add a message." });
 
   const check = new FormData();

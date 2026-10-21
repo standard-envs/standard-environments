@@ -66,6 +66,16 @@ test("a malformed email or a missing message is refused naming the field, and se
   }
 });
 
+test("a request type inherited from Object.prototype is refused, not mailed", async () => {
+  for (const type of ["constructor", "toString", "__proto__"]) {
+    const { env, sent } = envWith();
+    const res = await handleContact(submission({ type }), env, turnstile(true));
+    assert.equal(res.status, 400, type);
+    assert.equal((await res.json()).field, "type");
+    assert.equal(sent.length, 0);
+  }
+});
+
 test("a send-binding failure returns try-again", async () => {
   const { env } = envWith({ sendFails: true });
   const res = await handleContact(submission(), env, turnstile(true));
