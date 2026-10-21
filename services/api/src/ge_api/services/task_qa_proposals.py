@@ -29,7 +29,11 @@ from ge_api.services.task_qa import (
     digest,
     record_evidence,
 )
-from ge_api.services.task_tree import read_manifest_file, read_visible_task_manifest
+from ge_api.services.task_tree import (
+    ManifestReadBudget,
+    read_manifest_file,
+    read_visible_task_manifest,
+)
 from ge_api.task_qa_schemas import QaPropose
 from ge_core.bundle import bundle_entries
 from ge_core.conversation_tools import PROMPT_TOOLS
@@ -90,9 +94,12 @@ async def editable_prompts(
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
     output = InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
+    config_budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
     for task_id, folder in tasks:
         entries = await read_visible_task_manifest(db, storage, principal, task_id)
-        relative_paths = await workspace.instruction_paths(storage, entries)
+        relative_paths = await workspace.instruction_paths(
+            storage, entries, budget=config_budget
+        )
         # QaRoute maps this counter's TaskTreeUnavailable to the shared API409.
         for path, full_path in zip(
             relative_paths, output.project(folder, relative_paths), strict=True

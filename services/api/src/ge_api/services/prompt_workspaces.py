@@ -951,6 +951,8 @@ async def _once(data: bytes) -> AsyncIterator[bytes]:
     yield data
 
 
+# Admission covers declaration/recovery preparation, not outbound stream lifetime.
+# The route commits before StreamingResponse consumes the returned transport.
 @_admitted_prompt_file
 async def read_prompt_file(
     session: AsyncSession,

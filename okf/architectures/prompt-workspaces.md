@@ -57,6 +57,7 @@ covers:
   - "services/api/tests/test_prompt_workspaces_api.py"
   - "services/api/tests/test_prompt_instruction_saves_api.py"
   - "services/api/tests/test_prompt_discovery.py"
+  - "services/api/tests/test_prompt_file_admission.py"
   - "services/api/tests/test_prompt_file_import_race.py"
   - "services/api/tests/test_prompt_repo_admission.py"
   - "services/api/tests/test_prompt_repo_admission_routes.py"
@@ -125,8 +126,9 @@ Both routers reuse response metadata from `prompt_listing_limits.py`, preserving
 separate listing and file-preparation descriptions.
 Read, save and discard hold admission through declaration, recovery and file
 preparation, including draining owned work after cancellation. Canceled writes drain
-before the router rolls back; preparation never commits. Returned file streams keep
-their existing transport behavior. This adds admission, not a declaration cache.
+before the router rolls back; preparation never commits. The route commits before
+consuming returned CAS/GitHub iterators; outbound-stream lifetime is outside this
+preparation quota. This adds admission, not a declaration cache.
 Listing and picked-root migration refuse with 409 above 1,000 member tasks,
 including members that share a manifest, or 128 MiB plus eight probe bytes of
 manifest/config input for discovery, declaration parsing and draft comparison. The member query reads at most 1,001 rows

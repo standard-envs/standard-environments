@@ -78,6 +78,7 @@ covers:
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
   - "services/api/tests/test_task_qa_prompt_admission_schema.py"
+  - "services/api/tests/test_task_qa_prompt_config_budget.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -535,8 +536,11 @@ reports a retained rebase conflict; recover the old edits before selecting curre
 QA prompts. The same counter reserves the escaped UTF-8 path arrays across tasks before retaining picker items; overflow refuses the whole
 response with 409 through the shared `QaRoute` workspace error handler.
 Other response fields remain outside that component allowance.
-Collections retain their task-count behavior; the generic task-manifest reader
-retains its per-object cap without the repository listing policy.
+Collection and My Tasks configuration reads share the existing 128 MiB plus
+eight-byte transfer allowance, including selected tasks with no instructions.
+Repeated configuration digests transfer once through the request's verified cache.
+Collections retain their task-count behavior; manifest reads keep their per-object
+cap without an aggregate manifest-transfer or retained-cache limit.
 
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing

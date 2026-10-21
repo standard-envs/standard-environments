@@ -212,3 +212,69 @@ async def test_cancelled_file_write_rolls_back_completed_child_mutation(
         if not request.done():
             request.cancel()
             await asyncio.gather(request, return_exceptions=True)
+
+
+@pytest.mark.parametrize("edited", [False, True])
+@pytest.mark.parametrize("ending", ["complete", "close"])
+async def test_file_route_commits_and_releases_preparation_before_streaming(
+    client, session, users, repo, bundle_storage, api_app, monkeypatch, edited, ending
+):
+    """The existing preparation quota ends before committed and CAS streams begin."""
+    from uuid import UUID
+
+    from prompt_workspace_helpers import ORCHESTRATOR, PLUGIN_FILES
+
+    from ge_api.routers import prompt_workspaces as routes
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, _ = await _linked(client, repo)
+    expected = PLUGIN_FILES[ORCHESTRATOR]
+    if edited:
+        expected = b"Saved skill bytes.\n"
+        saved = await _put(client, benchmark, ORCHESTRATOR, expected)
+        assert saved.status_code == 200, saved.text
+    github = api_app.state.github_app
+    readers, responses = [], []
+    original = bundle_storage.open_reader
+    sha = workspace._blob_sha(PLUGIN_FILES[ORCHESTRATOR])
+
+    def opened(*args, **kwargs):
+        """Retain real CAS readers so early close can be checked without a stub."""
+        reader = original(*args, **kwargs)
+        readers.append(reader)
+        return reader
+
+    async def received(response):
+        """Observe the real GitHub response without consuming its stream early."""
+        if response.request.url.path.endswith("/git/blobs/" + sha):
+            responses.append(response)
+
+    monkeypatch.setattr(bundle_storage, "open_reader", opened)
+    github._client.event_hooks["response"].append(received)
+    response = await routes.read_file(
+        UUID(benchmark),
+        ORCHESTRATOR,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        session,
+        bundle_storage,
+        github,
+        None,
+    )
+    assert response.status_code == 200
+    assert not session.in_transaction()
+    assert limits._listings_in_flight == {}
+    assert readers == [] and responses == []
+    chunks = response.body_iterator
+    try:
+        if ending == "complete":
+            data = b"".join([chunk async for chunk in chunks])
+        else:
+            data = await anext(chunks)
+        assert data == expected
+    finally:
+        await chunks.aclose()
+    assert limits._listings_in_flight == {}
+    if edited:
+        assert len(readers) == 1 and readers[0].closed
+    else:
+        assert len(responses) == 1 and responses[0].is_closed
