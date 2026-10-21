@@ -39,9 +39,12 @@ const label = p.label ?? ((r: Row) => String(r[columns[0]]));
 const fmt: Format = p.tickFormat ?? ((v) => String(v));
 const yFmt: Format = p.yFormat ?? ((v) => String(v));
 const [d0, d1] = p.domain ?? [0, 1];
+/** A value as a CSS percentage of the domain, e.g. "42.00%". */
 const pct = (v: number, lo = d0, hi = d1) => `${(((v - lo) / (hi - lo)) * 100).toFixed(2)}%`;
+/** A row's numeric cell, or 0 when no column is named. */
 const num = (r: Row, col?: string) => Number(col ? r[col] : 0);
 const seriesNames = p.series ? [...new Set(rows.map((r) => String(r[p.series!])))] : [];
+/** The position of a row's series in `seriesNames`, which picks its color and marker. */
 const seriesIndex = (r: Row) => seriesNames.indexOf(String(r[p.series!]));
 const [y0, y1] = p.yDomain ?? [0, 1];
 ---

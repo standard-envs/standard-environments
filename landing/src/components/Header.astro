@@ -5,6 +5,7 @@ import ThemeToggle from "./ThemeToggle.astro";
 
 const hasBlog = (await visiblePosts()).length > 0;
 const path = Astro.url.pathname;
+/** `aria-current="page"` for the link whose section holds this page. */
 const current = (prefix: string) => (path.startsWith(prefix) ? "page" : undefined);
 ---
 <header class="header">
