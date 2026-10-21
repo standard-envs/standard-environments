@@ -19,8 +19,10 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
+    AuthoringFile,
+    AuthoringNotFound,
     create_or_resume_draft,
-    read_draft_file,
+    read_draft_revision_file,
     write_draft_file,
 )
 from ge_api.services.prompt_task_listing import InstructionPathBudget
@@ -116,6 +118,24 @@ async def editable_prompts(
     return items
 
 
+async def _collection_prompt_file(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    item: dict[str, Any],
+) -> tuple[UUID, AuthoringFile]:
+    """Read one authorized revision; a missing declared instruction is empty."""
+    draft = await create_or_resume_draft(db, storage, principal, UUID(item["task_id"]))
+    revision = await db.get_one(DraftRevision, draft.current_revision_id)
+    try:
+        value = await read_draft_revision_file(storage, revision, item["relative_path"])
+    except AuthoringNotFound:
+        value = AuthoringFile(
+            revision_id=revision.revision_id, path=item["relative_path"], content=""
+        )
+    return draft.draft_id, value
+
+
 async def prompt_bytes(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -146,11 +166,7 @@ async def prompt_bytes(
             if len(data) > MAX_FILE_BYTES:
                 raise HTTPException(413, "Prompt exceeds 2 MiB")
         return data
-    task_id = UUID(item["task_id"])
-    draft = await create_or_resume_draft(db, storage, principal, task_id)
-    value = await read_draft_file(
-        db, storage, principal, draft.draft_id, item["relative_path"]
-    )
+    _, value = await _collection_prompt_file(db, storage, principal, item)
     return value.content.encode()
 
 
@@ -340,17 +356,14 @@ async def approve_proposal(
             )
             receipts.append(saved.model_dump(mode="json"))
         else:
-            draft = await create_or_resume_draft(
-                db, storage, principal, UUID(item["task_id"])
-            )
-            draft_file = await read_draft_file(
-                db, storage, principal, draft.draft_id, item["relative_path"]
+            draft_id, draft_file = await _collection_prompt_file(
+                db, storage, principal, item
             )
             saved_draft = await write_draft_file(
                 db,
                 storage,
                 principal,
-                draft.draft_id,
+                draft_id,
                 item["relative_path"],
                 change["content"],
                 expected_revision=draft_file.revision_id,

@@ -80,6 +80,7 @@ covers:
   - "services/api/tests/test_task_qa_prompt_admission_schema.py"
   - "services/api/tests/test_prompt_experiment_admission.py"
   - "services/api/tests/test_task_qa_prompt_config_budget.py"
+  - "services/api/tests/test_task_qa_deleted_collection_instruction.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -524,6 +525,10 @@ while waiting for an earlier source lock.
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
 Repository and My Tasks pickers exclude undeclared step-shaped files.
+For My Tasks and ordinary collections, a declared instruction missing from the
+authorized current draft reads as empty and can be restored by proposal approval.
+Reads capture one immutable revision; approval retains its digest checks and passes
+the read revision to the existing compare-and-swap write.
 Prompts may expose an existing changed legacy instruction for recovery, but that
 compatibility does not grant QA selection or proposal permission. Repository
 discovery shares the bounded Prompts listing and its explicit 404/409/429 failures.
