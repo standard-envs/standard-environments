@@ -456,6 +456,8 @@ async def _read_dataset_leaderboard(
         nearest_incomplete_round=leaderboard.nearest_incomplete_round,
         incomplete_round_total=leaderboard.incomplete_round_total,
         incomplete_round_offset=leaderboard.incomplete_round_offset,
+        scores_updating=leaderboard.scores_updating,
+        scores_stale=leaderboard.scores_stale,
     )
 
 

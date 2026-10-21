@@ -433,3 +433,38 @@ async def test_errored_regrade_in_a_succeeded_job_keeps_the_earlier_grade(
     assert not (await _outcome(session, errored)).eligible
     stored_job = await session.get(JobOutcome, (job.job_id, task.org, task.name))
     assert stored_job.eligible and stored_job.best_display_reward == 0.4
+
+
+async def test_errors_are_stored_ungraded_and_only_counted_runs_store_usage(
+    session, users
+):
+    """Run scores' error rate and leaderboard usage both read the stored row."""
+    _benchmark_row, task, group = await _family(session)
+    _ok_job, ok = await _trial(session, group, task, reward=1.0)
+    _errored_job, errored = await _trial(session, group, task, reward=0.5)
+    session.add(
+        TrialReward(
+            trial_id=errored.trial_id,
+            dimension="style",
+            value=None,
+            status=RewardStatus.ERRORED,
+            error="judge timed out",
+            kind="aggregate",
+            attempts=3,
+        )
+    )
+    failed_job, failed = await _trial(session, group, task, reward=None)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == failed_job.job_id)
+        .values(status=RunStatus.FAILED)
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    counted = await _outcome(session, ok)
+    assert counted.eligible and not counted.ungraded
+    assert "usage_receipts" in counted.usage
+    for trial in (errored, failed):
+        error = await _outcome(session, trial)
+        assert error.ungraded and not error.eligible
+        assert error.usage is None

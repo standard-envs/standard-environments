@@ -1130,8 +1130,14 @@ deploy fills the tables (measured read-only on Cloud SQL: 21 families, 695 trial
 `ge-ingest score-projection-check [--family ORG/NAME]` compares every stored field with
 a fresh projection and skips families still queued; it exits 1 on any difference or any
 skipped family, so a reader switch waits until the queue has drained. A `--family` that
-names no task is refused with exit 2 rather than reported clean. No page
-reads these tables yet; readers move to them in later layers, each after a clean check.
+names no task is refused with exit 2 rather than reported clean. The runs table, every
+leaderboard and the `round-registry` sweep read these tables; the sweep stays a sweep
+because round membership also turns on visibility inputs (task publicity, `owner_only`,
+drafts, skill2env approval) that queue no family. The 2026-10-21 migration added
+`ungraded` and `usage` and queued every family again to fill them. The same change reads each
+retry root job's first finish once per job instead of once per trial. A 5,000-trial job's
+projection test went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600
+joined rows to 40.
 
 
 ## Stall watchdog (2026-10-18)

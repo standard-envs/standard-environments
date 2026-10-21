@@ -1,0 +1,42 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-20T23:20:17Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against routers/datasets._read_dataset_leaderboard, dataset_leaderboard.dataset_leaderboard (scores_state over CanonicalDatasetTask) and benchmarks-index.tsx's ScoresStatus line; the rest of the note was not re-read."
+  details: "The community-leaderboard paragraph says rounds come from stored outcomes and names the scores_updating and scores_stale flags with their page text."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-20T23:20:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for leaderboard, round, score and projection; it describes skill2env authoring and names none of the readers this change moved. Not re-read otherwise."
+  details: "Attestation only: test_api_second_wave.py drains the score queue before a direct reader call; no note text changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-20T23:21:31Z"
+  kind: reread
+  status: pass
+  method: "Read the settings, private-reads, snapshot-cell and usage paragraphs against custom_benchmark_leaderboard.benchmark_leaderboard, leaderboard_scoring.score_samples, leaderboard_groups.comparison_leaderboard, leaderboard_usage.populate_usage, routers/custom_benchmarks and task_qa_choices; other sections were not re-read."
+  details: "Private leaderboard, comparison-group and settings reads lose their row, byte, cell and response caps and the capacity 503; score_samples counts rounds in SQL; usage reads stored TrialOutcome.usage; Run scores reads stored eligible and ungraded rows; Task QA keeps its own budget."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-20T23:21:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored outcomes section against score_projection.compute_family, dataset_leaderboard.eligible_round_trials and compute_round_trials, score_state.scores_state and migration c4e81b2f7a93; earlier sections were not re-read."
+  details: "Stored outcomes now name every leaderboard and rounds reader, the ungraded and usage columns, compute_round_trials as the projector's source, and the scores_updating/scores_stale flags."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-20T23:21:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored score projection section against score_projection.py, worker schedules.py's round-registry Sweep and migration 20261021_stored_leaderboard_reads; other sections were not re-read."
+  details: "Stored score projection names its readers, why round-registry stays a sweep, and the re-queue migration that fills ungraded and usage."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-20T23:22:02Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against task_qa_choices.task_qa_choices, leaderboard_settings.read_settings and leaderboard_groups.read_groups; the rest of the note was not re-read."
+  details: "The choices paragraph says legacy settings and saved-group metadata are read without the ReadBudget; eligible trials, execution inventory and the legacy projection still share it."

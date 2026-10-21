@@ -1,9 +1,11 @@
 """Stored trial, grade and job outcomes, projected per task family from source rows."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at
@@ -81,6 +83,12 @@ class TrialOutcome(Base):
     retained_cost_usd_covered_trajectories: Mapped[int | None] = mapped_column(
         sa.BigInteger
     )
+    #: A terminal failure or ungraded attempt the run-scores page counts as an error.
+    ungraded: Mapped[bool] = mapped_column(
+        sa.Boolean, default=False, server_default=sa.false()
+    )
+    #: On a run's root trial: the measurements and agent receipts usage is summed from.
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     projected_at: Mapped[datetime] = created_at()
 
 

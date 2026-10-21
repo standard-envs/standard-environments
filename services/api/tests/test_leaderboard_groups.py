@@ -575,14 +575,14 @@ async def test_group_names_share_benchmark_name_limit(client, session, users, le
     assert response.status_code == 422
 
 
-async def test_oversized_group_response_rolls_back_settings(
+async def test_failed_group_response_rolls_back_settings(
     client, session, users, monkeypatch, api_app
 ):
-    """A response capacity refusal leaves the saved settings and token unchanged."""
+    """A save whose response fails (here, its deadline) leaves settings unchanged."""
     from contextlib import asynccontextmanager
 
-    from ge_api import leaderboard_budget
     from ge_api.deps import get_session
+    from ge_api.routers import custom_benchmarks
 
     benchmark, _, _ = await seed_comparison_evidence(session)
     before = await _settings(client, benchmark)
@@ -596,8 +596,13 @@ async def test_oversized_group_response_rolls_back_settings(
     monkeypatch.setattr(api_app.state, "sessionmaker", request_session, raising=False)
     monkeypatch.delitem(api_app.dependency_overrides, get_session)
     benchmark_id = benchmark.benchmark_id
-    with monkeypatch.context() as limited:
-        limited.setattr(leaderboard_budget, "MAX_RESPONSE_BYTES", 1)
+
+    def expire(_page):
+        """Fail after the write, as a deadline expiring mid-response does."""
+        raise TimeoutError
+
+    with monkeypatch.context() as failing:
+        failing.setattr(custom_benchmarks, "leaderboard_response", expire)
         response = await _save(client, benchmark, before, comparison_document(before))
     assert response.status_code == 503
     response = await client.get(
@@ -681,7 +686,6 @@ async def test_version_vectors_preserve_multiple_family_versions_and_slot_overri
     client, session, users
 ):
     """Keep complete, deterministic revision sets with matching execution overrides."""
-    from ge_api.leaderboard_budget import ReadBudget
     from ge_api.services.leaderboard_groups import _evidence, _version_vectors
     from ge_core.ports.identity import Principal, Role
 
@@ -721,18 +725,15 @@ async def test_version_vectors_preserve_multiple_family_versions_and_slot_overri
         (str(single.group_id),),
     }
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    _, slots, runs = await _evidence(session, benchmark, principal, ReadBudget())
+    _, slots, runs = await _evidence(session, benchmark, principal)
     families = {(first.org, first.name): group["task_ids"][0]}
-    forward = await _version_vectors(
-        session, benchmark, slots, runs, families, ReadBudget()
-    )
+    forward = await _version_vectors(session, benchmark, slots, runs, families)
     backward = await _version_vectors(
         session,
         benchmark,
         list(reversed(slots)),
         list(reversed(runs)),
         families,
-        ReadBudget(),
     )
     assert forward == backward
     assert forward[str(both.group_id)][group["task_ids"][0]] == [
@@ -825,45 +826,20 @@ async def test_duplicate_retains_visible_saved_versions_after_evidence_is_remove
     assert "observed harness versions" in refused.text
 
 
-async def test_run_counts_and_empty_run_exclusions_traverse_evidence_linearly(
-    client, session, users, monkeypatch
+async def test_run_counts_and_empty_run_exclusions_count_every_run(
+    client, session, users
 ):
-    """Keep per-run summaries linear in eligible evidence, including empty runs."""
-    from ge_api.services import leaderboard_groups
-
+    """Per-run eligible counts and the empty-run exclusion include runs with none."""
     benchmark, versions, _ = await seed_comparison_evidence(session)
     for _ in range(5):
         await _launch(session, benchmark, versions[1], versions[1])
-    reads = rows_seen = 0
-    original = leaderboard_groups._evidence
-
-    class CountedRow(dict):
-        """Count evidence visits without measuring wall-clock timings."""
-
-        def __getitem__(self, key):
-            """Observe the run-identity lookups used by summary aggregation."""
-            nonlocal reads
-            reads += key == "round_pool"
-            return super().__getitem__(key)
-
-    async def counted_evidence(*args, **kwargs):
-        """Keep production evidence and record how often summaries traverse it."""
-        nonlocal rows_seen
-        rows, slots, runs = await original(*args, **kwargs)
-        rows_seen += len(rows)
-        return [CountedRow(row) for row in rows], slots, runs
-
-    monkeypatch.setattr(leaderboard_groups, "_evidence", counted_evidence)
     settings = await _settings(client, benchmark)
     assert (
         sorted(run["eligible_trials"] for run in settings["run_groups"])
         == [0] * 5 + [2] * 5
     )
-    assert reads <= 2 * rows_seen
-    reads = rows_seen = 0
     page = await _preview(client, benchmark, comparison_document(settings))
     assert page["exclusions"]["Runs without eligible graded attempts"] == 5
-    assert reads <= 2 * rows_seen
 
 
 async def test_initial_legacy_group_preview_matches_ordinary_nonempty_scores(
@@ -944,3 +920,53 @@ async def test_groups_pool_model_and_reasoning_across_all_execution_settings(
     } == {0, 0.1, 0.2}
     assert rows["medium"]["completed_rounds"] == 1
     assert rows["medium"]["pass_at_k"] == {"1": 0.0}
+
+
+@pytest.mark.parametrize(
+    ("missing", "reason"),
+    [
+        ("round_pool", "Run group not selected"),
+        ("harness", "Harness not allowed"),
+        ("harness_version", "Harness version not allowed"),
+    ],
+)
+async def test_a_missing_value_fails_its_group_boundary(session, missing, reason):
+    """A NULL run, harness or version is excluded, as no allow-list holds one."""
+    from uuid import uuid4
+
+    import sqlalchemy as sa
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from ge_api.schemas import LeaderboardComparisonGroup
+    from ge_api.services.leaderboard_groups import classify_executions
+
+    run = str(uuid4())
+    row = {
+        "task_org": "org",
+        "family_name": "task",
+        "executed_version": 1,
+        "round_pool": run,
+        "config": {"harness": "codex", "harness_version": "1.0"},
+    }
+    if missing == "round_pool":
+        row["round_pool"] = None
+    else:
+        row["config"][missing] = None
+    executions = (
+        sa.func.jsonb_to_recordset(sa.literal([row], JSONB))
+        .table_valued(
+            sa.column("task_org", sa.Text),
+            sa.column("family_name", sa.Text),
+            sa.column("executed_version", sa.Integer),
+            sa.column("round_pool", sa.Text),
+            sa.column("config", JSONB),
+        )
+        .render_derived(name="executions", with_types=True)
+    )
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="g", harness_versions={"codex": ["1.0"]}
+    )
+    classified = classify_executions(
+        executions, {("org", "task"): "task"}, group, {run}
+    ).subquery()
+    assert await session.scalar(sa.select(classified.c.exclusion)) == reason

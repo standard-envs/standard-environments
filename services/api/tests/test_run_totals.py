@@ -139,6 +139,7 @@ async def test_a_regraded_run_is_listed_once_with_its_grade_count(
 
 async def test_queued_and_failed_families_are_flagged(client, session, users):
     """Totals still being stored say so, and so do totals whose update failed."""
+    session.info["score_projector"] = False
     task, group = await _public_family(session)
     await _trial(session, group, task, reward=1.0)
     await _project(session, task)

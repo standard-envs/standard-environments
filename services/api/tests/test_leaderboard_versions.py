@@ -26,7 +26,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.completed_rounds import register_completed_rounds
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -241,7 +241,7 @@ async def test_a_replaced_trial_bumps_the_stored_round_and_names_versions(
     old = await _first_alpha_tasks(session, two_publications["alpha"])
     await _complete_round(session, old)
     new, pinned = await _republish(session, two_publications["alpha"], changed=2)
-    assert await register_completed_rounds(session) >= 1
+    assert await _register(session) >= 1
     stored = (
         await session.scalars(
             sa.select(CompletedRound).where(CompletedRound.dataset_id == new)
@@ -253,7 +253,7 @@ async def test_a_replaced_trial_bumps_the_stored_round_and_names_versions(
     assert versions[str(old[2].task_id)] == 1
 
     await _complete_round(session, [pinned[2]], at=FIRST + timedelta(days=1))
-    await register_completed_rounds(session)
+    await _register(session)
 
     after = await client.get(f"/rounds/{stored.round_id}", headers=as_user(READER))
     assert after.json()["revision"] == 2
@@ -343,3 +343,9 @@ async def test_an_import_on_an_older_version_still_counts_as_imported(
     [row] = (await _board(client, new))["items"]
 
     assert (row["imported_task_count"], row["older_version_task_count"]) == (1, 1)
+
+
+async def _register(session):
+    """Project queued families, then run the round sweep, as the worker does."""
+    await drain_score_queue(session)
+    return await register_completed_rounds(session)

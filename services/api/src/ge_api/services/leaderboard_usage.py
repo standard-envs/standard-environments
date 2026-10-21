@@ -1,5 +1,6 @@
 """Usage and duration summaries over exactly the attempts selected for scoring."""
 
+from collections.abc import Iterable
 from datetime import datetime
 from math import fsum
 from typing import Any
@@ -9,8 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial
-from ge_api.leaderboard_budget import ReadBudget
+from ge_api.db.tables import Trial, TrialOutcome
 from ge_api.schemas import (
     BenchmarkLeaderboardRow,
     BenchmarkLeaderboardUsage,
@@ -261,29 +261,23 @@ def aggregate_usage(
     return result
 
 
-async def populate_usage(
-    session: AsyncSession,
-    rows: list[BenchmarkLeaderboardRow],
-    grouped: dict[str, list[dict[str, Any]]],
-    budget: ReadBudget,
-) -> None:
-    """Read bounded receipt evidence for this page's included scored roots."""
-    originals = {
-        record["trial_id"]: record for records in grouped.values() for record in records
-    }
-    root_ids = {
-        originals[e.trial_id]["root_trial_id"]
-        for row in rows
-        for e in row.evidence
-        if e.included
-    }
-    if not root_ids:
-        return
+def _jsonable(value: Any) -> Any:
+    """`value` with timestamps and ids as strings, so it can be stored as JSON."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value) if isinstance(value, UUID) else value
+
+
+async def usage_by_root(
+    session: AsyncSession, root_ids: Iterable[UUID]
+) -> dict[UUID, dict[str, Any]]:
+    """Each root trial's own measurements and its agent receipts across retries, as
+    the projector stores them for usage; roots with no receipt are left out."""
     roots = (
         sa.select(
             Trial.trial_id.label("root_trial_id"), Trial.job_id.label("root_job_id")
         )
-        .where(Trial.trial_id.in_(root_ids))
+        .where(Trial.trial_id == sa.any_(sa.literal(list(root_ids), sa.ARRAY(sa.Uuid))))
         .cte("leaderboard_root_jobs")
     )
     receipts, _ = agent_receipt_lineage(roots)
@@ -308,36 +302,64 @@ async def populate_usage(
         *root_metric_columns(root),
     ).join(root, root.trial_id == receipts.c.root_trial_id)
     by_root: dict[UUID, list[dict[str, Any]]] = {}
-    for record in await budget.read(session, statement):
-        data = dict(record._mapping)
-        by_root.setdefault(data["root_trial_id"], []).append(data)
+    for record in await session.execute(statement):
+        data = {key: _jsonable(value) for key, value in record._mapping.items()}
+        by_root.setdefault(record.root_trial_id, []).append(data)
+    usage: dict[UUID, dict[str, Any]] = {}
+    for root_id, values in by_root.items():
+        data = {
+            key: value for key, value in values[0].items() if key.startswith("source_")
+        }
+        data["usage_receipts"] = [
+            {
+                "receipt_trial_id": value["receipt_trial_id"],
+                "retained_metrics": value["retained_metrics"],
+                **{
+                    f"source_{kind}": value[f"receipt_{kind}"]
+                    for kind in (
+                        "input_tokens",
+                        "output_tokens",
+                        "cached_input_tokens",
+                        "cost_usd",
+                    )
+                },
+            }
+            for value in values
+        ]
+        usage[root_id] = data
+    return usage
+
+
+async def populate_usage(
+    session: AsyncSession,
+    rows: list[BenchmarkLeaderboardRow],
+    roots: dict[UUID, UUID],
+) -> None:
+    """Sum the stored usage of this page's included scored roots (`roots` maps each
+    evidence trial to its run's root trial)."""
+    root_ids = {roots[e.trial_id] for row in rows for e in row.evidence if e.included}
+    if not root_ids:
+        return
+    stored = {
+        root_id: usage
+        for root_id, usage in await session.execute(
+            sa.select(TrialOutcome.trial_id, TrialOutcome.usage).where(
+                TrialOutcome.trial_id
+                == sa.any_(sa.literal(list(root_ids), sa.ARRAY(sa.Uuid))),
+                TrialOutcome.usage.is_not(None),
+            )
+        )
+    }
     for row in rows:
         selected: list[dict[str, Any]] = []
         for evidence in row.evidence:
             if not evidence.included:
                 continue
-            root_id = originals[evidence.trial_id]["root_trial_id"]
-            values = by_root.get(root_id, [])
-            if not values:
+            data = stored.get(roots[evidence.trial_id])
+            if data is None:
                 selected.append({})
                 continue
-            data = values[0]
-            data["usage_receipts"] = [
-                {
-                    "receipt_trial_id": value["receipt_trial_id"],
-                    "retained_metrics": value["retained_metrics"],
-                    **{
-                        f"source_{kind}": value[f"receipt_{kind}"]
-                        for kind in (
-                            "input_tokens",
-                            "output_tokens",
-                            "cached_input_tokens",
-                            "cost_usd",
-                        )
-                    },
-                }
-                for value in values
-            ]
+            data = dict(data)
             evidence.completion_seconds = elapsed(
                 data["source_started_at"], data["source_finished_at"]
             )

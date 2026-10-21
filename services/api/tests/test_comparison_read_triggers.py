@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.score_projection import project_family
 
 
 async def _source_version(session, benchmark_id):
@@ -218,3 +219,15 @@ END $$
         )
     )
     assert visited == sorted(benchmark_ids)
+
+
+async def test_a_score_projection_dirties_the_published_comparison(session, users):
+    """Leaderboards read stored outcomes, so a projection must rebuild the page."""
+    benchmark, task, _group, _job, _trial = await _seed(session)
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, row = await _ready(session, benchmark)
+    generation = row.generation
+    await project_family(session, task.org, task.name)
+    await session.refresh(row)
+    assert row.generation == generation + 1
+    assert row.dirty_since is not None

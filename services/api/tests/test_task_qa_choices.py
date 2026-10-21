@@ -883,7 +883,7 @@ async def test_inventory_agent_matching_budget_is_shared_across_jobs(
 @pytest.mark.parametrize(
     "metric,limit", [("rows", "MAX_READ_ROWS"), ("bytes", "MAX_READ_BYTES")]
 )
-async def test_inventory_metadata_and_execution_reads_share_capacity(
+async def test_execution_and_selection_reads_share_capacity(
     client,
     session,
     users,
@@ -898,35 +898,35 @@ async def test_inventory_metadata_and_execution_reads_share_capacity(
 
     benchmark, _, _ = await seed_comparison_evidence(session)
     original_read = choices.ReadBudget.read
-    original_groups = choices.read_groups
-    in_groups = False
-    group_usage = 0
+    original_load = choices._load_executions
+    in_executions = False
+    execution_usage = 0
 
     async def read(self, *args, **kwargs):
-        """Measure actual SQL-admitted group metadata for a smaller request budget."""
-        nonlocal group_usage
+        """Measure the SQL-admitted execution inventory for a smaller request budget."""
+        nonlocal execution_usage
         before = getattr(self, metric)
         result = await original_read(self, *args, **kwargs)
-        if in_groups:
-            group_usage += getattr(self, metric) - before
+        if in_executions:
+            execution_usage += getattr(self, metric) - before
         return result
 
-    async def groups(*args, **kwargs):
-        """Identify group metadata work without replacing any database reads."""
-        nonlocal in_groups
-        in_groups = True
+    async def load(*args, **kwargs):
+        """Identify execution inventory work without replacing any database reads."""
+        nonlocal in_executions
+        in_executions = True
         try:
-            return await original_groups(*args, **kwargs)
+            return await original_load(*args, **kwargs)
         finally:
-            in_groups = False
+            in_executions = False
 
     monkeypatch.setattr(choices.ReadBudget, "read", read)
-    monkeypatch.setattr(choices, "read_groups", groups)
+    monkeypatch.setattr(choices, "_load_executions", load)
     path = f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices"
     baseline = await client.get(path, headers=as_user("dev-admin"))
     assert baseline.status_code == 200, baseline.text
-    assert group_usage > 0
-    monkeypatch.setattr(leaderboard_budget, limit, group_usage)
+    assert execution_usage > 0
+    monkeypatch.setattr(leaderboard_budget, limit, execution_usage)
     response = await client.get(path, headers=as_user("dev-admin"))
     assert response.status_code == 413, response.text
     assert "executions" not in response.json()

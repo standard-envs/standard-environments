@@ -13,9 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     JobSubmission,
-    ScoreRefreshQueue,
-    ScoreRefreshState,
-    Task,
     Trial,
     TrialGrade,
     TrialOutcome,
@@ -24,6 +21,7 @@ from ge_api.schemas import RunConfigurationTotalRead
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import RunRow, public_evaluation_configuration
+from ge_api.services.score_state import family_states
 from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal
 
@@ -166,29 +164,6 @@ async def _grade_counts(
     return dict(rows.tuples().all())
 
 
-async def _family_states(
-    session: AsyncSession, task_ids: Sequence[UUID]
-) -> dict[UUID, tuple[bool, bool]]:
-    """Per requested task, whether its family is queued and whether it last failed."""
-    family = sa.and_(
-        ScoreRefreshQueue.task_org == Task.org,
-        ScoreRefreshQueue.task_name == Task.name,
-    )
-    failed = sa.and_(
-        ScoreRefreshState.task_org == Task.org,
-        ScoreRefreshState.task_name == Task.name,
-        ScoreRefreshState.failed_at.is_not(None),
-    )
-    rows = await session.execute(
-        sa.select(
-            Task.task_id,
-            sa.exists().where(family),
-            sa.exists().where(failed),
-        ).where(Task.task_id == sa.any_(_uuids(task_ids)))
-    )
-    return {task_id: (queued, stale) for task_id, queued, stale in rows}
-
-
 async def task_run_totals(
     session: AsyncSession,
     principal: Principal,
@@ -205,7 +180,7 @@ async def task_run_totals(
     trial_ids = [trial_id for row in rows for trial_id in row.trial_ids]
     totals = await _configuration_totals(session, principal, versions, families)
     grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
-    states = await _family_states(
+    states = await family_states(
         session, [task_id for task_id in pages if pages[task_id]]
     )
     result: dict[UUID, TaskRunTotals] = {}

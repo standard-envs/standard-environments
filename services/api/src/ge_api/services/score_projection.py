@@ -25,7 +25,8 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
-from ge_api.services.dataset_leaderboard import RoundScope, eligible_round_trials
+from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
+from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -129,17 +130,26 @@ def _grade_status(rewards: Sequence[Any]) -> str:
     return str(primary[0].status) if primary else "missing"
 
 
+async def _round_trials(
+    session: AsyncSession, org: str, name: str, *, ungraded: bool
+) -> dict[UUID, Any]:
+    """The family's eligible trials, or its unpositioned errors, rebuilt from source."""
+    statement = sa.select(
+        compute_round_trials(
+            _family_scope(org, name), ungraded=ungraded, include_sample_order=True
+        )
+    )
+    return {row.trial_id: row for row in (await session.execute(statement)).all()}
+
+
 async def compute_family(
     session: AsyncSession, org: str, name: str
 ) -> FamilyProjection:
     """Recompute one family's rows from source tables without writing anything."""
-    eligible_cte = eligible_round_trials(
-        _family_scope(org, name), include_sample_order=True
+    eligible, ungraded = (
+        await _round_trials(session, org, name, ungraded=False),
+        await _round_trials(session, org, name, ungraded=True),
     )
-    eligible = {
-        row.trial_id: row
-        for row in (await session.execute(sa.select(eligible_cte))).all()
-    }
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     trials = (
         await session.execute(
@@ -219,7 +229,8 @@ async def compute_family(
             ),
             None,
         )
-        ranked = eligible.get(trial.trial_id)
+        # Order, root and run metrics are lineage facts both sets carry alike.
+        ranked = eligible.get(trial.trial_id) or ungraded.get(trial.trial_id)
         root = _root(trial.trial_id, parents)
         runtime = trial.runtime_seconds
         outcomes[trial.trial_id] = {
@@ -232,7 +243,8 @@ async def compute_family(
             "task_digest": trial.task_digest,
             "root_trial_id": ranked.root_trial_id if ranked is not None else root,
             "authoritative": bool(trial.authoritative),
-            "eligible": ranked is not None,
+            "eligible": trial.trial_id in eligible,
+            "ungraded": trial.trial_id in ungraded,
             "outcome_class": trial.outcome_class,
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
@@ -268,8 +280,14 @@ async def compute_family(
                 "reward": score,
                 "status": _grade_status(trial_rewards),
                 "submitted_at": trial.submitted_at,
-                "counted": ranked is not None,
+                "counted": trial.trial_id in eligible,
             }
+    # Usage is read once per scored run here, so leaderboards never rebuild receipts.
+    usage = await usage_by_root(
+        session, {row.root_trial_id for row in eligible.values()}
+    )
+    for trial_id, outcome in outcomes.items():
+        outcome["usage"] = usage.get(trial_id)
     # The run list's own best-reward rule, so the stored value matches its column.
     summary = best_reward_summary(
         sa.select(JobSubmission.job_id).where(

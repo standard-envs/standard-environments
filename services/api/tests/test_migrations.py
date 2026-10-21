@@ -2942,6 +2942,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("task_qa_turns", "usage"),
         # Playback metadata is read whole; authorization and revisions stay relational.
         ("trial_display_projections", "metadata"),
+        # A run root's usage receipts, derived and read whole; SQL only tests for NULL.
+        ("trial_outcomes", "usage"),
         ("user_cli_models", "requested"),
         ("user_cli_models", "versions"),
     ], f"unexpected jsonb in category B: {offenders}"

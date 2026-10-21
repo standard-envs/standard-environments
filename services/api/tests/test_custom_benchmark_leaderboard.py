@@ -448,10 +448,11 @@ async def test_private_leaderboard_deadline_includes_ownership_and_queue(
     "bound",
     ["MAX_READ_ROWS", "MAX_READ_BYTES", "MAX_AGGREGATION_CELLS", "MAX_RESPONSE_BYTES"],
 )
-async def test_capacity_limits_refuse_instead_of_truncating(
+async def test_leaderboard_has_no_capacity_limit(
     client, session, users, monkeypatch, bound
 ):
-    """Every synchronous workload boundary returns an explicit capacity failure."""
+    """The leaderboard reads stored outcomes with no row, byte or cell cap; the
+    bounds that remain belong to task QA alone."""
     from ge_api import leaderboard_budget
 
     benchmark, tasks = await _benchmark(session, 1)
@@ -459,15 +460,14 @@ async def test_capacity_limits_refuse_instead_of_truncating(
     await _trial(session, group, tasks[0])
     monkeypatch.setattr(leaderboard_budget, bound, 0)
     response = await _read(client, benchmark)
-    assert response.status_code == 503
-    assert "capacity" in response.json()["detail"]
-    assert "retry-after" not in response.headers
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 1
 
 
-async def test_historical_snapshot_cells_are_cumulative(
+async def test_many_historical_snapshots_still_score(
     client, session, users, monkeypatch
 ):
-    """Small current membership cannot hide expensive repeated historical snapshots."""
+    """Repeated historical snapshots no longer count against an aggregation cap."""
     from ge_api import leaderboard_budget
 
     benchmark, tasks = await _benchmark(session, 2)
@@ -480,8 +480,7 @@ async def test_historical_snapshot_cells_are_cumulative(
     )
     monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 3)
     response = await _read(client, benchmark)
-    assert response.status_code == 503
-    assert "capacity" in response.json()["detail"]
+    assert response.status_code == 200, response.text
 
 
 async def test_small_retained_revisions_survive_current_membership_growth(

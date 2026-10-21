@@ -73,7 +73,7 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     round_identity_digest,
 )
-from ge_api.testing import as_user, recorded_disk_writes
+from ge_api.testing import as_user, drain_score_queue, recorded_disk_writes
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -721,9 +721,7 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert (
         "ORDER BY missing_task_window.missing_task_ordinal" in leaderboard_statements[0]
     )
-    assert (
-        sum("numbered_community_trials" in statement for statement in statements) == 1
-    )
+    assert sum("numbered_stored_trials" in statement for statement in statements) == 1
 
     past_end = await client.get(f"{url}?limit=1&offset=3", headers=as_user(READER))
     assert past_end.status_code == 200, past_end.text
@@ -1278,6 +1276,8 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
             nearest_incomplete_round=None,
             incomplete_round_total=0,
             incomplete_round_offset=0,
+            scores_updating=False,
+            scores_stale=False,
         )
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
@@ -1752,8 +1752,8 @@ async def test_a_complete_round_gets_a_stored_id_once(
     url = f"/datasets/{dataset}/leaderboard"
     before = (await client.get(url, headers=as_user(READER))).json()
 
-    assert await register_completed_rounds(session) == 1
-    assert await register_completed_rounds(session) == 0
+    assert await _register(session) == 1
+    assert await _register(session) == 0
 
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     assert (stored.dataset_id, stored.round_number, stored.revision) == (dataset, 1, 1)
@@ -1792,7 +1792,7 @@ async def test_the_sweep_rekeys_a_trial_ingested_under_the_judge_digest(
     expected = round_identity_digest(trial.evaluation_config)
     assert trial.evaluation_config_digest != expected
 
-    await register_completed_rounds(session)
+    await _register(session)
 
     await session.refresh(trial)
     assert trial.evaluation_config_digest == expected
@@ -1807,7 +1807,7 @@ async def test_a_round_whose_members_change_keeps_its_id(
     await _complete_round(
         session, dataset, seed="first", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
-    await register_completed_rounds(session)
+    await _register(session)
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     old_id, old_digest = stored.round_id, stored.membership_digest
     member = (
@@ -1829,7 +1829,7 @@ async def test_a_round_whose_members_change_keeps_its_id(
         finished_at=datetime(2026, 9, 19, tzinfo=UTC),
     )
 
-    assert await register_completed_rounds(session) == 1
+    assert await _register(session) == 1
 
     await session.refresh(stored)
     assert stored.round_id == old_id
@@ -1847,7 +1847,7 @@ async def test_a_round_that_loses_coverage_keeps_its_id(
     trials = await _complete_round(
         session, dataset, seed="dip", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
-    await register_completed_rounds(session)
+    await _register(session)
     await session.execute(
         sa.update(TrialReward)
         .where(TrialReward.trial_id == trials[0].trial_id)
@@ -1859,7 +1859,7 @@ async def test_a_round_that_loses_coverage_keeps_its_id(
         )
     )
 
-    assert await register_completed_rounds(session) == 1
+    assert await _register(session) == 1
 
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     assert stored.incomplete_since is not None
@@ -1886,7 +1886,7 @@ async def test_one_datasets_failure_does_not_stop_the_others(
 
     monkeypatch.setattr(completed_rounds_service, "_register_dataset", failing)
     with pytest.raises(RuntimeError, match="1 dataset"):
-        await register_completed_rounds(session)
+        await _register(session)
 
     stored = (await session.scalars(sa.select(CompletedRound))).all()
     assert [row.dataset_id for row in stored] == [second]
@@ -1903,6 +1903,7 @@ async def test_a_dataset_is_locked_before_its_rounds_are_read(
         seed="lock",
         finished_at=datetime(2026, 9, 20, tzinfo=UTC),
     )
+    await drain_score_queue(session)
     statements: list[str] = []
     connection = (await session.connection()).sync_connection
 
@@ -1934,7 +1935,7 @@ async def test_a_round_whole_again_clears_incomplete_since(
     trials = await _complete_round(
         session, dataset, seed="back", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
-    await register_completed_rounds(session)
+    await _register(session)
     reward = sa.update(TrialReward).where(TrialReward.trial_id == trials[0].trial_id)
     await session.execute(
         reward.values(
@@ -1944,12 +1945,12 @@ async def test_a_round_whole_again_clears_incomplete_since(
             kind="verifier_error",
         )
     )
-    await register_completed_rounds(session)
+    await _register(session)
     await session.execute(
         reward.values(status=RewardStatus.SCORED, value=1.0, error=None, kind=None)
     )
 
-    assert await register_completed_rounds(session) == 1
+    assert await _register(session) == 1
 
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     assert stored.incomplete_since is None
@@ -1964,7 +1965,7 @@ async def test_a_round_leaves_out_a_purged_member(
     trials = await _complete_round(
         session, dataset, seed="purge", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
-    await register_completed_rounds(session)
+    await _register(session)
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     await session.execute(
         sa.update(JobSubmission)
@@ -1989,7 +1990,7 @@ async def test_a_round_lists_only_members_the_caller_can_see(
     trials = await _complete_round(
         session, dataset, seed="hide", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
-    await register_completed_rounds(session)
+    await _register(session)
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     await session.execute(
         sa.update(Task)
@@ -2017,7 +2018,7 @@ async def test_a_round_reads_its_members_by_id(
     trials = await _complete_round(
         session, dataset, seed="read", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
-    await register_completed_rounds(session)
+    await _register(session)
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     await session.commit()
 
@@ -2079,7 +2080,7 @@ async def _stored_round(session: AsyncSession, dataset_id: UUID) -> CompletedRou
         seed="analysis",
         finished_at=datetime(2026, 9, 20, tzinfo=UTC),
     )
-    await register_completed_rounds(session)
+    await _register(session)
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     await session.commit()
     return stored
@@ -4998,3 +4999,9 @@ async def test_completed_snapshot_matches_scores_without_progress(
         progress.json()["nearest_incomplete_round"]
         == original.json()["nearest_incomplete_round"]
     )
+
+
+async def _register(session):
+    """Project queued families, then run the round sweep, as the worker does."""
+    await drain_score_queue(session)
+    return await register_completed_rounds(session)

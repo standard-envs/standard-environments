@@ -476,7 +476,10 @@ rules, and counts a run of any public version of a pinned task up to the pinned 
 round row says how many of its tasks ran on an older version, the incomplete-round panel
 shows the version each missing task needs, and a rerun on the newer version replaces the
 older run in that round. A run attached by name whose bytes no task row names stays off. The rules: only public, complete rounds spanning every required task are ranked,
-and each score is the mean of one primary score per task. Rounds are communal:
+and each score is the mean of one primary score per task. Since 2026-10-21 the rounds
+are numbered from stored outcomes, and the page says "Scores are still updating." or
+"Scores may be stale" when a pinned task's family waits in the score queue or its last
+projection failed (`scores_updating`, `scores_stale`). Rounds are communal:
 anyone's comparable runs fill the same round, and each round lists its
 contributors with their task counts. For every viewer, visitors included, the
 response also counts the rounds that remain completable by fresh launches and

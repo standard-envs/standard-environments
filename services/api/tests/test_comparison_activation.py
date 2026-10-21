@@ -15,6 +15,7 @@ from test_custom_benchmark_rounds_api import OWNER
 
 from ge_api.db.tables import ComparisonRead, TrialReward, User
 from ge_api.services.comparison_reads import prepare_comparison_once
+from ge_api.testing import drain_score_queue
 from ge_core.ports.identity import Role
 
 
@@ -76,6 +77,9 @@ async def test_activation_waits_for_disabled_reward_write_before_publication(
             )
             await activation.commit()
             if blocked:
+                # The worker's projector stores the committed reward, as in production.
+                async with factory() as projector, projector.begin():
+                    await drain_score_queue(projector)
                 await _admit(factory, benchmark_id)
                 assert await prepare_comparison_once(
                     factory, AsyncMock(return_value=PRINCIPAL)
@@ -101,10 +105,12 @@ async def test_activation_waits_for_disabled_reward_write_before_publication(
 async def test_migration_round_trip_restores_activation_source_barriers(
     isolated_engine,
 ):
-    """Restore authorization locks on downgrade and comparison locks on upgrade."""
+    """Restore authorization locks on downgrade, comparison locks on upgrade, and the
+    stored-outcome lock with the revision that makes projections dirty comparisons."""
     migrations = Path(__file__).parents[1] / "migrations" / "versions"
     comparison = run_path(str(migrations / "20261019_comparison_reads.py"))
     authorization = run_path(str(migrations / "20261018_sync_reads.py"))
+    stored = run_path(str(migrations / "20261021_stored_leaderboard_reads.py"))
     definition = sa.text(
         "SELECT pg_get_functiondef("
         "'set_sync_authorization_enabled(boolean)'::regprocedure)"
@@ -115,6 +121,11 @@ async def test_migration_round_trip_restores_activation_source_barriers(
     def round_trip(connection):
         """Inspect activation's installed barrier before and after this revision."""
         with Operations.context(MigrationContext.configure(connection)):
+            stored["downgrade"]()
+            assert (
+                f"LOCK TABLE {','.join(combined_sources)} IN SHARE ROW EXCLUSIVE MODE;"
+                in connection.scalar(definition)
+            )
             comparison["downgrade"]()
             assert (
                 f"LOCK TABLE {','.join(original_sources)} IN SHARE ROW EXCLUSIVE MODE;"
@@ -124,6 +135,11 @@ async def test_migration_round_trip_restores_activation_source_barriers(
             assert (
                 f"LOCK TABLE {','.join(combined_sources)} IN SHARE ROW EXCLUSIVE MODE;"
                 in connection.scalar(definition)
+            )
+            stored["upgrade"]()
+            assert (
+                f"LOCK TABLE {','.join((*combined_sources, 'trial_outcomes'))} "
+                "IN SHARE ROW EXCLUSIVE MODE;" in connection.scalar(definition)
             )
 
     async with isolated_engine.begin() as connection:

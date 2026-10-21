@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Task,
     Trial,
+    TrialOutcome,
     TrialReward,
     User,
 )
@@ -35,11 +36,13 @@ from ge_api.schemas import (
 from ge_api.services.agent_receipts import agent_receipt_lineage
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.retained_metrics import (
+    RETAINED_METRIC_FIELDS,
     retained_metric_columns,
     retained_metrics_from_row,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
+from ge_api.services.score_state import scores_state
 from ge_api.services.trial_policy import (
     authoritative_trial,
     complete_grade,
@@ -92,6 +95,8 @@ class DatasetLeaderboard:
     nearest_incomplete_round: DatasetLeaderboardProgressRead | None
     incomplete_round_total: int = 0
     incomplete_round_offset: int = 0
+    scores_updating: bool = False
+    scores_stale: bool = False
 
 
 def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
@@ -230,7 +235,7 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     )
 
 
-def eligible_round_trials(
+def compute_round_trials(
     scope: RoundScope,
     *,
     ungraded: bool = False,
@@ -238,8 +243,8 @@ def eligible_round_trials(
     include_run_metrics: bool = True,
     include_sample_order: bool = False,
 ) -> sa.CTE:
-    """Number eligible trials into rounds, optionally projecting cross-launch ranks.
-    Score-only readers omit run metrics; `ungraded` selects unpositioned errors."""
+    """The projector's source: eligibility, regrade lineage and sample order rebuilt
+    from source rows. Readers use `eligible_round_trials` over the stored result."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = scope.restrict_lineage(
         sa.select(
@@ -308,16 +313,28 @@ def eligible_round_trials(
         .where(agent_lineage.c.parent_job_id.is_(None))
         .cte("agent_retry_roots")
     )
+    # Each root job's first finish is taken once. Joining each root to every trial of
+    # its job grew as trials squared (4,000,000 rows for a 2,000-trial job).
     root_agent_trial = sa.orm.aliased(Trial, name="root_agent_trial")
+    root_job_finish = (
+        sa.select(
+            root_agent_trial.job_id,
+            sa.func.min(root_agent_trial.finished_at).label("finished_at"),
+        )
+        .where(root_agent_trial.job_id.in_(sa.select(agent_roots.c.root_job_id)))
+        .group_by(root_agent_trial.job_id)
+        .cte("agent_root_job_finish")
+        .prefix_with("MATERIALIZED")
+    )
     agent_root_order = (
         sa.select(
             agent_roots.c.root_trial_id,
-            sa.func.min(root_agent_trial.finished_at).label("finished_at"),
+            sa.func.min(root_job_finish.c.finished_at).label("finished_at"),
         )
         .select_from(agent_roots)
         .outerjoin(
-            root_agent_trial,
-            root_agent_trial.job_id == agent_roots.c.root_job_id,
+            root_job_finish,
+            root_job_finish.c.job_id == agent_roots.c.root_job_id,
         )
         .group_by(agent_roots.c.root_trial_id)
         .cte("agent_retry_root_order")
@@ -585,6 +602,155 @@ def eligible_round_trials(
         "ungraded_trials" if ungraded else "eligible_community_trials"
     )
     return eligible
+
+
+def eligible_round_trials(
+    scope: RoundScope,
+    *,
+    ungraded: bool = False,
+    rank_samples: bool = False,
+    include_run_metrics: bool = True,
+) -> sa.CTE:
+    """Number the stored eligible trials in *scope* into rounds, with the columns
+    `compute_round_trials` gives; `ungraded` selects stored unpositioned errors."""
+    # A trial and its lineage root must both fall in scope, as the rebuilt lineage
+    # requires: a root outside it leaves the trial with no root there.
+    in_scope = scope.restrict_lineage(
+        sa.select(Trial.trial_id)
+        .select_from(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(JobSubmission.kind == HARBOR_RUN_KIND)
+    ).cte("scoped_trials")
+    root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
+    round_pool = scope.round_pool
+    sample_order = (
+        TrialOutcome.order_started_at,
+        TrialOutcome.root_agent_job_id,
+        TrialOutcome.root_finished_at,
+        TrialOutcome.root_trial_id,
+    )
+    ordinal = sa.func.row_number().over(
+        partition_by=(
+            Trial.evaluation_config_digest,
+            round_pool,
+            scope.slot_task_id,
+            scope.task_version,
+        ),
+        order_by=sample_order,
+    )
+    numbered = (
+        scope.restrict_rounds(
+            sa.select(
+                Trial.trial_id,
+                TrialOutcome.root_trial_id,
+                *(
+                    [
+                        sa.func.row_number()
+                        .over(order_by=sample_order)
+                        .label("sample_rank")
+                    ]
+                    if rank_samples
+                    else []
+                ),
+                Trial.evaluation_config_digest.label("config_digest"),
+                Trial.evaluation_config.op("-")(sa.literal("judge", sa.Text)).label(
+                    "config"
+                ),
+                Trial.evaluation_config["judge"].label("judge"),
+                round_pool.label("round_pool"),
+                TrialOutcome.contributor_user_id,
+                scope.slot_task_id.label("task_id"),
+                scope.task_version.label("task_version"),
+                scope.is_outdated.label("is_outdated"),
+                ordinal.label("round_number"),
+            )
+            .select_from(TrialOutcome)
+            .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+            .join(
+                root_agent_job, root_agent_job.job_id == TrialOutcome.root_agent_job_id
+            )
+            .where(
+                TrialOutcome.ungraded if ungraded else TrialOutcome.eligible,
+                TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
+                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+            ),
+            root_agent_job,
+        )
+        .cte("numbered_stored_trials")
+        .prefix_with("MATERIALIZED")
+    )
+    # A task run on several versions is one trial per round: the newest version's.
+    represented = sa.select(
+        numbered,
+        sa.func.row_number()
+        .over(
+            partition_by=(
+                numbered.c.config_digest,
+                numbered.c.round_pool,
+                numbered.c.task_id,
+                numbered.c.round_number,
+            ),
+            order_by=numbered.c.task_version.desc(),
+        )
+        .label("version_rank"),
+    ).cte("represented_stored_trials")
+    numbered = (
+        sa.select(represented)
+        .where(represented.c.version_rank == 1)
+        .cte("stored_round_representatives")
+        .prefix_with("MATERIALIZED")
+    )
+    retained = sa.func.jsonb_build_object(
+        *[
+            item
+            for field in RETAINED_METRIC_FIELDS
+            for item in (field, getattr(TrialOutcome, f"retained_{field}"))
+        ],
+        type_=JSONB,
+    )
+    statement = (
+        sa.select(
+            numbered.c.trial_id,
+            numbered.c.root_trial_id,
+            *([numbered.c.sample_rank] if rank_samples else []),
+            numbered.c.config_digest,
+            numbered.c.config,
+            numbered.c.judge,
+            numbered.c.round_pool,
+            numbered.c.contributor_user_id,
+            numbered.c.task_id,
+            numbered.c.task_version,
+            numbered.c.is_outdated,
+            Trial.finished_at.label("finished_at"),
+            *(
+                [
+                    Trial.cost_usd.label("cost_usd"),
+                    Trial.n_input_tokens.label("n_input_tokens"),
+                    Trial.n_cache_tokens.label("n_cache_tokens"),
+                    Trial.n_output_tokens.label("n_output_tokens"),
+                    (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
+                        "timeout_zero"
+                    ),
+                    TrialOutcome.runtime_seconds.label("runtime_seconds"),
+                    sa.cast(TrialOutcome.is_imported, sa.Integer).label("is_imported"),
+                ]
+                if include_run_metrics
+                else []
+            ),
+            (sa.null() if ungraded else TrialOutcome.score_reward).label("reward"),
+            numbered.c.round_number,
+            *(
+                [retained.label("retained_metrics"), TrialOutcome.attempt_count]
+                if include_run_metrics
+                else []
+            ),
+        )
+        .select_from(numbered)
+        .join(Trial, Trial.trial_id == numbered.c.trial_id)
+        .join(TrialOutcome, TrialOutcome.trial_id == numbered.c.trial_id)
+    )
+    return statement.cte("ungraded_trials" if ungraded else "eligible_community_trials")
 
 
 def round_score_columns(eligible: sa.CTE) -> list[sa.ColumnElement[Any]]:
@@ -1027,6 +1193,16 @@ async def dataset_leaderboard(
             ],
         )
     incomplete_total = int(result_rows[0]["progress_total"]) if result_rows else 0
+    updating, stale = await scores_state(
+        session,
+        list(
+            await session.scalars(
+                sa.select(CanonicalDatasetTask.task_id).where(
+                    CanonicalDatasetTask.dataset_id == dataset_id
+                )
+            )
+        ),
+    )
     return DatasetLeaderboard(
         rows,
         total,
@@ -1034,6 +1210,8 @@ async def dataset_leaderboard(
         nearest_incomplete_round,
         incomplete_total,
         incomplete_offset,
+        updating,
+        stale,
     )
 
 

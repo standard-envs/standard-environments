@@ -47,7 +47,7 @@ from ge_api.services.custom_benchmark_run_scores import (
     private_group_scope,
 )
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
@@ -767,6 +767,7 @@ async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
     group = await _group(session, benchmark, tasks)
     await _trial(session, group, tasks[0], reward=1.0)
 
+    await drain_score_queue(session)
     private = eligible_round_trials(
         private_group_scope(
             benchmark.benchmark_id,

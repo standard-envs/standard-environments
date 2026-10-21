@@ -1617,16 +1617,21 @@ details and validity; collecting agent usage does not make the grader complete.
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
 `job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
 families through its trials), and every grade a row in `trial_grades`, rebuilt per task family by the
-score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The first reader is
-`POST /runs/by-tasks`, whose per-configuration totals and grade counts are summed from these rows
-(`run-submission.md`, Read-only bulk task results). The rows are
-derived and never edited: `eligible` is the same expression the community leaderboard
-uses (`eligible_round_trials`, which includes `completed_graded_run` and
+score projector (`okf/runbooks/worker-loop.md`, Stored score projection). Readers:
+`POST /runs/by-tasks` sums per-configuration totals and grade counts from these rows
+(`run-submission.md`, Read-only bulk task results). Since 2026-10-21 every leaderboard
+and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
+into a scope's rounds (the dataset leaderboard, the private leaderboard and its saved
+comparisons, Run scores and the `round-registry` sweep). The rows are
+derived and never edited: `eligible` is the expression the leaderboards used to rebuild
+on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
 value the runs table shows. Each eligible row also stores its sample-order key and its
-agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`.
+agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`. `ungraded` marks a
+terminal failure or ungraded attempt that Run scores counts as an error. A run's root
+trial stores `usage`, its own measurements and agent receipts, which leaderboard usage sums.
 
 A regrade adds a grade and never replaces a run: every trial in a regrade lineage keeps
 its outcome row with `root_trial_id` naming the run it grades, and `trial_grades` keeps
@@ -1639,8 +1644,10 @@ with its own root. The evaluation configuration and judge stay on `trials` and a
 from there by trial id.
 
 The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-10-20, PR
-1137). Leaderboards, comparison groups, rounds and catalog counters move to them in later
-layers, each switched only after `ge-ingest score-projection-check` reports no differences.
+1137), and leaderboards, comparison groups and rounds since 2026-10-21; catalog counters
+move in a later layer, after `ge-ingest score-projection-check` reports no differences.
+Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
+families, and the page says so, as the runs table does.
 
 ## Browser benchmark cache
 

@@ -23,7 +23,7 @@ from ge_api.services import trial_analysis as analysis
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.run_groups import finalize_run_group, prepare_run_group
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.config import Skill2EnvSettings, StorageSettings
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.plugins.skill2env.contracts import CandidateResult
@@ -387,6 +387,7 @@ async def test_owner_deletion_preserves_public_canonical_grades(
             )
         )
     if visibility is TaskVisibility.BENCHMARK and graded:
+        await drain_score_queue(session)
         before = await dataset_leaderboard(
             session,
             None,
@@ -400,6 +401,7 @@ async def test_owner_deletion_preserves_public_canonical_grades(
         assert before.total == 1
         with pytest.raises(ValueError, match="select only"):
             await deletion.preview_owned_deletion(session, OWNER.user_id, [job.job_id])
+        await drain_score_queue(session)
         after = await dataset_leaderboard(
             session,
             None,

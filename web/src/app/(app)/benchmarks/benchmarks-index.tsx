@@ -45,6 +45,7 @@ import { formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
+import { ScoresStatus } from "@/components/scores-status";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -298,6 +299,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       <section aria-label="Completed benchmark rounds" className="mb-6">
       <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
       <BenchmarkFreshness query={leaderboard} />
+      <ScoresStatus updating={page.scoresUpdating ?? false} stale={page.scoresStale ?? false} />
       {shown > 0 ? (
         <div>
           {shown < page.total ? (

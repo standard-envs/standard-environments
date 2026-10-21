@@ -1,6 +1,7 @@
 """Read visible run-group task sets without depending on current membership."""
 
 import json
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,7 +15,6 @@ from ge_api.db.tables import (
     RunGroupTaskRevision,
     Task,
 )
-from ge_api.leaderboard_budget import ReadBudget
 from ge_api.schemas import BenchmarkLeaderboardTask, BenchmarkLeaderboardTaskSource
 from ge_api.services.benchmark_access import benchmark_evaluation_access, shared_group
 from ge_api.services.run_groups import snapshot_digest
@@ -22,6 +22,11 @@ from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
 ANY_TASK_VERSION = "*"
+
+
+async def _rows(session: AsyncSession, statement: sa.Select[Any]) -> list[sa.Row[Any]]:
+    """Every row of `statement`."""
+    return list((await session.execute(statement)).all())
 
 
 def source_group_access(
@@ -37,12 +42,11 @@ async def task_sources(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
-    budget: ReadBudget,
     group_id: UUID | None = None,
 ) -> list[BenchmarkLeaderboardTaskSource]:
     """Read bounded launched slots with executed draft overrides."""
     if group_id is None:
-        records = await budget.read(
+        records = await _rows(
             session,
             sa.select(
                 RunGroup.group_id,
@@ -96,7 +100,7 @@ async def task_sources(
         .order_by(RunGroup.created_at.desc(), RunGroup.group_id, RunGroupTask.ordinal)
     )
     sources: dict[UUID, BenchmarkLeaderboardTaskSource] = {}
-    for record in await budget.read(session, statement):
+    for record in await _rows(session, statement):
         gid, created, tid, digest, name = record[:5]
         if gid not in sources:
             sources[gid] = BenchmarkLeaderboardTaskSource(
@@ -117,7 +121,6 @@ async def comparison_members(
     session: AsyncSession,
     members: dict[str, str],
     ignore_versions: bool,
-    budget: ReadBudget,
 ) -> dict[str, str]:
     """Collapse namespace/name versions for explicit Any version comparisons."""
     if not ignore_versions or not members:
@@ -127,7 +130,7 @@ async def comparison_members(
         .table_valued("key")
         .render_derived()
     )
-    rows = await budget.read(
+    rows = await _rows(
         session,
         sa.select(Task.task_id, Task.org, Task.name)
         .join(selected, Task.task_id == sa.cast(selected.c.key, sa.Uuid))
