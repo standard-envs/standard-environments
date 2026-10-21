@@ -41535,6 +41535,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Runtime Tool",
@@ -41641,6 +41644,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Start Session",
@@ -41794,6 +41800,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Update Context",
@@ -41991,6 +42000,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Prompts",
@@ -42047,6 +42059,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Approve",
@@ -42103,6 +42118,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Experiment",

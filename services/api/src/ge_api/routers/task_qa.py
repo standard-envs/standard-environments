@@ -93,6 +93,10 @@ class QaRoute(APIRoute):
 
 router = APIRouter(prefix="/task-qa", tags=["task-qa"], route_class=QaRoute)
 
+_PROMPT_ADMISSION_RESPONSES: dict[int | str, dict[str, str]] = {
+    429: {"description": "Prompt listing is busy; retry shortly"},
+}
+
 
 def _session(row: TaskQaSession) -> dict[str, Any]:
     """Expose conversation state without broker capabilities or credential
@@ -244,7 +248,7 @@ async def _validate_editable_paths(
         )
 
 
-@router.post("/sessions", status_code=201)
+@router.post("/sessions", status_code=201, responses=_PROMPT_ADMISSION_RESPONSES)
 async def start_session(
     body: QaCreate,
     principal: Admin,
@@ -290,7 +294,7 @@ async def read_session(
     }
 
 
-@router.put("/sessions/{session_id}/context")
+@router.put("/sessions/{session_id}/context", responses=_PROMPT_ADMISSION_RESPONSES)
 async def update_context(
     session_id: UUID,
     body: QaContextUpdate,
@@ -513,7 +517,9 @@ async def runtime_event(
     return {"accepted": True}
 
 
-@router.post("/runtime/{session_id}/{generation}/tools")
+@router.post(
+    "/runtime/{session_id}/{generation}/tools", responses=_PROMPT_ADMISSION_RESPONSES
+)
 async def runtime_tool(
     session_id: UUID,
     generation: int,
@@ -582,7 +588,7 @@ def _active_tool_turn(turn: TaskQaTurn | None, session_id: UUID) -> None:
         raise HTTPException(409, "Turn is no longer active")
 
 
-@router.get("/sessions/{session_id}/prompts")
+@router.get("/sessions/{session_id}/prompts", responses=_PROMPT_ADMISSION_RESPONSES)
 async def prompts(
     session_id: UUID,
     principal: Admin,
@@ -597,7 +603,10 @@ async def prompts(
     return await editable_prompts(db, storage, principal, github, row, row.context)
 
 
-@router.post("/sessions/{session_id}/proposals/{proposal_id}/approve")
+@router.post(
+    "/sessions/{session_id}/proposals/{proposal_id}/approve",
+    responses=_PROMPT_ADMISSION_RESPONSES,
+)
 async def approve(
     session_id: UUID,
     proposal_id: UUID,
@@ -617,7 +626,10 @@ async def approve(
     return _proposal(proposal)
 
 
-@router.post("/sessions/{session_id}/proposals/{proposal_id}/experiment")
+@router.post(
+    "/sessions/{session_id}/proposals/{proposal_id}/experiment",
+    responses=_PROMPT_ADMISSION_RESPONSES,
+)
 async def experiment(
     session_id: UUID,
     proposal_id: UUID,

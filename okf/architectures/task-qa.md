@@ -77,6 +77,7 @@ covers:
   - "services/api/src/ge_api/routers/run_groups.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/tests/test_task_qa_prompt_admission_schema.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -523,8 +524,10 @@ in the imported `task.toml`, or the root instruction when no steps are declared.
 Repository and My Tasks pickers exclude undeclared step-shaped files.
 Prompts may expose an existing changed legacy instruction for recovery, but that
 compatibility does not grant QA selection or proposal permission. Repository
-discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
-its separate instruction-array JSON output allowance also applies to My Tasks and
+discovery shares the bounded Prompts listing and its explicit 404/409/429 failures.
+Session creation/selection, prompt listing, proposal approval/comparison preparation
+and runtime prompt tools declare 429 in OpenAPI; busy replies retain `Retry-After: 30`.
+The separate instruction-array JSON output allowance also applies to My Tasks and
 ordinary collection discovery. Repository discovery refuses with 409 while Prompts
 reports a retained rebase conflict; recover the old edits before selecting current
 QA prompts. The same counter reserves the escaped UTF-8 path arrays across tasks before retaining picker items; overflow refuses the whole
