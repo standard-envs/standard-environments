@@ -143,6 +143,21 @@ describe("article and lab note pages", () => {
   });
 });
 
+describe("a series with a published first part and draft later parts", () => {
+  const site = buildSite("draft-series", "draft-series");
+
+  test("a draft part links its published and draft neighbours", () => {
+    assert.equal(site.status, 0, site.log);
+    const html = readBuilt(site.out, "blog/drafts/part-two/index.html");
+    assert.match(html, /href="\/blog\/part-one\/" rel="prev"/);
+    assert.match(html, /href="\/blog\/drafts\/part-three\/" rel="next"/);
+  });
+
+  test("the published part links no draft", () => {
+    assert.doesNotMatch(readBuilt(site.out, "blog/part-one/index.html"), /\/blog\/drafts\//);
+  });
+});
+
 describe("a lab note newer than every article, in a series with one", () => {
   const site = buildSite("newest-note", "newest-note");
 

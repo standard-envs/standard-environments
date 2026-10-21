@@ -14,7 +14,7 @@ import Reproduce from "../components/Reproduce.astro";
 import RevisionLog from "../components/RevisionLog.astro";
 import SeriesNav from "../components/SeriesNav.astro";
 import Toc from "../components/Toc.astro";
-import { relatedPosts, seriesParts, topicsWithPages, visiblePosts, type Post } from "../lib/posts";
+import { draftPosts, relatedPosts, seriesParts, topicsWithPages, visiblePosts, type Post } from "../lib/posts";
 import "../styles/blog.css";
 import Base from "./Base.astro";
 
@@ -34,7 +34,8 @@ if (data.ogImage && !existsSync(join(process.cwd(), "public", data.ogImage))) {
 const isArticle = post.kind === "article";
 const isDraft = data.status === "draft";
 const related = relatedPosts(post, posts);
-const parts = seriesParts(post, isDraft ? [...posts, post] : posts);
+// A draft page lists every part, draft or published; a published page lists published parts only.
+const parts = seriesParts(post, isDraft ? [...posts, ...(await draftPosts())] : posts);
 const h2s = headings.filter((h) => h.depth === 2);
 /** Articles with four or more sections get a table of contents; this one value sets both the list and the grid. */
 const tocSections = isArticle && h2s.length >= 4 ? h2s : [];
