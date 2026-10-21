@@ -133,6 +133,10 @@ async def test_current_edit_skips_committed_base_and_rechecks_changes(
     )
     assert response.status_code == (409 if refused else 200), response.text
     assert blob_reads == []
+    if mutation == "discard" and operation == "read_prompt":
+        assert response.json()["detail"] == (
+            "Prepared prompt base is unavailable; retry the request"
+        )
     if not refused and operation == "read_prompt":
         assert (
             response.json()["content"]

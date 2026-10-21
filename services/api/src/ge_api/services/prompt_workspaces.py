@@ -1115,7 +1115,7 @@ async def _read_prompt_file(
     if committed_blobs is not None:
         if entry.sha not in committed_blobs:
             raise WorkspaceRefused(
-                "Prepared prompt base is unavailable; retry approval"
+                "Prepared prompt base is unavailable; retry the request"
             )
         stored = committed_blobs[entry.sha]
         return stored_chunks(storage, stored.digest, stored.size_bytes)

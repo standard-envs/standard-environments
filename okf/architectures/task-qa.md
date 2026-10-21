@@ -631,8 +631,7 @@ Discovery-side writes are rolled back. Discovery retains current skill-edit path
 internally, so edited prompts skip committed-base fetches and read current CAS bytes
 under the final source locks. If an edit disappears, missing prepared bytes refuse
 with 409; changed edits still face proposal and approval digest checks. No remote
-fallback runs under those locks. The unused editable-list compatibility wrapper is
-removed; callers use shared discovery directly.
+fallback runs under those locks.
 A saved proposal request skips committed blob
 fetches on retry; the runtime still discovers and revalidates its current authorized
 source, lease, active turn and exact saved payload. If that saved proposal disappears

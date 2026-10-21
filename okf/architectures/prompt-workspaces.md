@@ -113,14 +113,9 @@ open Task QA conversations, and QA Apply refreshes Prompts and refinement target
 Mounted editors reconcile refreshed saved ticks after local saves settle and keep
 unsaved text mounted independently of proposal permissions.
 
-Task QA runtime tools and approval can reuse a repository authorized before their
-write transaction. They revalidate its source and import, and committed prompt
-reads use CAS blobs whose Git object IDs were checked during detached preparation.
-Detached preparation closes each streamed GitHub blob on size refusal, cancellation
-and completion before releasing its listing slot. Prompt-content consumers also close
-their iterator on every exit, after file preparation releases its own admission.
-Edited prompts still read their current workspace CAS references, while approval
-compares every proposed base before atomically saving the selected changes.
+Task QA's [prompt preparation and approval contract](task-qa.md#prompt-changes-and-comparisons)
+owns detached source reads and revalidation. Applying a proposal reads current
+workspace CAS edits and saves all selected changes atomically.
 
 ## What is listed
 

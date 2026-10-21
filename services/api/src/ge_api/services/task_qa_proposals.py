@@ -495,8 +495,8 @@ async def approve_proposal(
             raise HTTPException(
                 409, "Repository source changed; reload before approval"
             )
-        workspace.revalidate_repo_read(base, inputs.prepared)
         if github is None:
+            workspace.revalidate_repo_read(base, inputs.prepared)
             raise HTTPException(503, "GitHub repositories are not configured")
         repo = await workspace.open_repo(
             db, base, github, principal, prepared=inputs.prepared
