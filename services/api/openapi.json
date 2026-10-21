@@ -25040,11 +25040,27 @@
             "title": "Inner Tools",
             "type": "object"
           },
+          "mcp_servers": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Mcp Servers",
+            "type": "object"
+          },
           "metrics": {
             "additionalProperties": {
               "$ref": "#/components/schemas/TraceMeasurementRead"
             },
             "title": "Metrics",
+            "type": "object"
+          },
+          "models": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Models",
             "type": "object"
           },
           "shell_classes": {
@@ -25055,11 +25071,27 @@
             "title": "Shell Classes",
             "type": "object"
           },
+          "skills": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Skills",
+            "type": "object"
+          },
           "step_metrics": {
             "additionalProperties": {
               "$ref": "#/components/schemas/TraceStepMetricsRead"
             },
             "title": "Step Metrics",
+            "type": "object"
+          },
+          "stop_reasons": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Stop Reasons",
             "type": "object"
           },
           "tools": {
@@ -25126,6 +25158,29 @@
       "TraceTurnRead": {
         "description": "Recorded numeric usage for one agent turn; missing measurements stay null.",
         "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "cache_write_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Write Tokens"
+          },
           "cached_tokens": {
             "anyOf": [
               {
@@ -25162,6 +25217,17 @@
             ],
             "title": "Input Tokens"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "output_tokens": {
             "anyOf": [
               {
@@ -25173,6 +25239,18 @@
               }
             ],
             "title": "Output Tokens"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
           },
           "turn": {
             "minimum": 1.0,

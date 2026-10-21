@@ -4,6 +4,8 @@ import re
 from collections import Counter
 from typing import Any
 
+from ge_core.claude_code_projection import MISSING_RESULT_KEY
+
 MAX_TOOL_KEY_BYTES = 256
 MAX_TOOL_MAP_ENTRIES = 1024
 
@@ -332,6 +334,156 @@ def shell_class(line: str) -> str | None:
     if not classes or None in classes:
         return None
     return "search" if "search" in classes else "read"
+
+
+#: Per harness, dispatcher tools whose one argument names what they invoke: the
+#: projection map it feeds and that argument (no other argument is kept).
+# Copying the argument exposes nothing new: trace metrics and the trajectory display
+# both pass `authorized_trial`, and the display already shows every argument in full.
+IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
+    ("claude-code", "Skill"): ("skills", "skill"),
+    ("antigravity-cli", "call_mcp_tool"): ("mcp_servers", "ServerName"),
+    ("grok-build", "use_tool"): ("mcp_servers", "tool_name"),
+    ("hermes", "tool_call"): ("mcp_servers", "name"),
+}
+#: Per harness, how a direct MCP tool's name carries its server.
+MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
+    "claude-code": re.compile(r"mcp__(.+?)(?:__|$)"),
+    "goose": re.compile(r"(.+?)__"),
+    "grok-build": re.compile(r"(.+?)__"),
+    "cline-cli": re.compile(r"(.+?)__"),
+    "hermes": re.compile(r"mcp__(.+?)(?:__|$)"),
+}
+#: A skill loaded by reading its file through the shell, as Codex does.
+SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
+#: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
+_DISCARDED_STDOUT = re.compile(r"(?:^|[\s;&|])(?:1?>|&>)\s*/dev/null")
+#: Harnesses that load a skill by reading its SKILL.md through the shell.
+SHELL_SKILL_HARNESSES = frozenset({"codex"})
+#: Per harness, the observation-result field marking a failed tool call, the values
+#: that mean failure, and whether a result without the field succeeded (Claude Code
+#: leaves it off successful Read, Write and Skill results) or is unrecorded.
+RESULT_ERROR_FIELDS: dict[str, tuple[str, str, frozenset[Any], bool]] = {
+    "claude-code": ("extra", "tool_result_is_error", frozenset({True}), True),
+    "antigravity-cli": ("extra", "status", frozenset({"ERROR"}), False),
+    # MCP results whose JSON content carries the server's own `isError`.
+    "cline-cli": ("content", "isError", frozenset({True}), False),
+    "openhands": ("content", "isError", frozenset({True}), False),
+}
+
+
+def label_key(value: str) -> str:
+    """A model-written label cut to the key limit, so it cannot void a projection."""
+    # A character is at least one byte, so this prefix holds every byte kept.
+    encoded = value[: MAX_TOOL_KEY_BYTES + 1].encode("utf-8", "replace")
+    if len(encoded) <= MAX_TOOL_KEY_BYTES:
+        return encoded.decode("utf-8")  # an unpaired surrogate becomes "?"
+    return encoded[: MAX_TOOL_KEY_BYTES - 3].decode("utf-8", "ignore") + "…"
+
+
+def reports_skills(harness: str | None) -> bool:
+    """Whether this harness's skill loads show in its trace."""
+    return (harness or "") in SHELL_SKILL_HARNESSES or any(
+        h == harness and kind == "skills"
+        for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()
+    )
+
+
+def reads_skill_file(line: str) -> bool:
+    """A shell line that only prints file contents (cat, head, a print-only `sed -n`),
+    so a SKILL.md in it is loaded rather than listed, searched or written."""
+    if _DISCARDED_STDOUT.search(line):
+        return False
+    if shell_class(line) == "read":
+        return True
+    words = line.split()
+    return (
+        shell_program(line) == "sed"
+        and "-n" in words
+        and not any(w.startswith(("-i", "--in-place")) for w in words)
+        and ">" not in _HARMLESS_REDIRECT.sub("", line)
+        and not _HIDDEN_COMMAND.search(line)
+        and not re.search(r"&&|\|\||[;|\n]", line)
+    )
+
+
+def reports_mcp_servers(harness: str | None) -> bool:
+    """Whether this harness's MCP calls can be told apart from its own tools."""
+    return (harness or "") in MCP_TOOL_NAMES or any(
+        h == harness and kind == "mcp_servers"
+        for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()
+    )
+
+
+def invocations(
+    calls: list[dict[str, Any]], harness: str | None
+) -> dict[str, dict[str, int]]:
+    """Skills and MCP servers each call invoked, by name, without argument bodies."""
+    found: dict[str, Counter[str]] = {"skills": Counter(), "mcp_servers": Counter()}
+    pattern = MCP_TOOL_NAMES.get(harness or "")
+    for call in calls:
+        name = str(call.get("function_name", ""))
+        raw_args = call.get("arguments")
+        args = raw_args if isinstance(raw_args, dict) else {}
+        row = IDENTITY_ARGUMENTS.get((harness or "", name))
+        if row is not None:
+            value = args.get(row[1])
+            if not isinstance(value, str) or not value:
+                continue
+            # A dispatched tool name (Grok's use_tool) carries its server as a
+            # direct MCP name would; one that does not is the harness's own tool.
+            if row[0] == "mcp_servers" and pattern is not None:
+                if not (named := pattern.match(value)):
+                    continue
+                value = named[1]
+            count_key(found[row[0]], label_key(value))
+        elif pattern is not None and (match := pattern.match(name)):
+            count_key(found["mcp_servers"], label_key(match[1]))
+    for _tool, line in _entries(calls):
+        if line is None or not reads_skill_file(line):
+            continue
+        seen: set[str] = set()
+        # Lazily, so a hostile line hits the map cap before every match is built.
+        for match in SKILL_FILE.finditer(line):
+            if (skill := label_key(match[1])) not in seen:
+                seen.add(skill)
+                count_key(found["skills"], skill)
+    return {kind: dict(counts) for kind, counts in found.items()}
+
+
+#: A JSON result object's closing boolean key, where Cline and OpenHands put isError.
+_TRAILING_FLAG = re.compile(r'"(\w+)"\s*:\s*(true|false)\s*\}\s*$')
+
+
+def _content_object(content: Any) -> dict[str, Any]:
+    """The boolean that closes a JSON result object, read from its tail only."""
+    if not isinstance(content, str) or not content.startswith("{"):
+        return {}
+    # Never decode the body: a task's MCP server writes it and can make it huge.
+    flag = _TRAILING_FLAG.search(content[-64:])
+    return {flag[1]: flag[2] == "true"} if flag else {}
+
+
+def tool_errors(
+    results: list[dict[str, Any]], harness: str | None
+) -> tuple[int, int] | None:
+    """Failed and recorded tool results; None when the harness records no failures."""
+    row = RESULT_ERROR_FIELDS.get(harness or "")
+    if row is None:
+        return None
+    source, field, failures, unflagged_succeeds = row
+    errored = recorded = 0
+    for result in results:
+        raw_extra = result.get("extra")
+        extra = raw_extra if isinstance(raw_extra, dict) else {}
+        if extra.get(MISSING_RESULT_KEY) is True:
+            continue
+        flags = extra if source == "extra" else _content_object(result.get("content"))
+        if field in flags or unflagged_succeeds:
+            recorded += 1
+        value = flags.get(field)
+        errored += isinstance(value, (bool, str)) and value in failures
+    return errored, recorded
 
 
 def shell_classes(calls: list[dict[str, Any]]) -> dict[str, int]:

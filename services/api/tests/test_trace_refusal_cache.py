@@ -161,7 +161,7 @@ async def test_permanent_reader_refusal_is_cached_with_source_identity(
     if kind == "size":
         monkeypatch.setattr(trial_artifacts, "MAX_AUTHORITATIVE_BYTES", len(raw) - 1)
     if kind == "structure":
-        monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", 1)
+        monkeypatch.setattr(trial_artifacts, "MAX_TRAJECTORY_STRUCTURE", 1)
     await session.flush()
     resolver = AsyncMock(wraps=trace_metrics.resolve_trial_artifacts)
     monkeypatch.setattr(trace_metrics, "resolve_trial_artifacts", resolver)

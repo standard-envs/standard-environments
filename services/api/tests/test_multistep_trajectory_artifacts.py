@@ -431,7 +431,7 @@ def test_combined_structure_is_refused_before_json_allocation(tmp_path, monkeypa
     from ge_api.services import trial_artifacts
 
     _trial(tmp_path)
-    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", 10, raising=False)
+    monkeypatch.setattr(trial_artifacts, "MAX_TRAJECTORY_STRUCTURE", 10, raising=False)
 
     def refuse_parsing(*args, **kwargs):
         """Parsing must not start after the structural budget is exhausted."""
@@ -448,8 +448,8 @@ def test_combined_structure_budget_is_shared_between_steps(tmp_path, monkeypatch
 
     _trial(tmp_path)
     payload = (tmp_path / "trial/steps/first/agent/trajectory.json").read_bytes()
-    used = 1000 - trial_artifacts._trajectory_structure_budget(payload, 1000)
-    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", used)
+    used = 1000 - trial_artifacts.trajectory_structure_budget(payload, 1000)
+    monkeypatch.setattr(trial_artifacts, "MAX_TRAJECTORY_STRUCTURE", used)
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
     assert read_sealed_trajectory(resolved) is None
 
@@ -459,9 +459,9 @@ def test_trajectory_structure_ignores_escaped_string_punctuation():
     from ge_api.services import trial_artifacts
 
     payload = json.dumps({"message": '"{}[],: ' * 100}).encode()
-    assert trial_artifacts._trajectory_structure_budget(payload, 2) == 0
+    assert trial_artifacts.trajectory_structure_budget(payload, 2) == 0
     nested = b"[" * 65 + b"0" + b"]" * 65
-    assert trial_artifacts._trajectory_structure_budget(nested, 1000) == -1
+    assert trial_artifacts.trajectory_structure_budget(nested, 1000) == -1
 
 
 def test_combined_read_admission_is_nonblocking_and_reusable(tmp_path, monkeypatch):
@@ -501,7 +501,7 @@ def test_encoded_observation_is_bounded_before_parsing(tmp_path, monkeypatch, en
         assert value != encoded, "nested observation parsed before structure check"
         return loads(value, *args, **kwargs)
 
-    monkeypatch.setattr(trial_artifacts, "_MAX_TRAJECTORY_STRUCTURE", 150)
+    monkeypatch.setattr(trial_artifacts, "MAX_TRAJECTORY_STRUCTURE", 150)
     monkeypatch.setattr(trial_artifacts.json, "loads", guarded_loads)
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
     assert read_sealed_trajectory(resolved) is None

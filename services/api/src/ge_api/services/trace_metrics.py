@@ -24,30 +24,62 @@ from ge_api.schemas import TraceProjectionRead
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_tool_metrics import (
     MAX_TOOL_MAP_ENTRIES,
+    RESULT_ERROR_FIELDS,
     TraceProjectionLimitExceeded,
     bounded_key,
     count_key,
+    invocations,
+    label_key,
     shell_classes,
+    tool_errors,
     tool_usage,
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
+    MAX_TRAJECTORY_STRUCTURE,
     ResolvedTrialArtifacts,
     locate_trial_artifacts,
     project_single_step_transcript,
     projection_eligible,
     read_trajectory_metrics_source,
     resolve_trial_artifacts,
+    trajectory_structure_budget,
     trial_traces_visible_to,
 )
-from ge_core.harbor.trajectory_metrics import metric_number, metric_sum
+from ge_core.harbor.trajectory_metrics import (
+    WRITE_TOTAL_KEYS,
+    metric_number,
+    metric_sum,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = 5
+EXTRACTOR_VERSION = 6
+#: Token counts a harness records only in a step's `metrics.extra`, by the path each
+#: harness uses (Claude Code, Codex, OpenCode); the first path present wins.
+STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "reasoning_tokens": (
+        ("output_tokens_details", "thinking_tokens"),
+        ("reasoning_output_tokens",),
+        ("reasoning_tokens",),
+        ("thoughts_tokens",),
+    ),
+    "cache_write_tokens": (
+        ("cache_creation_input_tokens",),
+        ("cache_write_input_tokens",),
+        ("cache_write_tokens",),
+        ("prompt_tokens_details", "cache_write_tokens"),
+    ),
+}
+#: The same counts sealed as trajectory totals in `final_metrics.extra` (Codex,
+#: Grok Build, mini-swe-agent); a sealed total wins over the sum of turns.
+FINAL_TOKEN_EXTRAS: dict[str, tuple[str, ...]] = {
+    "reasoning_tokens": ("total_reasoning_tokens", "reasoning_output_tokens"),
+    "cache_write_tokens": WRITE_TOTAL_KEYS,
+}
 #: Trials re-read at once by the worker's start-up refresh: the backfill CLI's default,
 #: which took the full 3,280-trial backlog in one pass on 2026-10-17.
 REFRESH_CONCURRENCY = 8
@@ -67,6 +99,10 @@ def check_projection_limits(document: dict[str, Any]) -> None:
         "shell_classes",
         "step_metrics",
         "metrics",
+        "skills",
+        "mcp_servers",
+        "stop_reasons",
+        "models",
     ):
         values = document.get(field)
         if isinstance(values, dict):
@@ -146,10 +182,71 @@ def objects(value: Any) -> list[dict[str, Any]]:
     )
 
 
+def step_token_extra(step: dict[str, Any], key: str) -> int | float | None:
+    """One `STEP_TOKEN_EXTRAS` count of an agent step, from the first path present."""
+    for path in STEP_TOKEN_EXTRAS[key]:
+        value: Any = mapping(mapping(step.get("metrics")).get("extra"))
+        for part in path:
+            value = mapping(value).get(part) if isinstance(value, dict) else None
+        if (number := metric_number(value, count=True)) is not None:
+            return number
+    return None
+
+
+def step_results(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every step's observation results, decoding JSON-string observations within the
+    combiner's structure budget so one embedded payload cannot balloon on decode."""
+    remaining = MAX_TRAJECTORY_STRUCTURE
+    results: list[dict[str, Any]] = []
+    for step in steps:
+        observation = step.get("observation")
+        if isinstance(observation, str):
+            remaining = trajectory_structure_budget(
+                observation.encode("utf-8", errors="surrogatepass"), remaining
+            )
+            if remaining < 0:
+                raise TraceProjectionLimitExceeded("projection_limit")
+            try:
+                observation = json.loads(observation)
+            except (ValueError, RecursionError):
+                observation = None
+        results.extend(objects(mapping(observation).get("results")))
+    return results
+
+
+def sealed_total(extras: list[Any], names: tuple[str, ...]) -> int | float | None:
+    """One sealed count summed over every source's `final_metrics.extra`; None
+    unless each source sealed it."""
+    totals = []
+    for extra in extras:
+        found = next(
+            (
+                n
+                for name in names
+                if (n := metric_number(mapping(extra).get(name), count=True))
+                is not None
+            ),
+            None,
+        )
+        if found is None:
+            return None
+        totals.append(found)
+    return metric_sum(totals, count=True)
+
+
+def label_counts(values: list[Any]) -> dict[str, int]:
+    """Count recorded string labels, such as each turn's model or stop reason."""
+    counts: Counter[str] = Counter()
+    for value in values:
+        if isinstance(value, str) and value:
+            count_key(counts, label_key(value))
+    return dict(counts)
+
+
 def compact_trajectory(
     document: dict[str, Any],
     *,
-    source_final_costs: list[Any] | None = None,
+    source_finals: list[Any] | None = None,
     readable_source_names: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Extract ordered agent-turn metrics and counts without transcript text."""
@@ -175,12 +272,24 @@ def compact_trajectory(
     eligible = int(total) if total is not None else 1
     covered = min(int(observed) if observed is not None else 1, eligible)
     inner, commands = tool_usage(calls)
-    # Only the reader supplies per-source costs; artifact extras are untrusted.
-    costs = (
-        source_final_costs
-        if source_final_costs is not None
-        else [mapping(document.get("final_metrics")).get("total_cost_usd")]
-    )
+    harness = str(agent["name"]) if agent.get("name") is not None else None
+    # A turn naming no model ran the trajectory's own, when it names one. A combined
+    # multi-step document keeps only the first source's agent, which is right: a trial
+    # row carries one agent_name and model_name (ix_trials_agent_model), so every
+    # source of one trial ran the same model.
+    trajectory_model = agent.get("model_name")
+    turn_models = [
+        s["model_name"]
+        if isinstance(s.get("model_name"), str) and s["model_name"]
+        else trajectory_model
+        for s in agents
+    ]
+    # Read results only where a harness records failures; nothing else uses them.
+    results = step_results(steps) if (harness or "") in RESULT_ERROR_FIELDS else []
+    errors = tool_errors(results, harness)
+    # Only the reader supplies per-source finals; a combined document seals none.
+    finals = source_finals or [document.get("final_metrics")]
+    costs = [mapping(final).get("total_cost_usd") for final in finals]
     final_costs = [n for value in costs if (n := metric_number(value)) is not None]
     final_cost = metric_sum(final_costs)
     llm_total = metric_sum(llm, count=True) if covered == eligible else None
@@ -214,6 +323,11 @@ def compact_trajectory(
         "inner_tools": inner,
         "commands": commands,
         "shell_classes": shell_classes(calls),
+        **invocations(calls, harness),
+        "stop_reasons": label_counts(
+            [mapping(s.get("extra")).get("stop_reason") for s in agents]
+        ),
+        "models": label_counts(turn_models),
         "trace_metadata": {
             "schema_version": str(document.get("schema_version", "unknown")),
             "agent": str(agent.get("name", "unknown")),
@@ -225,6 +339,29 @@ def compact_trajectory(
             else None,
         },
     }
+    if errors is not None:
+        result["metrics"]["tool_errors"] = measurement(
+            errors[0],
+            "ATIF observation result extra",
+            errors[1],
+            max(len(results), len(calls)),  # a call whose result never arrived counts
+        )
+    extras = [mapping(final).get("extra") for final in finals]
+    for key in STEP_TOKEN_EXTRAS:
+        total = sealed_total(extras, FINAL_TOKEN_EXTRAS[key])
+        if total is not None:
+            result["metrics"][key] = measurement(
+                total, "ATIF final_metrics.extra", eligible, eligible
+            )
+            continue
+        counts = [n for s in agents if (n := step_token_extra(s, key)) is not None]
+        if counts:
+            result["metrics"][key] = measurement(
+                metric_sum(counts, count=True),
+                "ATIF step metrics extra",
+                len(counts),
+                len(agents),
+            )
     groups: dict[str, list[dict[str, Any]]] = {
         name: [] for name in readable_source_names
     }
@@ -240,8 +377,17 @@ def compact_trajectory(
         for name, rows in groups.items()
     }
     if covered != eligible:
-        result["tools"], result["inner_tools"], result["commands"] = {}, {}, {}
-        result["shell_classes"] = {}
+        for field in (
+            "tools",
+            "inner_tools",
+            "commands",
+            "shell_classes",
+            "skills",
+            "mcp_servers",
+            "stop_reasons",
+            "models",
+        ):
+            result[field] = {}
         result["metrics"] = {
             key: value
             for key, value in result["metrics"].items()
@@ -260,6 +406,13 @@ def compact_trajectory(
                         ("cost_usd", "cost_usd"),
                     )
                 },
+                **{key: step_token_extra(s, key) for key in STEP_TOKEN_EXTRAS},
+                "model": label_key(turn_models[i])
+                if isinstance(turn_models[i], str)
+                else None,
+                "at": label_key(s["timestamp"])
+                if isinstance(s.get("timestamp"), str)
+                else None,
             }
             for i, s in enumerate(agents)
         ]
@@ -290,11 +443,7 @@ def extract_metrics_result(
     document = source.document if source is not None else None
     terminal_refusal = source.terminal_refusal if source is not None else False
     readable_source_names = source.readable_source_names if source is not None else ()
-    source_final_costs = (
-        [mapping(final).get("total_cost_usd") for final in source.source_final_metrics]
-        if source is not None
-        else []
-    )
+    source_finals = list(source.source_final_metrics) if source is not None else []
     if (
         not step_names
         and projection_eligible(resolved.agent_name)
@@ -308,7 +457,7 @@ def extract_metrics_result(
         )
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
-            source_final_costs.clear()
+            source_finals.clear()
             readable_source_names = ("root",)
             terminal_refusal = False
     projection = (
@@ -317,7 +466,7 @@ def extract_metrics_result(
                 json.dumps(
                     compact_trajectory(
                         document,
-                        source_final_costs=source_final_costs or None,
+                        source_finals=source_finals or None,
                         readable_source_names=readable_source_names,
                     )
                 )
