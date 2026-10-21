@@ -1,0 +1,15 @@
+---
+/** One article page per visible article. */
+import { render } from "astro:content";
+import Post from "../../layouts/Post.astro";
+import { visiblePosts } from "../../lib/posts";
+
+/** One path per visible article. */
+export async function getStaticPaths() {
+  return (await visiblePosts()).filter((p) => p.kind === "article").map((post) => ({ params: { slug: post.id }, props: { post } }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post.entry);
+---
+<Post post={post}><Content /></Post>

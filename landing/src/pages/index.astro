@@ -1,5 +1,6 @@
 ---
 /** The public landing page for general-environments.ai. */
+import Header from "../components/Header.astro";
 import Base from "../layouts/Base.astro";
 ---
 <Base
@@ -8,15 +9,7 @@ import Base from "../layouts/Base.astro";
   ogTitle="General Environments · Coming Soon"
   ogDescription="Build agentic workflows. Keep evaluations current. Open benchmarks, custom workflows and harnesses, and expert-built evaluations."
 >
-  <header class="header">
-    <a class="brand" href="/" aria-label="General Environments home">General Environments</a>
-    <span class="comingSoon">Coming soon</span>
-    <nav aria-label="Main navigation">
-      <a href="#community">Community</a>
-      <a href="#workflow">What we're building</a>
-      <a class="signIn" href="https://dev.general-environments.ai/auth/sign-in">Developer sign in</a>
-    </nav>
-  </header>
+  <Header />
 
   <main id="main">
     <section class="intro" aria-labelledby="mission-title">

@@ -1,0 +1,15 @@
+---
+/** One page per visible lab note, under /blog/notes/. */
+import { render } from "astro:content";
+import Post from "../../../layouts/Post.astro";
+import { visiblePosts } from "../../../lib/posts";
+
+/** One path per visible lab note. */
+export async function getStaticPaths() {
+  return (await visiblePosts()).filter((p) => p.kind === "note").map((post) => ({ params: { slug: post.id }, props: { post } }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post.entry);
+---
+<Post post={post}><Content /></Post>

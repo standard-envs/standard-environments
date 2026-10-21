@@ -1,0 +1,9 @@
+evaluations:
+  name: Evaluations
+  description: Measuring agents against real tasks.
+harnesses:
+  name: Harnesses
+  description: The code that runs an agent.
+cost:
+  name: Cost
+  description: What runs cost and why.

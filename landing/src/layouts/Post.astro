@@ -1,0 +1,22 @@
+---
+/** Page frame for one article or lab note. */
+import Header from "../components/Header.astro";
+import type { Post } from "../lib/posts";
+import Base from "./Base.astro";
+
+interface Props {
+  post: Post;
+}
+
+const { post } = Astro.props;
+const { data } = post.entry;
+---
+<Base title={`${data.title} · General Environments`} description={data.dek} ogType="article">
+  <Header />
+  <main id="main" class="post">
+    {data.status === "draft" && <p class="draftBanner" role="note">Draft, in progress. This post is still being written and may change.</p>}
+    <h1>{data.title}</h1>
+    <p class="dek">{data.dek}</p>
+    <slot />
+  </main>
+</Base>

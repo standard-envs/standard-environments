@@ -1,0 +1,28 @@
+---
+/** The blog index at /blog/, built only when at least one post is public (KTD11). */
+import Header from "../../components/Header.astro";
+import Base from "../../layouts/Base.astro";
+import { visiblePosts } from "../../lib/posts";
+
+/** Emits /blog/ when there is something to show, and nothing otherwise. */
+export async function getStaticPaths() {
+  return (await visiblePosts()).length > 0 ? [{ params: { index: undefined } }] : [];
+}
+
+const posts = await visiblePosts();
+---
+<Base title="Blog · General Environments" description="Research notes and experiments from General Environments.">
+  <Header />
+  <main id="main" class="blogIndex">
+    <h1>Blog</h1>
+    <ul role="list">
+      {posts.map((p) => (
+        <li>
+          <a href={p.href}>{p.entry.data.title}</a>
+          {p.entry.data.status === "draft" && <span class="badge">Draft</span>}
+          <p>{p.entry.data.dek}</p>
+        </li>
+      ))}
+    </ul>
+  </main>
+</Base>
