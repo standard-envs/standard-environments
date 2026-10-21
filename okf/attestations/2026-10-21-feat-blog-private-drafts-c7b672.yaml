@@ -25,3 +25,10 @@
   status: pass
   method: "Read the token-minting paragraph against services/sync_reads.py (signing_key, issue_token, token_subject) and services/signed_tokens.py; test_sync_reads.py passes unchanged, including the claim-set test. The rest of the note was not re-read."
   details: "The minting paragraph now says the key check and HS256 mint live in services/signed_tokens.py, shared with blog-draft tokens; the enable flag, 32-byte floor, claims and five-minute lifetime are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-blog-private-drafts"
+  at: "2026-10-21T17:55:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Blog drafts section's redirect sentence against web/src/app/blog/draft-access/route.ts (fragment token, return path) and landing/worker/drafts.ts (accessPage, the POST handler, the query token ignored); walked the flow under wrangler dev, whose log shows GET _access 200, POST _access 303 and no token. The rest of the note was not re-read."
+  details: "The redirect sentence now says the token rides after the # where no server or edge log records it, and the Worker's page posts it back to set the cookie."
