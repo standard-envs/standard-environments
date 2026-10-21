@@ -23,7 +23,6 @@ class TrialOutcome(Base):
         ),
         sa.Index("ix_trial_outcomes_family", "task_org", "task_name"),
         sa.Index("ix_trial_outcomes_job", "job_id"),
-        sa.Index("ix_trial_outcomes_projection_version", "projection_version"),
         sa.Index(
             "ix_trial_outcomes_eligible_config",
             "evaluation_config_digest",
@@ -39,8 +38,6 @@ class TrialOutcome(Base):
     task_name: Mapped[str] = mapped_column(sa.Text)
     task_version: Mapped[int] = mapped_column(sa.Integer)
     task_digest: Mapped[str | None] = mapped_column(sa.Text)
-    #: The projector shape that wrote this row; an older one is re-queued at start.
-    projection_version: Mapped[int] = mapped_column(sa.SmallInteger, server_default="0")
     #: The regrade root: the run this trial's grade belongs to.
     root_trial_id: Mapped[UUID] = mapped_column(sa.Uuid)
     authoritative: Mapped[bool] = mapped_column(sa.Boolean)
@@ -93,6 +90,28 @@ class TrialOutcome(Base):
     #: On a run's root trial: the measurements and agent receipts usage is summed from.
     usage: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     projected_at: Mapped[datetime] = created_at()
+
+
+class TrialMetricValue(Base):
+    """One registry metric of one trial, projected beside its outcome; a metric the
+    trial did not record has no row, and `complete` marks a partly measured value."""
+
+    __tablename__ = "trial_metric_values"
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
+    )
+    metric_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    value: Mapped[float] = mapped_column(sa.Float)
+    complete: Mapped[bool] = mapped_column(sa.Boolean)
+
+
+class ProjectionVersion(Base):
+    """The projector code that wrote the stored rows; a worker running different code
+    re-queues every family once and records its own version."""
+
+    __tablename__ = "projection_versions"
+    name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    version: Mapped[str] = mapped_column(sa.Text)
 
 
 class TrialGrade(Base):

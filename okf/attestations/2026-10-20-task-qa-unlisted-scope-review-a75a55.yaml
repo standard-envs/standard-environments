@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-unlisted-scope-review"
+  at: "2026-10-20T22:23:46Z"
+  kind: reread
+  status: pass
+  method: "Read retained-instruction Open eligibility against task other_changes, existing unlisted CAS metadata, single-editor dirty tracking and unchanged API refusal for unrelated unlisted files; verified the generic unlisted red and three focused green UI cases."
+  details: "Limit the new Open action to retained instruction changes; preserve existing Discard-only affordances for unrelated unlisted edits without broadening file access."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-unlisted-scope-review"
+  at: "2026-10-20T22:25:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched QA declared instruction selection and existing unlisted refusal references; narrowing the Prompts Open action changes no QA target eligibility, and the dependent note was not fully reread."

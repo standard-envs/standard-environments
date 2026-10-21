@@ -19,6 +19,8 @@ from ra_test_support import (
     WORLD,
     block_for,
     fetch,
+    problems_by_task,
+    summary_of,
     write_analysis,
 )
 
@@ -29,8 +31,7 @@ AGENT_CHANGE = {"where": "agent_setup", "change": HABIT, "expect": "Edge-case de
 
 def _problems(out) -> dict:
     """ra_check's problems by task id."""
-    index = ra_common.load_index(out)
-    return {task_id: problems for task_id, (_, problems) in ra_check.check_all(out, index).items()}
+    return problems_by_task(out)
 
 
 def _with_habit(out, index, task_id, habit=HABIT) -> None:
@@ -47,13 +48,13 @@ def _reports(out, capsys, block: dict) -> str:
     for brief in json.loads(capsys.readouterr().out)["briefs"]:
         marker = MARKER.search(Path(brief).read_text()).group(0)
         for path in re.findall(r"`(/[^`]+\.md)`", Path(brief).read_text()):
-            if path.endswith(("analysis.md", "summary.md")):
+            if path.endswith(("draft-analysis.md", "draft-summary.md")):
                 Path(path).write_text(f"{marker}\n\n# Report\n")
     assert ra_report.main(["master", "--out", str(out), "--json"]) in (0, 1)
     brief = json.loads(capsys.readouterr().out)["brief"]
     text = Path(brief).read_text()
     marker = MARKER.search(text).group(0)
-    summary = next(p for p in re.findall(r"`(/[^`]+\.md)`", text) if p.endswith("SUMMARY.md"))
+    summary = next(p for p in re.findall(r"`(/[^`]+\.md)`", text) if p.endswith("draft-SUMMARY.md"))
     Path(summary).write_text(f"{marker}\n\n# Run analysis: master summary\n\n```json\n{json.dumps(block)}\n```\n")
     return text
 
@@ -300,7 +301,8 @@ def test_an_unreachable_miss_without_a_habit_key_is_valid_and_lists_no_habit(ana
 
     run = ra_report.Run(out)
 
-    assert TASK_PASSED_ONCE in run.blocks and run.habits() == [] and "| Id |" not in run.habits_table()
+    judged = {run.units[u]["task_id"] for u in run.blocks}
+    assert TASK_PASSED_ONCE in judged and run.habits() == [] and "| Id |" not in run.habits_table()
 
 
 def test_a_master_summary_without_its_json_block_fails_finish_and_is_briefed_again(analyzed, out, capsys):
@@ -322,7 +324,7 @@ def test_a_partial_run_with_one_valid_analysis_still_needs_two_tasks_for_a_sugge
     _with_habit(out, analyzed, TASK_PASSED_ONCE)
     for task_id in analyzed["tasks"]:
         if task_id != TASK_PASSED_ONCE:
-            (out / ra_common.analysis_path(analyzed, task_id)).write_text("no block\n")
+            (out / summary_of(analyzed, task_id)).write_text("no block\n")
     one = _ids(out)[analyzed["tasks"][TASK_PASSED_ONCE]["name"]]
 
     _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one]}], "verdicts": []})

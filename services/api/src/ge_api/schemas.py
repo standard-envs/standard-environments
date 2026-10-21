@@ -4624,6 +4624,8 @@ class TraceProjectionRead(BaseModel):
     tools: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     inner_tools: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     commands: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    #: Shell calls that only read or search, as "read" and "search" counts.
+    shell_classes: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     step_metrics: dict[str, TraceStepMetricsRead] = Field(default_factory=dict)
 
 

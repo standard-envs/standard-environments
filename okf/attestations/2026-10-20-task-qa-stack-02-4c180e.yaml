@@ -1,0 +1,50 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:58Z"
+  kind: reread
+  status: pass
+  method: "Read the changed selection defaults, view locking, detached session routes, current-permission approval projection and selection UI against the changed note sections; refinement dialogue and detached runtime/approval/comparison behavior are deferred."
+  details: "Describe shared Prompts/QA scope, safe session projection and retries, current approval permissions, and benchmark evidence defaults."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:58Z"
+  kind: reread
+  status: pass
+  method: "Read the changed selection defaults, view locking, detached session routes, current-permission approval projection and selection UI against the changed note sections; refinement dialogue and detached runtime/approval/comparison behavior are deferred."
+  details: "Describe shared Prompts/QA scope, safe session projection and retries, current approval permissions, and benchmark evidence defaults."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff, which adds QaContext.prompt_selection and default-question QaMessage.intent only; these dependent notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff, which adds QaContext.prompt_selection and default-question QaMessage.intent only; these dependent notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff, which adds QaContext.prompt_selection and default-question QaMessage.intent only; these dependent notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff, which adds QaContext.prompt_selection and default-question QaMessage.intent only; these dependent notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff, which adds QaContext.prompt_selection and default-question QaMessage.intent only; these dependent notes were not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-stack-02"
+  at: "2026-10-20T20:03:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched covering paths and the OpenAPI diff, which adds QaContext.prompt_selection and default-question QaMessage.intent only; these dependent notes were not re-read."

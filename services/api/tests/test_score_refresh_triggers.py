@@ -7,7 +7,14 @@ import pytest
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 
-from ge_api.db.tables import JobSubmission, ScoreRefreshQueue, Trial, TrialReward
+from ge_api.db.tables import (
+    JobSubmission,
+    ScoreRefreshQueue,
+    Trial,
+    TrialCriterionResult,
+    TrialMetricProjection,
+    TrialReward,
+)
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -144,3 +151,99 @@ async def test_two_open_writers_queue_one_family_without_waiting(engine):
         await second.execute(insert, family)
         await first.rollback()
         await second.rollback()
+
+
+async def test_trace_projection_and_criterion_writes_queue_the_family(session, users):
+    """Metric values read both tables, so inserts, real edits and deletes queue."""
+    task, _group_row, _job, trial = await _seeded(session)
+    projection = TrialMetricProjection(
+        trial_id=trial.trial_id,
+        source_revision="rev",
+        extractor_version=4,
+        document={"trace_status": "unavailable"},
+    )
+    session.add(projection)
+    await session.flush()
+    assert set(await _queued(session)) == {(task.org, task.name)}
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.update(TrialMetricProjection)
+        .where(TrialMetricProjection.trial_id == trial.trial_id)
+        .values(document={"trace_status": "available"})
+    )
+    assert set(await _queued(session)) == {(task.org, task.name)}
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    criterion = TrialCriterionResult(
+        trial_id=trial.trial_id,
+        dimension="reward",
+        criterion_id="c1",
+        score=1.0,
+        passed=True,
+        status="scored",
+    )
+    session.add(criterion)
+    await session.flush()
+    assert set(await _queued(session)) == {(task.org, task.name)}
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.update(TrialCriterionResult)
+        .where(TrialCriterionResult.criterion_id == "c1")
+        .values(reasoning="only the explanation changed")
+    )
+    assert await _queued(session) == {}
+    await session.execute(
+        sa.delete(TrialCriterionResult).where(TrialCriterionResult.criterion_id == "c1")
+    )
+    assert set(await _queued(session)) == {(task.org, task.name)}
+
+
+@pytest.mark.parametrize(
+    ("table", "values"),
+    [
+        (Trial, {"agent_name": "grok-build"}),
+        (Trial, {"artifacts_digest": "sha256:" + "a" * 64}),
+        (JobSubmission, {"output_dir": "gs://bucket/jobs/elsewhere"}),
+    ],
+)
+async def test_columns_the_stored_metric_values_read_queue_on_update(
+    session, users, table, values
+):
+    """Tool classes read agent_name and a trace's revision reads the digest and dir."""
+    task, _group_row, job, trial = await _seeded(session)
+    key = table.trial_id if table is Trial else table.job_id
+    await session.execute(
+        sa.update(table)
+        .where(key == (trial.trial_id if table is Trial else job.job_id))
+        .values(**values)
+    )
+    assert set(await _queued(session)) == {(task.org, task.name)}
+
+
+async def test_a_trial_joining_a_job_queues_every_family_in_that_job(session, users):
+    """A job's trial count decides whether job-wide gateway usage is a trial's own,
+    so a trial added to (or removed from) a job re-queues the job's other families."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    job, trial = await _trial(session, group, tasks[0], reward=0.5)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    other = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=f"trial-{uuid4().hex[:8]}",
+        task_id=tasks[1].task_id,
+        task_name=tasks[1].name,
+        task_digest=tasks[1].digest,
+        agent_name="codex",
+        model_name=trial.model_name,
+        model_provider="openai",
+        submitted_by=trial.submitted_by,
+        credential_source=trial.credential_source,
+        harbor_payload={},
+    )
+    session.add(other)
+    await session.flush()
+    families = {(t.org, t.name) for t in tasks}
+    assert set(await _queued(session)) == families
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(sa.delete(Trial).where(Trial.trial_id == other.trial_id))
+    assert set(await _queued(session)) == families

@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -15,7 +17,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
 from ge_api.schemas import TraceProjectionRead
@@ -25,6 +27,7 @@ from ge_api.services.trace_tool_metrics import (
     TraceProjectionLimitExceeded,
     bounded_key,
     count_key,
+    shell_classes,
     tool_usage,
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
@@ -42,7 +45,12 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
-EXTRACTOR_VERSION = 4
+logger = logging.getLogger(__name__)
+
+EXTRACTOR_VERSION = 5
+#: Trials re-read at once by the worker's start-up refresh: the backfill CLI's default,
+#: which took the full 3,280-trial backlog in one pass on 2026-10-17.
+REFRESH_CONCURRENCY = 8
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 _PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
@@ -52,7 +60,14 @@ def check_projection_limits(document: dict[str, Any]) -> None:
     """Reject oversized maps and projections without returning partial totals."""
     if not isinstance(document, dict):
         raise TraceProjectionLimitExceeded("projection_limit")
-    for field in ("tools", "inner_tools", "commands", "step_metrics", "metrics"):
+    for field in (
+        "tools",
+        "inner_tools",
+        "commands",
+        "shell_classes",
+        "step_metrics",
+        "metrics",
+    ):
         values = document.get(field)
         if isinstance(values, dict):
             if len(values) > MAX_TOOL_MAP_ENTRIES:
@@ -71,12 +86,12 @@ def check_projection_limits(document: dict[str, Any]) -> None:
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:
     """Bind a cache entry to retained evidence and its recorded completion state."""
-    return _revision(
+    return revision_of(
         trial.artifacts_digest, job.output_dir, trial.finished_at, trial.harbor_payload
     )
 
 
-def _revision(
+def revision_of(
     artifacts_digest: str | None,
     output_dir: str | None,
     finished_at: datetime | None,
@@ -198,6 +213,7 @@ def compact_trajectory(
         "tools": dict(tools),
         "inner_tools": inner,
         "commands": commands,
+        "shell_classes": shell_classes(calls),
         "trace_metadata": {
             "schema_version": str(document.get("schema_version", "unknown")),
             "agent": str(agent.get("name", "unknown")),
@@ -225,6 +241,7 @@ def compact_trajectory(
     }
     if covered != eligible:
         result["tools"], result["inner_tools"], result["commands"] = {}, {}, {}
+        result["shell_classes"] = {}
         result["metrics"] = {
             key: value
             for key, value in result["metrics"].items()
@@ -458,11 +475,98 @@ async def save_trial_metrics(
         )
 
 
+async def refresh_metrics(
+    scope: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+    trial_ids: Sequence[UUID],
+    *,
+    storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    original_storage: ObjectStorage | None = None,
+    concurrency: int,
+    report: Callable[[UUID, Exception], None],
+) -> Counter[str]:
+    """Save each trial's metrics in its own session, `concurrency` workers at a time;
+    a failure is rolled back, reported and counted, and the rest still save."""
+    pending = iter(trial_ids)
+    outcomes: Counter[str] = Counter()
+
+    async def save(trial_id: UUID) -> None:
+        """Save one trial; a failure anywhere in its scope, commit included, is
+        rolled back where a session exists, reported and counted."""
+        try:
+            async with scope() as session:
+                try:
+                    result = await save_trial_metrics(
+                        session,
+                        trial_id,
+                        storage=storage,
+                        original_storage=original_storage,
+                        lane_output_storage=lane_output_storage,
+                    )
+                except Exception:
+                    await session.rollback()
+                    raise
+            outcomes[result["state"] if result else "gone"] += 1
+        except Exception as exc:  # noqa: BLE001 -- report and continue the refresh
+            report(trial_id, exc)
+            outcomes["failed"] += 1
+
+    async def worker() -> None:
+        """Take the next trial until none remain; the workers share one iterator."""
+        for trial_id in pending:
+            await save(trial_id)
+
+    await asyncio.gather(*(worker() for _ in range(concurrency)))
+    return outcomes
+
+
+async def refresh_stale_metrics(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    original_storage: ObjectStorage | None = None,
+) -> Counter[str]:
+    """The worker's start-up pass: re-read every saved trace that is stale or from an
+    older extractor; an unsaved trace is left to cold reads, not retried per start."""
+    try:
+        async with sessions() as session:
+            trial_ids = await trials_missing_metrics(session, stored_only=True)
+    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
+        logger.warning("trace metrics refresh unavailable type=%s", type(exc).__name__)
+        return Counter()
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[AsyncSession]:
+        """One session per trial that commits on success, as `session_scope` does;
+        the saver closes and commits it itself, so no `begin()` block wraps it."""
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    outcomes = await refresh_metrics(
+        scope,
+        trial_ids,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
+        original_storage=original_storage,
+        concurrency=REFRESH_CONCURRENCY,
+        report=lambda trial_id, exc: logger.warning(
+            "trace metrics refresh failed trial=%s type=%s",
+            trial_id,
+            type(exc).__name__,
+        ),
+    )
+    logger.info("trace metrics refresh %s", dict(outcomes))
+    return outcomes
+
+
 async def trials_missing_metrics(
-    session: AsyncSession, *, limit: int | None = None
+    session: AsyncSession, *, limit: int | None = None, stored_only: bool = False
 ) -> list[UUID]:
     """Finished harbor-run trials whose saved metrics are absent, from an older
-    extractor, or bound to a source revision the trial no longer has."""
+    extractor, or bound to a source revision the trial no longer has; with
+    `stored_only`, only trials that have a saved projection."""
     from ge_api.services.run_visibility import HARBOR_RUN_KIND
 
     query = (
@@ -483,6 +587,7 @@ async def trials_missing_metrics(
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.purged_at.is_(None),
             Trial.finished_at.is_not(None),
+            *([TrialMetricProjection.trial_id.is_not(None)] if stored_only else []),
         )
         .order_by(Trial.finished_at.desc())
         .execution_options(yield_per=500)
@@ -490,7 +595,7 @@ async def trials_missing_metrics(
     missing: list[UUID] = []
     async for row in await session.stream(query):
         if row.extractor_version != EXTRACTOR_VERSION or row.source_revision != (
-            _revision(
+            revision_of(
                 row.artifacts_digest,
                 row.output_dir,
                 row.finished_at,

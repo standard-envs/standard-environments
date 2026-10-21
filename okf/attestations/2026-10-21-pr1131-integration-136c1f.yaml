@@ -1,0 +1,28 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1131-integration"
+  at: "2026-10-21T11:35:02Z"
+  kind: reread
+  status: pass
+  method: "Read selection, discovery and approval paragraphs against task_qa_sessions.py, task_qa_prompt_discovery.py, prompt_context helpers, discover_prompts and view locking; read final1130 input-lifetime and retained-recovery paragraphs against the integrated listing and discovery code. Read creation fallback against workspace.tsx and benchmark-start tests. Other sections were not re-read."
+  details: "Merge final1130 contracts into selection changes; separate source validation and saved-view reconciliation without changing lock order. Document group-backed creation independent of member reads and intentional atomic approval serialization. Baseline52 selection/concurrency cases passed before extraction; final focused evidence pending."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1131-integration"
+  at: "2026-10-21T11:35:02Z"
+  kind: reread
+  status: pass
+  method: "Read selection, discovery and approval paragraphs against task_qa_sessions.py, task_qa_prompt_discovery.py, prompt_context helpers, discover_prompts and view locking; read final1130 input-lifetime and retained-recovery paragraphs against the integrated listing and discovery code. Read creation fallback against workspace.tsx and benchmark-start tests. Other sections were not re-read."
+  details: "Merge final1130 contracts into selection changes; separate source validation and saved-view reconciliation without changing lock order. Document group-backed creation independent of member reads and intentional atomic approval serialization. Baseline52 selection/concurrency cases passed before extraction; final focused evidence pending."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1131-integration"
+  at: "2026-10-21T11:40:17Z"
+  kind: reread
+  status: pass
+  method: "Read selection, discovery and approval paragraphs against task_qa_sessions.py, task_qa_prompt_discovery.py, prompt_context helpers, discover_prompts and view locking; read final1130 input-lifetime and retained-recovery paragraphs against the integrated listing and discovery code. Read bounded group creation and oversized fallback against workspace.tsx and benchmark-start tests. Other sections were not re-read."
+  details: "Final focused API verification:168 passed in168.16s on fresh ge_test_pr1131_integration_final;52 selection/concurrency cases passed before helper extraction. Four stale-fixture failures were reproduced and corrected to existing per-object manifest refusal and earlier retained-conflict creation refusal with no persisted session. Source/import and view locks intentionally serialize approval through byte validation and apply. Prompt context coordinator is37lines; no new workload caps."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1131-integration"
+  at: "2026-10-21T11:40:17Z"
+  kind: reread
+  status: pass
+  method: "Read selection, discovery and approval paragraphs against task_qa_sessions.py, task_qa_prompt_discovery.py, prompt_context helpers, discover_prompts and view locking; read final1130 input-lifetime and retained-recovery paragraphs against the integrated listing and discovery code. Read bounded group creation and oversized fallback against workspace.tsx and benchmark-start tests. Other sections were not re-read."
+  details: "Final focused API verification:168 passed in168.16s on fresh ge_test_pr1131_integration_final;52 selection/concurrency cases passed before helper extraction. Four stale-fixture failures were reproduced and corrected to existing per-object manifest refusal and earlier retained-conflict creation refusal with no persisted session. Source/import and view locks intentionally serialize approval through byte validation and apply. Prompt context coordinator is37lines; no new workload caps."

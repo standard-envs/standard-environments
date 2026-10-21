@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-picks-liveness"
+  at: "2026-10-20T22:58:07Z"
+  kind: reread
+  status: pass
+  method: "Read detached prepare input lifetime, load_base ownership and liveness reads, PUT picks transaction boundaries, and archive locking. Verified the actual production-session request refuses an independently committed archive at the GitHub tree transport boundary; no runtime fix or fabricated baseline red. Other workspace flows were not reread."
+  details: "Retain the concurrent archive regression and explain why clean weak ORM identities do not establish the reported stale-row route failure."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-picks-liveness"
+  at: "2026-10-20T22:58:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched dependent QA note prompt listing and source references. This is existing PUT picks liveness evidence, with no runtime or QA behavior change; the QA note and runtime were not fully reread."

@@ -1,0 +1,116 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-20T23:56:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 0.9.0 paragraph against ra_common.units/attempt_path/summary_path, ra_check.check_attempt/check_summary, ra_plan.unit_section, ra_report.csv_text/task_recommendations and ra_fetch.file_tasks on this branch; did not re-read paragraphs about other releases."
+  details: "0.9.0: one file per attempt and one summary per task and configuration (reasoning setting included); attempts list in the summary; CSV attempt_path; configuration in suggestion ids; run.json report only for one configuration."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T00:07:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited 0.9.0 sentences against ra_report CSV_COLUMNS, csv_text and verdict_table and web ge-analysis-results.tsx byTask and TaskAnalysis on this branch."
+  details: "Review fixes: CSV configuration column; results page groups by task and configuration; verdict line counts a suggestion judged by several configurations once."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T00:42:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.9.0 paragraph against ra_common configuration_folder and units, ra_fetch file_tasks and the recommendations schema and rendering in ge-analysis-results.tsx on this branch."
+  details: "Review round 2: bounded digest configuration folders shared by fetch; recommendations and verdicts show their configuration."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T01:00:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the folder-naming sentence against ra_common configuration_folder and units and ra_fetch file_tasks on this branch."
+  details: "Review round 3: configuration folders digest the raw harness, model and reasoning values."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T08:50:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-cap sentences against plugin_exec collect loop, plugin_results _report_entries, analyses upload (store_streamed_bundle default MAX_BUNDLE_ENTRIES) and collect_report on this branch."
+  details: "Removed the 5,000 report file-count cap everywhere; byte caps and the 100,000-entry bundle limit remain."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T08:50:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-cap sentences against plugin_exec collect loop, plugin_results _report_entries, analyses upload (store_streamed_bundle default MAX_BUNDLE_ENTRIES) and collect_report on this branch."
+  details: "Removed the 5,000 report file-count cap everywhere; byte caps and the 100,000-entry bundle limit remain."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T08:55:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-cap sentences against plugin_exec collection, plugin_results _report_entries and analyses check_report_readable on this branch."
+  details: "Security review: collection and filing keep the 100,000-entry bundle limit; the readable check reads each file through its own entry."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T09:17:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-limit sentence against plugin_exec report_folders and collection, plugin_results _report_entries and analyses check_report_readable on this branch."
+  details: "Codex round 5: folders count toward the entry limit; the readable check uses bounded readers that stop at the first refusal."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T09:37:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-limit sentences against plugin_exec store_report, plugin_results _outcome and collect_report too_large on this branch."
+  details: "Codex round 6: manifest cap before upload shared with filing; eval collector counts entries with folders."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:02:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-limit sentences against plugin_exec, plugin_results, analyses and the eval collector on this branch."
+  details: "Owner 2026-10-21: the report byte total is removed; per-file caps and every bundle's upload limits remain."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:02:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis report cap sentence against plugin_results and the analyses upload on this branch."
+  details: "Report byte total removed; per-file caps stay; upload follows bundle limits."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read the collect-hook paragraph against collect_report.too_large and generate.report_limits, and the round-analysis upload refusal sentence against store_analysis and routers/analyses MAX_ANALYSIS_UPLOAD_BYTES; did not re-read the rest of either note."
+  details: "Evals note names the caps the hook applies and that the 16 MiB manifest check is not repeated; round-analysis note states the shared 2 GiB unpacked limit in place of the removed 64 MB report total."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read the collect-hook paragraph against collect_report.too_large and generate.report_limits, and the round-analysis upload refusal sentence against store_analysis and routers/analyses MAX_ANALYSIS_UPLOAD_BYTES; did not re-read the rest of either note."
+  details: "Evals note names the caps the hook applies and that the 16 MiB manifest check is not repeated; round-analysis note states the shared 2 GiB unpacked limit in place of the removed 64 MB report total."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:20:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through plugin_exec.py and run-submission.md; searched each note for report limits (MAX_REPORT, MAX_BUNDLE, 64 MB/MiB, byte total, report_folders, manifest bytes, report caps) and found none; did not re-read the notes in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:20:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through plugin_exec.py and run-submission.md; searched each note for report limits (MAX_REPORT, MAX_BUNDLE, 64 MB/MiB, byte total, report_folders, manifest bytes, report caps) and found none; did not re-read the notes in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:20:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through plugin_exec.py and run-submission.md; searched each note for report limits (MAX_REPORT, MAX_BUNDLE, 64 MB/MiB, byte total, report_folders, manifest bytes, report caps) and found none; did not re-read the notes in full."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:35:16Z"
+  kind: reread
+  status: pass
+  method: "Read the report-limits paragraph against check_report_readable (TaskGroup plus refused flag) and store_analysis's _report_member_scan; did not re-read the rest of the note."
+  details: "The readable check cancels in-flight reads on refusal; an upload refuses an oversized file before storing it."

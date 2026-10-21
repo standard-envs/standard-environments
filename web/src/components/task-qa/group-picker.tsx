@@ -14,136 +14,19 @@ import { displayModelName } from "@/lib/self-hosted";
 import { useEffect, useRef } from "react";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 
-// Compatibility default for retained sessions; fresh inventory publishes this server limit.
-export const MAX_SELECTED_RUNS = 100;
-export const MAX_SELECTED_EXECUTION_IDENTITIES = 500;
-
-export interface EvidenceExecution {
-  run_id: string;
-  created_at: string;
-  job_id: string;
-  task_id: string;
-  task_name: string;
-  task_org?: string;
-  task_version?: number;
-  trial_id: string | null;
-  model: string;
-  model_key?: string | null;
-  model_name?: string | null;
-  model_provider?: string | null;
-  reasoning_effort?: string | null;
-  harness: string;
-  version: string;
-  status: string;
-}
-export interface EvidenceChoices {
-  max_selected_runs?: number;
-  max_selected_execution_identities?: number;
-  groups: {
-    id: string;
-    name: string;
-    unavailable: boolean;
-    choices: number[];
-  }[];
-  executions: EvidenceExecution[];
-}
-const emptyFilter: QaEvidenceFilter = {
-  comparison_id: "",
-  model: "",
-  harness: "",
-  version: "",
-  run_id: "",
-  model_keys: null,
-  task_ids: null,
-};
-
-/** Narrow a saved group's executions without changing its comparison settings. */
-export function filterExecutions(
-  data: EvidenceChoices,
-  filter: QaEvidenceFilter,
-) {
-  const group = data.groups.find((group) => group.id === filter.comparison_id);
-  return (group?.choices ?? [])
-    .map((index) => data.executions[index])
-    .filter(
-      (row) =>
-        (!filter.model || row.model === filter.model) &&
-        (filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
-        (filter.task_ids == null || filter.task_ids.includes(row.task_id)) &&
-        (!filter.harness || row.harness === filter.harness) &&
-        (!filter.version || row.version === filter.version) &&
-        (!filter.run_id || row.run_id === filter.run_id),
-    );
-}
-
-/** Count distinct jobs and trials, including repeated executions across runs. */
-export function executionIdentityCount(context: QaContext): number {
-  return new Set([
-    ...context.job_ids,
-    ...Object.values(context.selected_jobs ?? {}).flat(),
-  ]).size + new Set(context.trial_ids ?? []).size;
-}
-
-/** Preserve task and prompt choices while removing execution and report evidence. */
-export function clearRunEvidence(context: QaContext): QaContext {
-  return { ...context, group_ids: [], job_ids: [], analysis_ids: [],
-    selected_jobs: null, trial_ids: null, evidence_filter: null,
-    ...(context.analyze_selection ? { analyze_selection: null, analyze_snapshot: undefined } : {}) };
-}
-
-/** Drop stale editing permissions only when the task scope changes. */
-export function taskScope(context: QaContext, taskIds: string[]) {
-  const unchanged = new Set(context.task_ids).size === new Set(taskIds).size &&
-    taskIds.every((id) => context.task_ids.includes(id));
-  return { task_ids: taskIds, editable_paths: unchanged ? context.editable_paths : [] };
-}
-
-/** Measure execution work independently of the number of containing runs. */
-function rowIdentityCount(rows: EvidenceExecution[]) {
-  return new Set(rows.map((row) => row.job_id)).size +
-    new Set(rows.flatMap((row) => row.trial_id ? [row.trial_id] : [])).size;
-}
-
-/** Freeze exact job and trial identities when a user stages a group or drill-down. */
-export function executionContext(
-  context: QaContext,
-  rows: EvidenceExecution[],
-  filter: QaEvidenceFilter,
-  limit = MAX_SELECTED_RUNS,
-  executionLimit = MAX_SELECTED_EXECUTION_IDENTITIES,
-): QaContext {
-  if (new Set(rows.map((row) => row.run_id)).size > limit ||
-      rowIdentityCount(rows) > executionLimit) rows = [];
-  const jobs: Record<string, string[]> = {};
-  for (const row of rows)
-    jobs[row.run_id] = [...new Set([...(jobs[row.run_id] ?? []), row.job_id])];
-  // Apply copies request fields explicitly; staged server snapshots are never resubmitted.
-  return {
-    ...context,
-    ...(context.analyze_selection ? { analyze_selection: null, analyze_snapshot: undefined } : {}),
-    evidence_filter: filter,
-    selected_jobs: jobs,
-    group_ids: Object.keys(jobs),
-    ...(rows.length
-      ? taskScope(context, [...new Set(rows.map((row) => row.task_id))])
-      : {}),
-    job_ids: [],
-    analysis_ids: [],
-    trial_ids: [
-      ...new Set(rows.flatMap((row) => (row.trial_id ? [row.trial_id] : []))),
-    ],
-  };
-}
+import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, clearRunEvidence, filterExecutions, rowIdentityCount, type EvidenceChoices } from "./evidence-selection";
 
 /** Show shared named groups first, with optional model, harness and run choices. */
 export function GroupPicker({
   benchmarkId,
   draft,
   onChange,
+  allowOversizedDraft = false,
 }: {
   benchmarkId: string;
   draft: QaContext;
   onChange: (next: QaContext) => void;
+  allowOversizedDraft?: boolean;
 }) {
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
@@ -165,6 +48,8 @@ export function GroupPicker({
     refetchOnWindowFocus: false,
   });
   const loading = catalog.isPending || (!catalog.error && query.isPending);
+  const selectionRunLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_runs;
+  const selectionIdentityLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_execution_identities;
   const error = catalog.error ?? query.error;
   const retry = catalog.error ? catalog.refetch : query.refetch;
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
@@ -193,8 +78,8 @@ export function GroupPicker({
     requestedGroup.current = undefined;
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
-    onChange(executionContext(draft, filterExecutions(query.data, next), next, query.data.max_selected_runs, query.data.max_selected_execution_identities));
-  }, [query, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange]);
+    onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit, selectionIdentityLimit));
+  }, [query, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit, selectionIdentityLimit]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -205,8 +90,8 @@ export function GroupPicker({
       ...(changesSubset ? { harness: "", version: "", run_id: "" } : {}),
     };
     onChange(executionContext(
-      draft, filterExecutions(query.data, next), next, query.data.max_selected_runs,
-      query.data.max_selected_execution_identities,
+      draft, filterExecutions(query.data, next), next, selectionRunLimit,
+      selectionIdentityLimit,
     ));
   }
   // An unresolved default stays undefined; its first catalog response initializes observation
@@ -232,7 +117,7 @@ export function GroupPicker({
   );
   const data = query.data!;
   const matching = filterExecutions(data, filter);
-  const current = executionContext(draft, matching, filter, data.max_selected_runs, data.max_selected_execution_identities);
+  const current = executionContext(draft, matching, filter, selectionRunLimit, selectionIdentityLimit);
   /** Compare exact frozen execution identities without depending on JSON object order. */
   function evidenceKey(context: QaContext) {
     return JSON.stringify([context.group_ids.toSorted(), context.job_ids.toSorted(), Object.entries(context.selected_jobs ?? {}).map(([id, jobs]) => [id, jobs.toSorted()]).sort(), (context.trial_ids ?? []).toSorted()]);

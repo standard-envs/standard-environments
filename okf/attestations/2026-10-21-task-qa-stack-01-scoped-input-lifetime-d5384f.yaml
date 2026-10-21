@@ -1,0 +1,21 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T09:04:07Z"
+  kind: reread
+  status: pass
+  method: "Read prompt-workspaces What is listed and bulk editing sections and task-qa Prompt changes and comparisons against task_tree, prompt_task_listing, prompt_workspaces and task_qa_proposals. Also read task-qa Runtime and storage and run-submission In-app plugin runs against plugin_session, plugin_exec, plugin_inputs and plugin_results to establish unchanged execution/report lifecycle; no execution files changed. Verified scoped decoded-input lifetime with actual LayerEntry weak references, replacing new aggregate rejection policy without changing preexisting per-object checks."
+  details: "Remove PR-added aggregate member/draft/input/output refusal thresholds. Keep concurrency admission and per-object validation. Process listings in eight-member working sets, rebase/recovery per draft and collection inputs per task; full decoded manifests and configuration bytes are released between work units. Complete response metadata still grows with selection; execution staging, CAS report persistence and cleanup are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T09:04:07Z"
+  kind: reread
+  status: pass
+  method: "Read prompt-workspaces What is listed and bulk editing sections and task-qa Prompt changes and comparisons against task_tree, prompt_task_listing, prompt_workspaces and task_qa_proposals. Also read task-qa Runtime and storage and run-submission In-app plugin runs against plugin_session, plugin_exec, plugin_inputs and plugin_results to establish unchanged execution/report lifecycle; no execution files changed. Verified scoped decoded-input lifetime with actual LayerEntry weak references, replacing new aggregate rejection policy without changing preexisting per-object checks."
+  details: "Remove PR-added aggregate member/draft/input/output refusal thresholds. Keep concurrency admission and per-object validation. Process listings in eight-member working sets, rebase/recovery per draft and collection inputs per task; full decoded manifests and configuration bytes are released between work units. Complete response metadata still grows with selection; execution staging, CAS report persistence and cleanup are unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T09:07:52Z"
+  kind: reread
+  status: pass
+  method: "Read only Published Task Bundle Inspector section against routers/tasks.py and services/task_tree.py, and the shared cache callers in prompt_task_listing.py and prompt_workspaces.py. Confirmed per-object manifest/file validation, global eight-pipeline/one-decoder scheduling, request-session ownership and scoped prompt working sets; other UI sections were not re-read."
+  details: "Remove stale aggregate prompt-listing transfer-budget claim. Prompt callers release full input entries and configuration bytes between eight-member batches or draft comparisons; complete response metadata still grows with selection. Task inspector retains existing per-object validation and shared decoder scheduling."

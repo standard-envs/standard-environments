@@ -5,33 +5,50 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
+    ProjectionVersion,
     ScoreRefreshQueue,
     ScoreRefreshState,
     Task,
     Trial,
+    TrialCriterionResult,
     TrialGrade,
+    TrialMetricProjection,
+    TrialMetricValue,
     TrialOutcome,
     TrialReward,
 )
+from ge_api.services import metric_registry, trace_metrics, trace_tool_metrics
 from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
 from ge_api.services.leaderboard_usage import usage_by_root
+from ge_api.services.metric_registry import (
+    CriterionInput,
+    RewardInput,
+    TrialMetricInput,
+    extract_metrics,
+)
+from ge_api.services.results import GATEWAY_USAGE_KEY
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import best_reward_summary
+from ge_api.services.trace_metrics import current_projection, revision_of
+from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -44,16 +61,29 @@ logger = logging.getLogger(__name__)
 
 #: A leased family returns to the queue after this long if its worker died mid-run.
 LEASE_SECONDS = 300
+#: The projector, registry, tool-table and trace-freshness sources plus the gateway
+#: payload key, hashed: a deploy that changes any of them re-projects every family.
+PROJECTION_VERSION = hashlib.sha256(
+    b"".join(
+        Path(path).read_bytes()
+        for path in (
+            __file__,
+            metric_registry.__file__,
+            trace_tool_metrics.__file__,
+            trace_metrics.__file__,
+        )
+    )
+    + GATEWAY_USAGE_KEY.encode()
+).hexdigest()[:16]
 #: Failures before a family stops retrying and waits for its next source change.
 MAX_ATTEMPTS = 5
-#: Bump when the projected shape changes; rows below it are re-projected at start.
-PROJECTION_VERSION = 1
 
 OUTCOME_FIELDS = tuple(
     column.name
     for column in TrialOutcome.__table__.columns
     if column.name != "projected_at"
 )
+VALUE_FIELDS = ("value", "complete")
 GRADE_FIELDS = tuple(column.name for column in TrialGrade.__table__.columns)
 JOB_FIELDS = tuple(
     column.name
@@ -69,6 +99,8 @@ class FamilyProjection:
     outcomes: dict[UUID, dict[str, Any]]
     grades: dict[UUID, dict[str, Any]]
     jobs: dict[UUID, dict[str, Any]]
+    #: Keyed by (trial_id, metric_key).
+    metric_values: dict[tuple[UUID, str], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -76,7 +108,7 @@ class ProjectionDifference:
     """One stored value that disagrees with a fresh projection of its source rows."""
 
     table: str
-    key: UUID
+    key: UUID | str
     field: str
     stored: Any
     expected: Any
@@ -150,6 +182,96 @@ async def _round_trials(
     return {row.trial_id: row for row in rows}
 
 
+async def _metric_values(
+    session: AsyncSession, trials: Sequence[Any], rewards: dict[UUID, list[Any]]
+) -> dict[tuple[UUID, str], dict[str, Any]]:
+    """Every registry metric each trial has a value for, from its own stored facts;
+    trace projections stream through one at a time so a family never sits in memory."""
+    ids = uuid_array(t.trial_id for t in trials)
+    criteria: dict[UUID, list[CriterionInput]] = {}
+    for row in await session.execute(
+        sa.select(
+            TrialCriterionResult.trial_id,
+            TrialCriterionResult.criterion_id,
+            TrialCriterionResult.dimension,
+            TrialCriterionResult.score,
+            TrialCriterionResult.passed,
+            TrialCriterionResult.status,
+            TrialCriterionResult.error,
+        ).where(TrialCriterionResult.trial_id == sa.any_(ids))
+    ):
+        criteria.setdefault(row.trial_id, []).append(
+            CriterionInput(
+                row.criterion_id,
+                row.dimension,
+                row.score,
+                row.passed,
+                row.status,
+                row.error,
+            )
+        )
+    job_trials = {
+        row.job_id: row.n
+        for row in await session.execute(
+            sa.select(Trial.job_id, sa.func.count().label("n"))
+            .where(Trial.job_id == sa.any_(uuid_array({t.job_id for t in trials})))
+            .group_by(Trial.job_id)
+        )
+    }
+    by_trial = {t.trial_id: t for t in trials}
+    values: dict[tuple[UUID, str], dict[str, Any]] = {}
+
+    def record(trial: Any, trace: Any) -> None:
+        """Store what the registry extracts for one trial and its current trace."""
+        runtime = trial.runtime_seconds
+        source = TrialMetricInput(
+            agent_name=trial.agent_name,
+            n_input_tokens=trial.n_input_tokens,
+            n_cache_tokens=trial.n_cache_tokens,
+            n_output_tokens=trial.n_output_tokens,
+            cost_usd=trial.cost_usd,
+            runtime_seconds=float(runtime)
+            if runtime is not None and runtime >= 0
+            else None,
+            harbor_payload=trial.harbor_payload,
+            job_trial_count=job_trials.get(trial.job_id, 1),
+            rewards=[
+                RewardInput(r.dimension, r.value, r.status)
+                for r in rewards[trial.trial_id]
+            ],
+            criteria=criteria.get(trial.trial_id, ()),
+            trace=trace,
+        )
+        for key, measured in extract_metrics(source).items():
+            values[(trial.trial_id, key)] = {
+                "trial_id": trial.trial_id,
+                "metric_key": key,
+                "value": measured.value,
+                "complete": measured.complete,
+            }
+
+    traced: set[UUID] = set()
+    stream = await session.stream_scalars(
+        sa.select(TrialMetricProjection)
+        .where(TrialMetricProjection.trial_id == sa.any_(ids))
+        .execution_options(yield_per=100)
+    )
+    async for cached in stream:
+        trial = by_trial[cached.trial_id]
+        revision = revision_of(
+            trial.artifacts_digest,
+            trial.output_dir,
+            trial.finished_at,
+            trial.harbor_payload,
+        )
+        record(trial, current_projection(cached, revision))
+        traced.add(cached.trial_id)
+    for trial in trials:
+        if trial.trial_id not in traced:
+            record(trial, None)
+    return values
+
+
 async def compute_family(
     session: AsyncSession, org: str, name: str
 ) -> FamilyProjection:
@@ -171,6 +293,12 @@ async def compute_family(
                 Trial.cost_usd,
                 Trial.harbor_payload,
                 Trial.evaluation_config_digest,
+                Trial.agent_name,
+                Trial.n_input_tokens,
+                Trial.n_cache_tokens,
+                Trial.n_output_tokens,
+                Trial.artifacts_digest,
+                JobSubmission.output_dir,
                 duration.label("runtime_seconds"),
                 authoritative_trial(Trial).label("authoritative"),
                 outcome_class(
@@ -250,7 +378,6 @@ async def compute_family(
             "task_name": name,
             "task_version": trial.task_version,
             "task_digest": trial.task_digest,
-            "projection_version": PROJECTION_VERSION,
             "root_trial_id": ranked.root_trial_id if ranked is not None else root,
             "authoritative": bool(trial.authoritative),
             "eligible": trial.trial_id in eligible,
@@ -329,7 +456,12 @@ async def compute_family(
                 if outcomes[trial.trial_id]["score_reward"] is not None
             ),
         }
-    return FamilyProjection(outcomes=outcomes, grades=grades, jobs=job_rows)
+    return FamilyProjection(
+        outcomes=outcomes,
+        grades=grades,
+        jobs=job_rows,
+        metric_values=await _metric_values(session, trials, rewards),
+    )
 
 
 async def project_family(
@@ -345,6 +477,14 @@ async def project_family(
     projection = await compute_family(session, org, name)
     stored = sa.select(TrialOutcome.trial_id).where(
         TrialOutcome.task_org == org, TrialOutcome.task_name == name
+    )
+    await session.execute(
+        sa.delete(TrialMetricValue).where(
+            sa.or_(
+                TrialMetricValue.trial_id.in_(stored),
+                TrialMetricValue.trial_id == sa.any_(uuid_array(projection.outcomes)),
+            )
+        )
     )
     await session.execute(
         sa.delete(TrialGrade).where(
@@ -372,6 +512,7 @@ async def project_family(
         (TrialOutcome, projection.outcomes),
         (TrialGrade, projection.grades),
         (JobOutcome, projection.jobs),
+        (TrialMetricValue, projection.metric_values),
     ):
         if rows:
             await session.execute(sa.insert(table), list(rows.values()))
@@ -473,22 +614,43 @@ RETURNING s.task_org, s.task_name, s.attempts
     return True
 
 
+async def requeue_on_new_projection(
+    sessions: async_sessionmaker[AsyncSession],
+) -> bool:
+    """Queue every family once when the stored rows came from other projector code,
+    then record this code's version; True when it queued."""
+    async with sessions() as session, session.begin():
+        stored = await session.scalar(
+            sa.select(ProjectionVersion.version)
+            .where(ProjectionVersion.name == "score")
+            .with_for_update()
+        )
+        if stored == PROJECTION_VERSION:
+            return False
+        queued = await requeue_families(session)
+        await session.execute(
+            insert(ProjectionVersion)
+            .values(name="score", version=PROJECTION_VERSION)
+            .on_conflict_do_update(
+                index_elements=[ProjectionVersion.name],
+                set_={"version": PROJECTION_VERSION},
+            )
+        )
+    logger.info("score projection version changed; requeued_families=%s", queued)
+    return True
+
+
 async def run_score_projection(
     sessions: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Re-queue families an older projector wrote, then drain the refresh queue
-    until stopped, polling each second when it is empty."""
-    async with sessions() as session, session.begin():
-        await session.execute(
-            sa.insert(ScoreRefreshQueue).from_select(
-                ["task_org", "task_name"],
-                sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
-                .where(TrialOutcome.projection_version < PROJECTION_VERSION)
-                .distinct(),
-            )
-        )
+    """Drain the refresh queue until stopped, polling each second when it is empty;
+    first re-queue every family when this code projects differently."""
+    versioned = False
     while not stop.is_set():
         try:
+            if not versioned:
+                await requeue_on_new_projection(sessions)
+                versioned = True
             worked = await project_once(sessions)
         except Exception as exc:
             logger.warning("score projection queue failed type=%s", type(exc).__name__)
@@ -501,8 +663,8 @@ async def run_score_projection(
 def _compare(
     table: str,
     fields: Sequence[str],
-    stored: dict[UUID, dict[str, Any]],
-    expected: dict[UUID, dict[str, Any]],
+    stored: dict[Any, dict[str, Any]],
+    expected: dict[Any, dict[str, Any]],
 ) -> list[ProjectionDifference]:
     """Field-by-field differences between stored and expected rows of one table."""
     differences = []
@@ -588,11 +750,92 @@ async def projection_differences(
                 )
             )
         }
+        value_rows = {
+            f"{row.trial_id}:{row.metric_key}": {
+                field: getattr(row, field) for field in VALUE_FIELDS
+            }
+            for row in await session.scalars(
+                sa.select(TrialMetricValue).where(
+                    TrialMetricValue.trial_id
+                    == sa.any_(uuid_array([*outcomes, *expected.outcomes]))
+                )
+            )
+        }
         differences += _compare(
             "trial_outcomes", OUTCOME_FIELDS, outcomes, expected.outcomes
+        )
+        differences += _compare(
+            "trial_metric_values",
+            VALUE_FIELDS,
+            value_rows,
+            {
+                f"{trial_id}:{key}": row
+                for (trial_id, key), row in expected.metric_values.items()
+            },
         )
         differences += _compare(
             "trial_grades", GRADE_FIELDS, grade_rows, expected.grades
         )
         differences += _compare("job_outcomes", JOB_FIELDS, job_rows, expected.jobs)
     return differences, skipped
+
+
+async def requeue_families(
+    session: AsyncSession, families: Sequence[tuple[str, str]] | None = None
+) -> int:
+    """Queue these families, or every family with a run, for re-projection; used
+    after a `TOOL_CLASSES` or registry edit, which changes no source row."""
+    tasks = sa.select(Task.org, Task.name).distinct()
+    if families is not None:
+        tasks = tasks.where(sa.tuple_(Task.org, Task.name).in_(families))
+    else:
+        tasks = tasks.where(
+            Task.task_id.in_(sa.select(Trial.task_id))
+            | Task.task_id.in_(
+                sa.select(JobSubmission.task_id).where(
+                    JobSubmission.kind == HARBOR_RUN_KIND
+                )
+            )
+        )
+    rows = (await session.execute(tasks)).all()
+    if rows:
+        await session.execute(
+            sa.insert(ScoreRefreshQueue),
+            [{"task_org": org, "task_name": name} for org, name in rows],
+        )
+    return len(rows)
+
+
+async def unknown_tool_names(
+    session: AsyncSession, families: Sequence[tuple[str, str]] | None = None
+) -> list[tuple[str, str, int]]:
+    """Tool names stored traces counted that no `TOOL_CLASSES` row names, as
+    (harness, tool, trials), so a new harness shows up as a data gap."""
+    tools = (
+        "COALESCE(NULLIF(p.document->'inner_tools', '{}'::jsonb), p.document->'tools')"
+    )
+    rows = await session.execute(
+        sa.text(
+            f"""
+SELECT tr.agent_name AS harness, k.name AS name, count(DISTINCT p.trial_id) AS trials
+FROM trial_metric_projections p
+JOIN trials tr ON tr.trial_id = p.trial_id
+JOIN tasks t ON t.task_id = tr.task_id
+CROSS JOIN LATERAL jsonb_object_keys(
+ CASE WHEN jsonb_typeof({tools}) = 'object' THEN {tools} END) AS k(name)
+WHERE CAST(:all AS boolean) OR (t.org, t.name) IN (
+ SELECT * FROM unnest(CAST(:orgs AS text[]), CAST(:names AS text[])))
+GROUP BY 1, 2 ORDER BY 1, 2
+"""
+        ),
+        {
+            "all": families is None,
+            "orgs": [org for org, _name in families or ()],
+            "names": [name for _org, name in families or ()],
+        },
+    )
+    return [
+        (row.harness, row.name, row.trials)
+        for row in rows
+        if (row.harness, row.name) not in TOOL_CLASSES
+    ]

@@ -1,136 +1,219 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
+import {
+  analyzePreview,
+  context,
+  mount,
+  queryClient,
+  setupTaskQaTest,
+} from "./task-qa/test-setup";
 import * as qa from "@/data/task-qa-client";
-import { TaskQa } from "./task-qa";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
-import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import { PromptsWorkspace } from "./prompts-workspace";
+import { createPromptWorkspaceTestFixture, SKILL, twoTasks } from "./prompts-workspace.test-support";
 
-/** The server's canonical two-row preview, including a baseline and exact trial membership. */
-async function analyzePreview() {
-  const selection = { group_id: "comparison", partition_id: "partition", revision: "revision", candidate_ids: ["row:high", "row:medium"], baseline_id: "row:high", analysis_ids: [] };
-  await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-high", "trial-medium"]);
-  const saved = JSON.parse(localStorage.getItem("ge.task-qa-analyze:admin:benchmark")!);
-  return {
-    ...context, group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial-high", "trial-medium"], analyze_selection: saved,
-    analyze_snapshot: { group_name: "Shared comparison", rows: ["high", "medium"].map((effort) => ({ id: `row:${effort}`, configuration: { model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: effort, harness: "codex", harness_version: "1" }, run_ids: ["run"], trial_ids: [`trial-${effort}`] })) },
-  } satisfies qa.QaContext;
-}
-
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: vi.fn(async () => ({ groups: [{ group_id: "comparison" }] })), fetchBenchmarkLeaderboard: vi.fn(async () => ({ partition_id: "partition" })) }));
-
-vi.mock("@/lib/identity", () => ({
-  useIdentity: () => ({
-    identity: { userId: "admin" },
-    capabilities: { isAdmin: true },
-  }),
-}));
-vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: () => null,
-}));
-vi.mock("@/app/(app)/tasks/selection-run", () => ({
-  SelectionRun: () => null,
-}));
-vi.mock("@/data/plugin-settings-client", () => ({
-  fetchPluginSettings: vi.fn().mockResolvedValue([]),
-}));
-vi.mock("@/data/task-qa-client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/data/task-qa-client")>(),
-  qaRequest: vi.fn(),
-  qaStream: vi.fn(),
-}));
-vi.mock("@/data/dataset-client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/data/dataset-client")>(),
-  fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
-}));
-vi.mock("@/data/analyses-client", () => ({
-  fetchAnalyses: vi.fn().mockResolvedValue([]),
-}));
-
-const context = {
-  task_ids: ["task"],
-  group_ids: [],
-  job_ids: [],
-  analysis_ids: [],
-  editable_paths: [],
-};
 let row: qa.QaSession;
-let queryClient: QueryClient;
 let notify: Parameters<typeof qa.qaStream>[2];
 
-afterEach(() => vi.restoreAllMocks());
+setupTaskQaTest(() => row, (value) => { row = value; }, (value) => { notify = value; });
 
-/** Render real assistant-ui primitives against retained server state. */
-function mount(benchmarkId?: string) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+/** A completed Prompts save refreshes the mounted chat scope and refinement defaults. */
+it("refreshes mounted Task QA selections after a successful Prompts view save", async () => {
+  const fixture = createPromptWorkspaceTestFixture();
+  fixture.reset();
+  fixture.remember([SKILL], "benchmark");
+  let releaseSave!: () => void;
+  fixture.state.viewGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], context: { ...context, editable_paths: [SKILL], prompt_selection: [SKILL] } };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    const selected = fixture.savedOpen("benchmark");
+    if (path.startsWith("/sessions?")) return { items: [row] };
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path === "/sessions/session") return { ...row, context: { ...row.context, editable_paths: selected, prompt_selection: selected } };
+    if (path.endsWith("/prompts")) return [{ path: SKILL }];
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: [SKILL], default_paths: selected, label: "Prompts" }];
+    return previous(path, ...args);
   });
-  queryClient = client;
-  return render(
-    <QueryClientProvider client={client}>
-      <TaskQa
-        benchmarkId={benchmarkId}
-        availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
-      />
-    </QueryClientProvider>,
-  );
-}
+  const user = userEvent.setup();
+  try {
+    mount("benchmark");
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+    const controls = screen.getByRole("complementary", { name: "Task QA controls" });
+    await waitFor(() => expect(within(controls).getAllByLabelText(SKILL)).toHaveLength(2));
+    expect(within(controls).getAllByLabelText(SKILL).every((input) => (input as HTMLInputElement).checked)).toBe(true);
+    expect(screen.getByText("Saved sources for future messages · 1 files allow prompt proposals")).toBeInTheDocument();
+    const workspace = render(<QueryClientProvider client={queryClient}>
+      <PromptsWorkspace benchmarkId="benchmark" devUserId="admin" onLaunched={vi.fn()} />
+    </QueryClientProvider>);
+    await user.click(await within(workspace.container).findByRole("checkbox", { name: SKILL }));
+    await waitFor(() => expect(fixture.state.calls.some((call) => call.url.endsWith("/prompts/view"))).toBe(true));
+    expect(fixture.savedOpen("benchmark")).toEqual([SKILL]);
+    expect(within(controls).getAllByLabelText(SKILL).every((input) => (input as HTMLInputElement).checked)).toBe(true);
+    await act(async () => { releaseSave(); });
+    await waitFor(() => expect(fixture.savedOpen("benchmark")).toEqual([]));
+    await waitFor(() => expect(within(controls).getAllByLabelText(SKILL).every((input) => !(input as HTMLInputElement).checked)).toBe(true));
+    expect(screen.getByText("Saved sources for future messages · 0 files allow prompt proposals")).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
-beforeEach(() => {
-  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
-    value: vi.fn(),
-    configurable: true,
-  });
-  localStorage.clear();
-  window.history.replaceState(null, "", "/");
-  localStorage.setItem("ge.task-qa:admin:my-tasks", "session");
-  row = {
-    session_id: "session",
-    title: "Question",
-    context,
-    context_revision: 1,
-    status: "idle",
-    model: "codex",
-    error: null,
-    turns: [
-      {
-        turn_id: "turn",
-        message: "Why?",
-        answer: "",
-        status: "running",
-        context_revision: 1,
-        usage: {},
-        evidence: [],
-        feedback: null,
-      },
-    ],
-    proposals: [],
-    cursor: 3,
-    artifacts: [],
-  };
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
-    if (path === "/sessions") return { items: [row] };
-    if (path.endsWith("/prompts")) return [];
-    if (path.includes("/task-runs")) return { items: [], next_offset: null };
-    if (path.endsWith("/messages")) return { turn_id: "accepted", message: (body as { message: string }).message, answer: "", status: "queued", context_revision: row.context_revision, usage: {}, evidence: [], feedback: null };
-    if (method === "PUT") {
-      row = {
-        ...row,
-        context: (body as { context: qa.QaContext }).context,
-        context_revision: 2,
-      };
+/** QA Apply refreshes saved Prompts ticks and the mounted refinement defaults in the same cache. */
+it("refreshes mounted Prompts and refinement defaults after applying a QA prompt selection", async () => {
+  const support = "src/plugin/skills/review-orchestrator/references/checklist.md";
+  const fixture = createPromptWorkspaceTestFixture();
+  fixture.reset();
+  const listing = twoTasks();
+  fixture.state.listing = { ...listing, skills: [{ ...listing.skills[0]!, files: [
+    ...listing.skills[0]!.files, { ...listing.skills[0]!.files[0]!, path: support },
+  ] }] };
+  fixture.remember([SKILL, support], "benchmark");
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], context: { ...context, editable_paths: [SKILL, support], prompt_selection: [SKILL, support] } };
+  let targetReads = 0;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [row] };
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path === "/sessions/session") return row;
+    if (path.endsWith("/prompts")) return [{ path: SKILL }, { path: support }];
+    if (path.endsWith("/refinement-targets")) {
+      targetReads += 1;
+      return [{ key: "prompts", prompt_workspace: true, paths: [SKILL, support],
+        default_paths: fixture.savedOpen("benchmark"), label: "Prompts" }];
+    }
+    if (path === "/sessions/session/context" && method === "PUT") {
+      const selected = (body as { context: qa.QaContext }).context;
+      fixture.remember(selected.editable_paths, "benchmark");
+      row = { ...row, context: { ...selected, prompt_selection: selected.editable_paths }, context_revision: row.context_revision + 1 };
       return row;
     }
-    return row;
+    return previous(path, method, body, ...args);
   });
-  vi.mocked(qa.qaStream).mockImplementation(
-    (_id, _cursor, onEvent, onConnection) => {
-      notify = onEvent;
-      onConnection(true);
-      return vi.fn();
-    },
-  );
+  const user = userEvent.setup();
+  try {
+    mount("benchmark");
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+    const controls = screen.getByRole("complementary", { name: "Task QA controls" });
+    await waitFor(() => expect(within(controls).getAllByLabelText(support)).toHaveLength(2));
+    const workspace = render(<QueryClientProvider client={queryClient}>
+      <PromptsWorkspace benchmarkId="benchmark" devUserId="admin" onLaunched={vi.fn()} />
+    </QueryClientProvider>);
+    const prompts = within(workspace.container);
+    expect(await prompts.findByRole("checkbox", { name: support })).toBeChecked();
+    const listingReads = fixture.state.calls.filter((call) => call.url.endsWith("/prompts")).length;
+    const previousTargetReads = targetReads;
+    await user.click(within(controls).getByText("Prompt proposal access (2 files)"));
+    const access = within(controls).getByText("Prompt proposal access (2 files)").closest("details")!;
+    await user.click(within(access).getByLabelText(support));
+    await user.click(within(controls).getByRole("button", { name: "Apply selection" }));
+
+    await waitFor(() => expect(prompts.getByRole("checkbox", { name: support })).not.toBeChecked());
+    await waitFor(() => expect(within(controls).getAllByLabelText(support).every((input) => !(input as HTMLInputElement).checked)).toBe(true));
+    expect(prompts.getByRole("checkbox", { name: SKILL })).toBeChecked();
+    expect(targetReads).toBeGreaterThan(previousTargetReads);
+    expect(fixture.state.calls.filter((call) => call.url.endsWith("/prompts")).length).toBeGreaterThan(listingReads);
+    expect(row.context.prompt_selection).toEqual([SKILL]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+/** Reloading stale prompt ticks recovers Apply without losing independently staged evidence. */
+it("reloads prompt selection after a conflict at the same context revision", async () => {
+  const first = "first/SKILL.md";
+  const second = "second/SKILL.md";
+  const baseline = [first, second];
+  const latest = [first];
+  const evidence = {
+    group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial"],
+    evidence_filter: { comparison_id: "", model: "gpt-6-luna", harness: "codex", version: "1", run_id: "run", model_keys: ["row:high"] },
+  };
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [], context: { ...context, ...evidence, editable_paths: baseline, prompt_selection: baseline } };
+  const requests: { expected_revision: number; context: qa.QaContext }[] = [];
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [row] };
+    if (path === "/sessions/session") return row;
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/refinement-targets")) return [];
+    if (path.endsWith("/prompts")) return [{ path: first }, { path: second }];
+    if (path === "/sessions/session/context" && method === "PUT") {
+      const request = body as { expected_revision: number; context: qa.QaContext };
+      requests.push(request);
+      const changed = JSON.stringify(request.context.editable_paths) !== JSON.stringify(request.context.prompt_selection);
+      if (changed && JSON.stringify(request.context.prompt_selection) !== JSON.stringify(latest)) {
+        row = { ...row, context: { ...row.context, editable_paths: latest, prompt_selection: latest } };
+        throw new Error("Prompt selection changed in Prompts; reload before editing");
+      }
+      row = { ...row, context: request.context, context_revision: row.context_revision + 1 };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText("Tasks (1 selected)"));
+  await user.click(screen.getByLabelText("Broken runtime task"));
+  await user.click(screen.getByText("Prompt proposal access (2 files)"));
+  await user.click(await screen.findByLabelText(first));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+
+  expect(await screen.findByText(/Prompt selection changed in Prompts; reload before editing/)).toBeInTheDocument();
+  expect(row.context_revision).toBe(1);
+  expect(requests[0]).toEqual(expect.objectContaining({ expected_revision: 1,
+    context: expect.objectContaining({ ...evidence, task_ids: ["task", "unrunnable"], editable_paths: [second], prompt_selection: baseline }),
+  }));
+  expect(screen.getByLabelText(first)).not.toBeChecked();
+  expect(screen.getByLabelText(second)).toBeChecked();
+  await user.click(await screen.findByRole("button", { name: "Reload prompt selection" }));
+  expect(screen.getByLabelText(first)).toBeChecked();
+  expect(screen.getByLabelText(second)).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+
+  await waitFor(() => expect(row.context_revision).toBe(2));
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(expect.objectContaining({ expected_revision: 1,
+    context: expect.objectContaining({ ...evidence, task_ids: ["task", "unrunnable"], editable_paths: latest, prompt_selection: latest }),
+  }));
+  await waitFor(() => expect(screen.queryByText(/Prompt selection changed in Prompts; reload before editing/)).not.toBeInTheDocument());
+});
+
+/** A failed prompt read blocks messages until Retry fetches the current selection. */
+it("recovers Send after retrying a failed current prompt selection", async () => {
+  row = { ...row, turns: [], prompt_selection_error: "Workspace is temporarily unavailable" };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Review the current prompts");
+
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load current prompt selection: Workspace is temporarily unavailable");
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  const readsBeforeRetry = vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path === "/sessions/session").length;
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
+
+  row = { ...row, prompt_selection_error: null };
+  await user.click(screen.getByRole("button", { name: "Retry prompt selection" }));
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path === "/sessions/session")).toHaveLength(readsBeforeRetry + 1);
+  expect(screen.queryByRole("button", { name: "Retry prompt selection" })).not.toBeInTheDocument();
+  expect(input).toHaveValue("Review the current prompts");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/messages", "POST", expect.objectContaining({ message: "Review the current prompts" }),
+  ));
 });
 
 it("replays ordered text once and restores saved history when reopened", async () => {

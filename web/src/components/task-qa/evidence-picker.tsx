@@ -9,7 +9,8 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
-import { GroupPicker, MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, executionIdentityCount, taskScope, clearRunEvidence } from "./group-picker";
+import { GroupPicker } from "./group-picker";
+import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, executionIdentityCount, taskScope, clearRunEvidence } from "./evidence-selection";
 import type { TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 import { AnalyzeSelection } from "./analyze-selection";
@@ -38,6 +39,18 @@ export function EvidencePicker({
 }) {
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
+  const [promptTouched, setPromptTouched] = useState(false);
+  const promptSelectionChanged = row.context.prompt_selection !== undefined &&
+    JSON.stringify(row.context.prompt_selection) !== JSON.stringify(draft.prompt_selection);
+  // Touched baselines stay frozen until Apply succeeds or the user explicitly reloads.
+  if (promptSelectionChanged && !promptTouched) {
+    setDraft({ ...draft, editable_paths: row.context.editable_paths, prompt_selection: row.context.prompt_selection });
+  }
+  /** Replace prompt choices with the saved selection while preserving other staged evidence. */
+  function reloadPromptSelection() {
+    setDraft((current) => ({ ...current, editable_paths: row.context.editable_paths, prompt_selection: row.context.prompt_selection }));
+    setPromptTouched(false);
+  }
   const [offset, setOffset] = useState(0);
   const taskRuns = useQuery({
     queryKey: [
@@ -114,6 +127,7 @@ export function EvidencePicker({
       | "editable_paths",
     value: string,
   ) {
+    if (field === "editable_paths") setPromptTouched(true);
     setDraft((current) => {
       const values = current[field].includes(value)
         ? current[field].filter((id) => id !== value)
@@ -138,7 +152,8 @@ export function EvidencePicker({
         {analyze?.data && selectionKey(analyze.data) !== selectionKey(row.context) ? <div className="space-y-2 rounded border border-border-soft p-3">
           <p>Current Analyze selection · updates future messages.</p>
           <AnalyzeSelection context={analyze.data} />
-          <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids) })}>Update from Analyze</button>
+          {/* taskScope preserves saved editable_paths when prompt_selection is present. */}
+          <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids), prompt_selection: row.context.prompt_selection })}>Update from Analyze</button>
         </div> : null}
         {analyze?.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
         {benchmarkId ? (
@@ -221,7 +236,11 @@ export function EvidencePicker({
           <summary>
             Prompt proposal access ({draft.editable_paths.length} files)
           </summary>
-          <p className="py-2 text-xs text-muted">Separate from attached evidence: allow proposals for these prompt files. Skill refinements use the skill files below.</p>
+          <p className="py-2 text-xs text-muted">{benchmarkId ? "Uses your Prompts selections. Apply selection saves these choices for future messages and conversations." : "Allow proposals for these prompt files."} Skill refinements use the skill files below.</p>
+          {promptTouched && promptSelectionChanged ? <div role="status" className="space-y-2 py-2">
+            <p>Prompts changed elsewhere. Reloading replaces your staged prompt choices and keeps your other evidence changes.</p>
+            <button type="button" className="button-secondary" disabled={saving} onClick={reloadPromptSelection}>Reload prompt selection</button>
+          </div> : null}
           {prompts.data?.map((prompt) => (
             <label key={prompt.path} className="flex gap-2 py-1 text-xs">
               <input
@@ -233,6 +252,7 @@ export function EvidencePicker({
             </label>
           ))}
           {prompts.error ? <p role="alert">{prompts.error.message}</p> : null}
+          {prompts.data?.length === 0 ? <p>No executable prompt files are available for this selection.</p> : null}
         </details>
         {oversized && (
           <p role="alert">
@@ -261,6 +281,7 @@ export function EvidencePicker({
               job_ids: draft.job_ids,
               group_ids: draft.group_ids,
               editable_paths: draft.editable_paths,
+              ...(draft.prompt_selection === undefined ? {} : { prompt_selection: draft.prompt_selection }),
               analysis_ids: draft.analysis_ids.filter((id) =>
                 analyses.data?.some((analysis) => analysis.analysisId === id),
               ),

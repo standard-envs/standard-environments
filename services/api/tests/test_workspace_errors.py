@@ -11,6 +11,11 @@ from ge_api.services.prompt_workspaces import (
     WorkspaceNotFound,
     WorkspaceRefused,
 )
+from ge_api.services.task_tree import (
+    TaskTreeError,
+    TaskTreeNotFound,
+    TaskTreeUnavailable,
+)
 from ge_api.workspace_errors import workspace_error
 
 
@@ -46,6 +51,9 @@ assert {router}.router.routes
         (WorkspaceNotFound("unavailable"), 404, "unavailable"),
         (WorkspaceRefused("stale revision"), 409, "stale revision"),
         (WorkspaceInvalid("invalid path"), 422, "invalid path"),
+        (TaskTreeNotFound("no visible task"), 404, "no visible task"),
+        (TaskTreeUnavailable("unreadable manifest"), 409, "unreadable manifest"),
+        (TaskTreeError("unreadable tree"), 409, "unreadable tree"),
         (httpx.ConnectError("private transport details"), 502, "GitHub did not answer"),
         (
             httpx.HTTPStatusError(

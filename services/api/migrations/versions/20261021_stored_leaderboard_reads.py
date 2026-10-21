@@ -9,7 +9,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "c4e81b2f7a93"
-down_revision = "a7c3e9b14d20"
+down_revision = "c4e81d27a9f5"
 branch_labels = None
 depends_on = None
 
@@ -60,24 +60,15 @@ def _fields(comparison: dict, table: str) -> str:
 
 
 def upgrade() -> None:
-    """Add the projected columns and the version that wrote each row, and make a
-    projection or a failed one dirty comparison pages."""
+    """Add the projected columns, and make every projection, failed or empty,
+    dirty comparison pages."""
     op.add_column(
         "trial_outcomes",
         sa.Column("ungraded", sa.Boolean(), nullable=False, server_default="false"),
     )
     op.add_column("trial_outcomes", sa.Column("usage", JSONB(), nullable=True))
-    # Not queued here: an old worker could drain the queue before Deploy. Every row
-    # starts at version 0, and the new projector re-queues those families at start.
-    op.add_column(
-        "trial_outcomes",
-        sa.Column(
-            "projection_version", sa.SmallInteger(), nullable=False, server_default="0"
-        ),
-    )
-    op.create_index(
-        "ix_trial_outcomes_projection_version", "trial_outcomes", ["projection_version"]
-    )
+    # Not queued here: an old worker could drain the queue before Deploy. The new
+    # projector's code hash differs, so it re-queues every family when it starts.
     comparison = _comparison_reads()
     op.execute(_invalidate(comparison, BOOKKEEPING_ERASE))
     for table, event in TRIGGERS:
@@ -97,13 +88,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop the outcome and state triggers, their activation barrier, the state-row
-    erase exception, the index and the columns."""
+    erase exception and the columns."""
     comparison = _comparison_reads()
     op.execute(comparison["_activation_sql"](tuple(comparison["SOURCES"])))
     for table, event in TRIGGERS:
         op.execute(f"DROP TRIGGER comparison_read_dirty_{event.lower()} ON {table}")
     op.execute(_invalidate(comparison, ERASE))
-    op.drop_index("ix_trial_outcomes_projection_version", "trial_outcomes")
-    op.drop_column("trial_outcomes", "projection_version")
     op.drop_column("trial_outcomes", "usage")
     op.drop_column("trial_outcomes", "ungraded")

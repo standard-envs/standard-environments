@@ -4370,6 +4370,8 @@
             "anyOf": [
               {
                 "items": {
+                  "maxLength": 256,
+                  "minLength": 1,
                   "type": "string"
                 },
                 "maxItems": 8,
@@ -15978,6 +15980,18 @@
             "title": "Path",
             "type": "string"
           },
+          "revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
           "size": {
             "title": "Size",
             "type": "integer"
@@ -16015,6 +16029,11 @@
             "title": "Edited",
             "type": "boolean"
           },
+          "instruction_recovery": {
+            "default": false,
+            "title": "Instruction Recovery",
+            "type": "boolean"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -16029,6 +16048,74 @@
           "size"
         ],
         "title": "PromptFileRead",
+        "type": "object"
+      },
+      "PromptInstructionRecoveryRead": {
+        "description": "A retained instruction and its exact old draft identity.",
+        "properties": {
+          "changed_upstream": {
+            "default": false,
+            "title": "Changed Upstream",
+            "type": "boolean"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "edited": {
+            "default": false,
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "instruction_recovery": {
+            "default": false,
+            "title": "Instruction Recovery",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "folder",
+          "task_id",
+          "draft_id",
+          "revision_id"
+        ],
+        "title": "PromptInstructionRecoveryRead",
         "type": "object"
       },
       "PromptListingRead": {
@@ -16063,6 +16150,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PromptPullRequestLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rebase_conflict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptRebaseConflictRead"
               },
               {
                 "type": "null"
@@ -16271,6 +16368,41 @@
         "title": "PromptPullRequestStart",
         "type": "object"
       },
+      "PromptRebaseConflictRead": {
+        "description": "Legacy edits that must be reviewed before the workspace changes imports.",
+        "properties": {
+          "import_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Id"
+          },
+          "instructions": {
+            "items": {
+              "$ref": "#/components/schemas/PromptInstructionRecoveryRead"
+            },
+            "title": "Instructions",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "import_id",
+          "instructions"
+        ],
+        "title": "PromptRebaseConflictRead",
+        "type": "object"
+      },
       "PromptSkillRead": {
         "description": "One skill folder under a declared skills root, with its files.",
         "properties": {
@@ -16321,6 +16453,18 @@
           "folder": {
             "title": "Folder",
             "type": "string"
+          },
+          "instruction_edited": {
+            "default": false,
+            "title": "Instruction Edited",
+            "type": "boolean"
+          },
+          "instruction_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Instruction Paths",
+            "type": "array"
           },
           "name": {
             "title": "Name",
@@ -16584,6 +16728,21 @@
             },
             "title": "Job Ids",
             "type": "array"
+          },
+          "prompt_selection": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Selection"
           },
           "selected_jobs": {
             "anyOf": [
@@ -16980,6 +17139,15 @@
             "minimum": 1.0,
             "title": "Context Revision",
             "type": "integer"
+          },
+          "intent": {
+            "default": "question",
+            "enum": [
+              "question",
+              "refine"
+            ],
+            "title": "Intent",
+            "type": "string"
           },
           "message": {
             "maxLength": 64000,
@@ -18315,6 +18483,74 @@
         ],
         "title": "RunAdmission",
         "type": "string"
+      },
+      "RunConfigurationTotalRead": {
+        "description": "One task version's configuration totalled over every run the viewer may see,\nkeyed by the public digest the page's run rows carry.",
+        "properties": {
+          "best_reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Reward"
+          },
+          "best_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Trial Id"
+          },
+          "configuration_digest": {
+            "title": "Configuration Digest",
+            "type": "string"
+          },
+          "graded_count": {
+            "title": "Graded Count",
+            "type": "integer"
+          },
+          "pass_at_k": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pass At K",
+            "type": "object"
+          },
+          "success_count": {
+            "title": "Success Count",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "configuration_digest",
+          "trial_count",
+          "graded_count",
+          "success_count",
+          "best_reward",
+          "best_trial_id",
+          "pass_at_k"
+        ],
+        "title": "RunConfigurationTotalRead",
+        "type": "object"
       },
       "RunContinuationRead": {
         "description": "A continue-until-budget run: harnesses given kwargs, and those without.",
@@ -24183,6 +24419,23 @@
       "TaskRunPage": {
         "description": "A bounded look-ahead page, not the exact-count ``Page`` contract.",
         "properties": {
+          "configurations": {
+            "items": {
+              "$ref": "#/components/schemas/RunConfigurationTotalRead"
+            },
+            "title": "Configurations",
+            "type": "array"
+          },
+          "grade_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Grade Counts",
+            "type": "object"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -24204,6 +24457,16 @@
             "minimum": 0.0,
             "title": "Offset",
             "type": "integer"
+          },
+          "scores_stale": {
+            "default": false,
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "title": "Scores Updating",
+            "type": "boolean"
           },
           "task_id": {
             "format": "uuid",
@@ -24700,6 +24963,14 @@
               "$ref": "#/components/schemas/TraceMeasurementRead"
             },
             "title": "Metrics",
+            "type": "object"
+          },
+          "shell_classes": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Shell Classes",
             "type": "object"
           },
           "step_metrics": {
@@ -30459,6 +30730,9 @@
           "422": {
             "description": "The path or change is not one the workspace can take"
           },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
+          },
           "502": {
             "description": "GitHub did not answer"
           }
@@ -30492,6 +30766,40 @@
               "title": "Path",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-draft-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Draft-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-revision-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Revision-Id"
+            }
           }
         ],
         "responses": {
@@ -30506,6 +30814,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt preparation is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -30538,6 +30849,40 @@
               "title": "Path",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-draft-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Draft-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-revision-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Revision-Id"
+            }
           }
         ],
         "responses": {
@@ -30552,6 +30897,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt preparation is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -30583,6 +30931,40 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-draft-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Draft-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-prompt-revision-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Prompt-Revision-Id"
             }
           }
         ],
@@ -30619,6 +31001,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt preparation is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -30737,6 +31122,9 @@
           "422": {
             "description": "The path or change is not one the workspace can take"
           },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
+          },
           "502": {
             "description": "GitHub did not answer"
           }
@@ -30830,6 +31218,9 @@
           "422": {
             "description": "The path or change is not one the workspace can take"
           },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
+          },
           "502": {
             "description": "GitHub did not answer"
           }
@@ -30888,6 +31279,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -30998,6 +31392,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -41279,6 +41676,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Runtime Tool",
@@ -41385,6 +41785,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Start Session",
@@ -41538,6 +41941,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Update Context",
@@ -41735,6 +42141,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Prompts",
@@ -41791,6 +42200,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Approve",
@@ -41847,6 +42259,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Experiment",
@@ -41896,6 +42311,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Refinement Targets",
@@ -42032,6 +42450,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Prepare Refinement",
@@ -42180,6 +42601,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Refinement Decision",
@@ -43913,7 +44337,7 @@
     },
     "/tasks/{task_id}/tree": {
       "get": {
-        "description": "Paths, sizes, modes, and per-file digests, straight from the manifest.\n\nThe immutable counterpart of `GET /authoring/drafts/{draft_id}/tree`, and\nthe same response shape plus `mode` -- which the manifest has always\nrecorded and the draft route simply never promoted. Reading a published\ntask's contents previously meant forking it into a draft first, which is a\nwrite and therefore unavailable to a read-only identity: browsing the\ncorpus should not require the ability to author.\n\nNothing is downloaded or extracted. `services.task_tree` reads one small\nobject and decodes it, which is what makes browsing 480 tasks cheap.\n\n409, not 404, when the bundle is a tarball or absent: the task exists and\nthe caller may see it, so a 404 would say something false. A client that\ntreats 404 as \"this route is not deployed\" -- which the frontend does while\nthe endpoint is rolling out -- would otherwise silently report a whole\nmissing feature every time it met one old bundle.",
+        "description": "Page an authorized immutable manifest after releasing its DB checkout.",
         "operationId": "listTaskTree",
         "parameters": [
           {

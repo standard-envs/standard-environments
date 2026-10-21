@@ -90,7 +90,6 @@ async def test_targets_follow_enabled_prompt_skills_not_global_plugins_or_upload
             ],
             "default_paths": [
                 "review-orchestrator/SKILL.md",
-                "review-orchestrator/references/checklist.md",
                 "review-security/SKILL.md",
             ],
             "source_paths": {
@@ -145,7 +144,7 @@ async def test_refinement_defaults_follow_the_callers_persisted_prompt_choices(
         "review-security/SKILL.md",
     ]
     assert target["default_paths"] == (
-        target["paths"]
+        [path for path in target["paths"] if path.endswith("/SKILL.md")]
         if choice in {"missing", "other_user"}
         else [
             path
@@ -153,6 +152,22 @@ async def test_refinement_defaults_follow_the_callers_persisted_prompt_choices(
             if source in selected[choice]
         ]
     )
+    listing = await client.get(
+        f"/custom-benchmarks/{benchmark_id}/prompts", headers=as_user(ADMIN)
+    )
+    assert listing.status_code == 200, listing.text
+    current = await client.get(base, headers=as_user(ADMIN))
+    assert current.status_code == 200, current.text
+    assert target["default_paths"] == [
+        path
+        for path, source in target["source_paths"].items()
+        if source in listing.json()["view"]["open_paths"]
+    ]
+    assert target["default_paths"] == [
+        path
+        for path, source in target["source_paths"].items()
+        if source in current.json()["context"]["editable_paths"]
+    ]
 
 
 async def test_prepare_freezes_current_enabled_bundle_and_keeps_unselected_files(

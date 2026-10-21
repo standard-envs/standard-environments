@@ -31,6 +31,7 @@ CSV_COLUMNS = (
     "task_name",
     "harness",
     "model",
+    "configuration",
     "round",
     "run_group_id",
     "attempt_number",
@@ -49,6 +50,7 @@ CSV_COLUMNS = (
     "what_changed",
     "improvement",
     "analysis_path",
+    "attempt_path",
     "observations",
 )
 #: The usage table: (heading, metric or (part, whole) for a share, how a target's values combine, unit).
@@ -102,29 +104,46 @@ def usage_cell(measured: list[dict[str, Any]], key: str | tuple[str, str], combi
 
 
 class Run:
-    """An output folder read once: the index, each task's rounds, and the judgments of valid analyses."""
+    """An output folder read once: the index, each task x configuration's attempts, and the
+    judgments of its valid analyses."""
 
     def __init__(self, out: Path) -> None:
         """Read *out*'s index and every valid analysis once."""
         self.out = out.resolve()
         self.index = ra_common.load_index(out)
-        self.by_task = ra_common.rounds(self.index)
+        self.units = ra_common.units(self.index)
+        self.by_task = ra_common.rounds(self.index, self.units)
         self.results = ra_check.check_all(out, self.index)
         self.judged: dict[str, dict[str, Any]] = {}
         self.measured: dict[str, dict[str, Any]] = {}
         self.blocks: dict[str, dict[str, Any]] = {}
-        for task_id, (state, _) in self.results.items():
+        for unit_id, (state, _) in self.results.items():
             if state != "valid":
                 continue
-            text = (out / ra_common.analysis_path(self.index, task_id)).read_text(encoding="utf-8")
-            block = ra_check.parse_block(text)
-            self.blocks[task_id] = block
-            for entry in block["executions"]:
-                self.judged[entry["execution_id"]] = {
-                    **entry,
+            unit = self.units[unit_id]
+            block = ra_check.parse_block((out / self.summary_path(unit_id)).read_text(encoding="utf-8"))
+            self.blocks[unit_id] = block
+            for e in unit["executions"]:
+                text = (out / ra_common.attempt_path(self.index, unit, e)).read_text(encoding="utf-8")
+                self.judged[e["execution_id"]] = {
+                    **ra_check.parse_block(text),
                     "what_changed": block["what_changed"],
                     "improvement": block["improvement"],
                 }
+
+    def summary_path(self, unit_id: str) -> str:
+        """Where a task x configuration's summary lives under the output folder."""
+        return ra_common.summary_path(self.index, self.units[unit_id])
+
+    def units_of(self, task_ids: list[str]) -> list[str]:
+        """The unit ids of a set of tasks, by task name and then configuration."""
+        wanted = set(task_ids)
+        found = [u for u, unit in self.units.items() if unit["task_id"] in wanted]
+        return sorted(found, key=lambda u: (self.index["tasks"][self.units[u]["task_id"]]["name"], u))
+
+    def valid(self, unit_id: str) -> bool:
+        """Whether a unit's summary and every attempt file passed the check."""
+        return self.results.get(unit_id, ("",))[0] == "valid"
 
     def capabilities(self) -> dict[str, list[str]]:
         """Capability keys mapped to their task ids, largest group first."""
@@ -184,9 +203,7 @@ class Run:
 
     def target(self, execution: dict[str, Any]) -> str:
         """The harness, model and reasoning effort an execution ran on, as one table cell."""
-        effort = (execution.get("configuration") or {}).get("reasoning_effort")
-        parts = (execution["harness"], execution["model"], *([effort] if effort else []))
-        return ra_common.one_line(" · ".join(str(p) for p in parts)).replace("|", "/")
+        return ra_common.configuration(execution).replace("|", "/")
 
     def usage_markdown(self, task_ids: list[str]) -> str:
         """Cost, tokens and time for a set of tasks: one row per target, from the platform's values."""
@@ -229,24 +246,30 @@ class Run:
         return "\n".join(lines)
 
     def task_table(self, task_ids: list[str]) -> str:
-        """One line per task: its status and each round's result and error type."""
+        """One line per task x configuration: its status, each attempt's result and error type, and
+        its summary; a task that never ran is one line with no configuration."""
         lines = [
-            "| Task | Status | Rounds (reward, error type, agent minutes and cost) | Analysis |",
-            "|---|---|---|---|",
+            "| Task | Configuration | Status | Attempts (reward, error type, agent minutes and cost) | Summary |",
+            "|---|---|---|---|---|",
         ]
-        for task_id in sorted(task_ids, key=lambda t: self.index["tasks"][t]["name"]):
-            executions = self.by_task[task_id]
+        ran = {self.units[u]["task_id"] for u in self.units_of(task_ids)}
+        for task_id in sorted(set(task_ids) - ran, key=lambda t: self.index["tasks"][t]["name"]):
+            name = ra_common.display_name(self.index["tasks"][task_id]["name"])
+            lines.append(f"| {name} | - | never ran | - | (never ran) |")
+        for unit_id in self.units_of(task_ids):
+            unit = self.units[unit_id]
+            executions = unit["executions"]
             per_round = "; ".join(
                 f"{e['round']}: {e['outcome']} {e['reward']}"
                 + (f" {self.error_type(e)}" if not e["passed"] else " passed")
                 + f" ({self.execution_usage(e)})"
                 for e in executions
             )
-            status = ", ".join(dict.fromkeys(e["task_status"] for e in executions)) or "never ran"
-            state = self.results.get(task_id, ("never ran", []))[0]
-            path = ra_common.analysis_path(self.index, task_id) if state == "valid" else f"({state})"
-            name = ra_common.one_line(self.index["tasks"][task_id]["name"]).replace("|", "/")
-            lines.append(f"| {name} | {status} | {per_round or '-'} | {path} |")
+            state = self.results.get(unit_id, ("never ran", []))[0]
+            path = self.summary_path(unit_id) if state == "valid" else f"({state})"
+            name = ra_common.display_name(self.index["tasks"][unit["task_id"]]["name"])
+            status, label = executions[0]["task_status"], ra_common.display_name(unit["configuration"])
+            lines.append(f"| {name} | {label} | {status} | {per_round} | {path} |")
         return "\n".join(lines)
 
     def execution_usage(self, execution: dict[str, Any]) -> str:
@@ -256,26 +279,29 @@ class Run:
         return f"{minutes} agent min, {usage_cell(measured, 'cost_usd', 'sum', 'usd')}"
 
     def unanalyzed(self) -> str:
-        """One line per task that ran without a valid analysis, with its state and the check's
-        first reason; a partial report names them as failures of the analysis."""
+        """One line per task x configuration that ran without a valid analysis, with its state and the
+        check's first reason; a partial report names them as failures of the analysis."""
         lines = [
-            f"- `{ra_common.analysis_path(self.index, task_id)}`: {state}"
-            + (f" ({ra_common.one_line(messages[0])})" if messages else "")
-            for task_id, (state, messages) in self.results.items()
+            f"- `{self.summary_path(unit_id)}`: {state}" + (f" ({ra_common.one_line(messages[0])})" if messages else "")
+            for unit_id, (state, messages) in self.results.items()
             if state != "valid"
         ]
         return "\n".join(lines) or "(none)"
 
     def valid_analyses(self, task_ids: list[str]) -> list[str]:
-        """Paths of the valid task analyses among a set of tasks."""
-        return sorted(
-            ra_common.analysis_path(self.index, t) for t in task_ids if self.results.get(t, ("",))[0] == "valid"
-        )
+        """The summaries of the valid task x configuration analyses among a set of tasks."""
+        return sorted(self.summary_path(u) for u in self.units_of(task_ids) if self.valid(u))
 
     def group_fingerprint(self, capability: str) -> str:
-        """What a capability group's reports are built from: its numbers and its valid task analyses."""
+        """What a capability group's reports are built from: its numbers and every file of its valid analyses."""
         task_ids = self.capabilities()[capability]
-        texts = [(self.out / path).read_text(encoding="utf-8") for path in self.valid_analyses(task_ids)]
+        paths = [
+            path
+            for u in self.units_of(task_ids)
+            if self.valid(u)
+            for path in ra_common.unit_files(self.index, self.units[u])
+        ]
+        texts = [(self.out / path).read_text(encoding="utf-8") for path in paths]
         return ra_common.fingerprint(self.stats_markdown(task_ids), self.task_table(task_ids), *texts)
 
     def group_files(self, capability: str) -> tuple[Path, Path]:
@@ -344,13 +370,13 @@ class Run:
         return "run groups " + ", ".join(g["group_id"][:8] for g in self.index["run_groups"])
 
     def habits(self) -> list[tuple[str, str, str]]:
-        """Each habit a valid task analysis recorded for a miss whose cause carries one:
+        """Each habit a valid task x configuration summary recorded for a miss whose cause carries one:
         (task name, cause, habit), by task."""
         causes = ra_common.load_config("miss-causes.toml")
         # The filter runs before the tuple, so a habit-free cause never reaches miss["habit"].
         found = [
-            (self.index["tasks"][task_id]["name"], miss["cause"], miss["habit"].strip())
-            for task_id, block in self.blocks.items()
+            (self.index["tasks"][self.units[unit_id]["task_id"]]["name"], miss["cause"], miss["habit"].strip())
+            for unit_id, block in self.blocks.items()
             for miss in block["misses"]
             if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip()
         ]
@@ -386,7 +412,8 @@ class Run:
             return ["no SUMMARY.md yet"]
         # The minimum counts the run's tasks: a partial run's one valid analysis cannot make a pattern.
         prior = ra_common.prior_run_suggestions(self.out)
-        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), len(self.results), prior)
+        tasks = len({unit["task_id"] for unit in self.units.values()})
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), tasks, prior)
 
     def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
@@ -424,23 +451,33 @@ class Run:
         return {**found, "suggestions": found["suggestions"] + suggestions, "verdicts": found["verdicts"] + verdicts}
 
     def task_recommendations(self) -> dict[str, Any]:
-        """Each valid task analysis's suggestions, and its verdicts on the earlier ones."""
+        """Each valid task x configuration summary's suggestions, and its verdicts on the earlier ones."""
         source = self.out / ra_common.PREVIOUS_DIR / "source.json"
         previous = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else {}
         suggestions: list[dict[str, Any]] = []
         verdicts: list[dict[str, Any]] = []
-        for task_id in sorted(self.blocks, key=lambda t: self.index["tasks"][t]["name"]):
-            task, block = self.index["tasks"][task_id], self.blocks[task_id]
+        for unit_id in self.units_of(list(self.index["tasks"])):
+            if unit_id not in self.blocks:
+                continue
+            unit, block = self.units[unit_id], self.blocks[unit_id]
+            task_id = unit["task_id"]
+            task = self.index["tasks"][task_id]
             where = {
                 "task_id": task_id,
                 "task": task["name"],
+                "configuration": unit["configuration"],
                 "task_version": task.get("version"),
                 "draft_revisions": task.get("draft_revisions", []),
             }
-            # Two versions of one task in a run each number from 1; the version keeps their ids apart.
+            # Two versions of one task, or two configurations, each number from 1; the version and the
+            # configuration keep their ids apart.
             ref = f"v{task['version']}" if task.get("version") is not None else task_id[:8]
             suggestions += [
-                {"id": f"{task['name']}@{ref}:{number}", **where, **{k: s[k] for k in ("where", "change", "expect")}}
+                {
+                    "id": f"{task['name']}@{ref}/{unit['slug']}:{number}",
+                    **where,
+                    **{k: s[k] for k in ("where", "change", "expect")},
+                }
                 for number, s in enumerate(block.get("suggestions", []), start=1)
             ]
             verdicts += [
@@ -463,14 +500,17 @@ class Run:
         counts = ", ".join(
             f"{name.replace('_', ' ')} {sum(v['verdict'] == name for v in verdicts)}" for name in ra_common.VERDICTS
         )
+        # A suggestion naming no configuration gets a verdict from each configuration of its task.
+        judged = len({v["id"] for v in verdicts})
+        many = f" ({len(verdicts)} verdicts, one per configuration that judged it)" if judged != len(verdicts) else ""
         lines = [
-            f"{len(verdicts)} earlier suggestions: {counts}.",
+            f"{judged} earlier suggestions{many}: {counts}.",
             "",
-            "| Suggestion | Task | Verdict | Evidence |",
-            "|---|---|---|---|",
+            "| Suggestion | Task | Configuration | Verdict | Evidence |",
+            "|---|---|---|---|---|",
         ]
         for v in verdicts:
-            cells = (v["id"], v["task"], v["verdict"].replace("_", " "), v["evidence"])
+            cells = (v["id"], v["task"], v.get("configuration", ""), v["verdict"].replace("_", " "), v["evidence"])
             lines.append("| " + " | ".join(ra_common.one_line(c).replace("|", "/") for c in cells) + " |")
         return "\n".join(lines)
 
@@ -509,6 +549,12 @@ def write_metrics(run: Run, *, only_if_stale: bool = False) -> None:
     ra_common.write_json(path, ra_metrics.report(run.out, run.index, run.judged))
 
 
+def facts_path(run: Run, unit_id: str) -> str:
+    """Where a task x configuration's facts file lives under the output folder."""
+    unit = run.units[unit_id]
+    return f"facts/{run.index['tasks'][unit['task_id']]['slug']}/{unit['slug']}.json"
+
+
 def file_list(run: Run, paths: list[Path]) -> str:
     """Report files the agent may open, as bullets, leaving out any not written yet."""
     return "\n".join(f"- `{path}`" for path in paths if path.exists()) or "- (none yet)"
@@ -543,8 +589,7 @@ def write_group_briefs(run: Run, only: str | None = None) -> dict[str, Any]:
                     or "- (none are valid yet)",
                     "files": file_list(
                         run,
-                        [run.out / "metrics.json"]
-                        + [run.out / "facts" / f"{run.index['tasks'][t]['slug']}.json" for t in sorted(task_ids)],
+                        [run.out / "metrics.json"] + [run.out / facts_path(run, u) for u in run.units_of(task_ids)],
                     ),
                 },
             ),
@@ -562,7 +607,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
     plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else {}
     agents = (
         f"{plan.get('total_agents', 'unknown')} agents in the last plan"
-        f" ({plan.get('capability_group_agents', '?')} capability-group, {plan.get('master_agents', '?')} master)."
+        f" ({plan.get('helper_agents', '?')} helper, {plan.get('master_agents', '?')} master)."
     )
     brief = run.out / "briefs" / "master.md"
     ra_common.write_text(
@@ -611,9 +656,11 @@ def csv_text(run: Run) -> str:
     writer.writeheader()
     benchmark = (run.index["benchmark"] or {}).get("id", "")
     for capability, task_ids in run.capabilities().items():
-        for task_id in sorted(task_ids, key=lambda t: run.index["tasks"][t]["name"]):
+        for unit_id in run.units_of(task_ids):
+            unit = run.units[unit_id]
+            task_id = unit["task_id"]
             task = run.index["tasks"][task_id]
-            for e in run.by_task[task_id]:
+            for e in unit["executions"]:
                 judged = run.judged.get(e["execution_id"], {})
                 writer.writerow(
                     {
@@ -642,6 +689,7 @@ def csv_text(run: Run) -> str:
                             "capability_label": task["capability_label"],
                             "task_id": task_id,
                             "task_name": task["name"],
+                            "configuration": unit["configuration"],
                             # A failed execution of a task with no valid analysis reads "(not analyzed)".
                             "error_type": run.error_type(e),
                             "failure_mode": judged.get("failure_mode", ""),
@@ -649,10 +697,10 @@ def csv_text(run: Run) -> str:
                             "weaknesses": "; ".join(judged.get("weaknesses", [])),
                             "what_changed": judged.get("what_changed", ""),
                             "improvement": judged.get("improvement", ""),
-                            # Only a valid analysis is a report to open; the rest read "(not analyzed)".
-                            "analysis_path": ra_common.analysis_path(run.index, task_id)
-                            if run.results.get(task_id, ("",))[0] == "valid"
-                            else "",
+                            # Only a valid analysis is a report to open: the summary comparing the
+                            # attempts, and this attempt's own file.
+                            "analysis_path": run.summary_path(unit_id) if run.valid(unit_id) else "",
+                            "attempt_path": ra_common.attempt_path(run.index, unit, e) if run.valid(unit_id) else "",
                             "observations": json.dumps(judged.get("observations", []), ensure_ascii=False),
                         }.items()
                     }
@@ -708,10 +756,10 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
     ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
     if ra_common.single_task(run.index):
         write_single_summary(run)
-    unanalyzed = [ra_common.analysis_path(run.index, t) for t, (s, _) in run.results.items() if s != "valid"]
+    unanalyzed = [run.summary_path(u) for u, (s, _) in run.results.items() if s != "valid"]
     problems = [
-        f"{ra_common.analysis_path(run.index, task_id)}: {state}" + (f" ({messages[0]})" if messages else "")
-        for task_id, (state, messages) in run.results.items()
+        f"{run.summary_path(unit_id)}: {state}" + (f" ({messages[0]})" if messages else "")
+        for unit_id, (state, messages) in run.results.items()
         if state != "valid" and not partial
     ]
     if not ra_common.single_task(run.index):

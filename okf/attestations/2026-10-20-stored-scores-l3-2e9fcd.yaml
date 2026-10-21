@@ -89,3 +89,10 @@
   status: pass
   method: "Wrote the sentences from migration 20261021_stored_leaderboard_reads (TRIGGERS, BOOKKEEPING_ERASE, _invalidate) and 20261019's INVALIDATE; test_an_empty_successful_projection_dirties_the_published_comparison failed before and passes after on a fresh database. Only the stored-outcomes sentences of the comparison paragraph were re-read."
   details: "score_refresh_state is a DELETE source that dirties without erasing."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T12:08:24Z"
+  kind: reread
+  status: pass
+  method: "Merging main (#1138) brought requeue_on_new_projection and the hashed PROJECTION_VERSION; rewrote the L3 sentences against score_projection.py after removing the per-row projection_version column. Read the two projector-versioning paragraphs only."
+  details: "The L3 columns fill through main's code-hash re-queue at start; no per-row version."

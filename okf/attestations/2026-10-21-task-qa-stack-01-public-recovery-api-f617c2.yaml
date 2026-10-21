@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:16:45Z"
+  kind: reread
+  status: pass
+  method: "Read recovery module exports and every workspace caller against the documented module boundary. Shared reads/mutation/error conversion and retained identity/lookup use explicit public names. Normalized AST comparison proves unchanged operations, branches and data structures; existing declared/current-legacy/deleted/stale-precondition recovery cases passed before. Unrelated workspace operations were not fully reread."
+  details: "Expose the existing shared recovery operations and retained identity as an intentional API; preserve source/workspace lock ownership, draft CAS and caller-owned transactions."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:16:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names Task QA through shared workspace/recovery sources. Searched its workspace synchronization and recovery/declaration references. Renaming internal shared operations does not change QA behavior; complete QA implementation and unrelated note sections were not reread."

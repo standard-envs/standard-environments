@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_SELECTED_RUNS = 100
 MAX_SELECTED_EXECUTION_IDENTITIES = 500
+MAX_EDITABLE_PROMPT_PATHS = 200
 
 
 class QaModel(BaseModel):
@@ -91,7 +92,12 @@ class QaContext(QaModel):
     group_ids: list[UUID] = Field(default_factory=list)
     job_ids: list[UUID] = Field(default_factory=list)
     analysis_ids: list[UUID] = Field(default_factory=list)
-    editable_paths: list[str] = Field(default_factory=list, max_length=200)
+    editable_paths: list[str] = Field(
+        default_factory=list, max_length=MAX_EDITABLE_PROMPT_PATHS
+    )
+    prompt_selection: list[str] | None = Field(
+        default=None, max_length=MAX_EDITABLE_PROMPT_PATHS
+    )
 
     selected_jobs: dict[UUID, list[UUID]] | None = None
     trial_ids: list[UUID] | None = None
@@ -121,6 +127,7 @@ class QaMessage(QaModel):
 
     request_id: UUID
     message: str = Field(min_length=1, max_length=64000)
+    intent: Literal["question", "refine"] = "question"
     context_revision: int = Field(ge=1)
 
 
