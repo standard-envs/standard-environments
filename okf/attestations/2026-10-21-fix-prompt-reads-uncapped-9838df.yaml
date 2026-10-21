@@ -117,3 +117,10 @@
   status: pass
   method: "PR 1148 review round 4: re-read the kept-tree and blob-copy sentences against prompt_discovery.keep_import_tree (keyed on the read and a manifest path, used by open_repo and task_qa_prompt_reads.prepare_prompt_inputs after its rollback) and repo_blobs.committed_blob; test_task_qa_keeps_the_import_tree_it_reads red then green; rest of note not re-read"
   details: "Task QA keeps the tree it fetched; concurrent cold reads may both fetch one blob"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:45:29Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 6: re-read the kept-tree and blob-copy sentence against repo_blobs.committed_blob (entries over MAX_FILE_BYTES stream from GitHub uncopied) and prompt_discovery._repo_read_input; rest of note not re-read"
+  details: "Blob copies are limited to files of at most 2 MiB; larger tree entries stream uncopied"
