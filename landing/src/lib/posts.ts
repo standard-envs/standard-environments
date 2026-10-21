@@ -1,4 +1,4 @@
-// The one place that decides which posts a build shows (R2, R4) and checks their registry names (R3).
+// The one place that decides which posts are public and which are drafts, and checks their registry names.
 import { getCollection, type CollectionEntry } from "astro:content";
 
 export type Entry = CollectionEntry<"articles"> | CollectionEntry<"notes">;
@@ -41,21 +41,33 @@ function toPost(entry: Entry): Post {
   return {
     kind,
     id: entry.id,
-    href: kind === "article" ? `/blog/${entry.id}/` : `/blog/notes/${entry.id}/`,
+    href: `${entry.data.status === "draft" ? "/blog/drafts" : "/blog"}${kind === "note" ? "/notes" : ""}/${entry.id}/`,
     entry,
     minutes: Math.max(1, Math.ceil(words / WORDS_PER_MINUTE)),
     updated: latest,
   };
 }
 
-/** Every post this build shows, newest first: drafts and published posts, plus hidden ones under `astro dev`. */
-export async function visiblePosts(): Promise<Post[]> {
+/** Every post, newest first, after checking its registry names. */
+async function allPosts(): Promise<Post[]> {
   const entries: Entry[] = [...(await getCollection("articles")), ...(await getCollection("notes"))];
   await checkReferences(entries);
-  return entries
-    .filter((e) => e.data.status !== "hidden" || import.meta.env.DEV)
-    .map(toPost)
-    .sort((a, b) => b.entry.data.published.getTime() - a.entry.data.published.getTime());
+  return entries.map(toPost).sort((a, b) => b.entry.data.published.getTime() - a.entry.data.published.getTime());
+}
+
+/** Published posts, newest first: everything the public blog, feed and sitemap list. */
+export async function visiblePosts(): Promise<Post[]> {
+  return (await allPosts()).filter((p) => p.entry.data.status === "published");
+}
+
+/** Whether anything is published: the public blog, its feed and every link to them exist only then. */
+export async function hasPublicBlog(): Promise<boolean> {
+  return (await visiblePosts()).length > 0;
+}
+
+/** Drafts, newest first, built only under /blog/drafts/, which the Worker serves to admins and devs. */
+export async function draftPosts(): Promise<Post[]> {
+  return (await allPosts()).filter((p) => p.entry.data.status === "draft");
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -70,10 +82,9 @@ export function isoDay(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Topic ids that get a page: those with a published post, or any visible post under `astro dev` (R12). */
+/** Topic ids that get a page: those `posts` (the published ones) name (R12). */
 export function topicsWithPages(posts: Post[]): Set<string> {
-  const listed = posts.filter((p) => p.entry.data.status === "published" || import.meta.env.DEV);
-  return new Set(listed.flatMap((p) => p.entry.data.topics.map((t) => t.id)));
+  return new Set(posts.flatMap((p) => p.entry.data.topics.map((t) => t.id)));
 }
 
 /** Up to three other posts sharing the most topics with `post`, newest first on ties (R10). */

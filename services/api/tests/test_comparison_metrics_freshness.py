@@ -14,7 +14,7 @@ from test_sync_reads import sync_enabled  # noqa: F401 -- shared replica identit
 from ge_api.db.tables import ComparisonSourceVersion, TrialCriterionResult
 from ge_api.services import comparison_reads
 from ge_api.services.comparison_reads import ComparisonSelection, comparison_document
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 
 pytestmark = pytest.mark.usefixtures("sync_enabled")
 
@@ -117,6 +117,7 @@ async def test_oversized_first_candidate_keeps_page_and_later_metrics(
     benchmark, task, _group, _job, _first_trial = await _seed(session)
     group = await _launch(session, benchmark, [task], [task])
     await _trial(session, group, task, model="model-b", reward=0.75)
+    await drain_score_queue(session)
     selection = ComparisonSelection(
         benchmark_id=benchmark.benchmark_id, candidate_ids=[]
     )

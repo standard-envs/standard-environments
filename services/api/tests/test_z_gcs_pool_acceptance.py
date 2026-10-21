@@ -54,9 +54,9 @@ pytestmark = pytest.mark.gcs
 
 #: What fifty 4-file members actually exercise at the real endpoint is the
 #: publisher's standalone-object TaskGroup -- 100 objects under the
-#: max_concurrency=16 bound. The per-task layered pool (bound 32) is never
-#: saturated here, because upload() walks tasks serially and each member holds
-#: only 4 files; a single ~64-file member would be needed to reach it.
+#: adapter's API-call bound (`http_pool_size`). The per-task layered pool
+#: (bound 32) is never saturated here, because upload() walks tasks serially
+#: and each member holds only 4 files; a ~64-file member would reach it.
 MEMBERS = 50
 
 ORG = "gcs-pool-acceptance"

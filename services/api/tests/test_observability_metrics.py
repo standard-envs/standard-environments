@@ -64,6 +64,10 @@ def test_turns_zero_missing_copied_context_and_no_message_bodies():
             "output_tokens": 0,
             "cached_tokens": None,
             "cost_usd": None,
+            "reasoning_tokens": None,
+            "cache_write_tokens": None,
+            "model": None,
+            "at": None,
         },
         {
             "turn": 2,
@@ -71,6 +75,10 @@ def test_turns_zero_missing_copied_context_and_no_message_bodies():
             "output_tokens": None,
             "cached_tokens": None,
             "cost_usd": None,
+            "reasoning_tokens": None,
+            "cache_write_tokens": None,
+            "model": None,
+            "at": None,
         },
     ]
     assert result["metrics"]["trace_cost_usd"]["value"] == 0.4

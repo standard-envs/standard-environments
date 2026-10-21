@@ -8,7 +8,8 @@ export default defineConfig({
   output: "static",
   // Tests build each fixture case with its own cache so content stores never mix.
   cacheDir: process.env.GE_ASTRO_CACHE ?? "./node_modules/.astro",
-  integrations: [mdx(), sitemap()],
+  // Drafts are built but private, so the sitemap leaves them out.
+  integrations: [mdx(), sitemap({ filter: (page) => !new URL(page).pathname.startsWith("/blog/drafts/") })],
   markdown: {
     shikiConfig: {
       themes: { light: "github-light", dark: "github-dark" },

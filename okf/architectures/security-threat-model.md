@@ -481,8 +481,9 @@ short for open Critical and High items.
 **TM-14/TM-15 — saved leaderboard group storage; owner: Platform.** The principal
 explicitly deferred an account-wide retained-byte quota on 2026-10-15; no such
 quota is authorized in this change; see [PR #985's storage discussion](https://github.com/davidbzyk/general-environments/pull/985#discussion_r4288964872).
-Group names use the existing 200-character benchmark limit, and serialized settings
-responses have an 8 MiB limit checked before commit. Aggregate retained group
+Group names use the existing 200-character benchmark limit. Settings and leaderboard
+responses have no size limit since stored scores L3; reads stay paged, aggregate in SQL
+and run under a per-principal admission slot and deadline. Aggregate retained group
 storage across an account's benchmarks remains globally uncapped; an account-wide
 quota remains a deferred follow-up, not an implemented control.
 

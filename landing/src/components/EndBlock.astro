@@ -1,5 +1,8 @@
 ---
-/** Next steps at the end of every post: contact, the workflow service, sign in and RSS (R22). */
+/** Next steps at the end of every post: contact, the workflow service, sign in and, once anything is published, RSS (R22). */
+import { hasPublicBlog } from "../lib/posts";
+
+const hasFeed = await hasPublicBlog();
 ---
 <aside class="endBlock" aria-labelledby="end-heading">
   <h2 id="end-heading">Work with General Environments</h2>
@@ -8,6 +11,6 @@
     <li><a class="primary" href="/contact/">Get in touch</a></li>
     <li><a href="/#workflow">Built for your workflow</a></li>
     <li><a href="https://dev.general-environments.ai/auth/sign-in">Developer sign in</a></li>
-    <li><a href="/blog/rss.xml">Follow by RSS</a></li>
+    {hasFeed && <li><a href="/blog/rss.xml">Follow by RSS</a></li>}
   </ul>
 </aside>

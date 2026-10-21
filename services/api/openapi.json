@@ -2895,6 +2895,18 @@
             "title": "Revisions",
             "type": "array"
           },
+          "scores_stale": {
+            "default": false,
+            "description": "A member task's last score update failed.",
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "description": "A member task's scores are still being stored.",
+            "title": "Scores Updating",
+            "type": "boolean"
+          },
           "source_unavailable": {
             "default": false,
             "title": "Source Unavailable",
@@ -6686,6 +6698,18 @@
             "title": "Offset",
             "type": "integer"
           },
+          "scores_stale": {
+            "default": false,
+            "description": "A round task's last score update failed.",
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "description": "A round task's scores are still being stored.",
+            "title": "Scores Updating",
+            "type": "boolean"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -7367,6 +7391,18 @@
           "offset": {
             "title": "Offset",
             "type": "integer"
+          },
+          "scores_stale": {
+            "default": false,
+            "description": "A dataset task's last score update failed.",
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "description": "A dataset task's scores are still being stored.",
+            "title": "Scores Updating",
+            "type": "boolean"
           },
           "task_count": {
             "minimum": 0.0,
@@ -25004,11 +25040,27 @@
             "title": "Inner Tools",
             "type": "object"
           },
+          "mcp_servers": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Mcp Servers",
+            "type": "object"
+          },
           "metrics": {
             "additionalProperties": {
               "$ref": "#/components/schemas/TraceMeasurementRead"
             },
             "title": "Metrics",
+            "type": "object"
+          },
+          "models": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Models",
             "type": "object"
           },
           "shell_classes": {
@@ -25019,11 +25071,27 @@
             "title": "Shell Classes",
             "type": "object"
           },
+          "skills": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Skills",
+            "type": "object"
+          },
           "step_metrics": {
             "additionalProperties": {
               "$ref": "#/components/schemas/TraceStepMetricsRead"
             },
             "title": "Step Metrics",
+            "type": "object"
+          },
+          "stop_reasons": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Stop Reasons",
             "type": "object"
           },
           "tools": {
@@ -25090,6 +25158,29 @@
       "TraceTurnRead": {
         "description": "Recorded numeric usage for one agent turn; missing measurements stay null.",
         "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "cache_write_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Write Tokens"
+          },
           "cached_tokens": {
             "anyOf": [
               {
@@ -25126,6 +25217,17 @@
             ],
             "title": "Input Tokens"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "output_tokens": {
             "anyOf": [
               {
@@ -25137,6 +25239,18 @@
               }
             ],
             "title": "Output Tokens"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
           },
           "turn": {
             "minimum": 1.0,
@@ -29511,6 +29625,39 @@
         ]
       }
     },
+    "/blog/draft-access": {
+      "post": {
+        "description": "Give an admin or dev, by session or API key, a twelve-hour draft token.",
+        "operationId": "draftAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "title": "Response Draftaccess",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Draft Access",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
     "/bundles": {
       "post": {
         "description": "Store a bundle file by file and index it under Harbor's per-file digest; a file\nthat looks like a credential refuses it unless an `allow` glob names its path.",
@@ -30492,7 +30639,7 @@
             "description": "A field names a value the benchmark cannot hold"
           },
           "503": {
-            "description": "Leaderboard query deadline or capacity exceeded"
+            "description": "Leaderboard query deadline exceeded"
           }
         },
         "summary": "Read Benchmark Leaderboard",
@@ -30749,7 +30896,7 @@
             "description": "A field names a value the benchmark cannot hold"
           },
           "503": {
-            "description": "Leaderboard settings deadline or capacity exceeded"
+            "description": "Leaderboard settings deadline exceeded"
           }
         },
         "summary": "Read Leaderboard Settings",
@@ -30803,7 +30950,7 @@
             "description": "A field names a value the benchmark cannot hold"
           },
           "503": {
-            "description": "Leaderboard settings deadline or capacity exceeded"
+            "description": "Leaderboard settings deadline exceeded"
           }
         },
         "summary": "Update Leaderboard Settings",

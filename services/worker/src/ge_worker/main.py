@@ -272,16 +272,16 @@ async def serve(settings: WorkerSettings) -> None:
                 else None
             )
 
-            async def score_after_refresh() -> None:
-                """Drain scores once the start-up refresh has queued its families, so
-                each family re-projects once rather than once per refreshed trace."""
-                if trace_refresh is not None:
-                    with contextlib.suppress(Exception):
-                        await asyncio.shield(trace_refresh)
-                await run_score_projection(sessionmaker, stop)
-
+            # The projector queues families first, then drains once the start-up
+            # refresh has queued its own, so each family re-projects once.
             score_projection = (
-                asyncio.create_task(score_after_refresh())
+                asyncio.create_task(
+                    run_score_projection(
+                        sessionmaker,
+                        stop,
+                        after=asyncio.shield(trace_refresh) if trace_refresh else None,
+                    )
+                )
                 if "control" in queues
                 else None
             )

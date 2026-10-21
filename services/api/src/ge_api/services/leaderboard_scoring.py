@@ -1,16 +1,22 @@
 """Shared private leaderboard scoring over proven, eligible attempts."""
 
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
 from math import fsum
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
+
 # Harbor is commit-pinned; adapter tests exercise these estimators before upgrades.
 from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import BenchmarkLeaderboardEvidence, BenchmarkLeaderboardRow
-from ge_api.services.leaderboard_usage import aggregate_usage, elapsed
+from ge_api.services.leaderboard_usage import aggregate_usage
 from ge_api.services.run_groups import canonical_run_group_digest
 
 
@@ -38,75 +44,221 @@ def binary_pass_at_k(
     }
 
 
-def aggregate_configuration(
-    rows: list[dict[str, Any]],
-    members: dict[str, str],
+@dataclass(frozen=True, slots=True)
+class ScoredConfiguration:
+    """One configuration's rounds as SQL counted them, with its kept samples in
+    member-task order and round order, each marked included or not."""
+
+    rounds: int
+    covered_tasks: int
+    next_round_covered_tasks: int
+    mean_score: float | None
+    successes: dict[str, int]
+    judges: list[tuple[Any, int]]
+    samples: list[dict[str, Any]]
+
+
+async def score_samples(
+    session: AsyncSession, samples: sa.CTE, task_keys: Sequence[str]
+) -> dict[str, ScoredConfiguration]:
+    """Balanced complete rounds per `config_key` over `samples` (config_key, task_key,
+    sample_rank, match_order, root_trial_id, reward, judge, plus evidence columns)."""
+    keys = sa.literal(list(task_keys), ARRAY(sa.Text))
+    sample_order = (samples.c.sample_rank, samples.c.match_order)
+    ranked = sa.select(
+        samples,
+        sa.func.row_number()
+        .over(
+            partition_by=(samples.c.config_key, samples.c.root_trial_id),
+            order_by=sample_order,
+        )
+        .label("root_rank"),
+    ).cte("leaderboard_ranked_samples")
+    # One sample per run root and configuration: its earliest, as Harbor rounds it.
+    kept = sa.select(ranked).where(ranked.c.root_rank == 1).cte("leaderboard_kept")
+    indexed = sa.select(
+        kept,
+        sa.func.row_number()
+        .over(
+            partition_by=(kept.c.config_key, kept.c.task_key),
+            order_by=(kept.c.sample_rank, kept.c.match_order),
+        )
+        .label("sample_round"),
+        sa.func.count()
+        .over(partition_by=(kept.c.config_key, kept.c.task_key))
+        .label("task_samples"),
+    ).cte("leaderboard_indexed")
+    per_task = (
+        sa.select(indexed.c.config_key, indexed.c.task_key, indexed.c.task_samples)
+        .distinct()
+        .cte("leaderboard_task_samples")
+    )
+    per_config = (
+        sa.select(
+            per_task.c.config_key,
+            sa.case(
+                (
+                    sa.func.count() == len(task_keys),
+                    sa.func.min(per_task.c.task_samples),
+                ),
+                else_=0,
+            ).label("rounds"),
+            sa.func.count().label("covered_tasks"),
+        )
+        .group_by(per_task.c.config_key)
+        .cte("leaderboard_rounds")
+    )
+    next_round = (
+        sa.select(
+            per_task.c.config_key,
+            sa.func.count()
+            .filter(per_task.c.task_samples > per_config.c.rounds)
+            .label("next_round_covered_tasks"),
+        )
+        .join(per_config, per_config.c.config_key == per_task.c.config_key)
+        .group_by(per_task.c.config_key)
+        .cte("leaderboard_next_round")
+    )
+    included = indexed.c.sample_round <= per_config.c.rounds
+    full_marks = sa.and_(included, indexed.c.reward >= 1)
+    # Review finding (unbounded samples, PR 1140) stands as decided: no row, byte or
+    # response cap without a recorded incident (PR body "Rules this sets for users").
+    # Every sample feeds pass@k and evidence; each read holds a per-principal admission
+    # slot under DEADLINE_SECONDS.
+    rows = (
+        await session.execute(
+            sa.select(
+                indexed,
+                per_config.c.rounds,
+                per_config.c.covered_tasks,
+                next_round.c.next_round_covered_tasks,
+                included.label("included"),
+                sa.func.avg(sa.case((included, indexed.c.reward)))
+                .over(partition_by=indexed.c.config_key)
+                .label("mean_score"),
+                sa.func.count()
+                .filter(full_marks)
+                .over(partition_by=(indexed.c.config_key, indexed.c.task_key))
+                .label("task_successes"),
+            )
+            .join(per_config, per_config.c.config_key == indexed.c.config_key)
+            .join(next_round, next_round.c.config_key == indexed.c.config_key)
+            .order_by(
+                indexed.c.config_key,
+                sa.func.array_position(keys, indexed.c.task_key),
+                indexed.c.sample_round,
+            )
+        )
+    ).all()
+    # The judges of the included samples, or of every sample when no round completed.
+    judged = sa.union_all(
+        sa.select(indexed.c.config_key, indexed.c.judge)
+        .join(per_config, per_config.c.config_key == indexed.c.config_key)
+        .where(per_config.c.rounds > 0, included),
+        sa.select(ranked.c.config_key, ranked.c.judge)
+        .join(per_config, per_config.c.config_key == ranked.c.config_key)
+        .where(per_config.c.rounds == 0),
+    ).subquery("leaderboard_judged")
+    # Review finding (PR 1140, a projection between the two reads raises KeyError) is
+    # invalid: `judges` is a defaultdict, so a dropped key reads as no judges, and the
+    # status read first already marks that read "updating" until the next poll.
+    judges: dict[str, list[tuple[Any, int]]] = defaultdict(list)
+    for config_key, judge, count in await session.execute(
+        sa.select(judged.c.config_key, judged.c.judge, sa.func.count()).group_by(
+            judged.c.config_key, judged.c.judge
+        )
+    ):
+        judges[config_key].append((judge, int(count)))
+    scored: dict[str, ScoredConfiguration] = {}
+    for row in rows:
+        data = dict(row._mapping)
+        key = data["config_key"]
+        if key not in scored:
+            scored[key] = ScoredConfiguration(
+                rounds=int(data["rounds"]),
+                covered_tasks=int(data["covered_tasks"]),
+                next_round_covered_tasks=int(data["next_round_covered_tasks"]),
+                mean_score=data["mean_score"],
+                successes={},
+                judges=judges[key],
+                samples=[],
+            )
+        scored[key].successes[data["task_key"]] = int(data["task_successes"])
+        scored[key].samples.append(data)
+    return scored
+
+
+def leaderboard_row(
+    configuration_id: str,
+    scored: ScoredConfiguration,
+    task_keys: Sequence[str],
     *,
     include_pass_at_1: bool = False,
 ) -> BenchmarkLeaderboardRow:
-    """Select balanced complete rounds and delegate binary pass@k to Harbor."""
-    samples: dict[str, list[dict[str, Any]]] = {task: [] for task in members}
-    ordered = sorted(rows, key=lambda row: row["sample_rank"])
-    seen: set[UUID] = set()
-    for row in ordered:
-        if row["root_trial_id"] not in seen:
-            samples[str(row["task_id"])].append(row)
-            seen.add(row["root_trial_id"])
-    rounds = min((len(task) for task in samples.values()), default=0)
-    selected = [r for task in samples.values() for r in task[:rounds]]
-    judges = Counter(
-        canonical_run_group_digest(r["judge"]) for r in selected or ordered
-    )
-    documents = {
-        canonical_run_group_digest(r["judge"]): r["judge"] for r in selected or ordered
-    }
-    configuration = public_configuration(
-        rows[0]["config"],
-        [
-            {"judge": documents[key], "trial_count": count}
-            for key, count in sorted(judges.items())
-        ],
-    )
-    evidence = [
-        BenchmarkLeaderboardEvidence(
-            task_id=row.get("executed_task_id", UUID(task_id)),
-            task_digest=row["task_digest"],
-            configuration_id=row.get("original_config_digest", row["config_digest"]),
-            task_version=row.get("task_version") or None,
-            task_name=row["task_name"],
-            trial_id=row["trial_id"],
-            job_id=row["job_id"],
-            group_id=UUID(row["round_pool"]),
-            round_number=index + 1,
-            score=float(row["reward"]),
-            included=index < rounds,
-            completion_seconds=elapsed(
-                row.get("source_started_at"), row.get("source_finished_at")
-            ),
-        )
-        for task_id, task in samples.items()
-        for index, row in enumerate(task)
-    ]
+    """Present SQL-counted rounds as one row; Harbor's estimator supplies pass@k."""
+    counts: Counter[str] = Counter()
+    documents: dict[str, Any] = {}
+    for judge, count in scored.judges:
+        key = canonical_run_group_digest(judge)
+        counts[key] += count
+        documents[key] = judge
+    rounds = scored.rounds
+    included = [row for row in scored.samples if row["included"]]
     return BenchmarkLeaderboardRow(
-        configuration_id=rows[0]["config_digest"],
-        configuration=configuration,
-        mean_score=fsum(float(row["reward"]) for row in selected) / len(selected)
-        if selected
-        else None,
+        configuration_id=configuration_id,
+        configuration=public_configuration(
+            scored.samples[0]["config"],
+            [
+                {"judge": documents[key], "trial_count": count}
+                for key, count in sorted(counts.items())
+            ],
+        ),
+        mean_score=scored.mean_score,
         completed_rounds=rounds,
-        covered_tasks=sum(bool(task) for task in samples.values()),
-        task_count=len(members),
-        next_round_covered_tasks=sum(len(task) > rounds for task in samples.values()),
+        covered_tasks=scored.covered_tasks,
+        task_count=len(task_keys),
+        next_round_covered_tasks=scored.next_round_covered_tasks,
         pass_at_k=binary_pass_at_k(
             [
-                [float(r["reward"]) >= 1 for r in task[:rounds]]
-                for task in samples.values()
+                [True] * scored.successes.get(task, 0)
+                + [False] * (rounds - scored.successes.get(task, 0))
+                for task in task_keys
             ],
             include_pass_at_1=include_pass_at_1,
         ),
-        evidence=evidence,
-        usage=aggregate_usage(selected, rounds),
+        evidence=[
+            BenchmarkLeaderboardEvidence(
+                task_id=row["executed_task_id"],
+                task_digest=row["task_digest"],
+                configuration_id=row.get("original_config_digest")
+                or row["config_digest"],
+                # A comparison reports the version each attempt ran; a private
+                # leaderboard's scope numbers every version as one.
+                task_version=row.get("executed_version", row.get("task_version"))
+                or None,
+                task_name=row["task_name"],
+                trial_id=row["trial_id"],
+                job_id=row["job_id"],
+                group_id=UUID(row["round_pool"]),
+                round_number=row["sample_round"],
+                score=float(row["reward"]),
+                included=row["included"],
+                completion_seconds=None,
+            )
+            for row in scored.samples
+        ],
+        # Page rows get stored usage in `populate_usage`; others carry the counts.
+        usage=aggregate_usage([{} for _ in included], rounds),
     )
+
+
+def sample_roots(scored: dict[str, ScoredConfiguration]) -> dict[UUID, UUID]:
+    """Each scored sample's trial mapped to its run's root, for `populate_usage`."""
+    return {
+        row["trial_id"]: row["root_trial_id"]
+        for configuration in scored.values()
+        for row in configuration.samples
+    }
 
 
 def rank_rows(rows: list[BenchmarkLeaderboardRow]) -> list[BenchmarkLeaderboardRow]:

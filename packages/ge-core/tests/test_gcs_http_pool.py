@@ -8,6 +8,7 @@ from google.auth.credentials import AnonymousCredentials
 
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.gcp_batch.objects import GcsNamedObjectStore
+from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 
 
 @pytest.mark.parametrize("store_type", [GcsStorage, GcsNamedObjectStore])
@@ -27,7 +28,7 @@ def test_native_storage_retains_a_32_connection_burst(store_type, monkeypatch, c
             for connection in connections:
                 pool._put_conn(connection)
         assert "Connection pool is full" not in caplog.text
-        assert pool.pool.maxsize == 100
+        assert pool.pool.maxsize == DEFAULT_HTTP_POOL_SIZE
     finally:
         store._client.close()
 

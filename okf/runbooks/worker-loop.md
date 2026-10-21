@@ -1130,8 +1130,22 @@ deploy fills the tables (measured read-only on Cloud SQL: 21 families, 695 trial
 `ge-ingest score-projection-check [--family ORG/NAME]` compares every stored field with
 a fresh projection and skips families still queued; it exits 1 on any difference or any
 skipped family, so a reader switch waits until the queue has drained. A `--family` that
-names no task is refused with exit 2 rather than reported clean. No page
-reads these tables yet; readers move to them in later layers, each after a clean check.
+names no task is refused with exit 2 rather than reported clean. The runs table, every
+leaderboard and the `round-registry` sweep read these tables; the sweep stays a sweep
+because round membership also turns on visibility inputs (task publicity, `owner_only`,
+drafts, skill2env approval) that queue no family. The 2026-10-21 migration added
+`ungraded` and `usage`, and queues nothing itself: an old worker still running between
+Migrate and Deploy would drain such a queue with its old projection. The new projector's
+`projection_version()` hash differs (next paragraph), so `requeue_on_new_projection`
+re-queues every family when it starts and the columns fill then. The same change reads each
+retry root job's first finish once per job instead of once per trial. A 5,000-trial job's
+projection test went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600
+joined rows to 40. The family read turns off nested loops for its own two statements
+(`enable_nestloop`, restored after): its lineage CTEs have no index, and when the
+statistics still say a table is near empty (a big new family before autovacuum analyzes)
+the planner nested those CTE scans and the 5,000-trial projection never finished. Under
+those statistics the runs-page 5,000-trial test now passes in 3.2 s, and
+`test_a_large_new_family_projects_under_stale_planner_statistics` (setup included) in 18 s.
 
 The same pass writes `trial_metric_values` (2026-10-20, one row per trial and metric
 key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.
@@ -1145,9 +1159,13 @@ prints `unknown_tool harness=… name=… trials=N` for every tool name in a sto
 the listing is a data gap and does not change the exit code. The migration does not
 seed the queue: it runs before the deploy replaces the worker, so the old worker would
 drain the seed without writing values. Instead `projection_versions` records
-`PROJECTION_VERSION`, a hash of `score_projection.py`, `metric_registry.py` and
-`trace_tool_metrics.py`; when the control worker's projector starts with a different
-hash it re-queues every run family once (`requeue_on_new_projection`) and records its
+`projection_version()`, a hash of `projection_sources()`: `score_projection.py` and every
+`ge_api` or `ge_core` module it imports, followed through their imports (PR 1140; it was a
+fixed list that missed `leaderboard_usage.py`, `agent_receipts.py` and ge_core's
+`trajectory_metrics.py`, which shape stored usage). Parsing those ~300 files takes about
+half a second, so both are cached functions the projector and the check call, not
+import-time constants. Over-including only costs one extra re-projection. When the control worker's
+projector starts with a different hash it re-queues every run family once (`requeue_on_new_projection`) and records its
 own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
 after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
 control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
@@ -1155,8 +1173,9 @@ saved trace that is stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a
 that never saved is left to cold reads and the backfill CLI) through the same
 saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
 and the score projector starts draining only after that pass, so each family re-projects
-once. `PROJECTION_VERSION` also hashes `trace_metrics.py`, whose freshness rules decide
-which traces count.
+once. The projector queues its version re-queue before it waits on that pass, so pages
+read "updating" through it instead of showing new columns' defaults as current (PR 1140). `trace_metrics.py`, whose freshness rules decide which traces count, is among
+those sources.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family
@@ -1165,6 +1184,54 @@ gateway usage counts as one trial's own. An agent with no `TOOL_CLASSES` rows st
 tool-class shares, and a shell call counts as a read or search only when every program
 in it only reads or searches and nothing redirects into a file (`shell_classes` in the
 trace projection).
+
+Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts it used
+to drop. Each one's source is a data row, so the next harness is a row:
+
+- **`skills` and `mcp_servers`, by name.** These come from one argument of a dispatcher
+  (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, Antigravity `call_mcp_tool.ServerName`,
+  Grok Build's `use_tool.tool_name` and Hermes's `tool_call.name`, each read through
+  its MCP naming),
+  from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose,
+  Grok Build and Cline `server__tool`), or from a shell line that prints
+  `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or a print-only
+  `sed -n`; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
+  neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
+  name longer than the key limit is shortened (`label_key`) and never refuses the
+  projection.
+- **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
+  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`, and the MCP `isError`
+  that Cline and OpenHands put last in a result's JSON content, read from the tail without
+  decoding the body); a JSON-string
+  `observation` is decoded first, within the combiner's structure budget
+  (`MAX_TRAJECTORY_STRUCTURE`), and one over it refuses the projection. Results are read
+  only for a harness with a `RESULT_ERROR_FIELDS` row, and a call whose result never
+  arrived counts as eligible but unrecorded, so the count is not complete. Claude Code leaves
+  the flag off successful Read, Write and Skill results, so every one of its results
+  counts as recorded. The native-transcript fallback (`IncrementalClaudeCodeProjector`)
+  writes the same flag from each tool_result's `is_error`, and marks the placeholder
+  it writes for a call whose result never arrived (`tool_result_missing`), which counts
+  as unrecorded. An Antigravity result
+  without a status is unrecorded, and `covered` counts only results that have one.
+- **`reasoning_tokens` and `cache_write_tokens`.** A sealed total in
+  `final_metrics.extra` wins (`FINAL_TOKEN_EXTRAS`: Grok Build, mini-swe-agent and
+  Codex's `reasoning_output_tokens`), summed
+  over a multi-step trial's source trajectories when every one sealed it;
+  otherwise the turns' `metrics.extra` paths are summed (`STEP_TOKEN_EXTRAS`, including
+  Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`).
+- **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
+  also carries its `model` and timestamp (`at`). A turn naming no model takes the
+  trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete
+  only when every turn recorded a stop reason or a model.
+
+No other argument text is kept. Codex and OpenCode MCP calls stay unattributed: Codex's
+tool names carry no server, and OpenCode joins server and tool with a single `_`.
+In a sample of 8 prod traces per harness, Codex recorded no tool failure (all 4,899
+calls had status `completed`), Grok Build had no per-turn tokens or timestamps, and no
+harness filled `agent.tool_definitions`. The
+registry turns these into `tool_errors`, `tool_error_rate`, `truncated_turns`,
+`reasoning_tokens`, `cache_write_tokens`, `skill_calls`, `skills_used`, `mcp_calls`,
+`mcp_servers_used` and `models_used`.
 
 
 ## Stall watchdog (2026-10-18)

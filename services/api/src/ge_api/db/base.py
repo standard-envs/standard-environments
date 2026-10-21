@@ -22,8 +22,10 @@ as a row that Pydantic accepts and Postgres rejects.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -64,6 +66,11 @@ def digest_check(column: str) -> sa.CheckConstraint:
         f"{column} IS NULL OR {column} ~ '{PG_DIGEST_REGEX}'",
         name=f"{column}_format",
     )
+
+
+def uuid_array(ids: Iterable[UUID]) -> sa.BindParameter[list[UUID]]:
+    """One array bind for any number of ids (asyncpg binds at most 32767 parameters)."""
+    return sa.literal(list(ids), sa.ARRAY(sa.Uuid))
 
 
 def created_at() -> Mapped[datetime]:

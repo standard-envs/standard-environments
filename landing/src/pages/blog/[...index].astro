@@ -7,12 +7,12 @@ import NoteItem from "../../components/NoteItem.astro";
 import PostCard from "../../components/PostCard.astro";
 import PostMeta from "../../components/PostMeta.astro";
 import Base from "../../layouts/Base.astro";
-import { topicsWithPages, visiblePosts } from "../../lib/posts";
+import { hasPublicBlog, topicsWithPages, visiblePosts } from "../../lib/posts";
 import "../../styles/blog.css";
 
 /** Emits /blog/ when there is something to show, and nothing otherwise. */
 export async function getStaticPaths() {
-  return (await visiblePosts()).length > 0 ? [{ params: { index: undefined } }] : [];
+  return (await hasPublicBlog()) ? [{ params: { index: undefined } }] : [];
 }
 
 const posts = await visiblePosts();

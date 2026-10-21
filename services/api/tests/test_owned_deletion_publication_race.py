@@ -28,6 +28,7 @@ from ge_api.services import owned_run_deletion as deletion
 from ge_api.services.bundles import index_prepared_bundle
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.testing import drain_score_queue
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Role
@@ -127,6 +128,7 @@ async def _assert_publication(run, retained):
         assert (reward is not None) == retained
         if retained:
             assert reward.value == 0.75
+        await drain_score_queue(session)
         board = await dataset_leaderboard(
             session,
             None,

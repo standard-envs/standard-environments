@@ -1,4 +1,5 @@
 // Index, topic pages, feed, article and lab-note pages, built from fixture content.
+// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
@@ -31,18 +32,17 @@ describe("theme and header", () => {
 describe("index, topics and feed", () => {
   const mixed = buildSite("index-mixed", "mixed");
 
-  test("a topic used only by a hidden post, or only by a draft, gets no page or link", () => {
+  test("a topic used only by drafts gets no page or link", () => {
     assert.equal(mixed.status, 0, mixed.log);
     assert.equal(readBuilt(mixed.out, "blog/topics/harnesses/index.html"), null);
     assert.doesNotMatch(readBuilt(mixed.out, "blog/index.html"), /\/blog\/topics\/harnesses\//);
     const draftOnly = buildSite("index-draft-only", "draft-only");
     assert.equal(readBuilt(draftOnly.out, "blog/topics/evaluations/index.html"), null);
-    assert.doesNotMatch(readBuilt(draftOnly.out, "blog/index.html"), /\/blog\/topics\//);
   });
 
   test("the lead article does not appear a second time in the index", () => {
     const html = readBuilt(mixed.out, "blog/index.html");
-    assert.equal(count(html, 'href="/blog/draft-post/"'), 1);
+    assert.equal(count(html, 'href="/blog/lead-post/"'), 1);
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
   });
 
@@ -144,6 +144,21 @@ describe("article and lab note pages", () => {
   });
 });
 
+describe("a series with a published first part and draft later parts", () => {
+  const site = buildSite("draft-series", "draft-series");
+
+  test("a draft part links its published and draft neighbours", () => {
+    assert.equal(site.status, 0, site.log);
+    const html = readBuilt(site.out, "blog/drafts/part-two/index.html");
+    assert.match(html, /href="\/blog\/part-one\/" rel="prev"/);
+    assert.match(html, /href="\/blog\/drafts\/part-three\/" rel="next"/);
+  });
+
+  test("the published part links no draft", () => {
+    assert.doesNotMatch(readBuilt(site.out, "blog/part-one/index.html"), /\/blog\/drafts\//);
+  });
+});
+
 describe("a lab note newer than every article, in a series with one", () => {
   const site = buildSite("newest-note", "newest-note");
 
@@ -173,17 +188,17 @@ describe("a lab note newer than every article, in a series with one", () => {
 describe("the first article", () => {
   const site = buildSite("real-article");
 
-  test("is served as a public draft, listed on the index and in the feed, and turns on the Blog link", () => {
+  test("is a private draft: built under /blog/drafts/, absent from the public site", () => {
     assert.equal(site.status, 0, site.log);
-    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     assert.match(page, /Draft, in progress/);
-    assert.match(readBuilt(site.out, "blog/index.html"), /href="\/blog\/evaluation-refinement-loops\/"/);
-    assert.match(readBuilt(site.out, "blog/rss.xml"), /evaluation-refinement-loops/);
-    assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
+    assert.equal(readBuilt(site.out, "blog/evaluation-refinement-loops/index.html"), null);
+    assert.equal(readBuilt(site.out, "blog/rss.xml"), null);
+    assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
   test("keeps its section headings, its tables and its three charts", () => {
-    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Running and evaluating: which model is worth it?", "Round 2: on the platform", "The loop", "Reproduce it", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
@@ -193,7 +208,7 @@ describe("the first article", () => {
   });
 
   test("chart values round half up, matching the article's tables", () => {
-    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     const judge = page.slice(page.indexOf("The judge rates two of the six"));
     assert.equal(count(judge.slice(0, 4000), '<span class="rowValue"[^>]*>0.43</span>'), 2);
     assert.match(judge.slice(0, 4000), /<span class="rowValue"[^>]*>0.18<\/span>/);

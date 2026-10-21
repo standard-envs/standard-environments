@@ -3546,6 +3546,12 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     unattributed_failures: list[CustomBenchmarkUnattributedFailuresRead] = Field(
         default_factory=list
     )
+    scores_updating: bool = Field(
+        default=False, description="A round task's scores are still being stored."
+    )
+    scores_stale: bool = Field(
+        default=False, description="A round task's last score update failed."
+    )
 
 
 class LeaderboardComparisonGroup(BaseModel):
@@ -3757,6 +3763,12 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     unresolved_group_ids: list[UUID]
     ignore_task_versions: bool = False
     source_unavailable: bool = False
+    scores_updating: bool = Field(
+        default=False, description="A member task's scores are still being stored."
+    )
+    scores_stale: bool = Field(
+        default=False, description="A member task's last score update failed."
+    )
 
 
 class CompletedRoundMemberRead(BaseModel):
@@ -3849,6 +3861,12 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     nearest_incomplete_round: DatasetLeaderboardProgressRead | None = None
     incomplete_round_total: int = Field(default=0, ge=0)
     incomplete_round_offset: int = Field(default=0, ge=0)
+    scores_updating: bool = Field(
+        default=False, description="A dataset task's scores are still being stored."
+    )
+    scores_stale: bool = Field(
+        default=False, description="A dataset task's last score update failed."
+    )
 
 
 class SelfHostedReasoningRead(BaseModel):
@@ -4583,6 +4601,12 @@ class TraceTurnRead(BaseModel):
     output_tokens: float | None = Field(ge=0, allow_inf_nan=False)
     cached_tokens: float | None = Field(ge=0, allow_inf_nan=False)
     cost_usd: float | None = Field(ge=0, allow_inf_nan=False)
+    reasoning_tokens: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    cache_write_tokens: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    #: The turn's own model, which can differ from the trajectory's.
+    model: str | None = None
+    #: The turn's recorded ATIF timestamp, as the trace wrote it.
+    at: str | None = None
 
 
 class TraceMetadataRead(BaseModel):
@@ -4623,6 +4647,13 @@ class TraceProjectionRead(BaseModel):
     #: Shell calls that only read or search, as "read" and "search" counts.
     shell_classes: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     step_metrics: dict[str, TraceStepMetricsRead] = Field(default_factory=dict)
+    #: Calls by the skill or MCP server they invoked, named by dispatcher argument,
+    #: MCP tool name or a shell read of a skill's SKILL.md.
+    skills: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    mcp_servers: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    #: Agent turns by recorded stop reason and by the model that ran them.
+    stop_reasons: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    models: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
 
 
 class ObservabilityTrialSetWrite(BaseModel):

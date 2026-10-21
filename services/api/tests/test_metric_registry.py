@@ -1,6 +1,7 @@
 """One trial's stored facts become per-metric values; trace documents come from
 `compact_trajectory`, the writer of `trial_metric_projections.document`."""
 
+import json
 from typing import Any
 
 import pytest
@@ -516,29 +517,43 @@ def test_the_projection_version_covers_the_trace_projection_rules():
     """`current_projection` and `revision_of` decide which traces count, and the
     gateway payload key decides gateway usage, so both move the re-queue version."""
     import hashlib
-    from pathlib import Path
 
-    from ge_api.services import (
-        metric_registry,
-        score_projection,
-        trace_metrics,
-        trace_tool_metrics,
-    )
+    from ge_api.services import score_projection
     from ge_api.services.results import GATEWAY_USAGE_KEY
 
+    sources = score_projection.projection_sources()
+    assert {"score_projection.py", "metric_registry.py", "trace_metrics.py"} <= {
+        path.name for path in sources
+    }
+    assert {"trace_tool_metrics.py", "results.py"} <= {path.name for path in sources}
     expected = hashlib.sha256(
-        b"".join(
-            Path(m.__file__).read_bytes()
-            for m in (
-                score_projection,
-                metric_registry,
-                trace_tool_metrics,
-                trace_metrics,
-            )
-        )
-        + GATEWAY_USAGE_KEY.encode()
+        b"".join(path.read_bytes() for path in sources) + GATEWAY_USAGE_KEY.encode()
     ).hexdigest()[:16]
-    assert expected == score_projection.PROJECTION_VERSION
+    assert expected == score_projection.projection_version()
+
+
+def test_the_projection_version_covers_every_module_the_projector_reads():
+    """Stored usage and eligibility come from helpers the projector imports, some
+    only through another helper, so each of them moves the re-queue version."""
+    from ge_api.services import score_projection
+
+    names = {path.name for path in score_projection.projection_sources()}
+    assert {
+        "dataset_leaderboard.py",
+        "leaderboard_usage.py",
+        "agent_receipts.py",
+        "trial_policy.py",
+    } <= names
+
+
+def test_the_projection_version_covers_ge_core_modules_the_projector_reads():
+    """`RETAINED_METRICS_KEY` and `MAX_METRIC_COUNT` live in ge_core, so a change there
+    moves the re-queue version like a service change does."""
+    from ge_api.services import score_projection
+    from ge_core.harbor import trajectory_metrics
+
+    sources = set(score_projection.projection_sources())
+    assert __import__("pathlib").Path(trajectory_metrics.__file__) in sources
 
 
 @pytest.mark.parametrize(
@@ -581,3 +596,714 @@ def test_write_flags_count_only_for_the_program_that_writes(command, share):
     trace = _trace("claude-code", ("Bash", {"command": command}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values[share] == (1.0, True)
+
+
+def _steps_trace(agent: str, *steps: dict[str, Any]) -> dict[str, Any]:
+    """The projection of agent steps shaped as the prod survey of 2026-10-21 found."""
+    return compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": agent},
+            "steps": [
+                {"step_id": i + 1, "source": "agent", "llm_call_count": 1, **step}
+                for i, step in enumerate(steps)
+            ],
+        }
+    )
+
+
+def _call(name: str, args: dict[str, Any], **result_extra: Any) -> dict[str, Any]:
+    """One step with one tool call and, when given, its observation result extra."""
+    step: dict[str, Any] = {
+        "tool_calls": [
+            {"tool_call_id": f"c-{name}", "function_name": name, "arguments": args}
+        ]
+    }
+    if result_extra:
+        step["observation"] = {
+            "results": [{"source_call_id": f"c-{name}", "extra": result_extra}]
+        }
+    return step
+
+
+def test_skill_names_come_from_the_skill_tool_and_shell_reads_of_skill_files():
+    """Claude Code names a skill in `Skill.skill`; Codex reads its SKILL.md."""
+    claude = _steps_trace(
+        "claude-code",
+        _call("Skill", {"skill": "review-tests"}),
+        _call("Skill", {"skill": "review-tests", "args": "--strict"}),
+        _call("Skill", {"skill": "review-security"}),
+    )
+    assert claude["skills"] == {"review-tests": 2, "review-security": 1}
+    values = _values(agent_name="claude-code", trace=claude)
+    assert values["skill_calls"] == (3.0, True)
+    assert values["skills_used"] == (2.0, True)
+    codex = _steps_trace(
+        "codex",
+        _call("exec_command", {"cmd": "cat /root/.codex/skills/pdf/SKILL.md"}),
+        _call("exec_command", {"cmd": "pytest -q"}),
+    )
+    assert codex["skills"] == {"pdf": 1}
+    assert _values(agent_name="codex", trace=codex)["skill_calls"] == (1.0, True)
+    # Only the skill's name is kept, never another argument's text.
+    assert "--strict" not in str(claude)
+
+
+def test_mcp_servers_come_from_each_harnesss_tool_names_and_dispatcher():
+    """mcp__server__tool (Claude Code), server__tool (Goose), Antigravity ServerName."""
+    claude = _steps_trace(
+        "claude-code",
+        _call("mcp__sheets_server__sheets", {"action": "read"}),
+        _call("mcp__sheets_server", {}),
+        _call("mcp__pdf_server__pdf", {}),
+        _call("Bash", {"command": "ls"}),
+    )
+    assert claude["mcp_servers"] == {"sheets_server": 2, "pdf_server": 1}
+    values = _values(agent_name="claude-code", trace=claude)
+    assert values["mcp_calls"] == (3.0, True)
+    assert values["mcp_servers_used"] == (2.0, True)
+    agy = _steps_trace(
+        "antigravity-cli",
+        _call(
+            "call_mcp_tool",
+            {
+                "ServerName": "mail_server",
+                "ToolName": "mail",
+                "Arguments": {"to": "a@example.com"},
+                "toolAction": "send",
+                "toolSummary": "send it",
+            },
+        ),
+    )
+    assert agy["mcp_servers"] == {"mail_server": 1}
+    assert "a@example.com" not in str(agy)
+    goose = _steps_trace("goose", _call("sheets_server__sheets", {}))
+    assert goose["mcp_servers"] == {"sheets_server": 1}
+    # Codex names no MCP server in its tool names, so its MCP calls stay unknown.
+    codex = _steps_trace("codex", _call("exec_command", {"cmd": "ls"}))
+    assert "mcp_calls" not in _values(agent_name="codex", trace=codex)
+
+
+def test_tool_errors_come_from_each_harnesss_result_flag():
+    """Claude Code flags a result `tool_result_is_error`, and leaves the flag off
+    successful Read, Write and Skill results (prod, 2026-10-21): a result without
+    it succeeded. Antigravity writes a status on every result."""
+    claude = _steps_trace(
+        "claude-code",
+        _call("Bash", {"command": "false"}, tool_result_is_error=True),
+        _call("Bash", {"command": "true"}, tool_result_is_error=False),
+        _call("Read", {"file_path": "a.py"}, tool_result_metadata={}),
+        _call("Write", {"file_path": "b.py"}, tool_result_metadata={}),
+    )
+    values = _values(agent_name="claude-code", trace=claude)
+    assert values["tool_errors"] == (1.0, True)
+    assert values["tool_error_rate"] == (0.25, True)
+    agy = _steps_trace(
+        "antigravity-cli",
+        _call("run_command", {"CommandLine": "x"}, status="ERROR", type="t"),
+        _call("run_command", {"CommandLine": "y"}, status="DONE", type="t"),
+        _call("run_command", {"CommandLine": "z"}, status="RUNNING", type="t"),
+    )
+    values = _values(agent_name="antigravity-cli", trace=agy)
+    assert values["tool_errors"] == (1.0, True)
+    assert values["tool_error_rate"] == (pytest.approx(1 / 3), True)
+    codex = _steps_trace("codex", _call("exec_command", {"cmd": "false"}))
+    assert "tool_error_rate" not in _values(agent_name="codex", trace=codex)
+
+
+def test_claude_code_results_flagged_only_on_failure_rate_over_every_result():
+    """Older Claude Code traces flag only failed results: 1 of 5 results failed."""
+    trace = _steps_trace(
+        "claude-code",
+        _call("Bash", {"command": "false"}, tool_result_is_error=True),
+        *(
+            _call("Read", {"file_path": f"{i}.py"}, tool_result_metadata={})
+            for i in range(4)
+        ),
+    )
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["tool_error_rate"] == (0.2, True)
+
+
+@pytest.mark.parametrize(
+    ("agent", "extra", "reasoning", "cache_write"),
+    [
+        (
+            "claude-code",
+            {
+                "output_tokens_details": {"thinking_tokens": 40},
+                "cache_creation_input_tokens": 900,
+            },
+            40,
+            900,
+        ),
+        (
+            "codex",
+            {"reasoning_output_tokens": 70, "cache_write_input_tokens": 5},
+            70,
+            5,
+        ),
+        ("opencode", {"reasoning_tokens": 12, "cache_write_tokens": 33}, 12, 33),
+    ],
+)
+def test_reasoning_and_cache_write_tokens_come_from_each_harnesss_step_extra(
+    agent, extra, reasoning, cache_write
+):
+    """Each harness records these in its own `metrics.extra` path."""
+    step = {"metrics": {"prompt_tokens": 10, "completion_tokens": 100, "extra": extra}}
+    trace = _steps_trace(agent, step, step)
+    values = _values(agent_name=agent, trace=trace)
+    assert values["reasoning_tokens"] == (2.0 * reasoning, True)
+    assert values["cache_write_tokens"] == (2.0 * cache_write, True)
+    assert trace["trace_steps"][0]["reasoning_tokens"] == reasoning
+    assert trace["trace_steps"][0]["cache_write_tokens"] == cache_write
+
+
+def test_stop_reasons_models_and_timestamps_are_kept_per_turn():
+    """A max_tokens stop is a truncated turn; mixed step models are counted."""
+    trace = _steps_trace(
+        "claude-code",
+        {
+            "model_name": "anthropic/claude-sonnet-5-5",
+            "timestamp": "2026-10-21T12:00:00.000Z",
+            "extra": {"stop_reason": "tool_use"},
+        },
+        {
+            "model_name": "anthropic/claude-haiku-5-5",
+            "timestamp": "2026-10-21T12:00:09.000Z",
+            "extra": {"stop_reason": "max_tokens"},
+        },
+    )
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["truncated_turns"] == (1.0, True)
+    assert values["models_used"] == (2.0, True)
+    assert [t["model"] for t in trace["trace_steps"]] == [
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-haiku-5-5",
+    ]
+    assert trace["trace_steps"][1]["at"] == "2026-10-21T12:00:09.000Z"
+    # A harness that records no stop reasons leaves truncation unknown, not zero.
+    codex = _steps_trace("codex", {"model_name": "openai/gpt-6-luna"})
+    assert "truncated_turns" not in _values(agent_name="codex", trace=codex)
+
+
+def test_the_kept_trace_facts_survive_the_projection_read():
+    """`current_projection` re-validates a saved document through its read schema,
+    which would silently drop any field the schema does not name."""
+    from ge_api.db.tables import TrialMetricProjection
+    from ge_api.services.trace_metrics import EXTRACTOR_VERSION, current_projection
+
+    document = _steps_trace(
+        "claude-code",
+        {
+            **_call("Skill", {"skill": "review-tests"}),
+            "model_name": "m",
+            "timestamp": "2026-10-21T12:00:00.000Z",
+            "extra": {"stop_reason": "tool_use"},
+            "metrics": {"extra": {"cache_creation_input_tokens": 9}},
+        },
+        _call("mcp__pdf_server__pdf", {}, tool_result_is_error=True),
+    )
+    saved = TrialMetricProjection(
+        source_revision="r", extractor_version=EXTRACTOR_VERSION, document=document
+    )
+    read = current_projection(saved, "r")
+    assert read is not None
+    for field in ("skills", "mcp_servers", "stop_reasons", "models"):
+        assert read[field] == document[field] != {}
+    assert read["metrics"]["tool_errors"]["value"] == 1
+    assert read["trace_steps"][0]["model"] == "m"
+    assert read["trace_steps"][0]["at"] == "2026-10-21T12:00:00.000Z"
+    assert read["trace_steps"][0]["cache_write_tokens"] == 9
+
+
+def test_a_glob_over_skill_files_names_no_skill():
+    """`cat skills/*/SKILL.md` lists every skill; `*` is not a skill's name."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "cat /root/.codex/skills/*/SKILL.md"})
+    )
+    assert trace["skills"] == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > skills/x/SKILL.md <<EOF",
+        "git add skills/x/SKILL.md",
+        "rm skills/x/SKILL.md",
+        "cp skills/x/SKILL.md /out/",
+    ],
+)
+def test_writing_or_moving_a_skill_file_invokes_no_skill(command):
+    """Authoring a skill touches its SKILL.md without loading it."""
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": command}))
+    assert trace["skills"] == {}
+
+
+def test_a_print_only_sed_of_a_skill_file_loads_that_skill():
+    """Codex reads files with `sed -n`; that loads the skill."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "sed -n '1,200p' skills/pdf/SKILL.md"})
+    )
+    assert trace["skills"] == {"pdf": 1}
+
+
+def test_an_over_long_skill_name_keeps_the_rest_of_the_projection():
+    """A model-written skill name over the key limit is shortened, not a refusal."""
+    trace = _steps_trace(
+        "claude-code",
+        _call("Skill", {"skill": "s" * 400}),
+        _call("Bash", {"command": "ls"}),
+    )
+    assert trace["trace_status"] == "available"
+    assert trace["tools"] == {"Skill": 1, "Bash": 1}
+    (name,) = trace["skills"]
+    assert len(name.encode()) <= 256 and name.startswith("sss")
+
+
+def test_skill_metrics_are_unknown_for_a_harness_that_cannot_record_skills():
+    """Goose has no skill dispatcher and loads no SKILL.md through its shell."""
+    goose = _steps_trace("goose", _call("shell", {"command": "ls"}))
+    values = _values(agent_name="goose", trace=goose)
+    assert "skill_calls" not in values and "skills_used" not in values
+    codex = _steps_trace("codex", _call("exec_command", {"cmd": "ls"}))
+    assert _values(agent_name="codex", trace=codex)["skill_calls"] == (0.0, True)
+
+
+def test_truncated_turns_is_incomplete_when_some_turns_record_no_stop_reason():
+    """One turn of two recorded its stop reason."""
+    trace = _steps_trace(
+        "claude-code", {"extra": {"stop_reason": "max_tokens"}}, {"extra": {}}
+    )
+    assert _values(agent_name="claude-code", trace=trace)["truncated_turns"] == (
+        1.0,
+        False,
+    )
+
+
+def test_an_over_long_shell_read_skill_name_keeps_the_projection():
+    """A skill name from a shell read is cut to the key limit like a dispatcher's."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": f"cat skills/{'s' * 400}/SKILL.md"})
+    )
+    assert trace["trace_status"] == "available"
+    (label,) = trace["skills"]
+    assert len(label.encode()) <= 256
+
+
+def test_models_used_is_incomplete_when_a_turn_records_no_model():
+    """One turn of two named its model, so the distinct count may be short."""
+    trace = _steps_trace("codex", {"model_name": "openai/gpt-6-luna"}, {})
+    assert _values(agent_name="codex", trace=trace)["models_used"] == (1.0, False)
+
+
+def test_an_over_long_turn_model_name_keeps_the_projection():
+    """A model name past the key limit is cut in the turn row and the map alike."""
+    trace = _steps_trace("codex", {"model_name": "m" * 2_000_000})
+    assert trace["trace_status"] == "available"
+    assert len(trace["trace_steps"][0]["model"].encode()) <= 256
+    assert [len(k.encode()) <= 256 for k in trace["models"]] == [True]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls skills/pdf/SKILL.md",
+        "find skills/pdf/SKILL.md",
+        "grep -l x skills/pdf/SKILL.md",
+    ],
+)
+def test_listing_or_searching_a_skill_file_loads_no_skill(command):
+    """Only a command that prints the file's contents loads the skill."""
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": command}))
+    assert trace["skills"] == {}
+
+
+def test_turns_without_their_own_model_take_the_trajectorys():
+    """A harness that names its model only on the trajectory still counts it."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex", "model_name": "openai/gpt-6-luna"},
+            "steps": [
+                {"step_id": 1, "source": "agent"},
+                {"step_id": 2, "source": "agent"},
+            ],
+        }
+    )
+    assert trace["models"] == {"openai/gpt-6-luna": 2}
+    assert trace["trace_steps"][0]["model"] == "openai/gpt-6-luna"
+    assert _values(agent_name="codex", trace=trace)["models_used"] == (1.0, True)
+
+
+def test_a_failed_tool_in_a_projected_claude_code_transcript_is_a_tool_error():
+    """The native-transcript fallback now carries Harbor's error flag."""
+    trace = _steps_trace(
+        "claude-code",
+        {
+            "tool_calls": [
+                {"tool_call_id": "t1", "function_name": "Bash", "arguments": {}}
+            ],
+            "observation": {
+                "results": [
+                    {
+                        "source_call_id": "t1",
+                        "content": "x",
+                        "extra": {"tool_result_is_error": True},
+                    }
+                ]
+            },
+        },
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("agent", "extra", "reasoning", "cache_write"),
+    [
+        (
+            "grok-build",
+            {
+                "total_cache_creation_input_tokens": 0,
+                "total_cache_read_input_tokens": 36032,
+                "total_reasoning_tokens": 136,
+            },
+            136,
+            0,
+        ),
+        ("mini-swe-agent", {"total_reasoning_tokens": 724}, 724, None),
+    ],
+)
+def test_sealed_final_totals_give_reasoning_and_cache_write_tokens(
+    agent, extra, reasoning, cache_write
+):
+    """Grok Build and mini-swe-agent seal these only in `final_metrics.extra`
+    (okf/research/harness-enablement-evidence)."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": agent},
+            "steps": [
+                {"step_id": 1, "source": "agent", "metrics": {"prompt_tokens": 1}}
+            ],
+            "final_metrics": {"total_prompt_tokens": 1, "extra": extra},
+        }
+    )
+    values = _values(agent_name=agent, trace=trace)
+    assert values["reasoning_tokens"] == (float(reasoning), True)
+    if cache_write is None:
+        assert "cache_write_tokens" not in values
+    else:
+        assert values["cache_write_tokens"] == (float(cache_write), True)
+
+
+def test_a_sealed_total_wins_over_the_sum_of_turns():
+    """The sealed total counts every call, including turns that recorded none."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "metrics": {"extra": {"reasoning_output_tokens": 10}},
+                },
+                {"step_id": 2, "source": "agent"},
+            ],
+            "final_metrics": {"extra": {"total_reasoning_tokens": 25}},
+        }
+    )
+    assert _values(agent_name="codex", trace=trace)["reasoning_tokens"] == (25.0, True)
+
+
+def test_grok_use_tool_dispatches_name_their_mcp_server():
+    """Grok Build 1.0.13 dispatches MCP tools through `use_tool.tool_name`."""
+    trace = _steps_trace(
+        "grok-build",
+        _call(
+            "use_tool",
+            {"tool_name": "task-files__write_csv", "tool_input": {"filename": "s.csv"}},
+        ),
+        _call("use_tool", {"tool_name": "read_file", "tool_input": {}}),
+    )
+    assert trace["mcp_servers"] == {"task-files": 1}
+    assert "s.csv" not in str(trace)
+
+
+def test_a_call_whose_result_never_arrived_is_not_a_recorded_success():
+    """The preview marks a synthesized placeholder result, which is unrecorded."""
+    trace = _steps_trace(
+        "claude-code",
+        _call("Bash", {"command": "sleep 99"}, tool_result_missing=True),
+        _call("Bash", {"command": "true"}, tool_result_is_error=False),
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_error_rate"] == (
+        0.0,
+        False,
+    )
+
+
+def test_a_short_label_with_an_unpaired_surrogate_keeps_the_projection():
+    """A malformed model name is normalized, not a refusal of every metric."""
+    trace = _steps_trace("codex", {"model_name": "gpt\ud800"})
+    assert trace["trace_status"] == "available"
+    assert trace["models"] == {"gpt?": 1}
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat skills/pdf/SKILL.md >/dev/null", "cat skills/pdf/SKILL.md &>/dev/null"],
+)
+def test_a_skill_file_read_whose_output_is_discarded_loads_no_skill(command):
+    """No skill text reaches the agent when stdout goes to /dev/null."""
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": command}))
+    assert trace["skills"] == {}
+
+
+def test_a_skill_file_read_discarding_only_errors_loads_the_skill():
+    """`2>/dev/null` drops only stderr; the contents still reach the agent."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "cat skills/pdf/SKILL.md 2>/dev/null"})
+    )
+    assert trace["skills"] == {"pdf": 1}
+
+
+def test_multi_step_sealed_totals_sum_over_each_source_trajectory():
+    """A combined document carries no sealed extras; each source's do count."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "grok-build"},
+            "steps": [{"step_id": 1, "source": "agent"}],
+        },
+        source_finals=[
+            {"extra": {"total_reasoning_tokens": 136}},
+            {"extra": {"total_reasoning_tokens": 64}},
+        ],
+    )
+    assert _values(agent_name="grok-build", trace=trace)["reasoning_tokens"] == (
+        200.0,
+        True,
+    )
+
+
+def test_cline_names_its_mcp_server_as_server__tool():
+    """cline-cli calls `task-files__write_csv` (harness-enablement evidence)."""
+    trace = _steps_trace("cline-cli", _call("task-files__write_csv", {}))
+    assert trace["mcp_servers"] == {"task-files": 1}
+
+
+def test_a_json_string_observation_still_counts_tool_errors():
+    """The legacy shape the trajectory combiner keeps: observation as a string."""
+    trace = _steps_trace(
+        "claude-code",
+        {
+            "tool_calls": [
+                {"tool_call_id": "t1", "function_name": "Bash", "arguments": {}}
+            ],
+            "observation": json.dumps(
+                {
+                    "results": [
+                        {
+                            "source_call_id": "t1",
+                            "extra": {"tool_result_is_error": True},
+                        }
+                    ]
+                }
+            ),
+        },
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (1.0, True)
+
+
+def test_skill_names_stop_at_the_map_cap_without_reading_every_match(monkeypatch):
+    """The 1,025th distinct name refuses; later matches are never produced."""
+    from ge_api.services import trace_tool_metrics
+
+    produced = []
+    pattern = trace_tool_metrics.SKILL_FILE
+
+    class Counting:
+        """SKILL_FILE stand-in that records every match it produces."""
+
+        def finditer(self, line):
+            """Yield each match lazily, recording it."""
+            for match in pattern.finditer(line):
+                produced.append(match)
+                yield match
+
+        def findall(self, line):
+            """Build every match at once, recording them all."""
+            matches = pattern.findall(line)
+            produced.extend(matches)
+            return matches
+
+    monkeypatch.setattr(trace_tool_metrics, "SKILL_FILE", Counting())
+    line = "cat " + " ".join(f"skills/s{i}/SKILL.md" for i in range(5000))
+    with pytest.raises(trace_tool_metrics.TraceProjectionLimitExceeded):
+        _steps_trace("codex", _call("exec_command", {"cmd": line}))
+    assert len(produced) == 1025
+
+
+def test_codexs_sealed_reasoning_total_wins_over_partial_turns():
+    """Codex seals `reasoning_output_tokens` in final_metrics.extra (evidence: 67)."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "metrics": {"extra": {"reasoning_output_tokens": 40}},
+                },
+                {"step_id": 2, "source": "agent"},
+            ],
+            "final_metrics": {"extra": {"reasoning_output_tokens": 67}},
+        }
+    )
+    assert _values(agent_name="codex", trace=trace)["reasoning_tokens"] == (67.0, True)
+
+
+@pytest.mark.parametrize("harness", ["cline-cli", "openhands"])
+def test_mcp_error_flags_serialized_in_result_content_count(harness):
+    """Cline and OpenHands keep MCP `isError` inside the result's JSON content."""
+    failed = {"content": [{"type": "text", "text": "Error"}], "isError": True}
+    wrote = {"content": [{"type": "text", "text": "Wrote 4 rows"}], "isError": False}
+    trace = _steps_trace(
+        harness,
+        {
+            "tool_calls": [
+                {"tool_call_id": "t1", "function_name": "task-files__write_csv"},
+                {"tool_call_id": "t2", "function_name": "task-files__write_csv"},
+            ],
+            "observation": {
+                "results": [
+                    {"source_call_id": "t1", "content": json.dumps(failed)},
+                    {"source_call_id": "t2", "content": json.dumps(wrote)},
+                ]
+            },
+        },
+    )
+    assert _values(agent_name=harness, trace=trace)["tool_errors"] == (1.0, True)
+
+
+def test_a_malformed_turn_timestamp_keeps_the_projection():
+    """A timestamp with an unpaired surrogate is normalized, not a refusal."""
+    trace = _steps_trace("codex", {"timestamp": "2026-10-21T13:00:00\ud800"})
+    assert trace["trace_status"] == "available"
+    assert trace["trace_steps"][0]["at"] == "2026-10-21T13:00:00?"
+
+
+def test_mcp_error_flags_are_read_without_decoding_the_result(monkeypatch):
+    """A hostile result body is never parsed whole; only its trailing flag is read."""
+    body = json.dumps({"structuredContent": [{}] * 1000, "isError": True})
+
+    def refuse(*_args, **_kwargs):
+        """Fail the test if the whole result body is decoded."""
+        raise AssertionError("decoded a tool result body")
+
+    monkeypatch.setattr(json, "loads", refuse)
+    trace = _steps_trace(
+        "cline-cli",
+        {
+            "tool_calls": [{"tool_call_id": "t1", "function_name": "task-files__w"}],
+            "observation": {"results": [{"source_call_id": "t1", "content": body}]},
+        },
+    )
+    assert _values(agent_name="cline-cli", trace=trace)["tool_errors"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("agent", "extra", "key", "value"),
+    [
+        ("qwen-coder", {"thoughts_tokens": 35}, "reasoning_tokens", 35.0),
+        (
+            "mini-swe-agent",
+            {"prompt_tokens_details": {"cache_write_tokens": 0}},
+            "cache_write_tokens",
+            0.0,
+        ),
+    ],
+)
+def test_per_turn_token_aliases_from_the_evidence(agent, extra, key, value):
+    """Qwen's `thoughts_tokens`, mini-swe-agent's nested cache writes (evidence)."""
+    trace = _steps_trace(agent, {"metrics": {"prompt_tokens": 1, "extra": extra}})
+    assert _values(agent_name=agent, trace=trace)[key] == (value, True)
+
+
+def test_codexs_built_in_system_skills_load_by_leaf_name():
+    """Codex keeps built-in skills under `skills/.system/<name>/SKILL.md`."""
+    trace = _steps_trace(
+        "codex",
+        _call("exec_command", {"cmd": "cat /h/skills/.system/imagegen/SKILL.md"}),
+    )
+    assert trace["skills"] == {"imagegen": 1}
+
+
+def test_a_blank_turn_model_takes_the_trajectorys():
+    """An empty `model_name` is unnamed, like `trajectory_model_calls` treats it."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex", "model_name": "openai/gpt-6-luna"},
+            "steps": [{"step_id": 1, "source": "agent", "model_name": ""}],
+        }
+    )
+    assert trace["models"] == {"openai/gpt-6-luna": 1}
+
+
+def test_hermes_tool_call_dispatches_name_their_mcp_server():
+    """Hermes dispatches MCP through `tool_call.name` (harness-enablement evidence)."""
+    trace = _steps_trace(
+        "hermes",
+        _call("tool_call", {"name": "mcp__task_files__write_csv", "arguments": {}}),
+        _call("tool_search", {"queries": ["write_csv"]}),
+    )
+    assert trace["mcp_servers"] == {"task_files": 1}
+
+
+def test_a_string_observation_over_the_structure_budget_is_refused_undecoded():
+    """The root-only path budgets embedded JSON as the combiner already does."""
+    from ge_api.services.trace_tool_metrics import TraceProjectionLimitExceeded
+
+    huge = json.dumps({"results": [{}] * 100_001})
+    with pytest.raises(TraceProjectionLimitExceeded):
+        _steps_trace(
+            "claude-code",
+            {
+                "tool_calls": [{"tool_call_id": "t1", "function_name": "Bash"}],
+                "observation": huge,
+            },
+        )
+
+
+def test_a_skill_file_under_a_lookalike_directory_loads_no_skill():
+    """`not-skills/pdf/SKILL.md` is an ordinary file, not a skill directory."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "cat /repo/not-skills/pdf/SKILL.md"})
+    )
+    assert trace["skills"] == {}
+
+
+def test_an_unused_oversized_observation_does_not_refuse_a_codex_projection():
+    """Codex records no tool-error flag, so its results are never decoded."""
+    huge = json.dumps({"results": [{}] * 100_001})
+    trace = _steps_trace(
+        "codex",
+        {
+            "tool_calls": [{"tool_call_id": "t1", "function_name": "exec_command"}],
+            "observation": huge,
+        },
+    )
+    assert trace["trace_status"] == "available"
+
+
+def test_a_tool_call_whose_result_never_arrived_leaves_tool_errors_incomplete():
+    """A call with no observation is eligible but unrecorded, never a complete 0."""
+    trace = _steps_trace(
+        "claude-code",
+        {"tool_calls": [{"tool_call_id": "t1", "function_name": "Bash"}]},
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (0.0, False)

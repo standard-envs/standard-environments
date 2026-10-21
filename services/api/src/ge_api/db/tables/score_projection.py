@@ -1,9 +1,11 @@
 """Stored trial, grade and job outcomes, projected per task family from source rows."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at
@@ -46,8 +48,8 @@ class TrialOutcome(Base):
     display_reward: Mapped[float | None] = mapped_column(sa.Float)
     evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
     contributor_user_id: Mapped[str | None] = mapped_column(sa.Text)
-    #: Sample order (eligible trials only): agent-root finish, root agent job, root
-    #: finish, then `root_trial_id`, exactly as `eligible_round_trials` ranks.
+    #: Sample order (eligible only): agent-root finish, root agent job, root finish,
+    #: `root_trial_id`; `compute_round_trials` ranks, `eligible_round_trials` re-sorts.
     order_started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
@@ -81,6 +83,18 @@ class TrialOutcome(Base):
     retained_cost_usd_covered_trajectories: Mapped[int | None] = mapped_column(
         sa.BigInteger
     )
+    #: And one per RETAINED_METRIC_LABELS, saying how far those totals can be trusted.
+    retained_pricing_basis: Mapped[str | None] = mapped_column(sa.Text)
+    retained_recorded_cost_scope: Mapped[str | None] = mapped_column(sa.Text)
+    retained_missing_trajectory_inventory: Mapped[bool | None] = mapped_column(
+        sa.Boolean
+    )
+    #: A terminal failure or ungraded attempt the run-scores page counts as an error.
+    ungraded: Mapped[bool] = mapped_column(
+        sa.Boolean, default=False, server_default=sa.false()
+    )
+    #: On a run's root trial: the measurements and agent receipts usage is summed from.
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     projected_at: Mapped[datetime] = created_at()
 
 

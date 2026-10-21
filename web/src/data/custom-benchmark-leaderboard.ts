@@ -32,6 +32,7 @@ export const pageSchema = z.object({
   ignore_task_versions: z.boolean().default(false),
   revisions: z.array(z.object({ digest: z.string(), task_count: z.number(), current: z.boolean() })),
   incomplete: z.array(rowSchema), unresolved_group_ids: z.array(z.string().uuid()),
+  scores_updating: z.boolean().optional(), scores_stale: z.boolean().optional(),
 });
 
 export type BenchmarkLeaderboardRow = z.infer<typeof rowSchema>;

@@ -1,11 +1,11 @@
 ---
 /** Document shell shared by every page: metadata, stylesheet, skip link and page frame. */
-import { visiblePosts } from "../lib/posts";
+import { hasPublicBlog } from "../lib/posts";
 import "../styles/landing.css";
 
 interface Props {
   title: string;
-  /** Site path this page is the canonical copy of; `false` for pages served at many paths, which also get noindex. */
+  /** Site path this page is the canonical copy of; `false` (404, drafts) for pages search engines should skip, which get noindex. */
   canonical?: string | false;
   description: string;
   ogTitle?: string;
@@ -28,7 +28,7 @@ const {
 } = Astro.props;
 const image = new URL(ogImage, site).href;
 const canonicalUrl = canonical === false ? undefined : new URL(canonical, site).href;
-const hasBlog = (await visiblePosts()).length > 0;
+const hasBlog = await hasPublicBlog();
 ---
 <!doctype html>
 <html lang="en">

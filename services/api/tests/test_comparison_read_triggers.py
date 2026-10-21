@@ -1,5 +1,6 @@
 """Comparison source invalidation follows activation and ordered counter locking."""
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,9 +15,11 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     Job,
     JobSubmission,
+    ScoreRefreshState,
     Trial,
     TrialReward,
 )
+from ge_api.services.score_projection import project_family
 
 
 async def _source_version(session, benchmark_id):
@@ -218,3 +221,54 @@ END $$
         )
     )
     assert visited == sorted(benchmark_ids)
+
+
+async def test_a_score_projection_dirties_the_published_comparison(session, users):
+    """Leaderboards read stored outcomes, so a projection must rebuild the page."""
+    benchmark, task, _group, _job, _trial = await _seed(session)
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, row = await _ready(session, benchmark)
+    generation = row.generation
+    await project_family(session, task.org, task.name)
+    await session.refresh(row)
+    assert row.generation == generation + 1
+    assert row.dirty_since is not None
+
+
+async def test_a_failed_projection_dirties_the_published_comparison(session, users):
+    """A page built while its family was queued says "updating"; the failure writes
+    no outcome, so the projector's failure record must rebuild it as stale."""
+    benchmark, task, _group, _job, _trial = await _seed(session)
+    session.add(ScoreRefreshState(task_org=task.org, task_name=task.name))
+    await session.flush()
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, row = await _ready(session, benchmark)
+    generation = row.generation
+    await session.execute(
+        sa.update(ScoreRefreshState)
+        .where(ScoreRefreshState.task_name == task.name)
+        .values(attempts=5, failed_at=datetime.now(UTC), last_error="RuntimeError")
+    )
+    await session.refresh(row)
+    assert row.generation == generation + 1
+    assert row.dirty_since is not None
+
+
+async def test_an_empty_successful_projection_dirties_the_published_comparison(
+    session, users
+):
+    """A family whose last trials were deleted projects no outcome, so the projector's
+    success (it deletes the family's state row) must rebuild a page still "updating"."""
+    benchmark, task, _group, _job, _trial = await _seed(session)
+    session.add(ScoreRefreshState(task_org=task.org, task_name=task.name))
+    await session.flush()
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, row = await _ready(session, benchmark)
+    generation = row.generation
+    await session.execute(
+        sa.delete(ScoreRefreshState).where(ScoreRefreshState.task_name == task.name)
+    )
+    await session.refresh(row)
+    assert row.generation == generation + 1
+    assert row.dirty_since is not None
+    assert row.document is not None

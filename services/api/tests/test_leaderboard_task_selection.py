@@ -335,10 +335,10 @@ async def test_large_historical_selection_uses_bounded_query_parameters(
 @pytest.mark.parametrize(
     "bound", ["MAX_READ_ROWS", "MAX_READ_BYTES", "MAX_RESPONSE_BYTES"]
 )
-async def test_settings_capacity_refusals(
+async def test_settings_have_no_capacity_limit(
     client, session, users, monkeypatch, method, bound
 ):
-    """Both settings endpoints refuse oversized reads and responses."""
+    """Both settings endpoints read and answer with no row, byte or response cap."""
     from ge_api import leaderboard_budget
 
     benchmark, tasks = await _benchmark(session, 2)
@@ -349,9 +349,7 @@ async def test_settings_capacity_refusals(
         if method == "get"
         else await _save(client, benchmark, [str(tasks[0].task_id)], version)
     )
-    assert response.status_code == 503
-    assert "interactive leaderboard capacity" in response.json()["detail"]
-    assert "retry-after" not in response.headers
+    assert response.status_code == 200, response.text
 
 
 async def test_run_group_tasks_complete_subset_rounds(client, session, users):
@@ -833,8 +831,6 @@ async def test_membership_matching_uses_keyed_joins(
     client, session, users, monkeypatch, ignore_versions
 ):
     """Trial matching never pairs every selected task with every eligible trial."""
-    from ge_api.leaderboard_budget import ReadBudget
-
     benchmark, tasks = await _benchmark(session, 2)
     group = await _launch(session, benchmark, tasks, tasks)
     expected = set()
@@ -842,17 +838,18 @@ async def test_membership_matching_uses_keyed_joins(
         _, trial = await _trial(session, group, task, reward=score)
         expected.add((str(task.task_id), str(trial.trial_id), score, 1, True))
     await _save_source(client, benchmark, group, ignore_versions=ignore_versions)
-    original = ReadBudget.read
     matching = []
 
-    async def inspect_matching(self, db, statement):
-        """Inspect only the aggregation query before its budget wrapper adds a join."""
-        if "leaderboard_task_id" in statement.selected_columns:
-            matching.append(str(statement))
-        return await original(self, db, statement)
+    def inspect_matching(_conn, _cursor, statement, *_args):
+        """Keep the SQL that scores the matched membership samples."""
+        if "leaderboard_samples" in statement:
+            matching.append(statement)
 
-    monkeypatch.setattr(ReadBudget, "read", inspect_matching)
-    page = await _read(client, benchmark)
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", inspect_matching)
+    try:
+        page = await _read(client, benchmark)
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", inspect_matching)
     assert page.status_code == 200
     row = page.json()["items"][0]
     assert row["mean_score"] == 0.5

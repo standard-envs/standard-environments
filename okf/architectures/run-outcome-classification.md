@@ -1623,16 +1623,24 @@ details and validity; collecting agent usage does not make the grader complete.
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
 `job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
 families through its trials), and every grade a row in `trial_grades`, rebuilt per task family by the
-score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The first reader is
-`POST /runs/by-tasks`, whose per-configuration totals and grade counts are summed from these rows
-(`run-submission.md`, Read-only bulk task results). The rows are
-derived and never edited: `eligible` is the same expression the community leaderboard
-uses (`eligible_round_trials`, which includes `completed_graded_run` and
+score projector (`okf/runbooks/worker-loop.md`, Stored score projection). Readers:
+`POST /runs/by-tasks` sums per-configuration totals and grade counts from these rows
+(`run-submission.md`, Read-only bulk task results). Since 2026-10-21 every leaderboard
+and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
+into a scope's rounds (the dataset leaderboard, the private leaderboard and its saved
+comparisons, Run scores and the `round-registry` sweep). The rows are
+derived and never edited: `eligible` is the expression the leaderboards used to rebuild
+on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
 value the runs table shows. Each eligible row also stores its sample-order key and its
-agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`.
+agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per
+`RETAINED_METRIC_LABELS` (`pricing_basis`, `recorded_cost_scope`,
+`missing_trajectory_inventory`), so a dataset round read from stored rows keeps recorded
+job-cost authority and partial-inventory coverage as the live path did. `ungraded` marks a
+terminal failure or ungraded attempt that Run scores counts as an error. A run's root
+trial stores `usage`, its own measurements and agent receipts, which leaderboard usage sums.
 
 Beside each outcome the projector stores `trial_metric_values`: tokens, cost, phase times,
 gateway counts, scored reward dimensions, the criterion pass fraction, answer-key recall,
@@ -1652,8 +1660,15 @@ with its own root. The evaluation configuration and judge stay on `trials` and a
 from there by trial id.
 
 The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-10-20, PR
-1137). Leaderboards, comparison groups, rounds and catalog counters move to them in later
-layers, each switched only after `ge-ingest score-projection-check` reports no differences.
+1137), and leaderboards, comparison groups and rounds since 2026-10-21; catalog counters
+move in a later layer, after `ge-ingest score-projection-check` reports no differences.
+Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
+families, and the page says so, as the runs table does. Every reader (`score_state.py`'s
+`family_states`) reads that status before its first stored outcome, so a projection
+committing mid-read leaves the page saying "updating" rather than calling replaced scores
+current (PR 1140; a statement-order test per reader). A page showing "updating" also
+rereads until the flag clears: Run scores and the dataset leaderboard every 10 s, while the
+custom benchmark leaderboard (10–30 s) and the runs table already poll.
 
 ## Browser benchmark cache
 
