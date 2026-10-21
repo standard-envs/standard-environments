@@ -328,7 +328,7 @@ def shell_class(line: str) -> str | None:
         program
         for segment in re.split(r"&&|\|\||[;|\n]", line)
         if (program := shell_program(segment))
-        and program not in {"cd", "export", "set", "source", "."}
+        and program not in {"cd", "export", "set"}
     ]
     if set(line.split()) & _WRITING_FLAGS:
         return None

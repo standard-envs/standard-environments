@@ -549,3 +549,13 @@ def test_a_command_substitution_keeps_a_shell_call_a_run(command):
     trace = _trace("claude-code", ("Bash", {"command": command}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command", ["source ./mutate.sh && cat a.py", ". ./mutate.sh; ls"]
+)
+def test_sourcing_a_script_keeps_a_shell_call_a_run(command):
+    """A sourced script runs commands nobody parsed, so the call stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)

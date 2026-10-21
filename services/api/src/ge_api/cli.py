@@ -3823,6 +3823,12 @@ async def _run_display_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+def _printable(value: object) -> str:
+    """`value` with control characters escaped: trace tool names and reward
+    dimensions come from task authors and agents, never raw to a terminal."""
+    return str(value).encode("unicode_escape").decode()
+
+
 async def _run_score_projection_check(args: argparse.Namespace) -> int:
     """Print every stored outcome and metric value that differs from its source rows;
     exit 1 on a difference or a queued family, so a reader switch waits for both."""
@@ -3866,14 +3872,15 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
         tool_gaps = await unknown_tool_names(session, families)
     for difference in differences:
         print(
-            f"{difference.table} {difference.key} {difference.field}: "
+            f"{difference.table} {_printable(difference.key)} {difference.field}: "
             f"stored={difference.stored!r} expected={difference.expected!r}"
         )
     # A data gap, not drift: the tool counts as "other" until it has a TOOL_CLASSES row.
     for harness, tool, trials in tool_gaps:
-        # Names come from traces: escape control characters before printing them.
-        harness, tool = (v.encode("unicode_escape").decode() for v in (harness, tool))
-        print(f"unknown_tool harness={harness} name={tool} trials={trials}")
+        print(
+            f"unknown_tool harness={_printable(harness)} name={_printable(tool)} "
+            f"trials={trials}"
+        )
     print(f"differences {len(differences)} skipped_queued_families {skipped}")
     return 1 if differences or skipped else 0
 

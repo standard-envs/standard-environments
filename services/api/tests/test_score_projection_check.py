@@ -220,3 +220,27 @@ async def test_a_new_projection_version_requeues_every_family_once(session, user
 
     await session.execute(sa.update(ProjectionVersion).values(version="older"))
     assert await score_projection.requeue_on_new_projection(sessions) is True
+
+
+async def test_a_drifted_metric_key_prints_with_control_characters_escaped(
+    session, users, monkeypatch, capsys
+):
+    """A reward dimension named by a task author never reaches the terminal raw."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import score_projection
+    from ge_api.services.score_projection import ProjectionDifference
+
+    drift = ProjectionDifference(
+        "trial_metric_values", "t:reward:\x1b]52;c;aGk=\x07", "value", 1.0, 0.5
+    )
+    monkeypatch.setattr(
+        score_projection, "projection_differences", AsyncMock(return_value=([drift], 0))
+    )
+    monkeypatch.setattr(
+        score_projection, "unknown_tool_names", AsyncMock(return_value=[])
+    )
+    assert await _run(session, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "t:reward:\\x1b]52;c;aGk=\\x07 value: stored=1.0 expected=0.5" in out
