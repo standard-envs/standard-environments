@@ -77,7 +77,15 @@ async def discover_prompt_files(
                     }
                 )
         return PromptDiscovery(
-            items, source, skill_roots=tuple(skill.path for skill in listing.skills)
+            items,
+            source,
+            skill_roots=tuple(skill.path for skill in listing.skills),
+            edited_paths=frozenset(
+                file.path
+                for skill in listing.skills
+                for file in skill.files
+                if file.edited
+            ),
         )
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]

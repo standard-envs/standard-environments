@@ -19,7 +19,7 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.prompt_workspace_schemas import PromptPicks
 from ge_api.routers import prompt_workspaces as routes
 from ge_api.services import prompt_workspaces as workspace
-from ge_api.services import skill_refinement_drafts, task_qa_proposals
+from ge_api.services import skill_refinement_drafts, task_qa_approval, task_qa_proposals
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
@@ -117,6 +117,19 @@ async def test_qa_proposal_waits_for_source_before_locking_workspace(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    inputs = None
+    if operation == "approve":
+        async with factory() as preparing:
+            row = await preparing.get_one(TaskQaSession, session_id)
+            proposal = await preparing.get_one(TaskQaProposal, proposal_id)
+            inputs = await task_qa_approval.prepare_approval_inputs(
+                preparing,
+                api_app.state.services.storage,
+                principal,
+                api_app.state.github_app,
+                row,
+                proposal,
+            )
     requested = asyncio.Event()
     original = workspace.lock_source
     async with factory() as owner, factory() as caller, factory() as observer:
@@ -135,6 +148,7 @@ async def test_qa_proposal_waits_for_source_before_locking_workspace(
             row = await caller.get_one(TaskQaSession, session_id)
             proposal = await caller.get_one(TaskQaProposal, proposal_id)
             if operation == "approve":
+                assert inputs is not None
                 await task_qa_proposals.approve_proposal(
                     caller,
                     api_app.state.services.storage,
@@ -142,6 +156,7 @@ async def test_qa_proposal_waits_for_source_before_locking_workspace(
                     api_app.state.github_app,
                     row,
                     proposal,
+                    inputs,
                 )
             else:
                 await task_qa_proposals.prepare_experiment(

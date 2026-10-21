@@ -231,20 +231,6 @@ def _require_prompt_capacity(paths: list[str]) -> None:
         )
 
 
-async def editable_prompts(
-    db: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    github: GithubApp | None,
-    row: TaskQaSession,
-    context: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """Keep existing proposal callers on the shared executable prompt discovery."""
-    return (
-        await discover_prompt_files(db, storage, principal, github, row, context)
-    ).files
-
-
 async def _collection_prompt_file(
     db: AsyncSession,
     storage: ObjectStorage,

@@ -22,6 +22,8 @@ covers:
   - "services/api/src/ge_api/services/task_qa_approval.py"
   - "services/api/tests/test_task_qa_runtime_prompt_discovery.py"
   - "services/api/tests/test_task_qa_prompt_read_streams.py"
+  - "services/api/tests/test_task_qa_edited_prompt_inputs.py"
+  - "services/api/tests/test_prompt_lock_order.py"
   - "services/api/tests/test_task_qa_approval_discovery.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_selection.py"
@@ -625,7 +627,13 @@ GitHub reads. Committed blobs must match their Git object IDs and fit the existi
 2 MiB prompt limit before CAS retention. Each GitHub blob iterator closes on normal
 completion, size refusal and cancellation, releasing its HTTP response immediately.
 The shared prompt-content consumer closes current workspace iterators on every exit.
-Discovery-side writes are rolled back. A saved proposal request skips committed blob
+Discovery-side writes are rolled back. Discovery retains current skill-edit paths
+internally, so edited prompts skip committed-base fetches and read current CAS bytes
+under the final source locks. If an edit disappears, missing prepared bytes refuse
+with 409; changed edits still face proposal and approval digest checks. No remote
+fallback runs under those locks. The unused editable-list compatibility wrapper is
+removed; callers use shared discovery directly.
+A saved proposal request skips committed blob
 fetches on retry; the runtime still discovers and revalidates its current authorized
 source, lease, active turn and exact saved payload. If that saved proposal disappears
 during preflight, missing prepared bytes refuse creation instead of fetching under locks.

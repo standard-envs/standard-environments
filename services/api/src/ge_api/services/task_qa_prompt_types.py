@@ -21,6 +21,7 @@ class PromptDiscovery:
     files: list[dict[str, Any]]
     source: PromptSourceIdentity | None = None
     skill_roots: tuple[str, ...] = ()
+    edited_paths: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
