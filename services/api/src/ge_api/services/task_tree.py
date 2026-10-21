@@ -229,13 +229,12 @@ async def _read_manifest_batch(
     )
 
 
-async def read_visible_task_manifest(
+async def read_visible_task_digest(
     session: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     task_id: UUID,
-) -> tuple[LayerEntry, ...]:
-    """The manifest of a task *principal* can see, refused otherwise."""
+) -> str:
+    """The immutable manifest address of a task *principal* can see."""
     task = await session.scalar(
         sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
     )
@@ -243,7 +242,18 @@ async def read_visible_task_manifest(
         raise TaskTreeNotFound(f"no task {task_id}")
     if task.archive_digest is None:
         raise TaskTreeUnavailable("task bundle is indexed but absent from storage")
-    return await read_manifest(storage, task.archive_digest)
+    return task.archive_digest
+
+
+async def read_visible_task_manifest(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_id: UUID,
+) -> tuple[LayerEntry, ...]:
+    """The manifest of a task *principal* can see, refused otherwise."""
+    digest = await read_visible_task_digest(session, principal, task_id)
+    return await read_manifest(storage, digest)
 
 
 @dataclass
@@ -389,7 +399,7 @@ async def read_task_tree(
     )
 
 
-def _requested_path(raw: str, subject: str) -> str:
+def requested_manifest_path(raw: str, subject: str) -> str:
     """*raw* as a clean relative path, refused otherwise."""
     path = PurePosixPath(raw)
     if (
@@ -412,7 +422,7 @@ async def read_task_file(
     raw_path: str,
 ) -> TaskFile:
     """Read one bounded text blob after authorizing through its task manifest."""
-    path = _requested_path(raw_path, "task")
+    path = requested_manifest_path(raw_path, "task")
     entries = await read_visible_task_manifest(session, storage, principal, task_id)
     return await read_manifest_file(storage, entries, path)
 
@@ -426,7 +436,7 @@ async def read_manifest_file(
     max_bytes: int = MAX_FILE_BYTES,
 ) -> TaskFile:
     """One bounded, verified UTF-8 file of an already authorized manifest."""
-    path = _requested_path(raw_path, subject)
+    path = requested_manifest_path(raw_path, subject)
     entry = next((item for item in entries if item.path == path), None)
     if entry is None:
         raise TaskFileNotFound(f"{subject} has no file {path}")

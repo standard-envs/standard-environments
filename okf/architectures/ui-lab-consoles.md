@@ -43,6 +43,7 @@ implements:
 supersedes: []
 covers:
   - "services/api/src/ge_api/services/task_tree.py"
+  - "services/api/tests/test_task_tree_pool.py"
   - "web/src/app/(app)/tasks/[[]id]/workbench.tsx"
   - "web/src/app/(app)/trials/[[]id]/trial-review.tsx"
   - "web/src/data/trial-stream.ts"
@@ -205,6 +206,10 @@ against its immutable layer manifest, and reads only that file's content-address
 GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
 UTF-8 text only; directories, binary files, missing blobs, and corrupt content
 return explicit failures. No bucket listing or bundle materialization participates.
+Both task tree and file routes copy the authorized immutable manifest digest, then
+close their read-only request session before storage reads or decoder admission.
+Queued decodes therefore hold no database checkout. Shared service callers retain
+ownership of their transactions.
 The manifest itself is read with `get_prefix` one byte past `MAX_MANIFEST_BYTES`, so an
 oversized object (a legacy tarball digest included) is refused without being
 transferred whole (SN-U4); the store needs no whole-object read for any of it.
