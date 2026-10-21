@@ -1238,3 +1238,13 @@ def test_a_blank_turn_model_takes_the_trajectorys():
         }
     )
     assert trace["models"] == {"openai/gpt-6-luna": 1}
+
+
+def test_hermes_tool_call_dispatches_name_their_mcp_server():
+    """Hermes dispatches MCP through `tool_call.name` (harness-enablement evidence)."""
+    trace = _steps_trace(
+        "hermes",
+        _call("tool_call", {"name": "mcp__task_files__write_csv", "arguments": {}}),
+        _call("tool_search", {"queries": ["write_csv"]}),
+    )
+    assert trace["mcp_servers"] == {"task_files": 1}

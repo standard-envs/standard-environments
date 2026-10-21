@@ -1171,7 +1171,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
 
 - **`skills` and `mcp_servers`, by name.** These come from one argument of a dispatcher
   (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, Antigravity `call_mcp_tool.ServerName`,
-  Grok Build's `use_tool.tool_name` read through its MCP naming),
+  Grok Build's `use_tool.tool_name` and Hermes's `tool_call.name`, each read through
+  its MCP naming),
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose,
   Grok Build and Cline `server__tool`), or from a shell line that prints
   `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or a print-only

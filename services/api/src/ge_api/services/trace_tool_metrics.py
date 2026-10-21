@@ -344,6 +344,7 @@ IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
     ("claude-code", "Skill"): ("skills", "skill"),
     ("antigravity-cli", "call_mcp_tool"): ("mcp_servers", "ServerName"),
     ("grok-build", "use_tool"): ("mcp_servers", "tool_name"),
+    ("hermes", "tool_call"): ("mcp_servers", "name"),
 }
 #: Per harness, how a direct MCP tool's name carries its server.
 MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
@@ -351,6 +352,7 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "goose": re.compile(r"(.+?)__"),
     "grok-build": re.compile(r"(.+?)__"),
     "cline-cli": re.compile(r"(.+?)__"),
+    "hermes": re.compile(r"mcp__(.+?)(?:__|$)"),
 }
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
