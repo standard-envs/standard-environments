@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-bulk-root-review"
+  at: "2026-10-20T20:42:11Z"
+  kind: reread
+  status: pass
+  method: "Read executable declaration discovery, thread cancellation/admission, bulk root preflight and draft-inspection callers against the changed note; inspected final layer 05 cache consumer separately and retained its exact deferred restore patch."
+  details: "Document bulk root declaration refusal before edits, parsing off the event loop with admission held until completion, actual source-read admission, and uncached layer 1 draft inspection."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-bulk-root-review"
+  at: "2026-10-20T20:42:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched instruction, bulk, manifest and parsing references after the prompt-workspaces note changed; no Task QA permission, proposal or comparison behavior changed, and this dependent note was not fully re-read."

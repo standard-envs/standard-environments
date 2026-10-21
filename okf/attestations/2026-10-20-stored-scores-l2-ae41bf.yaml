@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:12:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages (stored outcomes' first reader; by-tasks totals paragraph; completed-runs table aggregate sentence) against run_totals.py, routers/runs.py, schemas.TaskRunPage, completed-runs-table.tsx and task-graded-runs.tsx; did not re-read the rest of each note."
+  details: "POST /runs/by-tasks returns per-viewer per-configuration totals, grade counts and projection state from stored outcomes; the completed-runs table renders them and drops partial-history labels and client pass@k."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:12:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages (stored outcomes' first reader; by-tasks totals paragraph; completed-runs table aggregate sentence) against run_totals.py, routers/runs.py, schemas.TaskRunPage, completed-runs-table.tsx and task-graded-runs.tsx; did not re-read the rest of each note."
+  details: "POST /runs/by-tasks returns per-viewer per-configuration totals, grade counts and projection state from stored outcomes; the completed-runs table renders them and drops partial-history labels and client pass@k."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:12:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages (stored outcomes' first reader; by-tasks totals paragraph; completed-runs table aggregate sentence) against run_totals.py, routers/runs.py, schemas.TaskRunPage, completed-runs-table.tsx and task-graded-runs.tsx; did not re-read the rest of each note."
+  details: "POST /runs/by-tasks returns per-viewer per-configuration totals, grade counts and projection state from stored outcomes; the completed-runs table renders them and drops partial-history labels and client pass@k."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:12:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, runs.py or runs-client.ts changed; searched each body for by-tasks, graded run, runs-client and totals. Only workos-auth-foundation's 'Benchmark task-run batch reads' names the endpoint, and its claim (same principal and visibility predicates, auth boundary unchanged) still holds for the totals. Did not re-read the notes in full."
+  details: "by-tasks gained stored per-configuration totals; no auth, worker or task-QA behavior these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:12:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, runs.py or runs-client.ts changed; searched each body for by-tasks, graded run, runs-client and totals. Only workos-auth-foundation's 'Benchmark task-run batch reads' names the endpoint, and its claim (same principal and visibility predicates, auth boundary unchanged) still holds for the totals. Did not re-read the notes in full."
+  details: "by-tasks gained stored per-configuration totals; no auth, worker or task-QA behavior these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:12:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, runs.py or runs-client.ts changed; searched each body for by-tasks, graded run, runs-client and totals. Only workos-auth-foundation's 'Benchmark task-run batch reads' names the endpoint, and its claim (same principal and visibility predicates, auth boundary unchanged) still holds for the totals. Did not re-read the notes in full."
+  details: "by-tasks gained stored per-configuration totals; no auth, worker or task-QA behavior these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:12:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, runs.py or runs-client.ts changed; searched each body for by-tasks, graded run, runs-client and totals. Only workos-auth-foundation's 'Benchmark task-run batch reads' names the endpoint, and its claim (same principal and visibility predicates, auth boundary unchanged) still holds for the totals. Did not re-read the notes in full."
+  details: "by-tasks gained stored per-configuration totals; no auth, worker or task-QA behavior these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:25:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited readers paragraph and the grouping sentence against completed-runs-table.tsx completedRunGroups and run_totals.py; did not re-read the rest of either note."
+  details: "The completed-runs table groups on task version and public digest, the totals' key; the outcomes note names it as the first reader."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/stored-scores-l2"
+  at: "2026-10-20T22:25:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited readers paragraph and the grouping sentence against completed-runs-table.tsx completedRunGroups and run_totals.py; did not re-read the rest of either note."
+  details: "The completed-runs table groups on task version and public digest, the totals' key; the outcomes note names it as the first reader."

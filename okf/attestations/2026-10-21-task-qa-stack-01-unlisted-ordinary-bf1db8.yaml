@@ -1,0 +1,12 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T01:10:26Z"
+  kind: reread
+  status: pass
+  method: "Read unavailable-editor and retained-instruction paragraphs against writablePaths and the two ordinary skill/template regressions; six focused UI cases and scoped ESLint/project TypeScript passed. This is scoped verification, not a full note reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T01:10:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched prompts/editor references in this dependent note. The changed rule concerns ordinary unselected Prompts editors, not QA proposal or dialogue behavior; those flows and the rest of this note were not reread."

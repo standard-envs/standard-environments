@@ -1,0 +1,19 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-reimport-recovery"
+  at: "2026-10-20T23:59:32Z"
+  kind: reread
+  status: pass
+  method: "Read exact retained-path authorization and revision fences, typed listing conflict savepoint rollback, current task projection, optional recovery headers and saved revision response, generic authoring required-root check, prepared listing entry and file admission/drain against the updated note. Inspected matching frozen UI recovery, buffer, header/cache and Save/discard paths; UI worker supplied 25 focused passes and scoped ESLint/tsc. 65 selected API passes cover real imports/requests, stale requests, root/budget/source/bulk controls and canceled child-write rollback. Other workspace/QA flows and browser/provider end-to-end were not reread or rerun."
+  details: "Expose reload-safe old-draft recovery separately from current tasks; preserve default authoring root policy and input budgets, fence stale recovery against current-file fallback and share bounded file preparation admission."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-reimport-recovery"
+  at: "2026-10-20T23:59:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names QA and task-orgs through workspace/authoring sources. Searched declared-instruction, membership, authoring and listing references. QA still selects declared current instructions; org/ownership policy and required base/scaffold roots remain. These notes, unrelated runtime and org flows were not fully reread."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/task-qa-stack-01-reimport-recovery"
+  at: "2026-10-20T23:59:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names QA and task-orgs through workspace/authoring sources. Searched declared-instruction, membership, authoring and listing references. QA still selects declared current instructions; org/ownership policy and required base/scaffold roots remain. These notes, unrelated runtime and org flows were not fully reread."

@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T04:47:44Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of repository comparison preparation admission and prompt instruction publication sections against the changed services and focused test logs; other note sections were not reread."
+  details: "Documented one reused admission through repository comparison preparation, cached retry availability, cancellation draining, and publication of missing changed instructions as null tree entries from the authorized immutable comparator revision. Recorded the two focused regression test paths. The 11 new cases and 23 affected controls passed; scoped Ruff and mypy checks passed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T04:47:44Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of repository comparison preparation admission and prompt instruction publication sections against the changed services and focused test logs; other note sections were not reread."
+  details: "Documented one reused admission through repository comparison preparation, cached retry availability, cancellation draining, and publication of missing changed instructions as null tree entries from the authorized immutable comparator revision. Recorded the two focused regression test paths. The 11 new cases and 23 affected controls passed; scoped Ruff and mypy checks passed."

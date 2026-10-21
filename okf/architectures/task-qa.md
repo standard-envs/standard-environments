@@ -77,6 +77,10 @@ covers:
   - "services/api/src/ge_api/routers/run_groups.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/tests/test_task_qa_prompt_admission_schema.py"
+  - "services/api/tests/test_prompt_experiment_admission.py"
+  - "services/api/tests/test_task_qa_prompt_config_budget.py"
+  - "services/api/tests/test_task_qa_deleted_collection_instruction.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -513,13 +517,49 @@ bytes and exact diff. Approval compares every base before writing the existing
 draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
+Repository approval and comparison preparation lock the source and import before
+workspace prompt reads. Prompts refinement snapshots use the same source-before-link
+row order as picked-root updates, preventing either flow from holding a dependent row
+while waiting for an earlier source lock.
 
+Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
+in the imported `task.toml`, or the root instruction when no steps are declared.
+Repository and My Tasks pickers exclude undeclared step-shaped files.
+For My Tasks and ordinary collections, a declared instruction missing from the
+authorized current draft reads as empty and can be restored by proposal approval.
+Reads capture one immutable revision; approval retains its digest checks and passes
+the read revision to the existing compare-and-swap write.
+Prompts may expose an existing changed legacy instruction for recovery, but that
+compatibility does not grant QA selection or proposal permission. Repository
+discovery shares the Prompts listing and its explicit 404/409/429 failures.
+Session creation/selection, prompt listing, proposal approval/comparison preparation
+and runtime prompt tools declare 429 in OpenAPI; busy replies retain `Retry-After: 30`.
+Benchmark refinement targets, preparation and reviewed draft application use that
+same repository admission and declare its retryable 429 response.
+Repository discovery refuses with 409 while Prompts reports a retained rebase
+conflict; recover the old edits before selecting current QA prompts. Prompt discovery
+has no aggregate task-count, manifest/configuration-transfer or instruction-output
+threshold. Repository listings release full manifest/configuration inputs between
+batches, while My Tasks and ordinary collections read and release one task's inputs
+at a time. Existing per-object integrity, schema and size checks remain. Complete
+picker metadata still grows with the selected tasks and instructions.
+
+Repository comparison preparation retains one admission after authorization and
+cached-result lookup, through approved-byte checks, listing, overlay construction,
+difference reads and result creation. Nested helpers reuse that admission and retain
+file-worker cancellation draining. Authorized cached retries remain available when
+busy, and ordinary overlays keep their commit-before-stream behavior.
+Preparation delegates collection drafts and repository overlays/differences to separate
+helpers; shared authorization, digest checks, admission, locks and result storage stay in
+`prepare_experiment` within the caller's transaction.
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set comes from the proposing
 turn's saved scope, so later evidence changes cannot alter the comparison.
 The review shows all prompt differences in those arms, including existing workspace
-edits. Code/grading edits and unlisted skill changes refuse preparation. The existing
-launcher accepts one target version for QA and submits committed and edited arms
+edits. Only instructions declared by the immutable task base appear as prompt
+differences. Every draft change remains in admission checks, including a manual
+root edit on a step task; undeclared root/step, code/grading and unlisted skill
+changes refuse preparation. The existing launcher accepts one target version for QA and submits committed and edited arms
 with the same model, effort, judge,
 repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains

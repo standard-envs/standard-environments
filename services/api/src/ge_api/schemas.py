@@ -4052,6 +4052,21 @@ class TaskRunBatchRequest(BaseModel):
         return self
 
 
+class RunConfigurationTotalRead(BaseModel):
+    """One task version's configuration totalled over every run the viewer may see,
+    keyed by the public digest the page's run rows carry."""
+
+    task_id: UUID
+    configuration_digest: str
+    trial_count: int
+    graded_count: int
+    success_count: int
+    best_reward: float | None
+    best_trial_id: UUID | None
+    #: Harbor's estimator and k ladder, as the leaderboards use (`binary_pass_at_k`).
+    pass_at_k: dict[str, float]
+
+
 class TaskRunPage(BaseModel):
     """A bounded look-ahead page, not the exact-count ``Page`` contract."""
 
@@ -4060,6 +4075,14 @@ class TaskRunPage(BaseModel):
     has_more: bool
     limit: int = Field(ge=1)
     offset: int = Field(default=0, ge=0)
+    #: Totals for the configurations of this page's runs, from stored outcomes.
+    configurations: list[RunConfigurationTotalRead] = Field(default_factory=list)
+    #: Trials on this page graded more than once, by trial id.
+    grade_counts: dict[UUID, int] = Field(default_factory=dict)
+    #: The task family has changes the score projector has not stored yet.
+    scores_updating: bool = False
+    #: The family's last projection failed, so its totals may be out of date.
+    scores_stale: bool = False
 
 
 class TaskRunBatchRead(BaseModel):

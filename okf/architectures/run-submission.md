@@ -424,7 +424,7 @@ covers:
 
 # Run Submission and Durable Run Groups
 
-Worker schema readiness now expects comparison-read migration `f62c8a1d93b0`; the runtime constant and single Alembic head are checked together before release.
+Worker schema readiness now expects stored-outcome migration `a7c3e9b14d20` (previously comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
 
 ## Inline launch presentation
 
@@ -1585,7 +1585,22 @@ on that page. Expanding all visible tasks therefore creates no
 jobs, changes no frozen selections, and has no effect on retry or regrade
 lineage. The response includes each run's persisted evaluation configuration so
 reasoning effort and judge identity come from retained evidence rather than a
-new launch default. When that strict identity is unresolved, the table still shows
+new launch default.
+
+Beside each task's page the response carries per-viewer totals for the configurations of
+that page's runs (2026-10-20, `services/run_totals.py`):
+- **Counts:** trials, graded trials and full-mark successes.
+- **Best grade:** the best grade and its trial.
+- **pass@k:** `binary_pass_at_k` (Harbor's estimator and ladder, as the leaderboards use).
+
+They are summed from stored `trial_outcomes` over every eligible run the viewer may see
+(`job_visible_to` and `trial_visible_to`), not just the page. A total is keyed by task
+version and the public configuration digest the run rows carry, adding up stored digests
+that share one public digest. The response also returns `grade_counts` (trials whose run
+has more than one grade the viewer may see) and `scores_updating` / `scores_stale` (the
+family's projection is queued, or its last attempt failed).
+
+When that strict identity is unresolved, the table still shows
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.
 

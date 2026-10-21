@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-view-doc"
+  at: "2026-10-21T03:18:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the save callback and searched prompt-workspaces.md for saved-view behavior and its source registry; the full note was not re-read."
+  details: "Only a JSDoc sentence was added; queueing, saving and cache behavior are unchanged."

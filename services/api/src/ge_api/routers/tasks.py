@@ -80,8 +80,11 @@ from ge_api.services.task_tree import (
     TaskFileUnsupported,
     TaskTreeNotFound,
     TaskTreeUnavailable,
-    read_task_file,
-    read_task_tree,
+    project_entries,
+    read_manifest,
+    read_manifest_file,
+    read_visible_task_digest,
+    requested_manifest_path,
 )
 from ge_api.services.visibility import (
     VisibilityForbidden,
@@ -388,26 +391,11 @@ async def list_task_tree(
     limit: Annotated[int, Query(ge=1, le=MAX_TREE_PAGE)] = 250,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> TaskTreeRead:
-    """Paths, sizes, modes, and per-file digests, straight from the manifest.
-
-    The immutable counterpart of `GET /authoring/drafts/{draft_id}/tree`, and
-    the same response shape plus `mode` -- which the manifest has always
-    recorded and the draft route simply never promoted. Reading a published
-    task's contents previously meant forking it into a draft first, which is a
-    write and therefore unavailable to a read-only identity: browsing the
-    corpus should not require the ability to author.
-
-    Nothing is downloaded or extracted. `services.task_tree` reads one small
-    object and decodes it, which is what makes browsing 480 tasks cheap.
-
-    409, not 404, when the bundle is a tarball or absent: the task exists and
-    the caller may see it, so a 404 would say something false. A client that
-    treats 404 as "this route is not deployed" -- which the frontend does while
-    the endpoint is rolling out -- would otherwise silently report a whole
-    missing feature every time it met one old bundle.
-    """
+    """Page an authorized immutable manifest after releasing its DB checkout."""
     try:
-        entries = await read_task_tree(session, storage, principal, task_id)
+        digest = await read_visible_task_digest(session, principal, task_id)
+        await session.close()
+        entries = project_entries(await read_manifest(storage, digest))
     except TaskTreeNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -439,7 +427,11 @@ async def get_task_file(
 ) -> TaskFileRead:
     """Fetch one verified UTF-8 blob through its visible task manifest."""
     try:
-        file = await read_task_file(session, storage, principal, task_id, path)
+        path = requested_manifest_path(path, "task")
+        digest = await read_visible_task_digest(session, principal, task_id)
+        await session.close()
+        entries = await read_manifest(storage, digest)
+        file = await read_manifest_file(storage, entries, path)
     except (TaskTreeNotFound, TaskFileNotFound) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

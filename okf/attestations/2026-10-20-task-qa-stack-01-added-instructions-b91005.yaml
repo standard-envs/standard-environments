@@ -1,0 +1,19 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-added-instructions"
+  at: "2026-10-20T23:22:30Z"
+  kind: reread
+  status: pass
+  method: "Read retained legacy access, missing-versus-empty committed text, save/discard/push callers, authoring deletion locks/revisions and root guard against the recovery note. Real imported task drafts receive additions through the actual draft-file API. Six root/step recovery regressions fail before and pass after; committed/new/unlinked root controls preserve refusal and affected legacy instruction contracts pass. Other workspace/authoring flows were not fully reread."
+  details: "Recover existing added legacy instructions without admitting fresh undeclared paths; discard additions by append-only revision, retain required base/scaffold roots and other edits."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-added-instructions"
+  at: "2026-10-20T23:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names QA and task-orgs through changed authoring/workspace sources. Searched authoring, membership, draft and declared-instruction references. Existing draft ownership, org rules and declared-only QA selection remain; this change restores retained workspace additions only. These dependent notes and unrelated flows were not fully reread."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/task-qa-stack-01-added-instructions"
+  at: "2026-10-20T23:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names QA and task-orgs through changed authoring/workspace sources. Searched authoring, membership, draft and declared-instruction references. Existing draft ownership, org rules and declared-only QA selection remain; this change restores retained workspace additions only. These dependent notes and unrelated flows were not fully reread."

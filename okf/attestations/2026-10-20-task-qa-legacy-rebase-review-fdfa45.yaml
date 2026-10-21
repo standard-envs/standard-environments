@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-legacy-rebase-review"
+  at: "2026-10-20T21:14:01Z"
+  kind: reread
+  status: pass
+  method: "Read old/new declared instruction paths, actual changed draft paths, rebase deletion order and production-import regressions against the changed prompt-workspace contract."
+  details: "Refuse legacy instruction rebase before deleting the saved draft link; preserve saved bytes and workspace import while retaining normal declared root/step rebase behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-legacy-rebase-review"
+  at: "2026-10-20T21:14:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched instruction discovery and public workspace synchronization references; the legacy rebase guard preserves saved drafts without changing QA selection, and the dependent Task QA note was not fully re-read."

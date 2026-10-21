@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-lifetime-rebase"
+  at: "2026-10-21T02:54:40Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of shared manifest lifetime and rebase paragraphs against four changed Python sources. Closed-loop GC regression and real compile-delete/reimport four flows failed before; five deletion/empty variants plus loop and three aggregation/cancellation controls passed after (9 cases). Final 23 affected controls cover deletion reruns, eight-fetch/one-decoder scheduling, listing/read/write cancellation draining, shared migration budgets, savepoint rollback and required-root refusals. Generic batch controls passed before consolidation and preserve ordered exception objects plus first/repeated cancellation. UI worker supplied the same 19 cases before/after and ESLint/tsc for pure extraction; primary source mappings updated from its frozen six-path receipt, not a browser revalidation. No new old-task identity lock, model/container execution, aggregate retained cache cap, RSS claim or broad suite."
+  details: "Use shared Future-capable cancellation primitive, weak semaphore registry values with strong active ownership, and preserve deleted declared instructions as None distinct from empty text when rebasing. Old authorization and exact comparator revision retained; no new concurrent-authoring guarantee. UI module mapping follows supplied extraction receipt."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-lifetime-rebase"
+  at: "2026-10-21T02:54:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names this note through prompt-workspaces; searched its prompt-workspaces and instruction/rebase references. Task QA model execution, approval and comparison implementations were not reread or tested in this round."
+  details: "Dependency-only lifecycle and deletion-rebase record; no Task QA route/schema or manifest aggregate-cap change."
