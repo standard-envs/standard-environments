@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -14,6 +15,7 @@ from ge_api.db.tables import (
     PromptWorkspace,
     RepoBenchmark,
     RepoImport,
+    RepoImportTree,
     RepoSource,
 )
 from ge_api.services.custom_benchmarks import (
@@ -57,6 +59,8 @@ class WorkspaceBase:
     link: RepoBenchmark
     source: RepoSource
     imported: RepoImport
+    #: The import's kept tree and manifest, once a first read stored them.
+    kept: RepoImportTree | None = None
 
 
 async def load_base(
@@ -90,7 +94,8 @@ async def load_base(
     source = await session.get_one(
         RepoSource, link.source_id, populate_existing=refresh
     )
-    return WorkspaceBase(benchmark, link, source, imported)
+    kept = await session.get(RepoImportTree, link.import_id)
+    return WorkspaceBase(benchmark, link, source, imported, kept)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,24 +156,19 @@ def _repo_read_input(base: WorkspaceBase, principal_id: str) -> RepoReadInput:
         base.imported.import_id,
         base.imported.commit_sha,
         base.imported.manifest_path,
-        stored_tree(base.imported),
-        base.imported.prompt_manifest,
+        tuple(TreeEntry(*row) for row in base.kept.tree) if base.kept else None,
+        base.kept.manifest if base.kept else None,
     )
 
 
-def stored_tree(imported: RepoImport) -> tuple[TreeEntry, ...] | None:
-    """The import's kept commit tree, or None before the first read stored it."""
-    if imported.prompt_tree is None:
-        return None
-    return tuple(TreeEntry(*row) for row in imported.prompt_tree)
-
-
 async def keep_import_tree(
-    session: AsyncSession, imported: RepoImport, report: ManifestReport
+    session: AsyncSession, base: WorkspaceBase, report: ManifestReport
 ) -> None:
-    """Keep a found report's tree and manifest on its import; its commit never moves."""
+    """Keep a found report's tree and manifest for its import; its commit never moves,
+    and a concurrent first read's row wins."""
+    imported = base.imported
     if (
-        imported.prompt_tree is not None
+        base.kept is not None
         or report.status != "found"
         or report.commit != imported.commit_sha
         or report.path != imported.manifest_path
@@ -176,11 +176,15 @@ async def keep_import_tree(
         or report.manifest is None
     ):
         return
-    imported.prompt_tree = [
-        [e.path, e.mode, e.kind, e.sha, e.size] for e in report.tree
-    ]
-    imported.prompt_manifest = report.manifest.model_dump(mode="json", by_alias=True)
-    await session.flush()
+    await session.execute(
+        pg_insert(RepoImportTree)
+        .values(
+            import_id=imported.import_id,
+            tree=[[e.path, e.mode, e.kind, e.sha, e.size] for e in report.tree],
+            manifest=report.manifest.model_dump(mode="json", by_alias=True),
+        )
+        .on_conflict_do_nothing()
+    )
 
 
 async def prepare_repo_read(
@@ -199,11 +203,6 @@ async def prepare_repo_read(
     )
 
 
-async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
-    """Fetch authorized GitHub reports without opening a DB session."""
-    return await _fetch_repo_read(prepared, github)
-
-
 async def read_repo(
     base: WorkspaceBase,
     github: GithubApp,
@@ -213,8 +212,8 @@ async def read_repo(
     return await fetch_repo_read(_repo_read_input(base, principal.user_id), github)
 
 
-async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
-    """Read source metadata and every needed tree without transaction ownership."""
+async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
+    """Read source metadata and every needed tree without a DB session."""
     source = RepoSource(
         **{key: getattr(prepared.source, key) for key in _SOURCE_FIELDS}
     )
@@ -261,10 +260,14 @@ async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRe
     )
 
 
-async def lock_source(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Serialize source choices before workspace and per-user view locks."""
+async def lock_source(
+    session: AsyncSession, benchmark_id: UUID, *, shared: bool = False
+) -> None:
+    """Serialize source choices before workspace and per-user view locks; *shared*
+    readers run together and wait only for a writer."""
+    lock = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
     await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        sa.text(f"SELECT {lock}(hashtextextended(:scope, 0))"),
         {"scope": f"prompt-source:{benchmark_id}"},
     )
 
@@ -280,18 +283,21 @@ def prompts_from_picks(skills: list[str], files: list[str]) -> Prompts:
     )
 
 
-async def lock_source_import(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Lock source before link, matching import completion and rename writes."""
+async def lock_source_import(
+    session: AsyncSession, benchmark_id: UUID, *, shared: bool = False
+) -> None:
+    """Lock source before link, matching import completion and rename writes; *shared*
+    readers take key-share locks, so a rename a reader writes waits, not deadlocks."""
     await session.execute(
         sa.select(RepoSource.source_id)
         .join(RepoBenchmark, RepoBenchmark.source_id == RepoSource.source_id)
         .where(RepoBenchmark.benchmark_id == benchmark_id)
-        .with_for_update(of=RepoSource)
+        .with_for_update(of=RepoSource, read=shared, key_share=shared)
     )
     await session.execute(
         sa.select(RepoBenchmark.benchmark_id)
         .where(RepoBenchmark.benchmark_id == benchmark_id)
-        .with_for_update(read=True)
+        .with_for_update(read=True, key_share=shared)
     )
 
 

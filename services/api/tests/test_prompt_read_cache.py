@@ -20,7 +20,7 @@ from test_prompt_lock_order import session as session
 from test_repo_imports_api import REPO
 from test_repo_sources_api import OWNER, PERMISSION, recorded
 
-from ge_api.db.tables import RepoBlobObject, RepoImport
+from ge_api.db.tables import RepoBlobObject, RepoImportTree
 from ge_api.deps import get_session
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.testing import as_user
@@ -39,8 +39,7 @@ async def test_second_read_makes_no_github_tree_or_blob_calls(
     first = await _read(client, benchmark)
     assert first.status_code == 200, first.text
     assert first.content == PLUGIN_FILES[ORCHESTRATOR]
-    imported = await session.scalar(sa.select(RepoImport))
-    assert imported is not None and imported.prompt_tree is not None
+    assert await session.scalar(sa.select(sa.func.count()).select_from(RepoImportTree))
     sha = workspace._blob_sha(PLUGIN_FILES[ORCHESTRATOR])
     assert await session.scalar(
         sa.select(RepoBlobObject.digest).where(RepoBlobObject.blob_sha == sha)
@@ -104,3 +103,51 @@ async def test_revoked_access_refuses_a_kept_blob(client, session, users, repo) 
 
     assert refused.status_code == 409, refused.text
     assert "no longer has access" in refused.json()["detail"]
+
+
+async def test_a_read_paused_on_github_does_not_hold_up_another_read(
+    client, session, users, repo, isolated_engine, api_app, monkeypatch
+) -> None:
+    """Readers share the source locks, so one slow GitHub read queues no other."""
+    benchmark, _ = await _linked(client, repo)
+    await session.commit()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    original, paused, release = workspace.read_repo, asyncio.Event(), asyncio.Event()
+
+    async def first_waits(*args, **kwargs):
+        """Hold the first read inside its GitHub read until released."""
+        if not paused.is_set():
+            paused.set()
+            await release.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(workspace, "read_repo", first_waits)
+    first = asyncio.create_task(_read(client, benchmark))
+    try:
+        await asyncio.wait_for(paused.wait(), timeout=5)
+        second = await asyncio.wait_for(_read(client, benchmark), timeout=5)
+    finally:
+        release.set()
+    assert second.status_code == 200, second.text
+    assert (await first).status_code == 200
+
+
+async def test_a_blob_github_no_longer_has_is_refused_not_an_error(
+    client, session, users, repo
+) -> None:
+    """A tree entry whose blob GitHub answers 404 for is a 409, and nothing is kept."""
+    benchmark, _ = await _linked(client, repo)
+    sha = workspace._blob_sha(PLUGIN_FILES[ORCHESTRATOR])
+    repo.install(
+        committed(repo, manifest=PROMPTS_MANIFEST)
+        | {f"GET {REPO}/git/blobs/{sha}": (404, {"message": "Not Found"})}
+    )
+
+    refused = await _read(client, benchmark)
+
+    assert refused.status_code == 409, refused.text
+    assert await session.scalar(sa.select(sa.func.count(RepoBlobObject.blob_sha))) == 0

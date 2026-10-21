@@ -14,13 +14,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import RepoBlobObject
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.prompt_discovery import WorkspaceRefused
-from ge_core.github_app import GithubApp, TreeEntry
+from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import stored_chunks
 
 
 class BlobTooLarge(WorkspaceRefused):
     """GitHub sent more bytes for a blob than a prompt file may hold."""
+
+
+def blob_sha(data: bytes) -> str:
+    """Git's object id for a blob holding *data*."""
+    header = b"blob %d\0" % len(data)
+    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
 
 
 async def kept_blobs(
@@ -47,14 +53,15 @@ async def fetch_verified_blob(
 ) -> bytes:
     """Blob *sha* from GitHub; refused past the prompt cap or when its hash differs."""
     data = bytearray()
-    async with aclosing(github.blob(token, full_name, sha)) as chunks:
-        async for chunk in chunks:
-            if len(data) + len(chunk) > MAX_FILE_BYTES:
-                raise BlobTooLarge(f"blob {sha} exceeds {MAX_FILE_BYTES} bytes")
-            data.extend(chunk)
-    actual = hashlib.sha1(b"blob %d\0" % len(data), usedforsecurity=False)
-    actual.update(data)
-    if actual.hexdigest() != sha:
+    try:
+        async with aclosing(github.blob(token, full_name, sha)) as chunks:
+            async for chunk in chunks:
+                if len(data) + len(chunk) > MAX_FILE_BYTES:
+                    raise BlobTooLarge(f"blob {sha} exceeds {MAX_FILE_BYTES} bytes")
+                data.extend(chunk)
+    except GithubFileMissing as exc:
+        raise WorkspaceRefused(f"GitHub no longer has blob {sha}") from exc
+    if blob_sha(bytes(data)) != sha:
         raise WorkspaceRefused(f"GitHub returned other bytes for blob {sha}")
     return bytes(data)
 

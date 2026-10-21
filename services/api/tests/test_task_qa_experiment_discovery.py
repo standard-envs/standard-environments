@@ -74,7 +74,7 @@ async def test_experiment_remote_reads_release_locks_and_revalidate(
     monkeypatch.setattr(workspace, "build_overlays", build)
     async with factory() as db:
 
-        async def source_lock(session, benchmark_id):
+        async def source_lock(session, benchmark_id, *, shared=False):
             """Final admission must not retain the overlay's workspace cache lock."""
             if session is db and overlay_completed:
                 async with factory() as observer:
@@ -83,7 +83,7 @@ async def test_experiment_remote_reads_release_locks_and_revalidate(
                         .where(PromptWorkspace.benchmark_id == benchmark_id)
                         .with_for_update(nowait=True)
                     )
-            await original_lock(session, benchmark_id)
+            await original_lock(session, benchmark_id, shared=shared)
 
         monkeypatch.setattr(workspace, "lock_source", source_lock)
 

@@ -146,11 +146,11 @@ async def test_qa_proposal_waits_for_source_before_locking_workspace(
     async with factory() as owner, factory() as caller, factory() as observer:
         await original(owner, benchmark)
 
-        async def observed(db, target):
+        async def observed(db, target, *, shared=False):
             """Observe the exact source-lock request without replacing its lock."""
             if db is caller:
                 requested.set()
-            await original(db, target)
+            await original(db, target, shared=shared)
 
         monkeypatch.setattr(workspace, "lock_source", observed)
 

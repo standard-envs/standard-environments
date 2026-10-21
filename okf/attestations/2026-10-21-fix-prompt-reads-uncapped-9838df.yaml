@@ -32,3 +32,60 @@
   status: pass
   method: "Re-read the impact paragraph against impact.check_impact (the removed_covering branch and the new deleted-source case); test_deleted_source_may_leave_covers_with_its_note_edit red then green and test_deleted_governed_source_still_requires_concept_change and test_removing_coverage_does_not_disable_enforcement still pass; rest of note not re-read"
   details: "A deleted source may drop its covers entry when every note that covered it changes in the same diff"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:57:09Z"
+  kind: reread
+  status: pass
+  method: "Round 2: re-read the read-path and lock paragraphs against _locked_base (shared when not writable), prompt_discovery.lock_source/lock_source_import (shared forms), load_base (kept tree row) and repo_blobs (blob_sha, 404 refusal); test_a_read_paused_on_github_does_not_hold_up_another_read red then green; rest of note not re-read"
+  details: "Kept tree moved to repo_import_trees; file reads take shared source locks"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:57:10Z"
+  kind: reread
+  status: pass
+  method: "Round 2: re-read the kept-tree paragraph against db/tables/repo_sources.py RepoImportTree and the 20261021 migration; rest not re-read"
+  details: "Tree and manifest kept in repo_import_trees, not on repo_imports"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:57:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the runtime schema constant sentence against db/schema_revision.py (ALEMBIC_HEAD e7a1c93b5d20) and alembic heads; rest of note not re-read"
+  details: "Head moves to the repo-prompt-cache revision"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."

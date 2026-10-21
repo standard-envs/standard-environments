@@ -125,11 +125,27 @@ class RepoImport(Base):
     reason: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
     finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
-    #: The commit's tree as `[path, mode, kind, sha, size]` rows, kept on the first
-    #: Prompts read so later reads skip GitHub's tree call; the commit never moves.
-    prompt_tree: Mapped[list[list[Any]] | None] = mapped_column(JSONB)
-    #: The parsed `ge.toml` at `manifest_path` of this commit, kept with `prompt_tree`.
-    prompt_manifest: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class RepoImportTree(Base):
+    """An import's commit tree and parsed `ge.toml`, kept on the first Prompts read so
+    later reads skip GitHub's tree calls; its own row, so import lists stay small."""
+
+    __tablename__ = "repo_import_trees"
+    __table_args__ = (
+        sa.CheckConstraint("jsonb_typeof(tree) = 'array'", name="tree_array"),
+        sa.CheckConstraint("jsonb_typeof(manifest) = 'object'", name="manifest_object"),
+    )
+
+    import_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("repo_imports.import_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: `[path, mode, kind, sha, size]` rows, stored whole and never queried into.
+    tree: Mapped[list[list[Any]]] = mapped_column(JSONB, nullable=False)
+    manifest: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = created_at()
 
 
 class RepoBlobObject(Base):

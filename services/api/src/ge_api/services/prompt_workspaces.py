@@ -101,6 +101,7 @@ from ge_api.services.prompt_task_listing import (
     workspace_drafts,
 )
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
+from ge_api.services.repo_blobs import blob_sha as _blob_sha
 from ge_api.services.repo_blobs import committed_blob, kept_blobs
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
@@ -198,7 +199,7 @@ async def open_repo(
             "this import's eval set cannot be told from its folders; import again"
         )
     report = named[0]
-    await keep_import_tree(session, base.imported, report)
+    await keep_import_tree(session, base, report)
     if report.status == "invalid":
         raise WorkspaceRefused(
             f"ge.toml at {base.imported.commit_sha[:7]}: {report.reason}"
@@ -666,10 +667,11 @@ async def _locked_base(
     *,
     writable: bool = True,
 ) -> WorkspaceBase:
-    """Authorize, then pin source and import before workspace or task mutation."""
+    """Authorize, then pin source and import before workspace or task mutation; a
+    read (not *writable*) shares the pins with other reads."""
     await load_base(session, principal, benchmark_id, writable=writable)
-    await lock_source(session, benchmark_id)
-    await lock_source_import(session, benchmark_id)
+    await lock_source(session, benchmark_id, shared=not writable)
+    await lock_source_import(session, benchmark_id, shared=not writable)
     return await load_base(
         session, principal, benchmark_id, writable=writable, refresh=True
     )
@@ -759,12 +761,6 @@ async def save_view(
         )
     )
     return PromptViewRead(**view.model_dump(), saved=True)
-
-
-def _blob_sha(data: bytes) -> str:
-    """Git's object id for a blob holding *data*."""
-    header = b"blob %d\0" % len(data)
-    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
 
 
 def _check_file_size(data: bytes) -> None:

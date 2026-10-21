@@ -375,6 +375,7 @@ __all__ = [
     "RepoBenchmark",
     "RepoBlobObject",
     "RepoImport",
+    "RepoImportTree",
     "RepoImportTask",
     "RepoSource",
     "Skill2EnvGeneration",
@@ -421,6 +422,7 @@ from ge_api.db.tables.repo_sources import (
     RepoBlobObject,
     RepoImport,
     RepoImportTask,
+    RepoImportTree,
     RepoSource,
 )
 from ge_api.db.tables.score_projection import (

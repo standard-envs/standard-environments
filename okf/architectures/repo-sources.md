@@ -62,8 +62,8 @@ on detached inputs and revalidates source/import rows before storing authorized
 metadata changes (`prompt-workspaces.md`).
 
 An import's commit never moves, so the first Prompts read keeps that commit's tree
-and parsed `ge.toml` on the `repo_imports` row (`prompt_tree`, `prompt_manifest`),
-and each committed file it reads is copied into CAS under `repo_blob_objects`
+and parsed `ge.toml` in `repo_import_trees` (one row per import, so import lists
+never load a tree), and each committed file it reads is copied into CAS under `repo_blob_objects`
 (source, git blob sha, digest) after its sha1 checks out. Later reads skip those
 GitHub calls; the access check below still runs on every read.
 

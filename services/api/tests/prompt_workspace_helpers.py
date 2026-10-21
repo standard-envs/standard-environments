@@ -149,11 +149,9 @@ async def _picks(client, benchmark_id: str, body: dict | None, user: str = OWNER
 async def as_new_commit(session) -> None:
     """Drop the import's kept tree after `repo.install` rewrites files at `COMMIT`; in
     production a changed tree is a new commit, so a new import with no kept tree."""
-    from ge_api.db.tables import RepoImport
+    from ge_api.db.tables import RepoImportTree
 
-    await session.execute(
-        sa.update(RepoImport).values(prompt_tree=None, prompt_manifest=None)
-    )
+    await session.execute(sa.delete(RepoImportTree))
     await session.commit()
 
 

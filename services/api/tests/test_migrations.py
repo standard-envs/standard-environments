@@ -2886,6 +2886,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       `agent_options`, validated by the launch-option schema and replayed whole.
     * `run_groups.launch_request` is the validated launch a group was submitted
       with, replayed whole by Run again and never queried into.
+    * `repo_import_trees.tree` and `.manifest` are one import commit's GitHub tree
+      and parsed `ge.toml`, kept whole for Prompts reads and never queried into.
     """
     offenders = list(
         await session.execute(
@@ -2917,6 +2919,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
         ("plugin_settings", "agent_options"),
+        ("repo_import_trees", "manifest"),
+        ("repo_import_trees", "tree"),
         ("run_groups", "launch_request"),
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),

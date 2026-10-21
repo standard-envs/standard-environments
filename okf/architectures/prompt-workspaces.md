@@ -144,8 +144,8 @@ No request limit refuses prompt reads, saves or listings: a user's parallel read
 run, and capacity is scaled in the infrastructure (principal, 2026-10-21). Read, save
 and discard prepare inside the request's transaction; the route commits before
 consuming the returned CAS or GitHub iterator.
-The first read of an import keeps its commit tree and parsed `ge.toml` on the
-`repo_imports` row (`prompt_tree`, `prompt_manifest`); later reads skip GitHub's head
+The first read of an import keeps its commit tree and parsed `ge.toml` as that
+import's `repo_import_trees` row; later reads skip GitHub's head
 commit, manifest and tree calls, since a commit never changes. The first read of a
 committed file verifies the git blob sha1 and copies the bytes into CAS, recorded in
 `repo_blob_objects` (source, blob sha, digest); later reads, skill overlays and Task QA
@@ -209,8 +209,10 @@ The listing returns files with their imported commit and normalized configured r
 Callers use `discover_prompts`; the router's prepared-listing entry projects a
 repository read fetched outside its transaction.
 A benchmark source lock serializes picked-root changes before workspace
-locks. QA approval and comparison preparation acquire it before reading workspace
-prompt bytes. Refinement snapshots acquire that advisory lock, then source and
+locks. A file read takes the source lock and source/link row locks in shared form
+(`pg_advisory_xact_lock_shared`, `FOR KEY SHARE`), so reads of one benchmark run
+together and wait only for a writer. QA approval and comparison preparation acquire
+the source lock exclusively before reading workspace prompt bytes. Refinement snapshots acquire that advisory lock, then source and
 benchmark-link row locks in the same order as picked-root updates, before workspace
 locks. Locked inputs are refreshed before use. Shared helpers never commit
 caller-owned writes.

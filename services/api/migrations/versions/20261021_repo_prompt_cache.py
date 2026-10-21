@@ -11,13 +11,24 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add the import's tree and manifest columns and the blob-to-CAS rows."""
-    op.add_column(
-        "repo_imports", sa.Column("prompt_tree", postgresql.JSONB(), nullable=True)
-    )
-    op.add_column(
-        "repo_imports",
-        sa.Column("prompt_manifest", postgresql.JSONB(), nullable=True),
+    """Add each import's kept tree and manifest, and the blob-to-CAS rows."""
+    op.create_table(
+        "repo_import_trees",
+        sa.Column("import_id", sa.Uuid(), nullable=False),
+        sa.Column("tree", postgresql.JSONB(), nullable=False),
+        sa.Column("manifest", postgresql.JSONB(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint("jsonb_typeof(tree) = 'array'", name="tree_array"),
+        sa.CheckConstraint("jsonb_typeof(manifest) = 'object'", name="manifest_object"),
+        sa.ForeignKeyConstraint(
+            ["import_id"], ["repo_imports.import_id"], ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("import_id"),
     )
     op.create_table(
         "repo_blob_objects",
@@ -46,5 +57,4 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Drop the cache; the CAS copies stay, and reads go back to GitHub."""
     op.drop_table("repo_blob_objects")
-    op.drop_column("repo_imports", "prompt_manifest")
-    op.drop_column("repo_imports", "prompt_tree")
+    op.drop_table("repo_import_trees")
