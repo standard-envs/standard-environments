@@ -8,7 +8,8 @@ if TYPE_CHECKING:
     import google.cloud.storage as storage
     from google.auth.credentials import Credentials
 
-DEFAULT_HTTP_POOL_SIZE = 100
+#: Connections and concurrent GCS calls per process (principal, 2026-10-21: 10,000).
+DEFAULT_HTTP_POOL_SIZE = 10_000
 
 
 def gcs_client(

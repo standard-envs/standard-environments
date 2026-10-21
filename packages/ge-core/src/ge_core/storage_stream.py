@@ -8,6 +8,7 @@ import base64
 import hashlib
 import io
 from collections.abc import AsyncGenerator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -189,6 +190,15 @@ async def read_entry(storage: ObjectStorage, entry: LayerEntry, *, cap: int) -> 
     if len(data) != entry.size or digest_bytes(data) != entry.digest:
         raise CorruptObject(f"object content does not match digest {entry.digest}")
     return data
+
+
+def install_blocking_pool(workers: int) -> None:
+    """Give the running loop a default executor of *workers* threads for `to_thread`.
+
+    Threads start only as calls arrive; `http_pool_size` is the usual size."""
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blocking")
+    )
 
 
 async def stored_chunks(

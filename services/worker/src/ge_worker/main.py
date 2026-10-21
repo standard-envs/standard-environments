@@ -45,6 +45,7 @@ from ge_core.lanes import host_task_queue
 from ge_core.process_logging import configure_process_logging
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_core.runner_contract import worker_runner_contract_digest
+from ge_core.storage_stream import install_blocking_pool
 from ge_worker.activities import (
     JOB_ACTIVITY_PREFIX,
     JobActivities,
@@ -88,6 +89,7 @@ async def run() -> None:
     """Serve under a stall watchdog: a loop silent past the heartbeat limit exits."""
     settings = get_worker_settings()
     configure_process_logging(settings.log_level)
+    install_blocking_pool(get_settings().storage.http_pool_size)
     # Temporal already counts this process's activities lost after the same silence.
     watchdog = LoopWatchdog(settings.activity_heartbeat_seconds)
     watchdog.start()

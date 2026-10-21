@@ -134,7 +134,7 @@ class StorageSettings(BaseModel):
     bucket: str | None = None  # GCS only
     project: str | None = None
     signing_service_account: str | None = None
-    #: Reusable HTTPS connections per GCS host; independent of job admission.
+    #: HTTPS connections per GCS host and the adapter's concurrent-call bound.
     http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)
     #: How many objects a layered upload may have in flight at once.
     #:
@@ -143,7 +143,7 @@ class StorageSettings(BaseModel):
     #: gigabit-class link. The bottleneck is per-request latency, not
     #: bandwidth, and the fix is to have more than one request outstanding.
     #: 32 is deliberately below the 100-writes-per-second-per-object-prefix
-    #: guidance and leaves the API-call bound (`max_concurrency`) as the outer
+    #: guidance and leaves the API-call bound (`http_pool_size`) as the outer
     #: limit. Set to 1 to get the old strictly-serial behaviour back.
     upload_concurrency: int = 32
     #: Bytes per GCS resumable upload request; Google requires a 256 KiB multiple.

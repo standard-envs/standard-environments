@@ -105,12 +105,14 @@ held by no store; a remote lane's tree counts as held when its gcpbatch
 bucket has it. A target copy whose size differs from the source's is
 reported `mismatched` (a truncated object), also a nonzero exit. A clean run is what lets the laptop's legacy CAS go.
 
-GCS clients for CAS and named run objects retain up to 100 reusable HTTPS
-connections per host. `GE_STORAGE__HTTP_POOL_SIZE` changes that capacity for
-control-plane clients; it must be positive. Standalone plugin and phase
-processes use the same 100-connection default. This is an idle connection
-cache, not job admission: bursts above it can still run, but excess connections
-are closed on return. SDK retries and existing operation limits are unchanged.
+GCS clients for CAS and named run objects retain up to 10,000 reusable HTTPS
+connections per host, and the CAS adapter runs up to that many provider calls at
+once on its own thread pool (threads start only as calls arrive). The principal
+set 10,000 on 2026-10-21, replacing a 16-call bound that queued prompt reads.
+`GE_STORAGE__HTTP_POOL_SIZE` changes both for control-plane clients; it must be
+positive. Standalone plugin and phase processes use the same default. SDK
+retries, the 2-at-once directory materialisation bound and `upload_concurrency`
+are unchanged.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of
