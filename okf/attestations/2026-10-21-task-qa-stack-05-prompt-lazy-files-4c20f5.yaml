@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-05"
+  at: "2026-10-21T14:18:40Z"
+  kind: reread
+  status: pass
+  method: "Read the prompt workspace defaults, selected-view and content-opening paragraphs against effective_prompt_paths, PromptWorkspaceView, frontend view reconciliation, PromptEditor enabled state, fetchPromptFile queue and usePromptFile retry policy. Retained backend selection and write-back behavior. Focused frontend checks cover saved/default nine-file scope without content reads or view saves, explicit content reads, queue cancellation, retry timing and existing edit/recovery flows; unrelated publication and run sections were not reverified."
+  details: "Selected cards load content only after explicit opening; deliberate concurrent opens queue in the browser and existing query retries honor Retry-After. Backend admission and QA selections are unchanged."

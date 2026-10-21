@@ -65,6 +65,7 @@ function BenchmarkPromptsWorkspace({
   // The caller's ticks, kept in the database per benchmark, so they come back on any
   // browser or port. Seeded from the first listing on screen (cached or fresh).
   const [open, setOpen] = useState<readonly string[]>([]);
+  const [requested, setRequested] = useState<ReadonlySet<string>>(() => new Set());
   const [unlistedOpen, setUnlistedOpen] = useState<readonly string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
@@ -142,6 +143,7 @@ function BenchmarkPromptsWorkspace({
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
     touchView();
+    setRequested((paths) => new Set(paths).add(path));
     setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
   };
   /** Adds or removes a task from the bulk edit's selection. */
@@ -219,6 +221,7 @@ function BenchmarkPromptsWorkspace({
                 benchmarkId={benchmarkId}
                 devUserId={devUserId}
                 path={path}
+                initiallyCollapsed={!requested.has(path) && !unlistedOpen.includes(path)}
                 edited={isEdited(data, path)}
                 readOnly={readOnly || recovering}
                 recoveryUnavailable={!writablePaths.has(path)}
@@ -247,6 +250,7 @@ function BenchmarkPromptsWorkspace({
             tasks={data.tasks.filter((task) => bulkTaskIds.has(task.taskId) && selected.has(task.taskId))}
             onOpen={(path) => {
               touchView();
+              setRequested((paths) => new Set(paths).add(path));
               setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]));
             }}
           />
