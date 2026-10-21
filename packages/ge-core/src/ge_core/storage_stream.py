@@ -5,11 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import hashlib
 import io
 from collections.abc import AsyncGenerator, Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import IO, TYPE_CHECKING
+from functools import partial
+from typing import IO, TYPE_CHECKING, Any
+
+from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 
 if TYPE_CHECKING:
     from ge_core.layer_manifest import LayerEntry
@@ -192,12 +196,27 @@ async def read_entry(storage: ObjectStorage, entry: LayerEntry, *, cap: int) -> 
     return data
 
 
-def install_blocking_pool(workers: int) -> None:
-    """Give the running loop a default executor of *workers* threads for `to_thread`.
+_BLOCKING_POOL: ThreadPoolExecutor | None = None
 
-    Threads start only as calls arrive; `http_pool_size` is the usual size."""
-    asyncio.get_running_loop().set_default_executor(
-        ThreadPoolExecutor(max_workers=workers, thread_name_prefix="blocking")
+
+def blocking_pool() -> ThreadPoolExecutor:
+    """The process's one pool for blocking GCS calls and stream reads, sized to the
+    connection pool; threads start only as calls arrive."""
+    global _BLOCKING_POOL
+    if _BLOCKING_POOL is None:
+        _BLOCKING_POOL = ThreadPoolExecutor(
+            max_workers=DEFAULT_HTTP_POOL_SIZE, thread_name_prefix="storage"
+        )
+    return _BLOCKING_POOL
+
+
+async def run_blocking[R](
+    function: Callable[..., R], /, *args: Any, **kwargs: Any
+) -> R:
+    """Run *function* on the shared blocking pool in the caller's context."""
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(
+        blocking_pool(), partial(context.run, function, *args, **kwargs)
     )
 
 
@@ -205,9 +224,9 @@ async def stored_chunks(
     storage: ObjectStorage, digest: str, size: int
 ) -> AsyncGenerator[bytes]:
     """A stored object's bytes, verified at the end and never held whole."""
-    reader = await asyncio.to_thread(storage.open_reader, digest, expected_size=size)
+    reader = await run_blocking(storage.open_reader, digest, expected_size=size)
     try:
-        while chunk := await asyncio.to_thread(reader.read, STREAM_CHUNK_BYTES):
+        while chunk := await run_blocking(reader.read, STREAM_CHUNK_BYTES):
             yield chunk
     finally:
         reader.close()

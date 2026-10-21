@@ -485,10 +485,19 @@ async def test_stored_chunks_opens_the_blocking_reader_off_the_event_loop() -> N
 
 
 async def test_blocking_pool_runs_two_hundred_stream_reads_at_once() -> None:
-    """Stream reads go through `to_thread`; the installed pool admits 200 at once."""
-    from ge_core.storage_stream import install_blocking_pool
+    """Stream reads run on the shared blocking pool, which admits 200 at once."""
+    from ge_core.storage_stream import run_blocking
 
-    install_blocking_pool(200)
     calls = 200
     arrived = threading.Barrier(calls, timeout=5)
-    await asyncio.gather(*(asyncio.to_thread(arrived.wait) for _ in range(calls)))
+    await asyncio.gather(*(run_blocking(arrived.wait) for _ in range(calls)))
+
+
+def test_every_adapter_shares_one_blocking_pool() -> None:
+    """Adapters made per manifest add no idle threads of their own."""
+    from ge_core.storage_stream import blocking_pool
+
+    first, second = gcs_storage(FakeStorageClient()), gcs_storage(FakeStorageClient())
+
+    assert not hasattr(first, "_executor") and not hasattr(second, "_executor")
+    assert blocking_pool() is blocking_pool()

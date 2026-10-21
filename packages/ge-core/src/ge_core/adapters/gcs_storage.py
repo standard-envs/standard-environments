@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextvars
 import gzip
 import hashlib
 import io
@@ -16,10 +15,8 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import timedelta
-from functools import partial
 from pathlib import Path
 from typing import IO, Any, BinaryIO, Literal, TypeVar, cast
 
@@ -67,6 +64,7 @@ from ge_core.storage_stream import (
     HashingReader,
     VerifyingReader,
     read_exactly,
+    run_blocking,
     validate_upload_chunk,
 )
 
@@ -322,10 +320,6 @@ class GcsStorage:
         #: Provider calls in flight, sized to the connection pool by default (the
         #: principal set both to 10,000 on 2026-10-21 so reads never queue at 16).
         self._operations = asyncio.Semaphore(max_concurrency)
-        #: Blocking SDK work runs here, not on the loop's default executor of ~32.
-        self._executor = ThreadPoolExecutor(
-            max_workers=max_concurrency, thread_name_prefix="gcs"
-        )
         #: *Objects* in flight in a layered upload -- not requests. The two are
         #: different bounds doing different jobs: an object spends most of its
         #: life hashing and staging off-loop, so a pool wider than the call
@@ -340,18 +334,14 @@ class GcsStorage:
             self._validate_bucket()
 
     async def close(self) -> None:
-        """Close the SDK client, then release the adapter's worker threads."""
-        await self._thread(self._client.close)
-        self._executor.shutdown(wait=False)
+        """Close the SDK client."""
+        await asyncio.to_thread(self._client.close)
 
     async def _thread[R](
         self, function: Callable[..., R], /, *args: Any, **kwargs: Any
     ) -> R:
-        """Run blocking *function* on this executor in the caller's context."""
-        context = contextvars.copy_context()
-        return await asyncio.get_running_loop().run_in_executor(
-            self._executor, partial(context.run, function, *args, **kwargs)
-        )
+        """Run a blocking provider call on the process's shared blocking pool."""
+        return await run_blocking(function, *args, **kwargs)
 
     def is_transient(self, error: BaseException) -> bool:
         """A provider 5xx/429 or transport failure, the set `_call` retries."""
@@ -481,14 +471,14 @@ class GcsStorage:
                 timeout=_TIMEOUT,
                 retry=None,
             )
-            actual_digest, actual_size = await self._thread(_digest_file, target)
+            actual_digest, actual_size = await asyncio.to_thread(_digest_file, target)
             if actual_size != provider_size or actual_digest != digest:
                 raise ValueError(
                     f"downloaded blob does not match content address {digest}"
                 )
             return actual_size
         except BaseException:
-            await self._thread(target.unlink, missing_ok=True)
+            await asyncio.to_thread(target.unlink, missing_ok=True)
             raise
 
     async def _already_present(
@@ -601,7 +591,7 @@ class GcsStorage:
         async def md5_when_present() -> str:
             # Only reached when the bucket already holds this digest, so the
             # file is read for its hash exactly when that hash gets compared.
-            _, _, md5 = await self._thread(_digest_and_md5_file, source)
+            _, _, md5 = await asyncio.to_thread(_digest_and_md5_file, source)
             return md5
 
         if await self._already_present(blob, digest, size, md5_when_present):
@@ -624,7 +614,7 @@ class GcsStorage:
             # address we claim and the hash the provider publishes, so this
             # also keeps the "staged source changed" check the download path
             # made.
-            source_digest, source_size, source_md5 = await self._thread(
+            source_digest, source_size, source_md5 = await asyncio.to_thread(
                 _digest_and_md5_file, source
             )
             if (source_digest, source_size) != (digest, size):
@@ -636,7 +626,7 @@ class GcsStorage:
             existing = Path(name)
             try:
                 await self._download_file(digest, existing, expected_size=size)
-                if await self._thread(_digest_file, source) != (digest, size):
+                if await asyncio.to_thread(_digest_file, source) != (digest, size):
                     raise ValueError(f"staged source changed for {digest}")
             finally:
                 existing.unlink(missing_ok=True)
@@ -702,7 +692,7 @@ class GcsStorage:
         under this digest, but the caller never gets told it succeeded.
         """
         source = Path(source)
-        digest, size = await self._thread(_digest_file, source)
+        digest, size = await asyncio.to_thread(_digest_file, source)
         if digest != expected_digest:
             raise ValueError(
                 f"expected digest {expected_digest!r} does not match "
@@ -711,7 +701,7 @@ class GcsStorage:
         stored, _created = await self._put_staged_file(
             digest, source, size, content_type
         )
-        if await self._thread(_digest_file, source) != (digest, size):
+        if await asyncio.to_thread(_digest_file, source) != (digest, size):
             raise ValueError(f"staged source changed for {digest}")
         return stored
 
@@ -723,8 +713,8 @@ class GcsStorage:
         os.close(fd)
         staged = Path(name)
         try:
-            await self._thread(self._pack_archive, source, staged)
-            digest, size = await self._thread(_digest_file, staged)
+            await asyncio.to_thread(self._pack_archive, source, staged)
+            digest, size = await asyncio.to_thread(_digest_file, staged)
             stored, _created = await self._put_staged_file(
                 digest, staged, size, "application/gzip"
             )
@@ -747,12 +737,12 @@ class GcsStorage:
         """
         relative = path.relative_to(source).as_posix()
         async with self._object_uploads:
-            digest, size = await self._thread(_digest_file, path)
+            digest, size = await asyncio.to_thread(_digest_file, path)
             fd, name = tempfile.mkstemp()
             os.close(fd)
             staged = Path(name)
             try:
-                staged_digest, staged_size = await self._thread(
+                staged_digest, staged_size = await asyncio.to_thread(
                     _copy_and_digest, path, staged
                 )
                 if (staged_digest, staged_size) != (digest, size):
@@ -864,15 +854,15 @@ class GcsStorage:
         enforce_materialisation_logical_size(entry.size or 0 for entry in entries)
         target = Path(target)
         remove_root = await self._finish_on_cancel(
-            self._thread(_validate_materialisation_target, target)
+            asyncio.to_thread(_validate_materialisation_target, target)
         )
         try:
             await self._finish_on_cancel(
-                self._thread(_create_materialisation_target, target)
+                asyncio.to_thread(_create_materialisation_target, target)
             )
             for entry in entries:
                 prepared = await self._finish_on_cancel(
-                    self._thread(_prepare_layer_entry, target, entry)
+                    asyncio.to_thread(_prepare_layer_entry, target, entry)
                 )
                 if prepared is None:
                     continue
@@ -882,7 +872,7 @@ class GcsStorage:
                     self._download_file(entry.digest, staged, expected_size=entry.size)
                 )
                 await self._finish_on_cancel(
-                    self._thread(
+                    asyncio.to_thread(
                         _publish_layer_entry,
                         staged,
                         output,
@@ -890,7 +880,7 @@ class GcsStorage:
                     )
                 )
         except BaseException:
-            await self._thread(_clear_target, target, remove_root)
+            await asyncio.to_thread(_clear_target, target, remove_root)
             raise
 
     async def get_bytes(self, digest: str) -> bytes:
@@ -957,7 +947,7 @@ class GcsStorage:
         if size < 0:
             raise ValueError("size must not be negative")
         if size <= SMALL_OBJECT_BYTES:
-            data = await self._thread(read_exactly, reader, size)
+            data = await asyncio.to_thread(read_exactly, reader, size)
             return await self.put_bytes(data, content_type=content_type)
         staging = self._upload_blob(f"staging/{uuid.uuid4().hex}")
         hashing = HashingReader(reader, md5=True)
@@ -977,7 +967,7 @@ class GcsStorage:
                     timeout=_TIMEOUT,
                     retry=None,
                 )
-            trailing: bytes = await self._thread(reader.read, 1)
+            trailing: bytes = await asyncio.to_thread(reader.read, 1)
             if hashing.size != size or trailing:
                 raise CorruptObject("stream length does not match its declared size")
             digest = hashing.digest
@@ -1079,10 +1069,10 @@ class GcsStorage:
             await self._finish_on_cancel(self._download_file(digest, staged))
             target.mkdir(parents=True, exist_ok=True)
             await self._finish_on_cancel(
-                self._thread(self._extract_archive_file, staged, target)
+                asyncio.to_thread(self._extract_archive_file, staged, target)
             )
         except BaseException:
-            await self._thread(_clear_target, target, remove_root)
+            await asyncio.to_thread(_clear_target, target, remove_root)
             raise
         finally:
             staged.unlink(missing_ok=True)
@@ -1248,7 +1238,7 @@ class GcsStorage:
                 timeout=_TIMEOUT,
                 retry=None,
             )
-        trailing: bytes = await self._thread(reader.read, 1)
+        trailing: bytes = await asyncio.to_thread(reader.read, 1)
         if hashing.size != size or trailing:
             raise CorruptObject("stream length does not match its declared size")
 

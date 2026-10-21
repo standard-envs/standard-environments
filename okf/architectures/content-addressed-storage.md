@@ -106,16 +106,15 @@ bucket has it. A target copy whose size differs from the source's is
 reported `mismatched` (a truncated object), also a nonzero exit. A clean run is what lets the laptop's legacy CAS go.
 
 GCS clients for CAS and named run objects retain up to 10,000 reusable HTTPS
-connections per host, and the CAS adapter runs up to that many provider calls at
-once on its own thread pool (threads start only as calls arrive). The principal
-set 10,000 on 2026-10-21, replacing a 16-call bound that queued prompt reads.
-`GE_STORAGE__HTTP_POOL_SIZE` changes both for control-plane clients; it must be
-positive. The API lifespan and the worker's `run()` also give their event loop a
-default executor of that many threads (`install_blocking_pool`), so streamed reads
-(`stored_chunks`, `open_reader`) are not held to Python's ~32; standalone plugin,
-phase and orchestrator processes keep Python's default executor for those reads. Standalone plugin and phase processes use the same default. SDK
-retries, the 2-at-once directory materialisation bound and `upload_concurrency`
-are unchanged.
+connections per host, and each CAS adapter runs up to that many provider calls at
+once. The principal set 10,000 on 2026-10-21, replacing a 16-call bound that queued
+prompt reads. Provider calls and `stored_chunks` reads run on one process-wide
+blocking pool of 10,000 threads (`storage_stream.run_blocking`), in every process;
+threads start only as calls arrive, and adapters made per manifest share it. Local
+disk work (hashing, staging, materialisation) stays on asyncio's default executor.
+`GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
+bound for control-plane clients; it must be positive. SDK retries, the 2-at-once
+directory materialisation bound and `upload_concurrency` are unchanged.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of

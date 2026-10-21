@@ -125,7 +125,6 @@ from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import get_settings
 from ge_core.process_logging import configure_process_logging
-from ge_core.storage_stream import install_blocking_pool
 
 logger = logging.getLogger(__name__)
 # WARNING keeps today's volume (Python's last-resort handler level) and adds the level
@@ -203,7 +202,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         getattr(app.state, "api_settings", None) or get_api_settings()
     )
     core_settings = get_settings()
-    install_blocking_pool(core_settings.storage.http_pool_size)
 
     app.state.api_settings = api_settings
     app.state.sessionmaker = get_sessionmaker(api_settings)
