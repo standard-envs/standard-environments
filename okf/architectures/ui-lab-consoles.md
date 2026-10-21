@@ -210,10 +210,12 @@ oversized object (a legacy tarball digest included) is refused without being
 transferred whole (SN-U4); the store needs no whole-object read for any of it.
 
 The shared manifest reader can authorize several visible tasks in one query and
-admit unique manifests in batches of at most eight. One shared fetch/decode slot
-per API event loop is acquired before raw bytes are fetched, so queued readers
-hold no raw buffer. Separate loops/processes have separate slots. This scheduling
-bound does not cap entries retained in a caller's cache. A caller may supply a transfer
+admit unique manifests in batches of at most eight. Eight shared fetch/decode
+pipeline slots per API event loop permit parallel storage I/O; a separate decoder
+slot serializes decoding. Up to eight raw buffers may be retained; later callers
+wait before fetching. Cancellation drains queued or active decoding before releasing
+pipeline slots. Separate loops/processes have separate slots. This scheduling bound
+does not cap entries retained in a caller's cache. A caller may supply a transfer
 budget and cache; the task inspector keeps its existing per-manifest limit without
 the prompt listing's aggregate cap. Prompt configuration reads also verify their
 content-addressed bytes, and cancellation drains active reads and decoder threads.

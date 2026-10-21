@@ -49,7 +49,7 @@ from ge_core.storage_stream import read_entry
 MAX_CONCURRENT_MANIFEST_READS = 8
 MAX_CONCURRENT_MANIFEST_DECODES = 1
 _manifest_semaphores: WeakKeyDictionary[
-    asyncio.AbstractEventLoop, asyncio.Semaphore
+    asyncio.AbstractEventLoop, tuple[asyncio.Semaphore, asyncio.Semaphore]
 ] = WeakKeyDictionary()
 _manifest_semaphore_lock = Lock()
 
@@ -164,22 +164,26 @@ def _manifest_capacity_error() -> TaskTreeUnavailable:
     )
 
 
-def _manifest_semaphore() -> asyncio.Semaphore:
-    """Share one raw-buffer and decode slot across this API event loop's readers."""
+def _manifest_semaphores_for_loop() -> tuple[asyncio.Semaphore, asyncio.Semaphore]:
+    """Share bounded fetch pipelines and a separate decode slot across readers."""
     loop = asyncio.get_running_loop()
     with _manifest_semaphore_lock:
-        semaphore = _manifest_semaphores.get(loop)
-        if semaphore is None:
-            semaphore = asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_DECODES)
-            _manifest_semaphores[loop] = semaphore
-        return semaphore
+        semaphores = _manifest_semaphores.get(loop)
+        if semaphores is None:
+            semaphores = (
+                asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_READS),
+                asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_DECODES),
+            )
+            _manifest_semaphores[loop] = semaphores
+        return semaphores
 
 
 async def _read_manifest(
     storage: ObjectStorage, digest: str, subject: str, max_bytes: int
 ) -> tuple[tuple[LayerEntry, ...], int]:
     """Admit before fetching raw bytes and drain owned work before releasing."""
-    async with _manifest_semaphore():
+    reads, _ = _manifest_semaphores_for_loop()
+    async with reads:
         (result,) = await _drain_reads(
             [_fetch_manifest(storage, digest, subject, max_bytes)]
         )
@@ -198,7 +202,9 @@ async def _fetch_manifest(
         raise TaskTreeUnavailable(f"{subject} bundle is unavailable") from exc
     if max_bytes < MAX_MANIFEST_BYTES and len(raw) > max_bytes:
         raise _manifest_capacity_error()
-    entries = await asyncio.to_thread(_decode_entries, raw, digest, subject)
+    _, decodes = _manifest_semaphores_for_loop()
+    async with decodes:
+        entries = await asyncio.to_thread(_decode_entries, raw, digest, subject)
     return entries, len(raw)
 
 

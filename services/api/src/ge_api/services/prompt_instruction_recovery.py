@@ -187,6 +187,9 @@ async def _set_instruction(
     row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
     if row is None and text == base_text:
         return None
+    # Keep acquisition beside the no-op check: ordinary edits may create a draft,
+    # retained edits must lock the linked revision. Both use one mutation/reconcile
+    # path below; splitting acquisition would pass base/link state through wrappers.
     if retained_revision is None:
         draft = await create_or_resume_draft(session, storage, principal, task_id)
     else:

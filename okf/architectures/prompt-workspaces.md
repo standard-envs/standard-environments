@@ -132,12 +132,13 @@ byte allowance to the generic task-manifest reader. By default, the generic read
 has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
 Unique digests are admitted in batches of at most eight, and each batch reserves
 its maximum transfer before starting; later batches shrink to fit the remaining
-allowance. The shared reader permits one manifest fetch/decode pipeline per API
-event loop and acquires that slot before fetching raw bytes. Waiting readers hold
-no raw manifest buffer; cancellation drains owned work before releasing the slot.
-Separate loops/processes have separate slots. This bounds active decoder scratch,
-not the entries already retained in a caller's cache; no aggregate entry/heap cap
-is imposed here. Over-budget bytes are refused before manifest decoding.
+allowance. The shared reader admits eight manifest fetch/decode pipelines per API
+event loop before fetching raw bytes, with a separate single decoder slot after
+fetch. It can retain up to eight raw buffers; later readers wait without raw bytes.
+Cancellation drains owned fetches and queued or active decoding before releasing
+pipeline admission. Separate loops/processes have separate slots. This bounds active
+decoder scratch, not entries already retained in a caller's cache; no aggregate
+entry/heap cap is imposed here. Over-budget bytes are refused before manifest decoding.
 These limits return no partial instruction selection and apply to every caller
 of the shared repository listing service. A cancelled listing retains admission until its active storage reads and
 manifest decoder and instruction-declaration threads finish, including repeated cancellation.

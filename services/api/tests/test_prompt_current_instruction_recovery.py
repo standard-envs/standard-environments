@@ -98,10 +98,12 @@ async def test_missing_current_instruction_restore_keeps_revision_cas(
     competing = None
 
     async def observed_lock(*args, **kwargs):
+        """Observe the competing request reaching the existing identity lock."""
         attempted.set()
         return await lock_identity(*args, **kwargs)
 
     async def concurrent_write(*args, **kwargs):
+        """Start a real stale authoring request while restoration owns the lock."""
         nonlocal competing
         assert str(kwargs["expected_revision"]) == revision_id
         monkeypatch.setattr(authoring, "lock_task_identity", observed_lock)
