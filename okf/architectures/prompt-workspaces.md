@@ -132,74 +132,43 @@ preparation, including draining owned work after cancellation. Canceled writes d
 before the router rolls back; preparation never commits. The route commits before
 consuming returned CAS/GitHub iterators; outbound-stream lifetime is outside this
 preparation quota. This adds admission, not a declaration cache.
-Listing and picked-root migration refuse with 409 above 1,000 member tasks,
-including members that share a manifest, or 128 MiB plus eight probe bytes of
-manifest/config input for discovery, declaration parsing and draft comparison. The member query reads at most 1,001 rows
-to detect excess before any draft migration. A stale workspace also admits at most
-1,000 migration draft rows, including folders removed by the new import, before
-reading their objects or changing draft links. Pick updates retain the listing slot
-through detached GitHub reads, locked migration and commit. A separate allowance
-bounds the UTF-8 JSON instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
-It counts escaped strings, commas and array brackets before retaining each expanded
-path; overflow returns 409 for the whole listing without truncating selection.
-Current unlisted instruction edits share that allowance before expanded paths and
-recovery rows are retained; empty current recovery groups add no charge. Their
-ordering and deletion metadata remain unchanged, as do declared-path charges.
-This component allowance does not cap other response fields or process memory,
-and does not change the independent manifest/config transfer budget. The earlier
-65 MiB instruction-array case remains allowed. QA My Tasks and ordinary collection
-pickers reuse the same counter without adopting the repository task-count limit.
+Listing, picked-root migration and instruction discovery impose no aggregate
+member-count, input-transfer or instruction-path output threshold. Responses retain
+complete ordered selections. Existing per-manifest, file and Harbor declaration
+validation still applies. Pick updates retain their listing slot through detached
+GitHub reads, locked migration and commit.
 The `prompt_instruction_recovery.py` service owns retained lookup, identity checks
-and old-draft read/save/discard, alongside the shared instruction text and mutation
+and old-draft read/save/discard, alongside shared instruction text and mutation
 helpers. The workspace service retains admission, base authorization, workspace
 locks and synchronization; it passes an already-locked workspace to recovery.
-Instruction helpers never commit. Existing public file routes and responses are unchanged.
-Shared batch lifetime handling lives in `async_tasks.py`; it drains owned work
-through repeated caller cancellation while retaining ordered child exception results.
-The `prompt_task_listing.py` service owns member enumeration,
-instruction-path projection and draft inspection. It passes the prompt listing
-byte allowance to the generic task-manifest reader. By default, the generic reader
-has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
-Unique digests are admitted in batches of at most eight, and each batch reserves
-its maximum transfer before starting; later batches shrink to fit the remaining
-allowance. The shared reader admits eight manifest fetch/decode pipelines per API
-event loop before fetching raw bytes, with a separate single decoder slot after
-fetch. It can retain up to eight raw buffers; later readers wait without raw bytes.
-Cancellation drains owned fetches and queued or active decoding before releasing
-pipeline admission. Separate loops/processes have separate slots. Registry values
-are weak references; active readers retain both slots, so a completed contended loop
-can be collected. This bounds active decoder scratch, not entries retained in a
-caller's cache; no aggregate entry/heap cap is imposed here. Over-budget bytes are refused before manifest decoding.
-These limits return no partial instruction selection and apply to every caller
-of the shared repository listing service. A cancelled listing retains admission until its active storage reads and
-manifest decoder and instruction-declaration threads finish, including repeated cancellation.
-Task configuration reads verify their content addresses, obey Harbor's 1 MiB
-per-file cap, and share the aggregate transfer budget and a digest cache. They run
-in batches of at most eight, reserving each file's size plus one probe byte before
-transfer and refunding unused probe bytes after verification.
-Corrupt stored `task.toml` bytes, including same-size corruption, return API 409
-without partial instruction paths; restoring the verified bytes restores the listing.
-Manifest indexing and Harbor declaration parsing run together off the API event loop.
-Cancellation drains that worker before releasing listing admission.
-Base and draft-revision manifests share the same request budget and digest cache;
-listing rows compare cached entries without fetching the base manifest again.
-Listing fetches current draft revision metadata in one SQL query before storage
-reads, then prefetches revision manifests before task configurations.
-Listing rows use those cached objects, preserving folder order without concurrent
+Instruction helpers never commit. Shared batch lifetime handling in `async_tasks.py`
+drains owned work through repeated cancellation and retains child exceptions.
+
+The `prompt_task_listing.py` service authorizes all member tasks in one query before
+manifest I/O and reads current draft revision metadata in one SQL query. It projects
+members in batches of at most eight. Each batch holds only its base and draft
+manifests and verified `task.toml` bytes; full inputs are released after producing
+that batch's task and recovery rows. Repeated digests are reused within a batch,
+while later batches may fetch them again. Metadata and complete response rows still
+grow with the selection; this bounds retained full inputs, not total response heap.
+The shared reader admits eight manifest fetch/decode pipelines per API event loop
+before fetching raw bytes, with one decoder slot after fetch. Later readers wait
+without raw bytes. Cancellation drains owned fetches and decoding before pipeline
+admission is released. Separate loops/processes have separate slots. Registry values
+are weak references; active readers retain their slots, so completed contended loops
+can be collected. Generic callers retain the existing complete-manifest result contract.
+Task configurations verify content addresses and obey Harbor's per-file cap.
+Manifest indexing and Harbor declaration parsing run off the API event loop;
+cancellation drains that worker before releasing admission. Base/draft comparison
+reuses each batch's verified entries and preserves folder order without concurrent
 operations on the SQLAlchemy session.
-One projection context holds shared draft metadata, storage and allowances; each
-named task input holds its folder, task identity, display name and verified entries.
-Draft inspection reads manifests through a supplied digest cache when available.
-Listing-driven import rebase shares discovery's input budget and digest cache for
-old and current task manifests, draft comparison manifests and declaration configs.
-Prepared listing synchronization carries its admitted member map and shared budget
-as one input; ordinary callers retain the existing member lookup and per-object limits.
-Other callers seed the rebase comparison cache with the verified old entries.
-Existing migration text reads, authoring manifest rereads, draft creation and write
-verification remain outside that input allowance; it is not a total CAS transfer cap.
-Listing migration visits at most 1,000 drafts and 256 declared instructions per draft;
-its authoring reads retain the 16 MiB manifest and 2 MiB file limits. A later input
-overflow returns 409 and rolls back workspace import links and draft revision pointers.
+Listing-driven import rebase and retained recovery scope their full input cache to
+one old/current task and revision comparison at a time. Prepared synchronization
+carries the member map and reusable cache, clearing full entries and file bytes
+between drafts. Other callers seed a per-comparison cache from verified old entries.
+Existing authoring reads retain their 16 MiB manifest and 2 MiB file limits, and
+Harbor retains its per-task declaration validation. A later integrity or declaration
+failure rolls back workspace import links and draft revision pointers.
 The `prompt_discovery.py` service owns detached source reads and revalidation.
 It also exposes workspace-facing repository reads and converts saved picks to
 executable prompts. `prompt_workspaces.py` retains compatible imports for existing
@@ -218,7 +187,7 @@ It takes a slot before reading the GitHub tree or blobs. If no slot is available
 returns 429 with `Retry-After: 30` and leaves saved picks unchanged.
 The listing returns files with their imported commit and normalized configured roots.
 Ordinary callers use `list_prompts`; the router's dedicated prepared-listing entry
-retains admission across remote reads and projection. Transfer budgets stay internal.
+retains admission across remote reads and projection.
 A benchmark source lock serializes picked-root changes before workspace
 locks. QA approval and comparison preparation acquire it before reading workspace
 prompt bytes. Refinement snapshots acquire that advisory lock, then source and
@@ -258,15 +227,12 @@ blocks migration and publication. Listing catches only that specific conflict,
 rolls back attempted migrations to a savepoint, and returns `rebase_conflict` with
 the old import and each instruction's exact task, draft, revision and CAS metadata.
 Current task rows remain separate; stale draft links never become current run inputs.
-Other refusals, including capacity failures, retain their existing errors.
+Other refusals, including unavailable or corrupt objects, retain their existing errors.
 Read, save and discard resolve exact changed legacy paths from the stored old link
 before synchronization, preserving ownership and draft permissions. Writes retain
 the checked revision fence; current declared instructions still synchronize normally.
 The internal instruction-location record names the folder, task id and relative path;
 workspace and retained recovery use those fields for reads, saves and discards.
-Listing authorizes all member tasks in one query before fetching manifests. It
-reads each unique digest once in batches of at most eight, retaining manifest
-validation and keeping database-session operations outside concurrent reads.
 
 The owner may pick the prompts instead (Pick prompts on the tab). `GET
 /custom-benchmarks/{id}/prompts/tree` lists the commit's folders and files; `PUT
@@ -348,8 +314,7 @@ repository keeps the workspace; its `import_id` is set null with the source's im
 `POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
 the selected tasks' instructions, all or none. It takes at least one task id and at
 most the benchmark member limit (`CUSTOM_BENCHMARK_MEMBER_LIMIT`, 100,000), so a
-select-all's identifier list fits one request; synchronous preflight can still refuse
-its aggregate transfer size. A task the edit leaves alone (no match,
+select-all's identifier list fits one request. A task the edit leaves alone (no match,
 already ending with the text, a replace whose new text equals the old, or an append
 or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
@@ -361,10 +326,9 @@ behind an "Edit selected instructions · N" toggle
 and opens on a paper card; text typed there survives closing it.
 The bulk route authorizes all selected tasks in one UUID-array query before storage
 reads, including full-size requests without PostgreSQL's per-argument limit. Verified
-manifests and unique task configurations share the existing 128 MiB plus eight-byte
-transfer budget; exceeding it returns 409 before synchronization or edits. This applies
-the transfer allowance without the listing's 1,000-task count cap. Repeated digests
-transfer once. Root eligibility is cached only within that preflight, keyed by the full
+manifests and task configurations are read in batches of at most eight and released
+after producing compact root-eligibility decisions. Repeated digests and root
+eligibility are reused within each batch, keyed by the full
 `task.toml` entry and the root's existence, directory flag and mode. Root content bytes
 and other step files do not affect Harbor's root eligibility; the unchanged Harbor
 helper decides each key, and verified layer manifests cannot contain symlinks.

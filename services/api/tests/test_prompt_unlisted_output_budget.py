@@ -1,6 +1,5 @@
-"""Current unlisted instruction recovery shares the declared path output allowance."""
+"""Current unlisted instruction recovery preserves all paths and exact draft state."""
 
-import json
 from uuid import UUID
 
 import pytest
@@ -12,7 +11,6 @@ from test_prompt_instruction_saves_api import FOLDER, STEPS, _saved_legacy_instr
 from test_prompt_lock_order import session as session
 from test_repo_imports_api import repo as repo  # noqa: F401
 
-from ge_api import prompt_listing_limits as limits
 from ge_api.db.tables import PromptWorkspace, PromptWorkspaceDraft, TaskDraft
 from ge_api.deps import get_session
 from ge_api.services.authoring import delete_draft_file
@@ -21,8 +19,7 @@ from ge_core.ports.identity import Principal, Role
 
 
 @pytest.mark.parametrize("deleted", [False, True])
-@pytest.mark.parametrize("overflow", [False, True])
-async def test_current_unlisted_instruction_output_budget_is_atomic(
+async def test_current_unlisted_instruction_projection_is_complete_and_read_only(
     client,
     session,
     users,
@@ -32,9 +29,8 @@ async def test_current_unlisted_instruction_output_budget_is_atomic(
     isolated_engine,
     monkeypatch,
     deleted,
-    overflow,
 ):
-    """Reserve declared and legacy arrays together, preserving exact draft state."""
+    """Return declared and legacy paths together, preserving exact draft state."""
     relative = 'steps/é"legacy/instruction.md'
     legacy = repo.folders[FOLDER] / relative
     legacy.parent.mkdir(parents=True)
@@ -91,11 +87,6 @@ async def test_current_unlisted_instruction_output_budget_is_atomic(
     alpha = next(task for task in body["tasks"] if task["folder"] == FOLDER)
     assert "tests/notes.md" in alpha["other_changes"]
     assert not set(paths).intersection(alpha["instruction_paths"])
-    arrays = [task["instruction_paths"] for task in body["tasks"]] + [paths]
-    size = sum(
-        len(json.dumps(array, ensure_ascii=False, separators=(",", ":")).encode())
-        for array in arrays
-    )
     workspace = await session.scalar(
         sa.select(PromptWorkspace).where(
             PromptWorkspace.benchmark_id == UUID(benchmark)
@@ -116,15 +107,9 @@ async def test_current_unlisted_instruction_output_budget_is_atomic(
     )
     monkeypatch.delitem(api_app.dependency_overrides, get_session)
     monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
-    monkeypatch.setattr(limits, "MAX_INSTRUCTION_PATH_JSON_BYTES", size - int(overflow))
     response = await _listing(client, benchmark)
-    if overflow:
-        assert response.status_code == 409, response.text
-        assert "output capacity" in response.json()["detail"]
-        assert set(response.json()) == {"detail"}
-    else:
-        assert response.status_code == 200, response.text
-        assert response.json() == body
+    assert response.status_code == 200, response.text
+    assert response.json() == body
     async with factory() as check:
         assert (
             await check.get_one(PromptWorkspace, workspace.workspace_id)

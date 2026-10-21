@@ -1,6 +1,5 @@
 """Recovery eligibility and pick reset use persisted workspace instruction state."""
 
-import json
 from uuid import UUID
 
 import pytest
@@ -14,7 +13,6 @@ from test_repo_imports_api import _import
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_repo_sources_api import OWNER
 
-from ge_api import prompt_listing_limits as limits
 from ge_api.db.tables import (
     PromptWorkspace,
     PromptWorkspaceDraft,
@@ -96,34 +94,21 @@ async def test_retained_conflict_projection_marks_instruction_recovery(
 @pytest.mark.parametrize(
     "retained_reimport", ["committed-root", "committed-step"], indirect=True
 )
-@pytest.mark.parametrize("overflow", [False, True])
-async def test_retained_conflict_output_budget_is_atomic(
-    client, retained_reimport, monkeypatch, overflow
+async def test_retained_conflict_projection_is_complete_and_preserves_drafts(
+    client, retained_reimport
 ):
-    """Charge retained and current arrays together without migrating old draft links."""
+    """Return current and retained instructions without migrating old draft links."""
     benchmark, path, _, draft_id, _, before, factory = retained_reimport
     original = await _listing(client, benchmark)
     assert original.status_code == 200, original.text
     body = original.json()
     retained = body["rebase_conflict"]["instructions"]
     assert [item["path"] for item in retained] == [path]
-    arrays = [task["instruction_paths"] for task in body["tasks"]] + [[path]]
-    size = sum(
-        len(json.dumps(paths, ensure_ascii=False, separators=(",", ":")).encode())
-        for paths in arrays
-    )
-    monkeypatch.setattr(limits, "MAX_INSTRUCTION_PATH_JSON_BYTES", size - int(overflow))
+    assert len(body["tasks"]) == 2
+    assert all(task["instruction_paths"] for task in body["tasks"])
     response = await _listing(client, benchmark)
-    if overflow:
-        assert response.status_code == 409, response.text
-        assert "output capacity" in response.json()["detail"]
-        assert (
-            "tasks" not in response.json() and "rebase_conflict" not in response.json()
-        )
-    else:
-        assert response.status_code == 200, response.text
-        assert response.json()["tasks"] == body["tasks"]
-        assert response.json()["rebase_conflict"] == body["rebase_conflict"]
+    assert response.status_code == 200, response.text
+    assert response.json() == body
     async with factory() as check:
         workspace = await check.get_one(PromptWorkspace, before[0])
         link = await check.get_one(PromptWorkspaceDraft, (before[0], FOLDER))

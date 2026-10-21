@@ -92,7 +92,6 @@ from ge_api.services.prompt_instruction_recovery import (
 )
 from ge_api.services.prompt_task_listing import (
     INSTRUCTION_FILE,
-    InstructionPathBudget,
     instruction_location,
     instruction_paths,
     list_prompt_tasks,
@@ -106,9 +105,9 @@ from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_ta
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
 from ge_api.services.task_tree import (
+    MAX_CONCURRENT_MANIFEST_READS,
     ManifestReadBudget,
-    TaskTreeUnavailable,
-    read_visible_task_manifests,
+    read_visible_task_digests,
 )
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
@@ -321,7 +320,7 @@ async def _workspace(
 
 @dataclass(frozen=True, slots=True)
 class _PreparedWorkspaceSync:
-    """Admitted listing members and the shared migration budget they must use."""
+    """Prepared listing members and the cache used for each separate migration."""
 
     members: Mapping[str, UUID]
     budget: ManifestReadBudget
@@ -348,26 +347,17 @@ async def synchronize_workspace(
             }
         )
         budget = prepared.budget if prepared is not None else None
-        drafts = await workspace_drafts(
-            session,
-            workspace,
-            limit=listing_limits.MAX_TASK_MANIFESTS + 1 if budget is not None else None,
-        )
-        if budget is not None and len(drafts) > listing_limits.MAX_TASK_MANIFESTS:
-            raise TaskTreeUnavailable(
-                "Prompt draft migration exceeds synchronous capacity "
-                f"({listing_limits.MAX_TASK_MANIFESTS} drafts); use a smaller workspace"
-            )
-        for row in drafts:
-            await _rebase_draft(
-                session,
-                storage,
-                principal,
-                workspace,
-                row,
-                members.get(row.path),
-                budget=budget,
-            )
+        for row in await workspace_drafts(session, workspace):
+            with budget.working_set() if budget is not None else nullcontext():
+                await _rebase_draft(
+                    session,
+                    storage,
+                    principal,
+                    workspace,
+                    row,
+                    members.get(row.path),
+                    budget=budget,
+                )
         workspace.import_id = base.imported.import_id
         await session.flush()
     return workspace
@@ -544,8 +534,7 @@ async def _list_prompts(
     base = await load_base(session, principal, benchmark_id, refresh=True)
     repo = await open_repo(session, base, github, principal, prepared=prepared)
     members = await listed_task_rows(session, base)
-    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
-    output = InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
+    budget = ManifestReadBudget()
     workspace, conflict = await _listing_workspace(
         session,
         storage,
@@ -553,7 +542,6 @@ async def _list_prompts(
         base,
         {folder: task_id for folder, task_id, _, _ in members},
         budget,
-        output,
     )
     edits = await _edited_files(session, workspace)
     current_members = {folder: task_id for folder, task_id, _, _ in members}
@@ -574,7 +562,7 @@ async def _list_prompts(
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
     tasks, legacy = await list_prompt_tasks(
-        session, storage, principal, members, drafts, budget=budget, output=output
+        session, storage, principal, members, drafts, budget=budget
     )
     listing = PromptListingRead(
         picked=repo.picked,
@@ -609,7 +597,6 @@ async def _listing_workspace(
     base: WorkspaceBase,
     members: Mapping[str, UUID],
     budget: ManifestReadBudget,
-    output: InstructionPathBudget,
 ) -> tuple[PromptWorkspace | None, PromptRebaseConflictRead | None]:
     """Rollback only a legacy rebase conflict and return explicit old identities."""
     workspace = await _workspace(session, base, create=False)
@@ -629,7 +616,7 @@ async def _listing_workspace(
         assert workspace is not None
         with _authoring_refusals():
             instructions = await retained_instruction_files(
-                session, storage, principal, workspace, budget, output
+                session, storage, principal, workspace, budget
             )
         assert instructions
         return workspace, PromptRebaseConflictRead(
@@ -1333,6 +1320,19 @@ async def _declared_bulk_roots(
     return roots
 
 
+async def _bulk_root_batch(
+    storage: ObjectStorage,
+    selected: list[UUID],
+    digests: dict[UUID, str],
+    budget: ManifestReadBudget,
+) -> dict[UUID, bool]:
+    """Retain only root decisions after checking one batch's full task inputs."""
+    with budget.working_set():
+        entries = await budget.read(storage, [digests[task_id] for task_id in selected])
+        manifests = {task_id: entries[digests[task_id]] for task_id in selected}
+        return await _declared_bulk_roots(storage, manifests, budget)
+
+
 async def edit_instructions(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -1350,11 +1350,12 @@ async def edit_instructions(
     if unknown:
         raise WorkspaceInvalid("not tasks of this benchmark: " + ", ".join(unknown))
     selected = list(dict.fromkeys(edit.task_ids))
-    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
-    manifests = await read_visible_task_manifests(
-        session, storage, principal, selected, budget=budget
-    )
-    roots = await _declared_bulk_roots(storage, manifests, budget)
+    budget = ManifestReadBudget()
+    digests = await read_visible_task_digests(session, principal, selected)
+    roots = {}
+    for start in range(0, len(selected), MAX_CONCURRENT_MANIFEST_READS):
+        batch = selected[start : start + MAX_CONCURRENT_MANIFEST_READS]
+        roots.update(await _bulk_root_batch(storage, batch, digests, budget))
     for task_id in selected:
         if not roots[task_id]:
             raise WorkspaceInvalid(
@@ -1434,7 +1435,7 @@ async def set_picks(
     repo = await open_repo(session, base, github, principal, prepared=prepared)
     chosen = _checked_picks(repo.tree, picks)
     members = await listed_task_rows(session, base)
-    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
+    budget = ManifestReadBudget()
     workspace = await synchronize_workspace(
         session,
         storage,

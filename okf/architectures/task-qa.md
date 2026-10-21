@@ -531,22 +531,18 @@ Reads capture one immutable revision; approval retains its digest checks and pas
 the read revision to the existing compare-and-swap write.
 Prompts may expose an existing changed legacy instruction for recovery, but that
 compatibility does not grant QA selection or proposal permission. Repository
-discovery shares the bounded Prompts listing and its explicit 404/409/429 failures.
+discovery shares the Prompts listing and its explicit 404/409/429 failures.
 Session creation/selection, prompt listing, proposal approval/comparison preparation
 and runtime prompt tools declare 429 in OpenAPI; busy replies retain `Retry-After: 30`.
 Benchmark refinement targets, preparation and reviewed draft application use that
 same repository admission and declare its retryable 429 response.
-The separate instruction-array JSON output allowance also applies to My Tasks and
-ordinary collection discovery. Repository discovery refuses with 409 while Prompts
-reports a retained rebase conflict; recover the old edits before selecting current
-QA prompts. The same counter reserves the escaped UTF-8 path arrays across tasks before retaining picker items; overflow refuses the whole
-response with 409 through the shared `QaRoute` workspace error handler.
-Other response fields remain outside that component allowance.
-Collection and My Tasks configuration reads share the existing 128 MiB plus
-eight-byte transfer allowance, including selected tasks with no instructions.
-Repeated configuration digests transfer once through the request's verified cache.
-Collections retain their task-count behavior; manifest reads keep their per-object
-cap without an aggregate manifest-transfer or retained-cache limit.
+Repository discovery refuses with 409 while Prompts reports a retained rebase
+conflict; recover the old edits before selecting current QA prompts. Prompt discovery
+has no aggregate task-count, manifest/configuration-transfer or instruction-output
+threshold. Repository listings release full manifest/configuration inputs between
+batches, while My Tasks and ordinary collections read and release one task's inputs
+at a time. Existing per-object integrity, schema and size checks remain. Complete
+picker metadata still grows with the selected tasks and instructions.
 
 Repository comparison preparation retains one admission after authorization and
 cached-result lookup, through approved-byte checks, listing, overlay construction,

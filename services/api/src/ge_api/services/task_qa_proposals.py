@@ -25,7 +25,7 @@ from ge_api.services.authoring import (
     read_draft_revision_file,
     write_draft_file,
 )
-from ge_api.services.prompt_task_listing import InstructionPathBudget
+from ge_api.services.prompt_task_listing import project_instruction_paths
 from ge_api.services.task_qa import (
     append_event,
     authorize_context,
@@ -33,7 +33,6 @@ from ge_api.services.task_qa import (
     record_evidence,
 )
 from ge_api.services.task_tree import (
-    ManifestReadBudget,
     read_manifest_file,
     read_visible_task_manifest,
 )
@@ -96,16 +95,17 @@ async def editable_prompts(
         return items
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
-    output = InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
-    config_budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
+    # Review 4333194684: complete selections intentionally have no aggregate cap.
+    # Each task releases its full inputs; the shared manifest reader bounds active
+    # fetch/decode pipelines, including these sequential collection reads.
     for task_id, folder in tasks:
         entries = await read_visible_task_manifest(db, storage, principal, task_id)
-        relative_paths = await workspace.instruction_paths(
-            storage, entries, budget=config_budget
-        )
-        # QaRoute maps this counter's TaskTreeUnavailable to the shared API409.
+        relative_paths = await workspace.instruction_paths(storage, entries)
+        del entries
         for path, full_path in zip(
-            relative_paths, output.project(folder, relative_paths), strict=True
+            relative_paths,
+            project_instruction_paths(folder, relative_paths),
+            strict=True,
         ):
             items.append(
                 {

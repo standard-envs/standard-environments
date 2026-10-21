@@ -568,7 +568,7 @@ async def test_configuration_cache_remains_bounded_and_verifies_each_entry(
     data = b'[[steps]]\nname = "review"\n'
     stored = await bundle_storage.put_bytes(data)
     entry = LayerEntry("task.toml", stored.digest, len(data), mode=0o644)
-    budget = ManifestReadBudget(remaining=len(data) + 1)
+    budget = ManifestReadBudget()
     original = bundle_storage.get_prefix
     reads = []
 
@@ -580,7 +580,6 @@ async def test_configuration_cache_remains_bounded_and_verifies_each_entry(
     monkeypatch.setattr(bundle_storage, "get_prefix", observe)
     assert await budget.read_file(bundle_storage, entry, max_bytes=len(data)) == data
     assert await budget.read_file(bundle_storage, entry, max_bytes=len(data)) == data
-    assert budget.remaining == 1
     assert reads == [(entry.digest, len(data) + 1)]
     with pytest.raises(TaskTreeUnavailable, match="size cap"):
         await budget.read_file(bundle_storage, entry, max_bytes=len(data) - 1)
@@ -591,7 +590,10 @@ async def test_configuration_cache_remains_bounded_and_verifies_each_entry(
     with pytest.raises(TaskTreeUnavailable, match="size cap"):
         await budget.read_file(bundle_storage, replace(entry, size=1), max_bytes=1)
     assert len(reads) == 1
-    refused = ManifestReadBudget(remaining=len(data))
-    with pytest.raises(TaskTreeUnavailable, match="capacity"):
-        await refused.read_file(bundle_storage, entry, max_bytes=len(data))
-    assert len(reads) == 1
+    with budget.working_set():
+        assert not budget.manifests and not budget.files
+        assert (
+            await budget.read_file(bundle_storage, entry, max_bytes=len(data)) == data
+        )
+    assert not budget.files
+    assert len(reads) == 2

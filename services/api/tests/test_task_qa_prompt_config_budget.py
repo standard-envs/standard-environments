@@ -1,4 +1,4 @@
-"""Collection and My Tasks configurations share one verified transfer allowance."""
+"""Collection and My Tasks verify configurations even for tasks without instructions."""
 
 import pytest
 from test_custom_benchmarks_api import BODY, _create
@@ -6,7 +6,6 @@ from test_plugin_runs_api import ADMIN
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_tree_api import _published_task
 
-from ge_api import prompt_listing_limits as limits
 from ge_api.services.authoring import _stored_harbor_digest
 from ge_api.testing import as_user
 from ge_core.bundle import bundle_entries
@@ -15,8 +14,8 @@ from ge_core.models.task import TaskVisibility
 
 @pytest.mark.parametrize("collection", [False, True])
 @pytest.mark.parametrize("shared", [False, True])
-@pytest.mark.parametrize("overflow", [False, True])
-async def test_prompt_configuration_budget_is_shared_and_atomic(
+@pytest.mark.parametrize("corrupt", [False, True])
+async def test_prompt_configurations_are_verified_and_preserve_session_context(
     client,
     session,
     qa,
@@ -25,10 +24,10 @@ async def test_prompt_configuration_budget_is_shared_and_atomic(
     monkeypatch,
     collection,
     shared,
-    overflow,
+    corrupt,
 ):
-    """No-instruction tasks consume config bytes; duplicate configs transfer once."""
-    tasks, configurations, manifest_sizes = [], {}, []
+    """Verify every task config per request, including tasks without instructions."""
+    tasks, configurations = [], {}
     for index in range(2):
         name = f"config-budget-{index}"
         task = await _published_task(
@@ -52,9 +51,6 @@ async def test_prompt_configuration_budget_is_shared_and_atomic(
         entries = await bundle_entries(bundle_storage, stored.digest)
         entry = next(entry for entry in entries if entry.path == "task.toml")
         configurations[entry.digest] = entry.size
-        manifest_sizes.append(
-            len(await bundle_storage.get_prefix(stored.digest, 16 * 1024 * 1024 + 1))
-        )
         tasks.append(task)
     await session.commit()
     benchmark_id = None
@@ -86,8 +82,6 @@ async def test_prompt_configuration_budget_is_shared_and_atomic(
     assert before.status_code == 200, before.text
     expected = before.json()
     assert [item["task_id"] for item in expected] == [str(tasks[0].task_id)]
-    allowance = sum(configurations.values()) + 1
-    assert allowance < sum(manifest_sizes)
     reads = []
     original = bundle_storage.get_prefix
 
@@ -96,21 +90,22 @@ async def test_prompt_configuration_budget_is_shared_and_atomic(
         raw = await original(key, cap)
         if key in configurations:
             reads.append((key, len(raw)))
+            if corrupt:
+                return raw + b" "
         return raw
 
     monkeypatch.setattr(bundle_storage, "get_prefix", observe)
-    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", allowance - int(overflow))
     response = await client.get(route, headers=as_user(ADMIN))
-    if overflow:
+    if corrupt:
         assert response.status_code == 409, response.text
-        assert "capacity" in response.json()["detail"]
+        assert "corrupt" in response.json()["detail"]
         assert set(response.json()) == {"detail"}
-        assert sum(size for _, size in reads) < sum(configurations.values())
+        assert reads
     else:
         assert response.status_code == 200, response.text
         assert response.json() == expected
         assert dict(reads) == configurations
-        assert len(reads) == len(configurations)
+        assert len(reads) == len(tasks)
     unchanged = await client.get(route.removesuffix("/prompts"), headers=as_user(ADMIN))
     assert unchanged.status_code == 200, unchanged.text
     assert unchanged.json()["context"] == created.json()["context"]

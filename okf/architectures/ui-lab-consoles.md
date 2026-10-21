@@ -220,10 +220,12 @@ pipeline slots per API event loop permit parallel storage I/O; a separate decode
 slot serializes decoding. Up to eight raw buffers may be retained; later callers
 wait before fetching. Cancellation drains queued or active decoding before releasing
 pipeline slots. Separate loops/processes have separate slots. This scheduling bound
-does not cap entries retained in a caller's cache. A caller may supply a transfer
-budget and cache; the task inspector keeps its existing per-manifest limit without
-the prompt listing's aggregate cap. Prompt configuration reads also verify their
-content-addressed bytes, and cancellation drains active reads and decoder threads.
+does not cap entries retained in a caller's cache. Prompt listing callers scope
+full-input caches to one eight-member batch or one draft comparison, releasing
+entries and configuration bytes before the next work unit. The task inspector keeps
+its existing per-manifest limit. Neither reader adds an aggregate workload cap.
+Prompt configuration reads verify content-addressed bytes, and cancellation drains
+active reads and decoder threads. Complete response metadata still grows with selection.
 
 A trial whose `.ge-live` control files exist only in a stored tree replays from them
 the same way (SN-U7): each file is read under `LIVE_CONTROL_CAPS` through the

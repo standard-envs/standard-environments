@@ -5,15 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from itertools import chain
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import TypeAdapter
 from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import prompt_listing_limits as listing_limits
 from ge_api.async_tasks import gather_without_cancelling
 from ge_api.db.tables import (
     CustomBenchmarkTask,
@@ -36,8 +33,9 @@ from ge_api.services.prompt_discovery import (
     WorkspaceRefused,
 )
 from ge_api.services.task_tree import (
+    MAX_CONCURRENT_MANIFEST_READS,
     ManifestReadBudget,
-    TaskTreeUnavailable,
+    read_visible_task_digests,
     read_visible_task_manifests,
 )
 from ge_core.bundle import bundle_entries, is_instruction_path
@@ -52,7 +50,6 @@ from ge_core.task_tree import ManifestTree
 
 #: The root instruction used when a task declares no steps.
 INSTRUCTION_FILE = "instruction.md"
-_PATH_JSON = TypeAdapter(str)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,30 +61,9 @@ class InstructionLocation:
     path: str
 
 
-@dataclass
-class InstructionPathBudget:
-    """Bound instruction-path JSON arrays separately from manifest input bytes."""
-
-    remaining: int
-
-    def _reserve(self, size: int) -> None:
-        """Refuse whole listings before retaining bytes beyond the output allowance."""
-        if size > self.remaining:
-            raise TaskTreeUnavailable(
-                "Prompt instruction paths exceed synchronous output capacity; "
-                "use a smaller benchmark"
-            )
-        self.remaining -= size
-
-    def project(self, folder: str, relative_paths: Iterable[str]) -> list[str]:
-        """Reserve JSON array and string bytes before retaining each expanded path."""
-        self._reserve(2)
-        paths: list[str] = []
-        for relative in relative_paths:
-            path = f"{folder}/{relative}"
-            self._reserve(len(_PATH_JSON.dump_json(path)) + bool(paths))
-            paths.append(path)
-        return paths
+def project_instruction_paths(folder: str, relative_paths: Iterable[str]) -> list[str]:
+    """Expand declared or retained instruction paths without truncating selection."""
+    return [f"{folder}/{relative}" for relative in relative_paths]
 
 
 async def instruction_paths(
@@ -232,13 +208,12 @@ class _TaskInput:
 
 @dataclass(frozen=True, slots=True)
 class _ListingProjection:
-    """Shared verified inputs and output allowance for one task listing."""
+    """Verified inputs needed to project one bounded batch of task rows."""
 
     storage: ObjectStorage
     drafts: dict[str, PromptWorkspaceDraft]
     budget: ManifestReadBudget
     revisions: dict[UUID, tuple[UUID, str]]
-    output: InstructionPathBudget
 
     async def task_read(self, member: _TaskInput) -> PromptTaskRead:
         """Project one member without fetching its draft manifests again."""
@@ -262,7 +237,7 @@ class _ListingProjection:
             name=member.name,
             folder=member.folder,
             path=f"{member.folder}/{INSTRUCTION_FILE}",
-            instruction_paths=self.output.project(member.folder, paths),
+            instruction_paths=project_instruction_paths(member.folder, paths),
             edited=row is not None,
             draft_id=row.draft_id if row is not None else None,
             revision_id=revision_id,
@@ -351,16 +326,25 @@ async def retained_instruction_files(
     principal: Principal,
     workspace: PromptWorkspace,
     budget: ManifestReadBudget,
-    output: InstructionPathBudget,
 ) -> list[PromptInstructionRecoveryRead]:
     """Project explicit old identities without making them current runnable rows."""
-    rows = await workspace_drafts(
-        session, workspace, limit=listing_limits.MAX_TASK_MANIFESTS + 1
-    )
-    if len(rows) > listing_limits.MAX_TASK_MANIFESTS:
-        raise TaskTreeUnavailable("Prompt draft migration exceeds synchronous capacity")
     instructions = []
-    for row in rows:
+    for row in await workspace_drafts(session, workspace):
+        instructions.extend(
+            await _retained_instruction_row(session, storage, principal, row, budget)
+        )
+    return instructions
+
+
+async def _retained_instruction_row(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    row: PromptWorkspaceDraft,
+    budget: ManifestReadBudget,
+) -> list[PromptInstructionRecoveryRead]:
+    """Release an old task's base and revision entries after projecting recovery."""
+    with budget.working_set():
         paths, revision_id = await retained_instruction_changes(
             session, storage, principal, row, budget
         )
@@ -368,37 +352,27 @@ async def retained_instruction_files(
         entries = {
             entry.path: entry for entry in budget.manifests[revision.manifest_digest]
         }
-        for relative, path in zip(paths, output.project(row.path, paths), strict=True):
-            entry = entries.get(relative)
-            instructions.append(
-                PromptInstructionRecoveryRead(
-                    path=path,
-                    size=(entry.size or 0) if entry else 0,
-                    digest=entry.digest if entry else None,
-                    edited=True,
-                    instruction_recovery=True,
-                    folder=row.path,
-                    task_id=row.task_id,
-                    draft_id=row.draft_id,
-                    revision_id=revision_id,
-                )
+        return [
+            PromptInstructionRecoveryRead(
+                path=f"{row.path}/{relative}",
+                size=(entries[relative].size or 0) if relative in entries else 0,
+                digest=entries[relative].digest if relative in entries else None,
+                edited=True,
+                instruction_recovery=True,
+                folder=row.path,
+                task_id=row.task_id,
+                draft_id=row.draft_id,
+                revision_id=revision_id,
             )
-    return instructions
+            for relative in paths
+        ]
 
 
 async def listed_task_rows(
     session: AsyncSession, base: WorkspaceBase
 ) -> Sequence[Row[tuple[str, UUID, str, str]]]:
-    """Admit the complete member set before any listing-driven draft migration."""
-    members = await task_rows(
-        session, base, limit=listing_limits.MAX_TASK_MANIFESTS + 1
-    )
-    if len(members) > listing_limits.MAX_TASK_MANIFESTS:
-        raise TaskTreeUnavailable(
-            "Task manifest listing exceeds synchronous capacity "
-            f"({listing_limits.MAX_TASK_MANIFESTS} tasks); use a smaller benchmark"
-        )
-    return members
+    """The complete member set before any listing-driven draft migration."""
+    return await task_rows(session, base)
 
 
 async def list_prompt_tasks(
@@ -409,12 +383,9 @@ async def list_prompt_tasks(
     drafts: dict[str, PromptWorkspaceDraft],
     *,
     budget: ManifestReadBudget | None = None,
-    output: InstructionPathBudget | None = None,
 ) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
-    """List executable instructions and retained legacy edits under one read budget."""
-    budget = budget or ManifestReadBudget(
-        remaining=listing_limits.MAX_MANIFEST_READ_BYTES
-    )
+    """Project complete listings while releasing full inputs between bounded batches."""
+    budget = budget or ManifestReadBudget()
     draft_ids = [drafts[row[0]].draft_id for row in members if row[0] in drafts]
     revisions = {
         draft_id: (revision_id, digest)
@@ -436,60 +407,77 @@ async def list_prompt_tasks(
         )
     }
     assert len(revisions) == len(set(draft_ids))
-    manifests = await read_visible_task_manifests(
-        session, storage, principal, [row[1] for row in members], budget=budget
+    digests = await read_visible_task_digests(
+        session, principal, [row[1] for row in members]
     )
-    await budget.read(storage, [digest for _, digest in revisions.values()])
-    await budget.read_files(
-        storage,
-        [
-            entry
-            for entries in manifests.values()
-            for entry in entries
-            if entry.path == "task.toml" and not entry.directory
-        ],
-        max_bytes=MAX_TASK_TOML_BYTES,
-    )
-    projection = _ListingProjection(
-        storage,
-        drafts,
-        budget,
-        revisions,
-        output or InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES),
-    )
-    tasks = [
-        await projection.task_read(
-            _TaskInput(folder, task_id, f"{org}/{name}", manifests[task_id])
+    tasks, unlisted = [], []
+    for start in range(0, len(members), MAX_CONCURRENT_MANIFEST_READS):
+        batch = members[start : start + MAX_CONCURRENT_MANIFEST_READS]
+        projected, retained = await _project_task_batch(
+            storage, batch, drafts, revisions, digests, budget
         )
-        for folder, task_id, org, name in members
-    ]
-    unlisted = []
-    for task in tasks:
-        if task.draft_id is None:
-            continue
-        _, digest = revisions[task.draft_id]
-        files = {entry.path: entry for entry in budget.manifests[digest]}
-        prefix = task.folder + "/"
-        declared = {path.removeprefix(prefix) for path in task.instruction_paths}
-        relative_paths = (
-            relative
-            for relative in task.other_changes
-            if is_instruction_path(relative) and relative not in declared
+        tasks.extend(projected)
+        unlisted.extend(retained)
+    return tasks, unlisted
+
+
+async def _project_task_batch(
+    storage: ObjectStorage,
+    members: Sequence[Row[tuple[str, UUID, str, str]]],
+    drafts: dict[str, PromptWorkspaceDraft],
+    revisions: dict[UUID, tuple[UUID, str]],
+    digests: dict[UUID, str],
+    budget: ManifestReadBudget,
+) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
+    """Read and project one batch without retaining its full inputs in later batches."""
+    with budget.working_set():
+        manifests = await budget.read(storage, [digests[row[1]] for row in members])
+        await budget.read(
+            storage,
+            [
+                revisions[drafts[row[0]].draft_id][1]
+                for row in members
+                if row[0] in drafts
+            ],
         )
-        first = next(relative_paths, None)
-        if first is None:
-            continue
-        for path in projection.output.project(
-            task.folder, chain((first,), relative_paths)
-        ):
-            entry = files.get(path.removeprefix(prefix))
-            unlisted.append(
-                PromptFileRead(
-                    path=path,
-                    size=(entry.size or 0) if entry else 0,
-                    edited=True,
-                    instruction_recovery=True,
-                    digest=entry.digest if entry else None,
+        await budget.read_files(
+            storage,
+            [
+                entry
+                for entries in manifests.values()
+                for entry in entries
+                if entry.path == "task.toml" and not entry.directory
+            ],
+            max_bytes=MAX_TASK_TOML_BYTES,
+        )
+        projection = _ListingProjection(storage, drafts, budget, revisions)
+        tasks = [
+            await projection.task_read(
+                _TaskInput(
+                    folder, task_id, f"{org}/{name}", manifests[digests[task_id]]
                 )
             )
-    return tasks, unlisted
+            for folder, task_id, org, name in members
+        ]
+        unlisted = []
+        for task in tasks:
+            if task.draft_id is None:
+                continue
+            _, digest = revisions[task.draft_id]
+            files = {entry.path: entry for entry in budget.manifests[digest]}
+            prefix = task.folder + "/"
+            declared = {path.removeprefix(prefix) for path in task.instruction_paths}
+            for relative in task.other_changes:
+                if not is_instruction_path(relative) or relative in declared:
+                    continue
+                entry = files.get(relative)
+                unlisted.append(
+                    PromptFileRead(
+                        path=prefix + relative,
+                        size=(entry.size or 0) if entry else 0,
+                        edited=True,
+                        instruction_recovery=True,
+                        digest=entry.digest if entry else None,
+                    )
+                )
+        return tasks, unlisted

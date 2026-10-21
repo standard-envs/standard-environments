@@ -1,10 +1,10 @@
-"""Listings admit stale workspace migrations before reading or changing draft state."""
+"""Listings migrate all stale drafts and roll back on unreadable stored objects."""
 
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from prompt_workspace_helpers import _linked, _listing, _picks, _put, committed
+from prompt_workspace_helpers import _files, _linked, _listing, _picks, _put, committed
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_prompt_instruction_saves_api import FOLDER, STEPS, _step_instructions
 from test_prompt_lock_order import session as session
@@ -12,9 +12,7 @@ from test_repo_imports_api import _import
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_repo_sources_api import OWNER
 
-from ge_api import prompt_listing_limits as limits
 from ge_api.db.tables import (
-    DraftRevision,
     PromptWorkspace,
     PromptWorkspaceDraft,
     RepoBenchmark,
@@ -24,7 +22,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_session
 from ge_api.services import prompt_workspaces as workspace
-from ge_core.bundle import bundle_entries
+from ge_api.testing import as_user
 
 
 @pytest.fixture
@@ -66,8 +64,8 @@ async def stale_prompt_workspace(client, session, users, repo):
 
 
 @pytest.mark.parametrize("operation", ["listing", "picks"])
-@pytest.mark.parametrize("capacity", ["members", "bytes", "drafts", "shared"])
-async def test_listing_capacity_refuses_before_unbounded_rebase_reads(
+@pytest.mark.parametrize("scenario", ["both", "removed", "corrupt-later"])
+async def test_listing_migrates_complete_workspace_or_rolls_back_integrity_failure(
     client,
     session,
     isolated_engine,
@@ -76,91 +74,87 @@ async def test_listing_capacity_refuses_before_unbounded_rebase_reads(
     bundle_storage,
     repo,
     monkeypatch,
-    capacity,
+    scenario,
     operation,
 ):
-    """Refused requests retain import links and exact draft rows and pointers."""
+    """Migrate every surviving edit; a later corrupt manifest retains all old links."""
     benchmark, workspace_id, old_import, retained, revisions = stale_prompt_workspace
-    allowance = 1
-    if capacity == "drafts":
+    beta = "evals/tasks/beta"
+    if scenario == "removed":
         link = await session.get_one(RepoBenchmark, UUID(benchmark))
-        del repo.folders["evals/tasks/beta"]
+        del repo.folders[beta]
         repo.install(committed(repo))
-        response = await _import(client, str(link.source_id))
-        assert response.status_code == 202, response.text
+        imported = await _import(client, str(link.source_id))
+        assert imported.status_code == 202, imported.text
         await session.commit()
-    elif capacity == "shared":
-        draft = await session.get_one(TaskDraft, retained[FOLDER][1])
-        old_task = await session.get_one(Task, draft.base_task_id)
-        old_revision = await session.get_one(DraftRevision, revisions[draft.draft_id])
-        link = await session.get_one(
-            RepoBenchmark, UUID(benchmark), populate_existing=True
+    old_beta = await session.get_one(Task, retained[beta][0])
+    corrupt_digest = old_beta.archive_digest
+    link = await session.get_one(RepoBenchmark, UUID(benchmark), populate_existing=True)
+    current_import = link.import_id
+    expected = {
+        member.path: member.task_id
+        for member in await session.scalars(
+            sa.select(RepoImportTask).where(RepoImportTask.import_id == current_import)
         )
-        member = await session.get_one(RepoImportTask, (link.import_id, FOLDER))
-        new_task = await session.get_one(Task, member.task_id)
-        digests = {
-            old_task.archive_digest,
-            old_revision.manifest_digest,
-            new_task.archive_digest,
-        }
-        configs = {
-            entry.digest
-            for digest in digests
-            for entry in await bundle_entries(bundle_storage, digest)
-            if entry.path == "task.toml"
-        }
-        allowance += sum(
-            [
-                len(await bundle_storage.get_prefix(digest, 16 * 1024 * 1024 + 1))
-                for digest in digests | configs
-            ]
-        )
-        await session.commit()
+        if member.task_id is not None
+    }
+    await session.commit()
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     monkeypatch.delitem(api_app.dependency_overrides, get_session)
     monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
     original_read, original_rebase = bundle_storage.get_prefix, workspace._rebase_draft
-    transferred, rebases, completed = [], [], []
+    completed, corrupted = [], []
 
     async def read(key, cap):
-        """Count actual transfers made by the request transaction."""
+        """Return a corrupt later object's bytes through the real verified reader."""
         raw = await original_read(key, cap)
-        transferred.append(len(raw))
+        if scenario == "corrupt-later" and key == corrupt_digest:
+            corrupted.append(key)
+            return raw + b" "
         return raw
 
     async def rebase(*args, **kwargs):
-        """Observe real migrations without replacing their behavior."""
+        """Observe completed migrations without replacing their behavior."""
         path = args[4].path
-        rebases.append(path)
         result = await original_rebase(*args, **kwargs)
         completed.append(path)
         return result
 
     monkeypatch.setattr(bundle_storage, "get_prefix", read)
     monkeypatch.setattr(workspace, "_rebase_draft", rebase)
-    if capacity in {"members", "drafts"}:
-        monkeypatch.setattr(limits, "MAX_TASK_MANIFESTS", 1)
-    else:
-        monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", allowance)
     response = (
         await _listing(client, benchmark, OWNER)
         if operation == "listing"
         else await _picks(client, benchmark, {"skills": [], "files": []})
     )
-    assert response.status_code == 409, response.text
-    assert "capacity" in response.json()["detail"]
-    if capacity in {"members", "drafts"}:
-        assert rebases == []
-        assert transferred == []
-    elif capacity == "bytes":
-        assert sum(transferred) <= 1
-    else:
+    if scenario == "corrupt-later":
+        assert response.status_code == 409, response.text
+        assert "content address" in response.json()["detail"]
+        assert set(response.json()) == {"detail"}
         assert completed == [FOLDER]
+        assert corrupted
+    else:
+        assert response.status_code == 200, response.text
+        assert completed == sorted(retained)
+        listing = (
+            response if operation == "listing" else await _listing(client, benchmark)
+        )
+        assert listing.status_code == 200, listing.text
+        body = listing.json()
+        assert body["rebase_conflict"] is None
+        assert {task["folder"]: task["task_id"] for task in body["tasks"]} == {
+            path: str(task_id) for path, task_id in expected.items()
+        }
+        for path in expected:
+            edited = await client.get(
+                _files(benchmark, f"{path}/{STEPS[0]}"), headers=as_user(OWNER)
+            )
+            assert edited.status_code == 200, edited.text
+            assert edited.text == "Keep my step edit.\n"
     async with factory() as check:
         row = await check.get_one(PromptWorkspace, workspace_id)
-        assert row.import_id == old_import
         actual = {
             draft.path: (draft.task_id, draft.draft_id)
             for draft in await check.scalars(
@@ -169,9 +163,16 @@ async def test_listing_capacity_refuses_before_unbounded_rebase_reads(
                 )
             )
         }
-        assert actual == retained
-        actual_revisions = {
+        if scenario == "corrupt-later":
+            assert row.import_id == old_import
+            assert actual == retained
+        else:
+            assert row.import_id == current_import
+            assert {path: task_id for path, (task_id, _) in actual.items()} == expected
+            assert all(actual[path] != retained[path] for path in actual)
+        assert {
             draft.draft_id: draft.current_revision_id
-            for draft in await check.scalars(sa.select(TaskDraft))
-        }
-        assert actual_revisions == revisions
+            for draft in await check.scalars(
+                sa.select(TaskDraft).where(TaskDraft.draft_id.in_(revisions))
+            )
+        } == revisions

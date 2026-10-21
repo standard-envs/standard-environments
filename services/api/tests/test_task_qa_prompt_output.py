@@ -1,4 +1,4 @@
-"""Collection and My Tasks discovery share the instruction-path JSON allowance."""
+"""Collection and My Tasks discovery return complete declared instruction paths."""
 
 import json
 from uuid import UUID
@@ -9,7 +9,6 @@ from test_plugin_runs_api import ADMIN
 from test_task_qa_api import qa as qa
 from test_task_tree_api import _published_task
 
-from ge_api import prompt_listing_limits as limits
 from ge_api.db.tables import CustomBenchmarkTask
 from ge_api.services.authoring import _stored_harbor_digest
 from ge_api.testing import as_user
@@ -18,19 +17,16 @@ from ge_core.models.task import TaskVisibility
 
 @pytest.mark.parametrize("collection", [False, True])
 @pytest.mark.parametrize("escaped", [False, True])
-@pytest.mark.parametrize("overflow", [False, True])
-async def test_collection_prompt_output_budget_is_exact_and_atomic(
+async def test_collection_prompt_paths_are_complete_and_stable(
     client,
     session,
     qa,
     bundle_storage,
     tmp_path,
-    monkeypatch,
     collection,
     escaped,
-    overflow,
 ):
-    """Count path arrays across tasks and refuse whole over-budget API responses."""
+    """Return every task path, including escaped step names, on repeated requests."""
     first = await _published_task(
         session,
         bundle_storage,
@@ -92,28 +88,9 @@ async def test_collection_prompt_output_budget_is_exact_and_atomic(
     assert [item["relative_path"] for item in expected[:2]] == sorted(
         f"steps/{name}/instruction.md" for name in names
     )
-    size = sum(
-        len(
-            json.dumps(
-                [
-                    item["path"]
-                    for item in expected
-                    if item["task_id"] == str(task.task_id)
-                ],
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        )
-        for task in tasks
-    )
-    assert len(json.dumps(expected).encode("utf-8")) > size
-    monkeypatch.setattr(limits, "MAX_INSTRUCTION_PATH_JSON_BYTES", size - overflow)
+    assert expected[2]["task_id"] == str(second.task_id)
+    assert expected[2]["relative_path"] == "instruction.md"
+    assert all(item["task_id"] == str(first.task_id) for item in expected[:2])
     response = await client.get(route, headers=as_user(ADMIN))
-    if overflow:
-        assert response.status_code == 409, response.text
-        assert "output capacity" in response.json()["detail"]
-        assert "path" not in response.json()
-        monkeypatch.setattr(limits, "MAX_INSTRUCTION_PATH_JSON_BYTES", size)
-        response = await client.get(route, headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
     assert response.json() == expected

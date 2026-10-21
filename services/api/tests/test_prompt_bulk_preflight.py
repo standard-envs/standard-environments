@@ -1,4 +1,4 @@
-"""Bulk instruction preflight authorizes first and bounds shared immutable inputs."""
+"""Bulk instruction preflight authorizes first and verifies bounded working sets."""
 
 import json
 from collections import Counter
@@ -12,7 +12,6 @@ from test_repo_imports_api import repo as repo  # noqa: F401
 from test_repo_imports_api import task_folder
 from test_repo_sources_api import OWNER, STRANGER
 
-from ge_api import prompt_listing_limits as limits
 from ge_api.db.tables import CustomBenchmarkTask, Task, TaskDraft
 from ge_api.services import prompt_task_listing
 from ge_api.services import prompt_workspaces as workspace
@@ -54,7 +53,7 @@ async def no_match(client, benchmark, tasks):
 async def test_bulk_preflight_shares_config_bytes_and_root_decisions(
     client, session, engine, users, repo, tmp_path, bundle_storage, monkeypatch
 ):
-    """Three real no-match requests share one admitted 256 KiB configuration."""
+    """Each batch verifies a shared 256 KiB config while repeated results stay equal."""
     for index in range(14):
         repo.folders[f"evals/tasks/version{index:02d}"] = task_folder(
             tmp_path / f"version{index:02d}",
@@ -147,42 +146,39 @@ async def test_bulk_preflight_shares_config_bytes_and_root_decisions(
         not item["edited"] and item["draft_id"] is None
         for item in responses[0]["items"]
     )
-    assert all(sample["config_reads"] == 1 for sample in samples)
-    assert all(sample["parse_calls"] == 1 for sample in samples)
+    assert all(sample["config_reads"] == 2 for sample in samples)
+    assert all(sample["parse_calls"] == 2 for sample in samples)
     assert all(sample["authorization_queries"] == 1 for sample in samples)
 
 
-@pytest.mark.parametrize("overflow", [False, True])
-async def test_bulk_preflight_aggregate_boundary_refuses_before_edits(
-    client, session, users, repo, bundle_storage, monkeypatch, overflow
+@pytest.mark.parametrize("corrupt", [False, True])
+async def test_bulk_preflight_verifies_all_configs_before_complete_no_match_results(
+    client, session, users, repo, bundle_storage, monkeypatch, corrupt
 ):
-    """Manifests and unique configs share one allowance before edits."""
+    """Return every selected outcome, refusing corrupt config bytes before editing."""
     benchmark, _ = await _linked(client, repo, manifest=None)
     tasks = await members(session, benchmark)
-    digests = {task.archive_digest for task in tasks}
-    original = bundle_storage.get_prefix
-    size = sum([len(await original(key, 16 * 1024 * 1024 + 1)) for key in digests])
     configs = {
-        entry.digest: entry.size
+        entry.digest
         for task in tasks
         for entry in await bundle_entries(bundle_storage, task.archive_digest)
         if entry.path == "task.toml"
     }
-    allowance = size + sum(configs.values()) + 1 - int(overflow)
-    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", allowance)
-    transferred, edits = [], []
+    original, edits, config_reads = bundle_storage.get_prefix, [], []
     edit_one = workspace._edit_one
     preflight = True
 
     async def read(key, cap):
-        """Retain transferred bytes until the first actual edit starts."""
+        """Observe and optionally corrupt actual configuration bytes in preflight."""
         raw = await original(key, cap)
-        if preflight:
-            transferred.append(len(raw))
+        if preflight and key in configs:
+            config_reads.append(key)
+            if corrupt:
+                return raw + b" "
         return raw
 
     async def edit(*args, **kwargs):
-        """Keep actual edit behavior and record whether preflight allowed it."""
+        """Record whether verified preflight allowed the real edit."""
         nonlocal preflight
         preflight = False
         edits.append(args[-1])
@@ -191,14 +187,21 @@ async def test_bulk_preflight_aggregate_boundary_refuses_before_edits(
     monkeypatch.setattr(bundle_storage, "get_prefix", read)
     monkeypatch.setattr(workspace, "_edit_one", edit)
     response = await no_match(client, benchmark, tasks)
-    if overflow:
+    assert config_reads
+    if corrupt:
         assert response.status_code == 409, response.text
-        assert "capacity" in response.json()["detail"]
+        assert "corrupt" in response.json()["detail"]
+        assert set(response.json()) == {"detail"}
         assert edits == []
     else:
         assert response.status_code == 200, response.text
         assert len(edits) == len(tasks)
-    assert sum(transferred) <= allowance
+        items = response.json()["items"]
+        assert [item["task_id"] for item in items] == [
+            str(task.task_id) for task in tasks
+        ]
+        assert all(not item["edited"] and item["draft_id"] is None for item in items)
+        assert set(config_reads) == configs
     assert await session.scalar(sa.select(sa.func.count()).select_from(TaskDraft)) == 0
 
 
