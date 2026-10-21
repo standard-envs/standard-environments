@@ -24,6 +24,7 @@ from ge_api.schemas import TraceProjectionRead
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_tool_metrics import (
     MAX_TOOL_MAP_ENTRIES,
+    RESULT_ERROR_FIELDS,
     TraceProjectionLimitExceeded,
     bounded_key,
     count_key,
@@ -283,7 +284,8 @@ def compact_trajectory(
         else trajectory_model
         for s in agents
     ]
-    results = step_results(steps)
+    # Read results only where a harness records failures; nothing else uses them.
+    results = step_results(steps) if (harness or "") in RESULT_ERROR_FIELDS else []
     errors = tool_errors(results, harness)
     # Only the reader supplies per-source finals; a combined document seals none.
     finals = source_finals or [document.get("final_metrics")]
@@ -339,7 +341,10 @@ def compact_trajectory(
     }
     if errors is not None:
         result["metrics"]["tool_errors"] = measurement(
-            errors[0], "ATIF observation result extra", errors[1], len(results)
+            errors[0],
+            "ATIF observation result extra",
+            errors[1],
+            max(len(results), len(calls)),  # a call whose result never arrived counts
         )
     extras = [mapping(final).get("extra") for final in finals]
     for key in STEP_TOKEN_EXTRAS:

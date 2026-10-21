@@ -1271,3 +1271,25 @@ def test_a_skill_file_under_a_lookalike_directory_loads_no_skill():
         "codex", _call("exec_command", {"cmd": "cat /repo/not-skills/pdf/SKILL.md"})
     )
     assert trace["skills"] == {}
+
+
+def test_an_unused_oversized_observation_does_not_refuse_a_codex_projection():
+    """Codex records no tool-error flag, so its results are never decoded."""
+    huge = json.dumps({"results": [{}] * 100_001})
+    trace = _steps_trace(
+        "codex",
+        {
+            "tool_calls": [{"tool_call_id": "t1", "function_name": "exec_command"}],
+            "observation": huge,
+        },
+    )
+    assert trace["trace_status"] == "available"
+
+
+def test_a_tool_call_whose_result_never_arrived_leaves_tool_errors_incomplete():
+    """A call with no observation is eligible but unrecorded, never a complete 0."""
+    trace = _steps_trace(
+        "claude-code",
+        {"tool_calls": [{"tool_call_id": "t1", "function_name": "Bash"}]},
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (0.0, False)

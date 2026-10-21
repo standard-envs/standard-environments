@@ -1185,7 +1185,9 @@ to drop. Each one's source is a data row, so the next harness is a row:
   that Cline and OpenHands put last in a result's JSON content, read from the tail without
   decoding the body); a JSON-string
   `observation` is decoded first, within the combiner's structure budget
-  (`MAX_TRAJECTORY_STRUCTURE`), and one over it refuses the projection. Claude Code leaves
+  (`MAX_TRAJECTORY_STRUCTURE`), and one over it refuses the projection. Results are read
+  only for a harness with a `RESULT_ERROR_FIELDS` row, and a call whose result never
+  arrived counts as eligible but unrecorded, so the count is not complete. Claude Code leaves
   the flag off successful Read, Write and Skill results, so every one of its results
   counts as recorded. The native-transcript fallback (`IncrementalClaudeCodeProjector`)
   writes the same flag from each tool_result's `is_error`, and marks the placeholder
