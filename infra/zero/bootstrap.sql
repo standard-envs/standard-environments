@@ -13,6 +13,7 @@ GRANT SELECT (trial_id,job_id,task_id,trial_name,task_name,agent_name,model_name
 GRANT SELECT (job_id,task_id,kind,status,submitted_at,started_at,finished_at) ON job_submissions TO :"zero_user";
 GRANT SELECT (group_id,selected_task_count,total_task_count,planned_trial_count,cancel_requested_at,created_at) ON run_groups TO :"zero_user";
 GRANT SELECT ON task_display_projections,trial_display_projections TO :"zero_user";
+GRANT SELECT (analysis_id,path,digest,size_bytes,narrative) ON analysis_files TO :"zero_user";
 GRANT SELECT (snapshot_id,user_id,benchmark_id,request_key,source_version,generation,
  published_generation,authorization_epoch,state,document,updated_at)
  ON comparison_reads TO :"zero_user";
@@ -26,6 +27,7 @@ CREATE PUBLICATION ge_zero_display FOR TABLE
  run_groups (group_id,selected_task_count,total_task_count,planned_trial_count,cancel_requested_at,created_at),
  task_display_projections,
  trial_display_projections,
+ analysis_files (analysis_id,path,digest,size_bytes,narrative),
  comparison_reads (snapshot_id,user_id,benchmark_id,request_key,source_version,generation,
   published_generation,authorization_epoch,state,document,updated_at);
 SELECT set_sync_authorization_enabled(true);

@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
-import { queries } from "../../../services/zero/src/queries";
+import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
@@ -109,6 +109,62 @@ export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: s
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);
   return useZeroDisplay(taskId, materialize, enabled);
+}
+
+/** One replicated file row of an analysis. */
+export type ZeroAnalysisFile = { path: string; digest: string; sizeBytes: number };
+type FileView = { addListener(listener: (rows: unknown, resultType: string) => void): () => void; destroy(): void };
+
+/** Every file of an analysis, walked a replica page at a time; undefined until each page is
+ *  complete, and a revocation marker once rows it had are taken away, so REST answers instead. */
+export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | undefined {
+  const zero = useContext(ZeroReadContext);
+  const providerRevokedAt = useContext(ZeroReadRevocationContext);
+  const [walk, setWalk] = useState<{ zero: Zero<Schema>; analysisId: string; files?: ZeroAnalysisFile[]; revokedAt?: number }>();
+  useEffect(() => {
+    if (!zero || !enabled || !analysisId) return;
+    let active = true;
+    let seen = false;
+    const views: FileView[] = [];
+    const cursors: (string | undefined)[] = [];
+    const pages: { rows: ZeroAnalysisFile[]; complete: boolean }[] = [];
+    /** Watch the page after *after*; a full page opens the one after it. */
+    const open = (after?: string) => {
+      const index = views.length;
+      const view = zero.materialize(queries.analyses.files({ analysisId, ...(after === undefined ? {} : { after }) }), { ttl: 60 }) as FileView;
+      views.push(view);
+      cursors.push(after);
+      view.addListener((rows, resultType) => {
+        if (!active || views[index] !== view) return;
+        const files = [...(rows as Iterable<ZeroAnalysisFile>)].map(({ path, digest, sizeBytes }) => ({ path, digest, sizeBytes }));
+        pages[index] = { rows: files, complete: resultType === "complete" };
+        if (pages[index].complete) {
+          // A changed page moves the cursor its successors were opened from: reopen them from it.
+          const next = files.length === ANALYSIS_FILE_PAGE ? files[files.length - 1].path : undefined;
+          if (views.length > index + 1 && cursors[index + 1] !== next) {
+            for (const stale of views.splice(index + 1)) stale.destroy();
+            cursors.splice(index + 1);
+            pages.splice(index + 1);
+          }
+          if (next !== undefined && views.length === index + 1) open(next);
+        }
+        const done = pages.length === views.length && pages.every((page) => page?.complete) && pages[pages.length - 1].rows.length < ANALYSIS_FILE_PAGE;
+        const all = pages.flatMap((page) => page?.rows ?? []);
+        if (all.length) seen = true;
+        if (seen && done && !all.length) setWalk({ zero, analysisId, revokedAt: Date.now() });
+        else setWalk({ zero, analysisId, files: done ? all : undefined });
+      });
+    };
+    open();
+    return () => { active = false; for (const view of views) view.destroy(); };
+  }, [zero, enabled, analysisId]);
+  if (!enabled) return undefined;
+  // Review (#1141), shown invalid: the provider sets revokedAt only while dropping the
+  // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
+  // a completed walk under a set revokedAt comes from the reauthorized client.
+  if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { zeroReadRevokedAt: providerRevokedAt };
+  if (!zero || walk?.zero !== zero || walk.analysisId !== analysisId) return undefined;
+  return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */

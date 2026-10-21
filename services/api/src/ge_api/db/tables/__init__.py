@@ -15,6 +15,7 @@ from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base
 from ge_api.db.tables.analyses import (
     Analysis,
+    AnalysisFile,
     AnalysisJob,
     AnalysisSource,
     AnalysisTrial,
@@ -231,6 +232,7 @@ __all__ = [
     "TaskQaEvent",
     "TaskQaProposal",
     "Analysis",
+    "AnalysisFile",
     "AnalysisJob",
     "AnalysisTrial",
     "AnalysisSource",

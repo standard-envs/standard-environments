@@ -43,8 +43,8 @@ from ge_api.routers.trials import get_trial
 from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
+    find_analysis_file,
     read_analysis_file,
-    read_analysis_tree,
     read_recommendations,
     recommendation_followup_error,
     require_comparison_metrics,
@@ -595,7 +595,7 @@ async def stage_plugin_run(
             if error := recommendation_followup_error(target.spec, previous):
                 raise ValueError(error)
             recommendations = await read_recommendations(
-                reads.services.storage, previous
+                reading, reads.services.storage, previous
             )
         # TM-30 accepts contributor-controlled context in this credentialed agent;
         # readable recommendations are evidence, not trusted instructions.
@@ -648,10 +648,9 @@ async def _comparison_inputs(
     )
     declared = 0
     for row in sources:
-        tree = await read_analysis_tree(reads.services.storage, row)
-        declared += sum(
-            entry.size_bytes or 0 for entry in tree if entry.path in COMPARISON_FILES
-        )
+        for path in COMPARISON_FILES:
+            found = await find_analysis_file(session, reads.services.storage, row, path)
+            declared += found.size_bytes if found else 0
         if declared > MAX_COMPARISON_INPUT_BYTES:
             raise ValueError("comparison inputs exceed 32 MiB; select fewer reports")
     snapshots = []
@@ -661,10 +660,12 @@ async def _comparison_inputs(
             raise ValueError(
                 "source analyses must be ready before staging a comparison"
             )
-        await require_comparison_metrics(reads.services.storage, row)
+        await require_comparison_metrics(session, reads.services.storage, row)
         files = {}
         for path in COMPARISON_FILES:
-            document = await read_analysis_file(reads.services.storage, row, path)
+            document = await read_analysis_file(
+                session, reads.services.storage, row, path
+            )
             actual += len(document.content.encode("utf-8"))
             if actual > MAX_COMPARISON_INPUT_BYTES:
                 raise ValueError(

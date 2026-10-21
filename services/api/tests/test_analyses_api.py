@@ -690,11 +690,10 @@ async def test_public_round_metrics_retain_owner_privacy(
     """Public summaries stay readable while metrics listing and direct reads agree."""
     row = public_metric_reports[0]
     url = f"/{route}/{row.analysis_id}"
-    detail = await client.get(url, headers=as_user(viewer))
+    detail = await client.get(url + "/files", headers=as_user(viewer))
     assert detail.status_code == 200
-    assert (
-        "metrics.json" in [entry["path"] for entry in detail.json()["files"]]
-    ) is allowed
+    listed = [entry["path"] for entry in detail.json()["files"]]
+    assert ("metrics.json" in listed) is allowed
     summary = await client.get(
         url + "/files/content?path=SUMMARY.md", headers=as_user(viewer)
     )
@@ -706,7 +705,7 @@ async def test_public_round_metrics_retain_owner_privacy(
         "facts/trial.md",
         "briefs/trial.md",
     ):
-        assert (path in [entry["path"] for entry in detail.json()["files"]]) is allowed
+        assert (path in listed) is allowed
         evidence = await client.get(
             url + "/files/content", params={"path": path}, headers=as_user(viewer)
         )
@@ -716,7 +715,7 @@ async def test_public_round_metrics_retain_owner_privacy(
     )
     assert narrative.status_code == 200
     for path in ("results.csv", "ledger.tsv"):
-        assert path in [entry["path"] for entry in detail.json()["files"]]
+        assert path in listed
         public_result = await client.get(
             url + "/files/content", params={"path": path}, headers=as_user(viewer)
         )
@@ -857,8 +856,8 @@ async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(
     monkeypatch.setattr(analyses.json, "loads", recording_decode)
     monkeypatch.setattr(
         analyses,
-        "read_analysis_tree",
-        AsyncMock(return_value=[SimpleNamespace(path="metrics.json")]),
+        "find_analysis_file",
+        AsyncMock(return_value=SimpleNamespace(path="metrics.json")),
     )
     monkeypatch.setattr(
         analyses,
@@ -875,9 +874,9 @@ async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(
     )
     analysis = SimpleNamespace(agent="codex", status=AnalysisStatus.READY)
     if reader == "metrics":
-        await analyses.require_comparison_metrics(None, analysis)
+        await analyses.require_comparison_metrics(None, None, analysis)
     else:
-        await analyses.read_recommendations(None, analysis)
+        await analyses.read_recommendations(None, None, analysis)
     assert decoder_threads and all(thread != loop_thread for thread in decoder_threads)
 
 

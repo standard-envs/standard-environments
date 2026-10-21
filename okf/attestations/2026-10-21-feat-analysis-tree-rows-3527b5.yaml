@@ -1,0 +1,99 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:53Z"
+  kind: reread
+  status: pass
+  method: "Read each edited paragraph against the code it names: zero-display-sync against sync_reads.grant_resources/_analysis_grants, services/zero queries/schema/handler, bootstrap.py and upgrade-analysis-files.sql; run-outcome-classification against routers/analyses list_analysis_files and read_analysis; task-qa against task_qa_tools analysis_files/analysis_file; run-submission against record_analysis_files and index_analysis_files. Did not re-read the rest of each note."
+  details: "Analysis files are analysis_files rows: paged REST route, Task QA paging, Zero publication with analysis and analysis_evidence grants, upgrade by name, and the end-to-end replication result."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:53Z"
+  kind: reread
+  status: pass
+  method: "Read each edited paragraph against the code it names: zero-display-sync against sync_reads.grant_resources/_analysis_grants, services/zero queries/schema/handler, bootstrap.py and upgrade-analysis-files.sql; run-outcome-classification against routers/analyses list_analysis_files and read_analysis; task-qa against task_qa_tools analysis_files/analysis_file; run-submission against record_analysis_files and index_analysis_files. Did not re-read the rest of each note."
+  details: "Analysis files are analysis_files rows: paged REST route, Task QA paging, Zero publication with analysis and analysis_evidence grants, upgrade by name, and the end-to-end replication result."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:53Z"
+  kind: reread
+  status: pass
+  method: "Read each edited paragraph against the code it names: zero-display-sync against sync_reads.grant_resources/_analysis_grants, services/zero queries/schema/handler, bootstrap.py and upgrade-analysis-files.sql; run-outcome-classification against routers/analyses list_analysis_files and read_analysis; task-qa against task_qa_tools analysis_files/analysis_file; run-submission against record_analysis_files and index_analysis_files. Did not re-read the rest of each note."
+  details: "Analysis files are analysis_files rows: paged REST route, Task QA paging, Zero publication with analysis and analysis_evidence grants, upgrade by name, and the end-to-end replication result."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:53Z"
+  kind: reread
+  status: pass
+  method: "Read each edited paragraph against the code it names: zero-display-sync against sync_reads.grant_resources/_analysis_grants, services/zero queries/schema/handler, bootstrap.py and upgrade-analysis-files.sql; run-outcome-classification against routers/analyses list_analysis_files and read_analysis; task-qa against task_qa_tools analysis_files/analysis_file; run-submission against record_analysis_files and index_analysis_files. Did not re-read the rest of each note."
+  details: "Analysis files are analysis_files rows: paged REST route, Task QA paging, Zero publication with analysis and analysis_evidence grants, upgrade by name, and the end-to-end replication result."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schema_revision.py, db/tables/__init__.py, schemas.py and sync_reads.py; searched each note body for analysis files, manifests, file trees, read_analysis, AnalysisDetail, sync_read_grants and resource kinds and found none; not re-read in full."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schema_revision.py, db/tables/__init__.py, schemas.py and sync_reads.py; searched each note body for analysis files, manifests, file trees, read_analysis, AnalysisDetail, sync_read_grants and resource kinds and found none; not re-read in full."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schema_revision.py, db/tables/__init__.py, schemas.py and sync_reads.py; searched each note body for analysis files, manifests, file trees, read_analysis, AnalysisDetail, sync_read_grants and resource kinds and found none; not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schema_revision.py, db/tables/__init__.py, schemas.py and sync_reads.py; searched each note body for analysis files, manifests, file trees, read_analysis, AnalysisDetail, sync_read_grants and resource kinds and found none; not re-read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schema_revision.py, db/tables/__init__.py, schemas.py and sync_reads.py; searched each note body for analysis files, manifests, file trees, read_analysis, AnalysisDetail, sync_read_grants and resource kinds and found none; not re-read in full."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:50:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schema_revision.py, db/tables/__init__.py, schemas.py and sync_reads.py; searched each note body for analysis files, manifests, file trees, read_analysis, AnalysisDetail, sync_read_grants and resource kinds and found none; not re-read in full."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T10:51:22Z"
+  kind: reread
+  status: pass
+  method: "Read the Shared analysis reads section against analysis-view.tsx, analysis-files-hooks.ts, analysis-queries.ts and zero-reads useZeroAnalysisFiles; did not re-read the rest of the note."
+  details: "The standalone report reads files from the Zero replica or the paged REST route."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T11:00:42Z"
+  kind: reread
+  status: pass
+  method: "Read the corrected readability sentence against sync_reads._analysis_grants (ready-only filter) and plugin_runs staging (owner_only/public_inputs set while queued)."
+  details: "Grants only ready analyses; corrected the claim that policy columns never change after creation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T12:07:37Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against sync_reads._analysis_grants (TaskTreeError skip) and analyses.find_analysis_file/analysis_file_page (requested_manifest_path first)."
+  details: "Unreadable legacy manifest drops only its own grant; NUL paths refused with 404."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T12:17:05Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against analysis-files-hooks.ts (non-empty replica walk only)."
+  details: "An empty replica walk falls back to REST."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T12:50:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against AnalysisFile (mode column) and record_analysis_files/read_analysis_file."
+  details: "Rows keep the manifest mode; a file reads back with it."
