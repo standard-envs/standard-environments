@@ -491,19 +491,24 @@ async def refresh_metrics(
     outcomes: Counter[str] = Counter()
 
     async def save(trial_id: UUID) -> None:
-        """Save one trial; its scope commits what the save wrote."""
-        async with slots, scope() as session:
+        """Save one trial; a failure anywhere in its scope, commit included, is
+        rolled back where a session exists, reported and counted."""
+        async with slots:
             try:
-                result = await save_trial_metrics(
-                    session,
-                    trial_id,
-                    storage=storage,
-                    original_storage=original_storage,
-                    lane_output_storage=lane_output_storage,
-                )
+                async with scope() as session:
+                    try:
+                        result = await save_trial_metrics(
+                            session,
+                            trial_id,
+                            storage=storage,
+                            original_storage=original_storage,
+                            lane_output_storage=lane_output_storage,
+                        )
+                    except Exception:
+                        await session.rollback()
+                        raise
                 outcomes[result["state"] if result else "gone"] += 1
             except Exception as exc:  # noqa: BLE001 -- report and continue the refresh
-                await session.rollback()
                 report(trial_id, exc)
                 outcomes["failed"] += 1
 

@@ -476,3 +476,30 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
         if not running.done():
             running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_score_projection_waits_for_the_start_up_trace_refresh(lifecycle):
+    """Each refreshed trace re-queues its family; draining only after the refresh
+    projects each family once instead of once per refreshed trial."""
+    lifecycle.settings.serves = ["control"]
+    release = asyncio.Event()
+
+    async def refresh(*_args, **_kwargs):
+        """Hold the refresh until the test releases it."""
+        await release.wait()
+        return {}
+
+    lifecycle.trace_refresh.side_effect = refresh
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.sleep(0.05)
+        lifecycle.score_consumer.assert_not_called()
+        release.set()
+        await asyncio.wait_for(lifecycle.score_started.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)

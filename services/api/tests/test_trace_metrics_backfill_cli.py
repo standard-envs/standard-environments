@@ -106,3 +106,36 @@ async def test_the_worker_refresh_survives_a_save_that_closes_its_session(
         _sessions(session), storage=None, lane_output_storage=None
     )
     assert outcomes == {"available": 1}
+
+
+async def test_a_failed_commit_is_counted_and_the_other_trials_still_save(monkeypatch):
+    """A scope whose commit fails reports and counts that trial; no error escapes."""
+    from ge_api.services.trace_metrics import refresh_metrics
+
+    ids = [uuid4(), uuid4()]
+    commits = iter([RuntimeError("commit lost"), None])
+
+    @asynccontextmanager
+    async def scope():
+        """A session whose first commit-on-exit fails."""
+        session = AsyncMock()
+        yield session
+        if (error := next(commits)) is not None:
+            raise error
+
+    monkeypatch.setattr(
+        trace_metrics,
+        "save_trial_metrics",
+        AsyncMock(return_value={"state": "available"}),
+    )
+    reported: list = []
+    outcomes = await refresh_metrics(
+        scope,
+        ids,
+        storage=None,
+        lane_output_storage=None,
+        concurrency=1,
+        report=lambda trial_id, exc: reported.append(trial_id),
+    )
+    assert outcomes == {"failed": 1, "available": 1}
+    assert reported == [ids[0]]

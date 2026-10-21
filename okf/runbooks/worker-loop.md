@@ -1152,7 +1152,10 @@ own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fill
 after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
 control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
 trace whose projection is missing or from an older `EXTRACTOR_VERSION` through the same
-saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family.
+saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
+and the score projector starts draining only after that pass, so each family re-projects
+once. `PROJECTION_VERSION` also hashes `trace_metrics.py`, whose freshness rules decide
+which traces count.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

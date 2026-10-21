@@ -301,7 +301,19 @@ def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, i
 #: Output redirections that write no file: to /dev/null or onto another descriptor.
 _HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null\b|&\s*\d+)")
 #: Flags that make a searching program change files or run other commands.
-_WRITING_FLAGS = frozenset(("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint"))
+_WRITING_FLAGS = frozenset(
+    (
+        "-delete",
+        "-exec",
+        "-execdir",
+        "-ok",
+        "-okdir",
+        "-fprint",
+        "-fprint0",
+        "-fprintf",
+        "-fls",
+    )
+)
 #: A lone `&` starts a command the program split misses, so the call stays a run.
 _BACKGROUND = re.compile(r"(?<![&>|])&(?![&>])")
 

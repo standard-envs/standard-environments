@@ -32,7 +32,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
-from ge_api.services import metric_registry, trace_tool_metrics
+from ge_api.services import metric_registry, trace_metrics, trace_tool_metrics
 from ge_api.services.dataset_leaderboard import RoundScope, eligible_round_trials
 from ge_api.services.metric_registry import (
     CriterionInput,
@@ -58,12 +58,17 @@ logger = logging.getLogger(__name__)
 
 #: A leased family returns to the queue after this long if its worker died mid-run.
 LEASE_SECONDS = 300
-#: This projector's own source and the registry and tool tables it reads, hashed: a
-#: deploy that changes any of them re-projects every family once.
+#: This projector's source and the registry, tool-table and trace-freshness modules it
+#: reads, hashed: a deploy that changes any of them re-projects every family once.
 PROJECTION_VERSION = hashlib.sha256(
     b"".join(
         Path(path).read_bytes()
-        for path in (__file__, metric_registry.__file__, trace_tool_metrics.__file__)
+        for path in (
+            __file__,
+            metric_registry.__file__,
+            trace_tool_metrics.__file__,
+            trace_metrics.__file__,
+        )
     )
 ).hexdigest()[:16]
 #: Failures before a family stops retrying and waits for its next source change.

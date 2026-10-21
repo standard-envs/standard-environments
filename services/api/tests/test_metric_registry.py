@@ -485,7 +485,14 @@ def test_a_background_command_chain_stays_a_run():
 
 
 @pytest.mark.parametrize(
-    "command", ["find . -name '*.pyc' -delete", "find . -exec rm {} +"]
+    "command",
+    [
+        "find . -name '*.pyc' -delete",
+        "find . -exec rm {} +",
+        "find . -fprint0 results",
+        "find . -fprintf out '%p'",
+        "find . -fls listing",
+    ],
 )
 def test_a_find_that_deletes_or_executes_stays_a_run(command):
     """`find -delete` and `find -exec` change files, so the call is not a search."""
@@ -503,3 +510,30 @@ def test_a_long_digit_run_classifies_in_linear_time():
     started = time.perf_counter()
     shell_class("cat " + "1" * 40_000)
     assert time.perf_counter() - started < 0.5
+
+
+def test_the_projection_version_covers_the_trace_projection_rules():
+    """`current_projection` and `revision_of` decide which traces count, so their
+    module is part of the version that re-queues every family."""
+    import hashlib
+    from pathlib import Path
+
+    from ge_api.services import (
+        metric_registry,
+        score_projection,
+        trace_metrics,
+        trace_tool_metrics,
+    )
+
+    expected = hashlib.sha256(
+        b"".join(
+            Path(m.__file__).read_bytes()
+            for m in (
+                score_projection,
+                metric_registry,
+                trace_tool_metrics,
+                trace_metrics,
+            )
+        )
+    ).hexdigest()[:16]
+    assert expected == score_projection.PROJECTION_VERSION

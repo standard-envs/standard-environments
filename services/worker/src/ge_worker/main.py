@@ -226,6 +226,14 @@ async def serve(settings: WorkerSettings) -> None:
         async with contextlib.AsyncExitStack() as stack:
             for worker in workers:
                 await stack.enter_async_context(worker)
+            # One protected-evidence store for every control consumer that reads trials.
+            evidence = (
+                build_private_evidence_storage(
+                    get_settings(), get_api_settings(), services.storage
+                )
+                if "control" in queues
+                else None
+            )
             preparation = (
                 asyncio.create_task(
                     run_display_preparation(
@@ -234,9 +242,7 @@ async def serve(settings: WorkerSettings) -> None:
                         services.secrets,
                         stop,
                         service._lane_output_storage,
-                        build_private_evidence_storage(
-                            get_settings(), get_api_settings(), services.storage
-                        ),
+                        evidence,
                     )
                 )
                 if "control" in queues
@@ -252,11 +258,6 @@ async def serve(settings: WorkerSettings) -> None:
                 and getattr(get_api_settings(), "zero_enabled", False)
                 else None
             )
-            score_projection = (
-                asyncio.create_task(run_score_projection(sessionmaker, stop))
-                if "control" in queues
-                else None
-            )
             # One pass per start: a deploy that bumps the extractor re-reads old traces.
             trace_refresh = (
                 asyncio.create_task(
@@ -264,11 +265,23 @@ async def serve(settings: WorkerSettings) -> None:
                         sessionmaker,
                         storage=services.storage,
                         lane_output_storage=service._lane_output_storage,
-                        original_storage=build_private_evidence_storage(
-                            get_settings(), get_api_settings(), services.storage
-                        ),
+                        original_storage=evidence,
                     )
                 )
+                if "control" in queues
+                else None
+            )
+
+            async def score_after_refresh() -> None:
+                """Drain scores once the start-up refresh has queued its families, so
+                each family re-projects once rather than once per refreshed trace."""
+                if trace_refresh is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.shield(trace_refresh)
+                await run_score_projection(sessionmaker, stop)
+
+            score_projection = (
+                asyncio.create_task(score_after_refresh())
                 if "control" in queues
                 else None
             )
