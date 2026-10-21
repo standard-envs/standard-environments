@@ -35,6 +35,7 @@ covers:
   - "services/api/tests/test_async_task_batches.py"
   - "services/api/tests/test_manifest_loop_lifetime.py"
   - "services/api/tests/test_prompt_deleted_step_rebase.py"
+  - "services/api/tests/test_prompt_unlisted_output_budget.py"
   - "services/api/src/ge_api/services/prompt_instruction_recovery.py"
   - "services/api/src/ge_api/services/prompt_task_listing.py"
   - "services/api/src/ge_api/prompt_listing_limits.py"
@@ -136,6 +137,9 @@ through detached GitHub reads, locked migration and commit. A separate allowance
 bounds the UTF-8 JSON instruction-path arrays across task rows to the same 128 MiB plus eight-byte ceiling.
 It counts escaped strings, commas and array brackets before retaining each expanded
 path; overflow returns 409 for the whole listing without truncating selection.
+Current unlisted instruction edits share that allowance before expanded paths and
+recovery rows are retained; empty current recovery groups add no charge. Their
+ordering and deletion metadata remain unchanged, as do declared-path charges.
 This component allowance does not cap other response fields or process memory,
 and does not change the independent manifest/config transfer budget. The earlier
 65 MiB instruction-array case remains allowed. QA My Tasks and ordinary collection

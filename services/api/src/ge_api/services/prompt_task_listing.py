@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -69,7 +70,7 @@ class InstructionPathBudget:
             )
         self.remaining -= size
 
-    def project(self, folder: str, relative_paths: list[str]) -> list[str]:
+    def project(self, folder: str, relative_paths: Iterable[str]) -> list[str]:
         """Reserve JSON array and string bytes before retaining each expanded path."""
         self._reserve(2)
         paths: list[str] = []
@@ -457,12 +458,20 @@ async def list_prompt_tasks(
             continue
         _, digest = revisions[task.draft_id]
         files = {entry.path: entry for entry in budget.manifests[digest]}
-        declared = set(task.instruction_paths)
-        for relative in task.other_changes:
-            path = f"{task.folder}/{relative}"
-            if not is_instruction_path(relative) or path in declared:
-                continue
-            entry = files.get(relative)
+        prefix = task.folder + "/"
+        declared = {path.removeprefix(prefix) for path in task.instruction_paths}
+        relative_paths = (
+            relative
+            for relative in task.other_changes
+            if is_instruction_path(relative) and relative not in declared
+        )
+        first = next(relative_paths, None)
+        if first is None:
+            continue
+        for path in projection.output.project(
+            task.folder, chain((first,), relative_paths)
+        ):
+            entry = files.get(path.removeprefix(prefix))
             unlisted.append(
                 PromptFileRead(
                     path=path,
