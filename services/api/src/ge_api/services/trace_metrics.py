@@ -73,8 +73,8 @@ STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("prompt_tokens_details", "cache_write_tokens"),
     ),
 }
-#: The same counts as sealed trajectory totals in `final_metrics.extra` (Grok Build,
-#: mini-swe-agent); a sealed total wins over the sum of turns.
+#: The same counts sealed as trajectory totals in `final_metrics.extra` (Codex,
+#: Grok Build, mini-swe-agent); a sealed total wins over the sum of turns.
 FINAL_TOKEN_EXTRAS: dict[str, tuple[str, ...]] = {
     "reasoning_tokens": ("total_reasoning_tokens", "reasoning_output_tokens"),
     "cache_write_tokens": WRITE_TOTAL_KEYS,
