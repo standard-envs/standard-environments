@@ -144,6 +144,8 @@ The `prompt_instruction_recovery.py` service owns retained lookup, identity chec
 and old-draft read/save/discard, alongside shared instruction text and mutation
 helpers. The workspace service retains admission, base authorization, workspace
 locks and synchronization; it passes an already-locked workspace to recovery.
+The recovery service exposes shared instruction reads, mutation, error translation,
+retained identity and lookup as public operations; workspace callers use that API.
 Instruction helpers never commit. Shared batch lifetime handling in `async_tasks.py`
 drains owned work through repeated cancellation and retains child exceptions.
 

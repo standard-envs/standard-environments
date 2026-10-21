@@ -82,13 +82,13 @@ from ge_api.services.prompt_discovery import (
     revalidate_repo_read,
 )
 from ge_api.services.prompt_instruction_recovery import (
-    _authoring_refusals,
-    _base_text,
-    _committed_instruction_text,
-    _require_recovery_identity,
-    _RetainedInstruction,
-    _set_instruction,
+    RetainedInstruction,
+    authoring_refusals,
+    base_instruction_text,
+    committed_instruction_text,
     instruction_text,
+    require_recovery_identity,
+    set_instruction,
 )
 from ge_api.services.prompt_task_listing import (
     INSTRUCTION_FILE,
@@ -381,7 +381,7 @@ async def _rebase_draft(
     draft link; a removed folder drops its declared edits."""
     if task_id == row.task_id:
         return
-    with _authoring_refusals():
+    with authoring_refusals():
         await get_draft(session, principal, row.draft_id)
         old_task = await session.get_one(Task, row.task_id)
         assert old_task.archive_digest is not None
@@ -418,7 +418,7 @@ async def _rebase_draft(
                 text = (await read_draft_revision_file(storage, revision, path)).content
             except AuthoringNotFound:
                 text = None
-            if text != await _base_text(storage, old_task, path):
+            if text != await base_instruction_text(storage, old_task, path):
                 changes[path] = text
         folder = row.path
         await session.delete(row)
@@ -437,7 +437,7 @@ async def _rebase_draft(
             for path, text in changes.items():
                 if path not in present:
                     continue
-                await _set_instruction(
+                await set_instruction(
                     session, storage, principal, workspace, folder, task_id, path, text
                 )
 
@@ -614,7 +614,7 @@ async def _listing_workspace(
     except _LegacyInstructionConflict as exc:
         workspace = await _workspace(session, base, create=False)
         assert workspace is not None
-        with _authoring_refusals():
+        with authoring_refusals():
             instructions = await retained_instruction_files(
                 session, storage, principal, workspace, budget
             )
@@ -631,11 +631,11 @@ async def _retained_instruction(
     principal: Principal,
     base: WorkspaceBase,
     path: str,
-) -> _RetainedInstruction | None:
+) -> RetainedInstruction | None:
     """Lock the workspace before resolving its exact retained instruction identity."""
     if path.rpartition("/")[2] != INSTRUCTION_FILE:
         return None
-    return await instruction_recovery._retained_instruction(
+    return await instruction_recovery.retained_instruction(
         session,
         storage,
         principal,
@@ -772,7 +772,7 @@ async def save_prompt_file(
     _check_file_size(data)
     base = await _locked_base(session, principal, benchmark_id)
     retained = await _retained_instruction(session, storage, principal, base, path)
-    _require_recovery_identity(retained, recovery)
+    require_recovery_identity(retained, recovery)
     if retained is not None:
         return await instruction_recovery.save_retained_instruction(
             session, storage, principal, retained, path, data
@@ -787,8 +787,8 @@ async def save_prompt_file(
             session, storage, principal, base, create=True
         )
         assert workspace is not None
-        with _authoring_refusals():
-            row = await _set_instruction(
+        with authoring_refusals():
+            row = await set_instruction(
                 session,
                 storage,
                 principal,
@@ -920,7 +920,7 @@ async def discard_prompt_file(
     to the committed text, and any other file's edit is dropped."""
     base = await _locked_base(session, principal, benchmark_id)
     retained = await _retained_instruction(session, storage, principal, base, path)
-    _require_recovery_identity(retained, recovery)
+    require_recovery_identity(retained, recovery)
     if retained is not None:
         await instruction_recovery.discard_retained_instruction(
             session, storage, principal, retained
@@ -932,11 +932,11 @@ async def discard_prompt_file(
         await _forget_file(session, workspace, path)
         return
     if workspace is not None:
-        text = await _committed_instruction_text(
+        text = await committed_instruction_text(
             storage, await session.get_one(Task, task.task_id), task.path
         )
-        with _authoring_refusals():
-            await _set_instruction(
+        with authoring_refusals():
+            await set_instruction(
                 session,
                 storage,
                 principal,
@@ -997,7 +997,7 @@ async def _read_prompt_file(
     """Read current edits or committed bytes from an authorized repository."""
     base = await _locked_base(session, principal, benchmark_id, writable=False)
     retained = await _retained_instruction(session, storage, principal, base, path)
-    _require_recovery_identity(retained, recovery)
+    require_recovery_identity(retained, recovery)
     if retained is not None:
         text = await instruction_recovery.read_retained_instruction(
             session, storage, retained
@@ -1278,8 +1278,8 @@ async def _edit_one(
     if unchanged:
         row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
     else:
-        with _authoring_refusals():
-            row = await _set_instruction(
+        with authoring_refusals():
+            row = await set_instruction(
                 session,
                 storage,
                 principal,
@@ -1561,7 +1561,7 @@ async def push_pull_request(
         for path in changed:
             if not is_instruction_path(path):
                 continue
-            with _authoring_refusals():
+            with authoring_refusals():
                 await get_draft(session, principal, row.draft_id)
                 revision = await session.get_one(DraftRevision, revision_id)
                 try:
@@ -1570,7 +1570,7 @@ async def push_pull_request(
                     ).content
                 except AuthoringNotFound:
                     prompt_text = None
-            if prompt_text != await _committed_instruction_text(storage, task, path):
+            if prompt_text != await committed_instruction_text(storage, task, path):
                 texts[f"{row.path}/{path}"] = (
                     prompt_text.encode() if prompt_text is not None else None
                 )

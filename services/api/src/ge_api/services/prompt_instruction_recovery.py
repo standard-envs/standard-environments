@@ -40,7 +40,7 @@ from ge_core.ports.storage import ObjectStorage
 
 
 @contextmanager
-def _authoring_refusals() -> Iterator[None]:
+def authoring_refusals() -> Iterator[None]:
     """Read a draft error as the workspace's own: invalid input, or a refusal."""
     try:
         yield
@@ -51,7 +51,7 @@ def _authoring_refusals() -> Iterator[None]:
 
 
 @dataclass(frozen=True, slots=True)
-class _RetainedInstruction:
+class RetainedInstruction:
     """A locked workspace location bound to one immutable old draft revision."""
 
     workspace: PromptWorkspace
@@ -60,8 +60,8 @@ class _RetainedInstruction:
     revision_id: UUID
 
 
-def _require_recovery_identity(
-    retained: _RetainedInstruction | None,
+def require_recovery_identity(
+    retained: RetainedInstruction | None,
     expected: PromptRecoveryPrecondition | None,
 ) -> None:
     """Refuse stale recovery intent before any current-file fallback."""
@@ -77,7 +77,7 @@ def _require_recovery_identity(
         raise WorkspaceRefused("Retained instruction changed; reload before continuing")
 
 
-async def _retained_instruction(
+async def retained_instruction(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -85,7 +85,7 @@ async def _retained_instruction(
     path: str,
     *,
     workspace: PromptWorkspace | None,
-) -> _RetainedInstruction | None:
+) -> RetainedInstruction | None:
     """Match only an exact changed legacy path on a locked stale workspace."""
     folder, _, name = path.rpartition("/")
     if name != INSTRUCTION_FILE:
@@ -106,12 +106,12 @@ async def _retained_instruction(
         relative = path.removeprefix(row.path + "/")
         if not is_instruction_path(relative):
             continue
-        with _authoring_refusals():
+        with authoring_refusals():
             paths, revision = await retained_instruction_changes(
                 session, storage, principal, row, ManifestReadBudget()
             )
         if relative in paths:
-            return _RetainedInstruction(
+            return RetainedInstruction(
                 workspace,
                 InstructionLocation(
                     folder=row.path, task_id=row.task_id, path=relative
@@ -122,23 +122,23 @@ async def _retained_instruction(
     return None
 
 
-async def _base_text(
+async def base_instruction_text(
     storage: ObjectStorage, task: Task, path: str = INSTRUCTION_FILE
 ) -> str:
     """A task version's committed instruction."""
-    text = await _committed_instruction_text(storage, task, path)
+    text = await committed_instruction_text(storage, task, path)
     if text is None:
         raise WorkspaceRefused(f"draft has no file {path}")
     return text
 
 
-async def _committed_instruction_text(
+async def committed_instruction_text(
     storage: ObjectStorage, task: Task, path: str
 ) -> str | None:
     """Distinguish a missing committed instruction from an empty one."""
     if task.archive_digest is None:
         raise WorkspaceRefused(f"task {task.task_id} has no stored bundle")
-    with _authoring_refusals():
+    with authoring_refusals():
         try:
             return await read_bundle_text(storage, task.archive_digest, path)
         except AuthoringNotFound:
@@ -161,7 +161,7 @@ async def instruction_text(
     if workspace is not None:
         row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
     if row is not None:
-        with _authoring_refusals():
+        with authoring_refusals():
             draft = await get_draft(session, principal, row.draft_id)
             revision = await session.get_one(DraftRevision, draft.current_revision_id)
             try:
@@ -171,10 +171,12 @@ async def instruction_text(
                     raise
                 return ""
         return file.content
-    return await _base_text(storage, await session.get_one(Task, task_id), path)
+    return await base_instruction_text(
+        storage, await session.get_one(Task, task_id), path
+    )
 
 
-async def _set_instruction(
+async def set_instruction(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -187,7 +189,7 @@ async def _set_instruction(
     retained_revision: UUID | None = None,
 ) -> PromptWorkspaceDraft | None:
     """Set draft text, or remove a retained addition when *text* is None."""
-    base_text = await _committed_instruction_text(
+    base_text = await committed_instruction_text(
         storage, await session.get_one(Task, task_id), path
     )
     row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
@@ -263,7 +265,7 @@ async def save_retained_instruction(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
-    retained: _RetainedInstruction,
+    retained: RetainedInstruction,
     path: str,
     data: bytes,
 ) -> PromptEditRead:
@@ -272,8 +274,8 @@ async def save_retained_instruction(
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise WorkspaceInvalid(f"{path} is not UTF-8 text") from exc
-    with _authoring_refusals():
-        row = await _set_instruction(
+    with authoring_refusals():
+        row = await set_instruction(
             session,
             storage,
             principal,
@@ -300,15 +302,15 @@ async def discard_retained_instruction(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
-    retained: _RetainedInstruction,
+    retained: RetainedInstruction,
 ) -> None:
     """Restore committed old bytes while preserving other edits and identity checks."""
     location = retained.location
-    text = await _committed_instruction_text(
+    text = await committed_instruction_text(
         storage, await session.get_one(Task, location.task_id), location.path
     )
-    with _authoring_refusals():
-        await _set_instruction(
+    with authoring_refusals():
+        await set_instruction(
             session,
             storage,
             principal,
@@ -324,10 +326,10 @@ async def discard_retained_instruction(
 async def read_retained_instruction(
     session: AsyncSession,
     storage: ObjectStorage,
-    retained: _RetainedInstruction,
+    retained: RetainedInstruction,
 ) -> str:
     """Read the authorized immutable old revision, including retained deletions."""
-    with _authoring_refusals():
+    with authoring_refusals():
         revision = await session.get_one(DraftRevision, retained.revision_id)
         try:
             file = await read_draft_revision_file(
