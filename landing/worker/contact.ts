@@ -1,5 +1,7 @@
 // POST /api/contact: validate the form, verify Turnstile, send one email to the inbox, store nothing (R23, R24).
 
+import { REQUEST_TYPES } from "../src/lib/request-types.ts";
+
 /** The Cloudflare send_email binding, as configured in wrangler.jsonc. */
 export interface SendEmail {
   /** Sends one message; rejects with an error carrying a `code` when delivery fails. */
@@ -19,11 +21,6 @@ export interface ContactEnv {
   CONTACT_EMAIL?: SendEmail;
 }
 
-export const REQUEST_TYPES: Record<string, string> = {
-  inquiry: "General inquiry",
-  access: "Platform access request",
-  workflow: "Workflow build request",
-};
 
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

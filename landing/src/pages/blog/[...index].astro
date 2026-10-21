@@ -1,5 +1,6 @@
 ---
 /** The blog index at /blog/, built only when at least one post is public (KTD11). */
+import BlogFooter from "../../components/BlogFooter.astro";
 import { getCollection } from "astro:content";
 import Header from "../../components/Header.astro";
 import NoteItem from "../../components/NoteItem.astro";
@@ -66,5 +67,5 @@ const moreNotes = notes.filter((p) => p !== lead);
       </div>
     )}
   </main>
-  <footer class="footer"><span>© 2026 General Environments</span><p><a href="/contact/">Contact</a> · <a href="/blog/rss.xml">RSS</a></p></footer>
+  <BlogFooter />
 </Base>

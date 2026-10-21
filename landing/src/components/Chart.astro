@@ -37,14 +37,18 @@ const REQUIRED_COLUMNS = { bars: ["value"], intervals: ["estimate", "low", "high
 
 const p = Astro.props;
 const { columns, rows: parsed } = parseCsv(p.data);
-const missing = REQUIRED_COLUMNS[p.kind].filter((prop) => !columns.includes(p[prop] ?? ""));
+const columnProps = [...REQUIRED_COLUMNS[p.kind], ...(typeof p.max === "string" ? (["max"] as const) : [])];
+const missing = columnProps.filter((prop) => !columns.includes(String(p[prop] ?? "")));
 if (missing.length > 0) {
   const named = missing.map((prop) => `${prop}="${p[prop] ?? ""}"`).join(", ");
   throw new Error(`Chart "${p.title}" (${p.kind}): ${named} names no column; the CSV has ${columns.join(", ")}.`);
 }
 const rows = p.sort ? [...parsed].sort(p.sort) : parsed;
+/** The row label: the caller's function, or the first column. */
 const label = p.label ?? ((r: Row) => String(r[columns[0]]));
+/** Formats an x-axis tick: the caller's function, or the plain number. */
 const fmt: Format = p.tickFormat ?? ((v) => String(v));
+/** Formats a y-axis tick: the caller's function, or the plain number. */
 const yFmt: Format = p.yFormat ?? ((v) => String(v));
 const [d0, d1] = p.domain ?? [0, 1];
 /** A value as a CSS percentage of the domain, e.g. "42.00%". */

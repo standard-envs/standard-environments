@@ -1,6 +1,6 @@
 ---
 /** Contact form posting to /api/contact; it keeps the visitor's text whenever sending fails (R22–R24). */
-import { REQUEST_TYPES } from "../../worker/contact.ts";
+import { REQUEST_TYPES } from "../lib/request-types";
 import { workerVars } from "../lib/site-config";
 
 const siteKey = workerVars().TURNSTILE_SITE_KEY ?? "";

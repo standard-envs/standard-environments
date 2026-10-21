@@ -30,6 +30,7 @@
       else localStorage.setItem("ge-theme", choice);
     } catch {}
     const next = order[(order.indexOf(choice) + 1) % order.length];
+    /** A choice's display name, e.g. "system" to "System". */
     const name = (c: Choice) => c[0].toUpperCase() + c.slice(1);
     button.setAttribute("aria-label", `Theme: ${name(choice)}. Switch to ${name(next)}`);
     button.title = `Theme: ${name(choice)}`;

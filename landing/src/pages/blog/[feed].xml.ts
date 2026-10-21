@@ -19,7 +19,7 @@ export async function GET(context: APIContext) {
       title: p.entry.data.status === "draft" ? `${p.entry.data.title} (draft)` : p.entry.data.title,
       description: p.entry.data.dek,
       pubDate: p.entry.data.published,
-      link: p.entry.data.canonical ?? new URL(p.href, context.site).href,
+      link: new URL(p.href, context.site).href,
     })),
   });
 }

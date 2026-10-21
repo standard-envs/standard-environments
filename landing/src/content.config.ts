@@ -14,7 +14,6 @@ const post = z.object({
   authors: z.array(reference("authors")).min(1),
   topics: z.array(reference("topics")).default([]),
   series: z.object({ id: reference("series"), part: z.number().int().positive() }).optional(),
-  canonical: z.url().optional(),
   syndication: z.array(z.object({ site: z.string(), url: z.url() })).default([]),
   revisions: z.array(z.object({ date: z.coerce.date(), note: z.string() })).default([]),
   reproduce: z.object({ repo: z.url(), commands: z.array(z.string()).default([]) }).optional(),

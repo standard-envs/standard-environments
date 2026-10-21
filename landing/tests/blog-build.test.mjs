@@ -147,10 +147,14 @@ describe("a lab note newer than every article, in a series with one", () => {
     assert.match(lead, /href="\/blog\/notes\/newer-note\/"/);
   });
 
-  test("a feed item links to the post's canonical override", () => {
+  test("a feed item links to the post's own page", () => {
     const rss = readBuilt(site.out, "blog/rss.xml");
-    assert.match(rss, /<link>https:\/\/example\.com\/elsewhere\/older-article\/<\/link>/);
-    assert.doesNotMatch(rss, /<link>https:\/\/general-environments\.ai\/blog\/older-article\/<\/link>/);
+    assert.match(rss, /<link>https:\/\/general-environments\.ai\/blog\/older-article\/<\/link>/);
+  });
+
+  test("a byline with two authors separates them", () => {
+    const note = readBuilt(site.out, "blog/notes/newer-note/index.html");
+    assert.match(note, /Founder, General Environments<\/span>; <span><strong>Ada Guest<\/strong>/);
   });
 
   test("a lab note in a series links to its other parts", () => {

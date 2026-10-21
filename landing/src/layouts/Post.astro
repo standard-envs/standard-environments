@@ -1,5 +1,6 @@
 ---
 /** Page frame for one article or lab note: header, body, end matter (R5–R10, R19, R20). */
+import BlogFooter from "../components/BlogFooter.astro";
 import type { MarkdownHeading } from "astro";
 import { getEntries } from "astro:content";
 import CopyCode from "../components/CopyCode.astro";
@@ -30,7 +31,7 @@ const related = relatedPosts(post, posts);
 const parts = seriesParts(post, posts);
 const hasToc = isArticle && headings.filter((h) => h.depth === 2).length >= 4;
 ---
-<Base title={`${data.title} · General Environments`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={data.canonical ?? post.href}>
+<Base title={`${data.title} · General Environments`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={post.href}>
   <Fragment slot="head">
     <meta property="article:published_time" content={data.published.toISOString()} />
     {post.updated && <meta property="article:modified_time" content={post.updated.toISOString()} />}
@@ -45,7 +46,7 @@ const hasToc = isArticle && headings.filter((h) => h.depth === 2).length >= 4;
       )}
       <h1>{data.title}</h1>
       <p class="dek">{data.dek}</p>
-      <p class="byline">{authors.map((a) => <span><strong>{a.data.name}</strong> · {a.data.role}</span>)}</p>
+      <p class="byline">{authors.map((a, i) => <>{i > 0 && "; "}<span><strong>{a.data.name}</strong> · {a.data.role}</span></>)}</p>
       <PostMeta post={post} topicPages={topicPages} />
       {data.syndication.length > 0 && (
         <p class="alsoOn">Also on {data.syndication.map((s, i) => <>{i > 0 && ", "}<a href={s.url}>{s.site}</a></>)}</p>
@@ -68,6 +69,6 @@ const hasToc = isArticle && headings.filter((h) => h.depth === 2).length >= 4;
       <EndBlock />
     </div>
   </main>
-  <footer class="footer"><span>© 2026 General Environments</span><p><a href="/contact/">Contact</a> · <a href="/blog/rss.xml">RSS</a></p></footer>
+  <BlogFooter />
   <CopyCode />
 </Base>

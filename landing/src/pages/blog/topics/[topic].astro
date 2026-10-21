@@ -1,5 +1,6 @@
 ---
 /** One page per topic with a published post, listing its posts newest first (R12). */
+import BlogFooter from "../../../components/BlogFooter.astro";
 import { getCollection, type CollectionEntry } from "astro:content";
 import Header from "../../../components/Header.astro";
 import NoteItem from "../../../components/NoteItem.astro";
@@ -44,5 +45,5 @@ const notes = tagged.filter((p) => p.kind === "note");
       )}
     </div>
   </main>
-  <footer class="footer"><span>© 2026 General Environments</span><p><a href="/contact/">Contact</a> · <a href="/blog/rss.xml">RSS</a></p></footer>
+  <BlogFooter />
 </Base>

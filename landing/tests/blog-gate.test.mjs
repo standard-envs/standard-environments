@@ -73,3 +73,12 @@ describe("a chart naming a column its CSV does not have", () => {
     assert.match(site.log, /value="scores"/);
   });
 });
+
+describe("a bar chart whose max names a column its CSV does not have", () => {
+  const site = buildSite("bad-max", "bad-max");
+
+  test("fails the build, naming the max column", () => {
+    assert.notEqual(site.status, 0);
+    assert.match(site.log, /max="totla"/);
+  });
+});
