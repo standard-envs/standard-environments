@@ -221,16 +221,16 @@ class _ListingProjection:
         row = self.drafts.get(member.folder)
         revision_id = None
         other_changes = []
+        changed = []
         paths = await instruction_paths(
             self.storage, member.entries, budget=self.budget
         )
         if row is not None:
             revision_id, digest = self.revisions[row.draft_id]
+            changed = _changed_files(member.entries, self.budget.manifests[digest])
             other_changes = [
                 path
-                for path in _changed_files(
-                    member.entries, self.budget.manifests[digest]
-                )
+                for path in changed
                 if path != INSTRUCTION_FILE or path not in paths
             ]
         return PromptTaskRead(
@@ -240,6 +240,7 @@ class _ListingProjection:
             path=f"{member.folder}/{INSTRUCTION_FILE}",
             instruction_paths=project_instruction_paths(member.folder, paths),
             edited=row is not None,
+            instruction_edited=any(path in paths for path in changed),
             draft_id=row.draft_id if row is not None else None,
             revision_id=revision_id,
             other_changes=other_changes,

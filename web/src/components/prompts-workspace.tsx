@@ -581,7 +581,7 @@ function RunEdits({
 }) {
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const included = listing.tasks.filter((task) => !excluded.has(task.taskId));
-  const drafted = included.filter((task) => task.draftId && task.revisionId);
+  const drafted = included.filter((task) => task.instructionEdited && task.draftId && task.revisionId);
   const skillsEdited = listing.skills.some((skill) => skill.files.some((file) => file.edited));
   const ready = included.length > 0 && (drafted.length > 0 || skillsEdited);
   // What the built arms ran from: an edit made after building makes them stale.

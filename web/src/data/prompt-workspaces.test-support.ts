@@ -45,6 +45,7 @@ export function listingWire(overrides: Record<string, unknown> = {}) {
         path: "evals/tasks/ge-001/instruction.md",
         instruction_paths: ["evals/tasks/ge-001/instruction.md"],
         edited: true,
+        instruction_edited: true,
         draft_id: DRAFT,
         revision_id: REVISION,
         other_changes: ["tests/test.sh"],

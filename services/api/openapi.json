@@ -16454,6 +16454,11 @@
             "title": "Folder",
             "type": "string"
           },
+          "instruction_edited": {
+            "default": false,
+            "title": "Instruction Edited",
+            "type": "boolean"
+          },
           "instruction_paths": {
             "items": {
               "type": "string"
@@ -44205,7 +44210,7 @@
     },
     "/tasks/{task_id}/tree": {
       "get": {
-        "description": "Paths, sizes, modes, and per-file digests, straight from the manifest.\n\nThe immutable counterpart of `GET /authoring/drafts/{draft_id}/tree`, and\nthe same response shape plus `mode` -- which the manifest has always\nrecorded and the draft route simply never promoted. Reading a published\ntask's contents previously meant forking it into a draft first, which is a\nwrite and therefore unavailable to a read-only identity: browsing the\ncorpus should not require the ability to author.\n\nNothing is downloaded or extracted. `services.task_tree` reads one small\nobject and decodes it, which is what makes browsing 480 tasks cheap.\n\n409, not 404, when the bundle is a tarball or absent: the task exists and\nthe caller may see it, so a 404 would say something false. A client that\ntreats 404 as \"this route is not deployed\" -- which the frontend does while\nthe endpoint is rolling out -- would otherwise silently report a whole\nmissing feature every time it met one old bundle.",
+        "description": "Page an authorized immutable manifest after releasing its DB checkout.",
         "operationId": "listTaskTree",
         "parameters": [
           {

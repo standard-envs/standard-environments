@@ -44,6 +44,8 @@ class PromptTaskRead(BaseModel):
     #: Executable root and single-step instruction files in the imported bundle.
     instruction_paths: list[str] = Field(default_factory=list)
     edited: bool = False
+    #: Whether this revision changes an executable instruction declared by the task.
+    instruction_edited: bool = False
     draft_id: UUID | None = None
     #: The draft's current revision, which a launch names to run it.
     revision_id: UUID | None = None

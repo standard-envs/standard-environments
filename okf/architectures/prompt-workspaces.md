@@ -60,6 +60,7 @@ covers:
   - "services/api/tests/test_prompt_discovery.py"
   - "services/api/tests/test_prompt_listing_current_revision.py"
   - "services/api/tests/test_prompt_legacy_revision_race.py"
+  - "services/api/tests/test_prompt_instruction_run_eligibility.py"
   - "services/api/tests/test_prompt_file_admission.py"
   - "services/api/tests/test_prompt_file_import_race.py"
   - "services/api/tests/test_prompt_repo_admission.py"
@@ -363,8 +364,12 @@ pull-request redirect. The tab stays mounted (hidden) once opened, so switching 
 Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
 save from another tab raises that warning before Save. Each user's ticks (the files open to edit and the tasks picked for a bulk edit) are kept per benchmark in `prompt_workspace_views`, keyed `(user_id, benchmark_id)`: the listing returns the caller's own `view`, and `PUT /custom-benchmarks/{id}/prompts/view` replaces it on every change, one save in flight at a time with only the latest state sent next, so the ticks come back in any browser or on any port. Ticks a browser kept in local storage before 2026-10-17 (`ge.prompts.open.<benchmark id>`) are not imported: that key names no user, so any identity on the same origin could have claimed them. Remembered files and tasks are checked against fresh listings, never the cache. A refreshed saved view replaces settled ticks, while any editor holding unsaved text remains mounted until saved or discarded. The workspace remounts per benchmark, so no open file or draft carries into another one. The arms' key includes the imported commit, so a newer import
 drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
-launch becomes a subset selection, and its draft is not sent). Run stays disabled, with
-its reason, until a skill file or an instruction is edited and one task is included;
+launch becomes a subset selection, and its draft is not sent). The listing's
+`instruction_edited` flag identifies revisions that change a Harbor-declared instruction.
+Only those drafts enter the Edited arm; legacy-only and grader-only drafts use committed
+task bytes, including when a skill edit enables Run. Older listings without the flag
+cannot add task drafts to the arms. Run stays disabled, with
+its reason, until a skill file or a declared instruction is edited and one task is included;
 template edits are not run, since no generator runs on the platform. The arm summary
 names any draft that changes files besides its instruction. Each version runs twice, so
 the launcher refuses more than two versions with prompt arms. A launch switches the page

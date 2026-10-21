@@ -954,6 +954,31 @@ it("keeps Run disabled, with its reason, until something is edited", async () =>
   expect(screen.getByText(/Edit a skill file or an instruction first/)).toBeInTheDocument();
 });
 
+it.each(["instruction.md", "steps/legacy/instruction.md", "tests/test.sh"])("does not run a draft whose only change is %s outside declared prompts", /** Retained files remain editable without becoming an Edited instruction arm. */ async (relative) => {
+  const data = twoTasks();
+  fixture.state.listing = {
+    ...data,
+    tasks: [{ ...data.tasks[0]!, instruction_paths: ["evals/tasks/ge-001/steps/review/instruction.md"],
+      instruction_edited: false, other_changes: [relative] }],
+  };
+  renderWorkspace();
+  expect(await screen.findByRole("button", { name: "Run edited against committed" })).toBeDisabled();
+  expect(screen.getByText(/Edit a skill file or an instruction first/)).toBeInTheDocument();
+});
+
+it("omits a legacy-only draft when edited skills enable the comparison", /** A skills comparison keeps the task on its committed instruction bytes. */ async () => {
+  const user = userEvent.setup();
+  fixture.state.listing = listingWire({
+    tasks: [{ ...listingWire().tasks[0]!, instruction_paths: ["evals/tasks/ge-001/steps/review/instruction.md"],
+      instruction_edited: false, other_changes: ["instruction.md"] }],
+  });
+  renderWorkspace();
+  await user.click(await screen.findByRole("button", { name: "Run edited against committed" }));
+  await screen.findByText("launcher for two arms");
+  expect(launched.at(-1)!.promptArms!.taskDrafts).toEqual({});
+  expect(screen.getByText(/Edited prompts: 0 instructions and skill files/)).toBeInTheDocument();
+});
+
 it.each([false, true])("warns only about changes outside declared step instructions (grader edited: %s)", /** Keep instruction edits marked while naming only additional task edits. */ async (graderEdited) => {
   const data = twoTasks();
   const step = "steps/review/instruction.md";

@@ -55,6 +55,13 @@ it("maps the listing, keeping each draft's revision and other changes", async ()
   });
 });
 
+/** Missing eligibility metadata on older listings cannot add a draft to prompt arms. */
+it.each([true, false, undefined])("maps declared instruction edit eligibility %s", async (edited) => {
+  const wire = listingWire();
+  respond({ ...wire, tasks: [{ ...wire.tasks[0], instruction_edited: edited }] });
+  expect((await fetchPromptListing(BENCHMARK)).tasks[0]?.instructionEdited).toBe(edited ?? false);
+});
+
 /** Recovery permission follows the API marker and stays false for older unmarked listings. */
 it.each([true, false, undefined])("maps authoritative instruction recovery marker %s", async (marker) => {
   const wire = listingWire();

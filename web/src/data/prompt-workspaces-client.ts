@@ -50,6 +50,7 @@ const listingWireSchema = z.object({
       path: z.string(),
       instruction_paths: z.array(z.string()).optional(),
       edited: z.boolean(),
+      instruction_edited: z.boolean().default(false),
       draft_id: z.string().uuid().nullable(),
       revision_id: z.string().uuid().nullable(),
       other_changes: z.array(z.string()),
@@ -97,6 +98,8 @@ export interface PromptTask {
   /** Executable root and single-step instruction files in the imported bundle. */
   readonly instructionPaths: readonly string[];
   readonly edited: boolean;
+  /** This revision changes an executable instruction declared by the task. */
+  readonly instructionEdited: boolean;
   readonly draftId: string | null;
   /** The draft's current revision, which a launch names to run it. */
   readonly revisionId: string | null;
@@ -259,6 +262,7 @@ export async function fetchPromptListing(
       path: task.path,
       instructionPaths: task.instruction_paths ?? [task.path],
       edited: task.edited,
+      instructionEdited: task.instruction_edited,
       draftId: task.draft_id,
       revisionId: task.revision_id,
       otherChanges: task.other_changes,
