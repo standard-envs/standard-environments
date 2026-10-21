@@ -39,7 +39,8 @@ async def test_second_read_makes_no_github_tree_or_blob_calls(
     first = await _read(client, benchmark)
     assert first.status_code == 200, first.text
     assert first.content == PLUGIN_FILES[ORCHESTRATOR]
-    assert await session.scalar(sa.select(sa.func.count()).select_from(RepoImportTree))
+    kept = await session.scalar(sa.select(RepoImportTree.tree))
+    assert kept and set(kept[0]) == {"path", "mode", "kind", "sha", "size"}
     sha = workspace._blob_sha(PLUGIN_FILES[ORCHESTRATOR])
     assert await session.scalar(
         sa.select(RepoBlobObject.digest).where(RepoBlobObject.blob_sha == sha)

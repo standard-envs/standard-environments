@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -164,7 +164,7 @@ async def _repo_read_input(
         base.imported.import_id,
         base.imported.commit_sha,
         base.imported.manifest_path,
-        tuple(TreeEntry(*row) for row in kept.tree) if kept else None,
+        tuple(TreeEntry(**row) for row in kept.tree) if kept else None,
         RepoManifest.model_validate(kept.manifest) if kept else None,
     )
 
@@ -196,7 +196,7 @@ async def keep_import_tree(
         pg_insert(RepoImportTree)
         .values(
             import_id=prepared.import_id,
-            tree=[[e.path, e.mode, e.kind, e.sha, e.size] for e in report.tree],
+            tree=[asdict(entry) for entry in report.tree],
             manifest=report.manifest.model_dump(mode="json", by_alias=True),
         )
         .on_conflict_do_nothing()

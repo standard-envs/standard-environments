@@ -143,7 +143,7 @@ class RepoImportTree(Base):
         primary_key=True,
     )
     #: `[path, mode, kind, sha, size]` rows, stored whole and never queried into.
-    tree: Mapped[list[list[Any]]] = mapped_column(JSONB, nullable=False)
+    tree: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
     manifest: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = created_at()
 
