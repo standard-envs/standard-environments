@@ -200,6 +200,7 @@ def build_gcp_batch_runner(
                     http_pool_size=settings.storage.http_pool_size,
                 ),
                 credentials=credentials,
+                http_pool_size=settings.storage.http_pool_size,
             )
             if task_cas is not None
             else None

@@ -337,12 +337,6 @@ class GcsStorage:
         """Close the SDK client."""
         await asyncio.to_thread(self._client.close)
 
-    async def _thread[R](
-        self, function: Callable[..., R], /, *args: Any, **kwargs: Any
-    ) -> R:
-        """Run a blocking provider call on the process's shared blocking pool."""
-        return await run_blocking(function, *args, **kwargs)
-
     def is_transient(self, error: BaseException) -> bool:
         """A provider 5xx/429 or transport failure, the set `_call` retries."""
         return _transient(error)
@@ -372,7 +366,7 @@ class GcsStorage:
         for attempt in range(_MAX_ATTEMPTS):
             try:
                 async with self._operations:
-                    return await self._thread(function, *args, **kwargs)
+                    return await run_blocking(function, *args, **kwargs)
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
@@ -958,7 +952,7 @@ class GcsStorage:
             )
         try:
             async with self._operations:
-                await self._thread(
+                await run_blocking(
                     staging.upload_from_file,
                     hashing,
                     size=size,
@@ -1230,7 +1224,7 @@ class GcsStorage:
         await self._delete_staging(blob)
         hashing = HashingReader(reader)
         async with self._operations:
-            await self._thread(
+            await run_blocking(
                 blob.upload_from_file,
                 hashing,
                 size=size,

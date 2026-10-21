@@ -96,3 +96,10 @@
   status: pass
   method: "Read the full ADR against the gcs_storage.py change: it decides SHA-256 addressing, storage tiers and copy-on-write; it states nothing about call concurrency, thread pools or connection pools, so the change leaves it accurate"
   details: "No change needed; concurrency is not part of this decision"
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:42:16Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: re-read the GCS connection pool paragraph against gcs_http.py, gcs_storage.py (_operations, the three run_blocking provider calls, close), storage_stream.blocking_pool/run_blocking/stored_chunks and factory.build_gcp_batch_runner's shared-CAS adapter; rest of note not re-read"
+  details: "One process-wide blocking pool replaces the per-adapter executor and the API/worker default-executor install; the Batch shared-CAS adapter takes the configured call bound"

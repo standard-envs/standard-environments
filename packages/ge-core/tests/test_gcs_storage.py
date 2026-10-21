@@ -1669,11 +1669,12 @@ async def test_two_hundred_overlapping_calls_reach_the_provider_at_once() -> Non
 
 
 async def test_blocking_calls_see_the_callers_context_variables() -> None:
-    """The adapter's executor carries context variables as `to_thread` did."""
+    """The shared blocking pool carries context variables as `to_thread` did."""
     import contextvars
+
+    from ge_core.storage_stream import run_blocking
 
     marker: contextvars.ContextVar[str] = contextvars.ContextVar("marker")
     marker.set("request-7")
-    storage = gcs_storage(FakeStorageClient())
 
-    assert await storage._thread(marker.get) == "request-7"
+    assert await run_blocking(marker.get) == "request-7"
