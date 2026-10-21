@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlalchemy as sa
 from httpx import Response
 from run_groups_api_support import USER, _benchmark, _request
 from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
@@ -678,3 +679,30 @@ async def test_artifact_identity_change_invalidates_snapshot_and_trace_cache(
     assert trace.json()["state"] == "unavailable"
     assert "projection" not in trace.json()
     assert reads == [True]
+
+
+async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_row(
+    session, users, tmp_path, monkeypatch
+):
+    """The worker's start-up refresh re-reads stale saved traces only: a trial whose
+    trace never saved is left to cold reads, so it is not re-read on every start."""
+    from ge_api.services.trace_metrics import (
+        save_trial_metrics,
+        trials_missing_metrics,
+    )
+
+    task = await _task(session, name="stored-only", visibility=TaskVisibility.BENCHMARK)
+    saved = await _run(session, tmp_path, task=task)
+    never = await _run(session, tmp_path, task=task)
+    saved.finished_at = never.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await save_trial_metrics(session, saved.trial_id)
+    await session.execute(
+        sa.update(TrialMetricProjection)
+        .where(TrialMetricProjection.trial_id == saved.trial_id)
+        .values(extractor_version=4)
+    )
+    stale = await trials_missing_metrics(session, stored_only=True)
+    assert saved.trial_id in stale and never.trial_id not in stale
+    assert never.trial_id in await trials_missing_metrics(session)
