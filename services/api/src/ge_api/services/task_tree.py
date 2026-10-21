@@ -22,7 +22,9 @@ import asyncio
 from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from threading import Lock
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +47,11 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import read_entry
 
 MAX_CONCURRENT_MANIFEST_READS = 8
+MAX_CONCURRENT_MANIFEST_DECODES = 1
+_manifest_semaphores: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = WeakKeyDictionary()
+_manifest_semaphore_lock = Lock()
 
 
 class TaskTreeError(Exception):
@@ -157,7 +164,31 @@ def _manifest_capacity_error() -> TaskTreeUnavailable:
     )
 
 
+def _manifest_semaphore() -> asyncio.Semaphore:
+    """Share one raw-buffer and decode slot across this API event loop's readers."""
+    loop = asyncio.get_running_loop()
+    with _manifest_semaphore_lock:
+        semaphore = _manifest_semaphores.get(loop)
+        if semaphore is None:
+            semaphore = asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_DECODES)
+            _manifest_semaphores[loop] = semaphore
+        return semaphore
+
+
 async def _read_manifest(
+    storage: ObjectStorage, digest: str, subject: str, max_bytes: int
+) -> tuple[tuple[LayerEntry, ...], int]:
+    """Admit before fetching raw bytes and drain owned work before releasing."""
+    async with _manifest_semaphore():
+        (result,) = await _drain_reads(
+            [_fetch_manifest(storage, digest, subject, max_bytes)]
+        )
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+async def _fetch_manifest(
     storage: ObjectStorage, digest: str, subject: str, max_bytes: int
 ) -> tuple[tuple[LayerEntry, ...], int]:
     """Read and validate one manifest within its reserved transfer allowance."""

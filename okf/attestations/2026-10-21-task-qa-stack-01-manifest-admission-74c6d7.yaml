@@ -1,0 +1,20 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-manifest-admission"
+  at: "2026-10-21T01:01:02Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of central task_tree manifest admission before get_prefix, loop-local semaphore lifecycle and owned fetch/decode cancellation drain against updated reader paragraphs. Inspected direct and ManifestReadBudget call paths used by QA/tools, analysis and refinement. Small3740byte4object probe changed blocked-first raw fetch count4to1; new4case tests and11existing task-tree/listing budget/visibility/cancellation controls pass. Validator and accepted object limits unchanged. Retained caches are explicitly outside scheduling bound; aggregate cap decision pending. Other UI/workspace/runtime/browser/provider flows and RSS/latency performance were not reverified."
+  details: "Serialize active manifest pipelines across central readers without changing task declarations or accepted individual objects; do not claim a retained-heap fix."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01-manifest-admission"
+  at: "2026-10-21T01:01:02Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of central task_tree manifest admission before get_prefix, loop-local semaphore lifecycle and owned fetch/decode cancellation drain against updated reader paragraphs. Inspected direct and ManifestReadBudget call paths used by QA/tools, analysis and refinement. Small3740byte4object probe changed blocked-first raw fetch count4to1; new4case tests and11existing task-tree/listing budget/visibility/cancellation controls pass. Validator and accepted object limits unchanged. Retained caches are explicitly outside scheduling bound; aggregate cap decision pending. Other UI/workspace/runtime/browser/provider flows and RSS/latency performance were not reverified."
+  details: "Serialize active manifest pipelines across central readers without changing task declarations or accepted individual objects; do not claim a retained-heap fix."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-manifest-admission"
+  at: "2026-10-21T01:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names Task QA through the workspace reader paragraph. Read its generic manifest/per-object and repository discovery allowance references. This slice changes central scheduling and cancellation lifetime only; accepted manifests, declarations and existing transfer allowances remain. Retained-memory cap is pending user decision. Unrelated QA runtime/proposal/comparison flows and browser/provider execution were not reread or rerun."

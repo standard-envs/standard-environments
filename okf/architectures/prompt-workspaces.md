@@ -130,9 +130,14 @@ The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader
 has no aggregate transfer cap; it retains visibility checks and bounded per-manifest reads.
-Unique digests are fetched once, at most eight at a time, and each
-batch reserves its maximum transfer before starting; later batches shrink to fit
-the remaining allowance. Over-budget bytes are refused before manifest decoding.
+Unique digests are admitted in batches of at most eight, and each batch reserves
+its maximum transfer before starting; later batches shrink to fit the remaining
+allowance. The shared reader permits one manifest fetch/decode pipeline per API
+event loop and acquires that slot before fetching raw bytes. Waiting readers hold
+no raw manifest buffer; cancellation drains owned work before releasing the slot.
+Separate loops/processes have separate slots. This bounds active decoder scratch,
+not the entries already retained in a caller's cache; no aggregate entry/heap cap
+is imposed here. Over-budget bytes are refused before manifest decoding.
 These limits return no partial instruction selection and apply to every caller
 of the shared repository listing service. A cancelled listing retains admission until its active storage reads and
 manifest decoder and instruction-declaration threads finish, including repeated cancellation.
