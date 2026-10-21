@@ -73,6 +73,10 @@ The rules are in `CLAUDE.md`:
 11. No long command holds a session in the foreground: the gate, a push that runs it, a test
     suite, a build, a server or a headless review is started as a background process with a
     watcher on its output, and the session stays free while it runs (`CLAUDE.md` Agents rule 3).
+    A dev server meant to outlive its launching command runs in its own session and is
+    stopped through it; only the root checkout serves :3000 and :8001, and a worktree
+    session takes its own ports and never restarts the root's servers (`CLAUDE.md` Agents
+    rules 4 and 5; commands in the [isolated worktree runbook](isolated-worktree-dev-stack.md)).
 12. Keep parity: what a change does for one lane, route, harness, model kind or page it does
     for every one of that kind in the same PR, and a case left out is named in the PR body
     with its reason (`CLAUDE.md` Code rule 8).
