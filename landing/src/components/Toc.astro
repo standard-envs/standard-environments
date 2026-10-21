@@ -1,0 +1,37 @@
+---
+/** On-this-page list for posts with four or more sections; a script marks the one in view (R7). */
+import type { MarkdownHeading } from "astro";
+
+interface Props {
+  headings: MarkdownHeading[];
+}
+
+const sections = Astro.props.headings.filter((h) => h.depth === 2);
+---
+{sections.length >= 4 && (
+  <nav class="toc" aria-labelledby="toc-heading">
+    <h2 id="toc-heading">On this page</h2>
+    <ol role="list">
+      {sections.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}
+    </ol>
+  </nav>
+)}
+<script>
+  const links = new Map<Element, HTMLAnchorElement>();
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(".toc a")) {
+    const target = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+    if (target) links.set(target, link);
+  }
+  const ordered = [...links.keys()];
+  let queued = false;
+  /** Marks the last section whose heading has passed the top 40% of the viewport. */
+  function mark() {
+    queued = false;
+    const current = ordered.filter((h) => h.getBoundingClientRect().top < window.innerHeight * 0.4).pop() ?? ordered[0];
+    for (const [h, a] of links) h === current ? a.setAttribute("aria-current", "location") : a.removeAttribute("aria-current");
+  }
+  if (ordered.length) {
+    addEventListener("scroll", () => queued || ((queued = true), requestAnimationFrame(mark)), { passive: true });
+    mark();
+  }
+</script>

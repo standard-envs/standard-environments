@@ -57,3 +57,42 @@ export async function visiblePosts(): Promise<Post[]> {
     .map(toPost)
     .sort((a, b) => b.entry.data.published.getTime() - a.entry.data.published.getTime());
 }
+
+const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** Formats a post date the same way on every page, e.g. "Oct 13, 2026". */
+export function formatDate(date: Date): string {
+  return dateFormat.format(date);
+}
+
+/** The ISO day for a `<time datetime>` attribute. */
+export function isoDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** Topic ids that get a page: those with a published post, or any visible post under `astro dev` (R12). */
+export function topicsWithPages(posts: Post[]): Set<string> {
+  const listed = posts.filter((p) => p.entry.data.status === "published" || import.meta.env.DEV);
+  return new Set(listed.flatMap((p) => p.entry.data.topics.map((t) => t.id)));
+}
+
+/** Up to three other posts sharing the most topics with `post`, newest first on ties (R10). */
+export function relatedPosts(post: Post, posts: Post[]): Post[] {
+  const mine = new Set(post.entry.data.topics.map((t) => t.id));
+  return posts
+    .filter((p) => p.href !== post.href)
+    .map((p) => ({ p, shared: p.entry.data.topics.filter((t) => mine.has(t.id)).length }))
+    .filter((x) => x.shared > 0)
+    .sort((a, b) => b.shared - a.shared)
+    .slice(0, 3)
+    .map((x) => x.p);
+}
+
+/** The visible posts in the same series as `post`, ordered by part (R10). */
+export function seriesParts(post: Post, posts: Post[]): Post[] {
+  const series = post.entry.data.series;
+  if (!series) return [];
+  return posts
+    .filter((p) => p.entry.data.series?.id.id === series.id.id)
+    .sort((a, b) => a.entry.data.series!.part - b.entry.data.series!.part);
+}

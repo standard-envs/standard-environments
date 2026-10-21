@@ -1,9 +1,11 @@
 ---
 /** Document shell shared by every page: metadata, stylesheet, skip link and page frame. */
+import { visiblePosts } from "../lib/posts";
 import "../styles/landing.css";
 
 interface Props {
   title: string;
+  canonical?: string;
   description: string;
   ogTitle?: string;
   ogDescription?: string;
@@ -21,17 +23,25 @@ const {
   ogImage = "/assets/og-image.png",
   ogImageAlt = "General Environments, coming soon: Build agentic workflows. Keep evaluations current.",
   ogType = "website",
+  canonical = Astro.url.pathname,
 } = Astro.props;
 const image = new URL(ogImage, site).href;
+const canonicalUrl = new URL(canonical, site).href;
+const hasBlog = (await visiblePosts()).length > 0;
 ---
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#061121" />
+    <script is:inline>try{var t=localStorage.getItem("ge-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+    <meta name="theme-color" content="#061121" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f8f7" media="(prefers-color-scheme: light)" />
+    <link rel="canonical" href={canonicalUrl} />
+    {hasBlog && <link rel="alternate" type="application/rss+xml" title="General Environments" href="/blog/rss.xml" />}
     <meta name="description" content={description} />
     <meta property="og:type" content={ogType} />
+    <meta property="og:url" content={canonicalUrl} />
     <meta property="og:title" content={ogTitle} />
     <meta property="og:description" content={ogDescription} />
     <meta property="og:image" content={image} />
@@ -41,6 +51,7 @@ const image = new URL(ogImage, site).href;
     <meta name="twitter:card" content="summary_large_image" />
     <title>{title}</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <slot name="head" />
   </head>
   <body>
     <a class="skipLink" href="#main">Skip to content</a>

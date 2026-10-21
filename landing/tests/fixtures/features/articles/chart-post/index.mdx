@@ -1,0 +1,28 @@
+---
+title: Chart post
+dek: A short dek for Chart post.
+published: 2026-10-02
+status: published
+authors:
+  - david
+topics:
+  - evaluations
+---
+
+import Chart from "../../../../../src/components/Chart.astro";
+import Figure from "../../../../../src/components/Figure.astro";
+import scores from "./scores.csv?raw";
+
+Scores by model.
+
+<Figure caption="Scores for three models, one trial each.">
+  <Chart kind="bars" data={scores} title="Beta scores highest" value="score" max={1} highlight={(r) => r.model === "beta"} text={(r) => r.score.toFixed(2)} />
+</Figure>
+
+| Model | Score |
+| --- | --- |
+| alpha | 0.42 |
+
+```sh
+echo reproduce
+```

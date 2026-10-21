@@ -1,0 +1,8 @@
+---
+/** Code block frame; the copy button appears only when the clipboard script runs (R6). */
+const props = Astro.props;
+---
+<div class="codeBlock">
+  <pre {...props}><slot /></pre>
+  <button class="copyCode" type="button" data-copy hidden>Copy</button>
+</div>

@@ -1,0 +1,48 @@
+---
+/** One page per topic with a published post, listing its posts newest first (R12). */
+import { getCollection, type CollectionEntry } from "astro:content";
+import Header from "../../../components/Header.astro";
+import NoteItem from "../../../components/NoteItem.astro";
+import PostCard from "../../../components/PostCard.astro";
+import Base from "../../../layouts/Base.astro";
+import { topicsWithPages, visiblePosts } from "../../../lib/posts";
+import "../../../styles/blog.css";
+
+/** One path per topic that has a page. */
+export async function getStaticPaths() {
+  const pages = topicsWithPages(await visiblePosts());
+  return (await getCollection("topics")).filter((t) => pages.has(t.id)).map((topic) => ({ params: { topic: topic.id }, props: { topic } }));
+}
+
+const { topic } = Astro.props as { topic: CollectionEntry<"topics"> };
+const posts = await visiblePosts();
+const topicPages = topicsWithPages(posts);
+const tagged = posts.filter((p) => p.entry.data.topics.some((t) => t.id === topic.id));
+const articles = tagged.filter((p) => p.kind === "article");
+const notes = tagged.filter((p) => p.kind === "note");
+---
+<Base title={`${topic.data.name} · Blog · General Environments`} description={topic.data.description}>
+  <Header />
+  <main id="main" class="blogIndex">
+    <div class="blogHead">
+      <p class="back"><a href="/blog/">All posts</a></p>
+      <h1>{topic.data.name}</h1>
+      <p>{topic.data.description}</p>
+    </div>
+    <div class="streams">
+      {articles.length > 0 && (
+        <section class="articles" aria-labelledby="articles-heading">
+          <h2 id="articles-heading">Articles</h2>
+          {articles.map((p) => <PostCard post={p} topicPages={topicPages} />)}
+        </section>
+      )}
+      {notes.length > 0 && (
+        <section class="notes" aria-labelledby="notes-heading">
+          <h2 id="notes-heading">Lab notes</h2>
+          <ol role="list" class="noteList">{notes.map((p) => <NoteItem post={p} />)}</ol>
+        </section>
+      )}
+    </div>
+  </main>
+  <footer class="footer"><span>© 2026 General Environments</span><p><a href="/contact/">Contact</a> · <a href="/blog/rss.xml">RSS</a></p></footer>
+</Base>

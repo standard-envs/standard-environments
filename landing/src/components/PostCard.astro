@@ -1,0 +1,17 @@
+---
+/** One article in the index or a topic list. */
+import type { Post } from "../lib/posts";
+import PostMeta from "./PostMeta.astro";
+
+interface Props {
+  post: Post;
+  topicPages: Set<string>;
+}
+
+const { post, topicPages } = Astro.props;
+---
+<article class="postCard">
+  <h3><a href={post.href}>{post.entry.data.title}</a></h3>
+  <p class="dek">{post.entry.data.dek}</p>
+  <PostMeta post={post} topicPages={topicPages} />
+</article>

@@ -1,9 +1,9 @@
 evaluations:
   name: Evaluations
-  description: Measuring agents against real tasks.
-harnesses:
-  name: Harnesses
-  description: The code that runs an agent.
+  description: Measuring agents against real tasks, and keeping those measurements honest as the workflow changes.
+code-review:
+  name: Code review
+  description: Review agents, their answer keys and how they compare with the paid bots.
 cost:
   name: Cost
-  description: What runs cost and why.
+  description: What runs cost, where the money goes, and the setups that hold up for less.

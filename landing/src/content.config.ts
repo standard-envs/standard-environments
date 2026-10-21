@@ -18,7 +18,8 @@ const post = z.object({
   syndication: z.array(z.object({ site: z.string(), url: z.url() })).default([]),
   revisions: z.array(z.object({ date: z.coerce.date(), note: z.string() })).default([]),
   reproduce: z.object({ repo: z.url(), commands: z.array(z.string()).default([]) }).optional(),
-  ogImage: z.string().optional(),
+  // Site path of a committed 1200x630 share image under public/, e.g. /blog/og/<slug>.png (R19).
+  ogImage: z.string().startsWith("/").optional(),
 });
 
 export const collections = {

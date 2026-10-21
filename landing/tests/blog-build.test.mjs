@@ -1,0 +1,169 @@
+// Index, topic pages, feed, article and lab-note pages, built from fixture content.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { buildSite, readBuilt } from "./build-fixture.mjs";
+
+/** Counts non-overlapping matches of a pattern in text. */
+const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
+
+describe("theme and header", () => {
+  const site = buildSite("theme-mixed", "mixed");
+
+  test("the theme script runs in the head before any stylesheet", () => {
+    assert.equal(site.status, 0, site.log);
+    const html = readBuilt(site.out, "index.html");
+    const script = html.indexOf('localStorage.getItem("ge-theme")');
+    const css = html.search(/<link rel="stylesheet"|<style/);
+    assert.ok(script > 0 && script < html.indexOf("</head>"), "theme script missing from head");
+    assert.ok(css === -1 || script < css, "stylesheet loads before the theme script");
+  });
+
+  test("section links work from the landing page and from blog pages", () => {
+    for (const page of ["index.html", "blog/published-post/index.html"]) {
+      const html = readBuilt(site.out, page);
+      assert.match(html, /href="\/#community"/, page);
+      assert.match(html, /href="\/#workflow"/, page);
+      assert.match(html, /href="\/contact\/"/, page);
+    }
+  });
+});
+
+describe("index, topics and feed", () => {
+  const mixed = buildSite("index-mixed", "mixed");
+
+  test("a topic used only by a hidden post, or only by a draft, gets no page or link", () => {
+    assert.equal(mixed.status, 0, mixed.log);
+    assert.equal(readBuilt(mixed.out, "blog/topics/harnesses/index.html"), null);
+    assert.doesNotMatch(readBuilt(mixed.out, "blog/index.html"), /\/blog\/topics\/harnesses\//);
+    const draftOnly = buildSite("index-draft-only", "draft-only");
+    assert.equal(readBuilt(draftOnly.out, "blog/topics/evaluations/index.html"), null);
+    assert.doesNotMatch(readBuilt(draftOnly.out, "blog/index.html"), /\/blog\/topics\//);
+  });
+
+  test("the lead article does not appear a second time in the index", () => {
+    const html = readBuilt(mixed.out, "blog/index.html");
+    assert.equal(count(html, 'href="/blog/draft-post/"'), 1);
+    assert.equal(count(html, 'href="/blog/published-post/"'), 1);
+  });
+
+  test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
+    const html = readBuilt(mixed.out, "blog/index.html");
+    const card = html.slice(html.indexOf('href="/blog/published-post/"'));
+    assert.match(card.slice(0, 1500), /Updated <time datetime="2026-10-02">Oct 2, 2026<\/time>/);
+    const lead = html.slice(html.indexOf('class="lead"'), html.indexOf('href="/blog/published-post/"'));
+    assert.doesNotMatch(lead, /Updated/);
+  });
+
+  test("feed items carry absolute canonical links and every kind of post", () => {
+    const feed = readBuilt(mixed.out, "blog/rss.xml");
+    assert.match(feed, /<link>https:\/\/general-environments\.ai\/blog\/notes\/cache-bug\/<\/link>/);
+    assert.match(feed, /<link>https:\/\/general-environments\.ai\/blog\/published-post\/<\/link>/);
+  });
+
+  test("a notes-only blog leads with the newest note and renders no empty article section", () => {
+    const site = buildSite("index-notes-only", "notes-only");
+    assert.equal(site.status, 0, site.log);
+    const html = readBuilt(site.out, "blog/index.html");
+    assert.ok(html.indexOf("Second note") < html.indexOf("First note"), "newest note should lead");
+    assert.doesNotMatch(html, /id="articles-heading"/);
+    assert.equal(count(html, 'href="/blog/notes/second-note/"'), 1);
+  });
+
+  test("two published posts sharing a topic are listed on its page newest first", () => {
+    const site = buildSite("index-series", "series");
+    const html = readBuilt(site.out, "blog/topics/evaluations/index.html");
+    assert.ok(html, "topic page missing");
+    const order = ["Part three", "Part two", "Part one"].map((t) => html.indexOf(t));
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.ok(order[2] > 0);
+  });
+});
+
+describe("article and lab note pages", () => {
+  const site = buildSite("pages-features", "features");
+
+  test("five sections get a table of contents whose links resolve; three get none", () => {
+    assert.equal(site.status, 0, site.log);
+    const five = readBuilt(site.out, "blog/five-sections/index.html");
+    const toc = five.slice(five.indexOf('class="toc"'), five.indexOf("</nav>", five.indexOf('class="toc"')));
+    const links = [...toc.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(links.length, 5);
+    for (const id of links) assert.match(five, new RegExp(`<h2 id="${id}"`));
+    assert.doesNotMatch(readBuilt(site.out, "blog/three-sections/index.html"), /class="toc"/);
+  });
+
+  test("a post has canonical, og:image and twitter:card tags, using its own image when it names one", () => {
+    const own = readBuilt(site.out, "blog/five-sections/index.html");
+    assert.match(own, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/five-sections\/"/);
+    assert.match(own, /<meta property="og:image" content="https:\/\/general-environments\.ai\/blog\/og\/five-sections\.png"/);
+    assert.match(own, /<meta name="twitter:card" content="summary_large_image"/);
+    assert.match(readBuilt(site.out, "blog/three-sections/index.html"), /og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
+  });
+
+  test("a chart labels every CSV row and its figure has a caption, a name and a data table", () => {
+    const html = readBuilt(site.out, "blog/chart-post/index.html");
+    for (const model of ["alpha", "beta", "gamma"]) assert.match(html, new RegExp(`<span class="rowLabel"[^>]*>${model}</span>`));
+    assert.match(html, /<figure class="figure" aria-labelledby="(fig-[^"]+)"/);
+    const id = html.match(/aria-labelledby="(fig-[^"]+)"/)[1];
+    assert.match(html, new RegExp(`<figcaption id="${id}"[^>]*>\\s*Scores for three models`));
+    assert.match(html, /role="img" aria-label="Beta scores highest"/);
+    assert.match(html, /<summary>Data table<\/summary>/);
+  });
+
+  test("tables scroll inside a keyboard-reachable region and code blocks carry a copy button", () => {
+    const html = readBuilt(site.out, "blog/chart-post/index.html");
+    assert.match(html, /<div class="tableWrap" role="region" aria-label="Scrollable table" tabindex="0">\s*<table/);
+    assert.match(html, /<div class="codeBlock">\s*<pre[^>]*class="astro-code/);
+    assert.match(html, /data-copy hidden>Copy<\/button>/);
+  });
+
+  test("a lab note has its own page and canonical URL, and no table of contents", () => {
+    const html = readBuilt(site.out, "blog/notes/quick-result/index.html");
+    assert.ok(html, "note page missing");
+    assert.match(html, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/notes\/quick-result\/"/);
+    assert.doesNotMatch(html, /class="toc"/);
+  });
+
+  test("every post ends with the contact, workflow, sign-in and RSS links", () => {
+    const html = readBuilt(site.out, "blog/three-sections/index.html");
+    const end = html.slice(html.indexOf('class="endBlock"'));
+    for (const href of ["/contact/", "/#workflow", "https://dev.general-environments.ai/auth/sign-in", "/blog/rss.xml"]) assert.ok(end.includes(`href="${href}"`), href);
+  });
+
+  test("a post in a series links its previous and next parts", () => {
+    const series = buildSite("pages-series", "series");
+    const html = readBuilt(series.out, "blog/part-two/index.html");
+    assert.match(html, /href="\/blog\/part-one\/" rel="prev"/);
+    assert.match(html, /href="\/blog\/part-three\/" rel="next"/);
+  });
+});
+
+describe("the first article", () => {
+  const site = buildSite("real-article");
+
+  test("is served as a public draft, listed on the index and in the feed, and turns on the Blog link", () => {
+    assert.equal(site.status, 0, site.log);
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    assert.match(page, /Draft, in progress/);
+    assert.match(readBuilt(site.out, "blog/index.html"), /href="\/blog\/evaluation-refinement-loops\/"/);
+    assert.match(readBuilt(site.out, "blog/rss.xml"), /evaluation-refinement-loops/);
+    assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
+  });
+
+  test("keeps its section headings, its tables and its three charts", () => {
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Running and evaluating: which model is worth it?", "Round 2: on the platform", "The loop", "Reproduce it", "About General Environments"]) {
+      assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
+    }
+    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 10);
+    assert.equal(count(page, '<figure class="figure"'), 3);
+    assert.doesNotMatch(page, /Open items before publishing/);
+  });
+
+  test("chart values round half up, matching the article's tables", () => {
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    const judge = page.slice(page.indexOf("The judge rates two of the six"));
+    assert.equal(count(judge.slice(0, 4000), '<span class="rowValue"[^>]*>0.43</span>'), 2);
+    assert.match(judge.slice(0, 4000), /<span class="rowValue"[^>]*>0.18<\/span>/);
+  });
+});

@@ -1,0 +1,128 @@
+---
+/** Build-time chart from a post's CSV: bars, intervals or a scatter, with direct labels and a data table (R8, R17). */
+import { parseCsv, type Row } from "../lib/csv";
+
+type Format = (value: number) => string;
+
+interface Props {
+  data: string;
+  kind: "bars" | "intervals" | "scatter";
+  title: string;
+  label?: (row: Row) => string;
+  text?: (row: Row) => string;
+  highlight?: (row: Row) => boolean;
+  sort?: (a: Row, b: Row) => number;
+  value?: string;
+  max?: number | string;
+  estimate?: string;
+  low?: string;
+  high?: string;
+  domain?: [number, number];
+  ticks?: number[];
+  tickFormat?: Format;
+  reference?: number;
+  referenceLabel?: string;
+  x?: string;
+  y?: string;
+  series?: string;
+  yDomain?: [number, number];
+  yTicks?: number[];
+  yFormat?: Format;
+  xLabel?: string;
+  yLabel?: string;
+}
+
+const p = Astro.props;
+const { columns, rows: parsed } = parseCsv(p.data);
+const rows = p.sort ? [...parsed].sort(p.sort) : parsed;
+const label = p.label ?? ((r: Row) => String(r[columns[0]]));
+const fmt: Format = p.tickFormat ?? ((v) => String(v));
+const yFmt: Format = p.yFormat ?? ((v) => String(v));
+const [d0, d1] = p.domain ?? [0, 1];
+const pct = (v: number, lo = d0, hi = d1) => `${(((v - lo) / (hi - lo)) * 100).toFixed(2)}%`;
+const num = (r: Row, col?: string) => Number(col ? r[col] : 0);
+const seriesNames = p.series ? [...new Set(rows.map((r) => String(r[p.series!])))] : [];
+const seriesIndex = (r: Row) => seriesNames.indexOf(String(r[p.series!]));
+const [y0, y1] = p.yDomain ?? [0, 1];
+---
+<div class={`chart chart-${p.kind}`}>
+  <p class="chartTitle">{p.title}</p>
+  <div class="chartBody" role="img" aria-label={p.title}>
+    {p.kind === "bars" && (
+      <ol class="barRows" role="list">
+        {rows.map((r) => {
+          const max = typeof p.max === "string" ? num(r, p.max) : (p.max ?? 1);
+          return (
+            <li class="barRow" data-highlight={p.highlight?.(r) ? "" : undefined}>
+              <span class="rowLabel">{label(r)}</span>
+              <span class="track">
+                <span class="bar" style={`width: ${((num(r, p.value) / max) * 100).toFixed(2)}%`}></span>
+                {p.reference !== undefined && <span class="reference" style={`left: ${pct(p.reference, 0, max)}`}></span>}
+              </span>
+              <span class="rowValue">{p.text ? p.text(r) : String(r[p.value!])}</span>
+            </li>
+          );
+        })}
+        {p.referenceLabel && p.reference !== undefined && (
+          <li class="axisRow"><span></span><span class="track"><span class="tick" style={`left: ${pct(p.reference, 0, typeof p.max === "number" ? p.max : 1)}`}>{p.referenceLabel}</span></span><span></span></li>
+        )}
+      </ol>
+    )}
+    {p.kind === "intervals" && (
+      <ol class="barRows" role="list">
+        {rows.map((r) => (
+          <li class="barRow">
+            <span class="rowLabel">{label(r)}</span>
+            <span class="track">
+              {p.reference !== undefined && <span class="reference" style={`left: ${pct(p.reference)}`}></span>}
+              <span class="whisker" style={`left: ${pct(num(r, p.low))}; width: calc(${pct(num(r, p.high))} - ${pct(num(r, p.low))})`}></span>
+              <span class="estimate" style={`left: ${pct(num(r, p.estimate))}`}></span>
+            </span>
+            <span class="rowValue">{p.text ? p.text(r) : String(r[p.estimate!])}</span>
+          </li>
+        ))}
+        <li class="axisRow">
+          <span></span>
+          <span class="track">
+            {(p.ticks ?? [d0, d1]).map((t) => <span class="tick" style={`left: ${pct(t)}`}>{t === p.reference && p.referenceLabel ? p.referenceLabel : fmt(t)}</span>)}
+          </span>
+          <span></span>
+        </li>
+      </ol>
+    )}
+    {p.kind === "scatter" && (
+      <div class="scatter">
+        <span class="axisTitle yTitle">{p.yLabel}</span>
+        <div class="yTicks">{(p.yTicks ?? [y0, y1]).map((t) => <span style={`bottom: ${pct(t, y0, y1)}`}>{yFmt(t)}</span>)}</div>
+        <div class="plot">
+          {(p.yTicks ?? [y0, y1]).map((t) => <span class="gridline" style={`bottom: ${pct(t, y0, y1)}`}></span>)}
+          {rows.map((r) => {
+            const left = (num(r, p.x) - d0) / (d1 - d0);
+            return (
+              <span class="point" data-series={seriesIndex(r)} data-side={left > 0.55 ? "left" : "right"} style={`left: ${pct(num(r, p.x))}; bottom: ${pct(num(r, p.y), y0, y1)}`}>
+                <span class="marker"></span>
+                <span class="pointLabel">{p.text ? p.text(r) : label(r)}</span>
+              </span>
+            );
+          })}
+        </div>
+        <div class="xTicks">{(p.ticks ?? [d0, d1]).map((t) => <span style={`left: ${pct(t)}`}>{fmt(t)}</span>)}</div>
+        <span class="axisTitle xTitle">{p.xLabel}</span>
+      </div>
+    )}
+    {seriesNames.length > 1 && (
+      <ul class="legend" role="list">
+        {seriesNames.map((s, i) => <li data-series={i}><span class="marker"></span>{s}</li>)}
+      </ul>
+    )}
+  </div>
+  <details class="chartData">
+    <summary>Data table</summary>
+    <div class="tableWrap" role="region" aria-label={`Data for ${p.title}`} tabindex="0">
+      <table>
+        <thead><tr>{columns.map((c) => <th scope="col">{c}</th>)}</tr></thead>
+        <tbody>{parsed.map((r) => <tr>{columns.map((c) => <td>{String(r[c])}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  </details>
+</div>
