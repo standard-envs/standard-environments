@@ -784,3 +784,11 @@ def test_the_kept_trace_facts_survive_the_projection_read():
     assert read["trace_steps"][0]["model"] == "m"
     assert read["trace_steps"][0]["at"] == "2026-10-21T12:00:00.000Z"
     assert read["trace_steps"][0]["cache_write_tokens"] == 9
+
+
+def test_a_glob_over_skill_files_names_no_skill():
+    """`cat skills/*/SKILL.md` lists every skill; `*` is not a skill's name."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "cat /root/.codex/skills/*/SKILL.md"})
+    )
+    assert trace["skills"] == {}

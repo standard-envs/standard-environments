@@ -347,7 +347,7 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "grok-build": re.compile(r"(.+?)__"),
 }
 #: A skill loaded by reading its file through the shell, as Codex does.
-SKILL_FILE = re.compile(r"skills/([^/\s'\"]+)/SKILL\.md")
+SKILL_FILE = re.compile(r"skills/([\w.:@-]+)/SKILL\.md")
 #: Per harness, the observation-result field marking a failed tool call, and the
 #: values that mean failure; a result without the field is unrecorded.
 RESULT_ERROR_FIELDS: dict[str, tuple[str, frozenset[Any]]] = {
