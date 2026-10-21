@@ -14,7 +14,6 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis
 from ge_api.services.analyses import (
     ENTRY_FILE,
-    MAX_ANALYSIS_UNPACKED_BYTES,
     check_report_readable,
 )
 from ge_api.services.analysis_usage import TOKEN_COLUMNS, retain_final_usage
@@ -130,8 +129,6 @@ async def _report_entries(storage: ObjectStorage, digest: str) -> list[LayerEntr
     # The reader counts folders as entries, so filing does too.
     if len(entries) > MAX_BUNDLE_ENTRIES:
         raise ReportRefused(f"the report holds more than {MAX_BUNDLE_ENTRIES} entries")
-    if sum(entry.size or 0 for entry in files) > MAX_ANALYSIS_UNPACKED_BYTES:
-        raise ReportRefused("the report is past the 64 MiB an analysis holds")
     for entry in files:
         if (entry.size or 0) > report_file_limit(entry.path):
             raise ReportRefused(

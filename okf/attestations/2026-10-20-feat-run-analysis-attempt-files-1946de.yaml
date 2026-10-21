@@ -61,3 +61,17 @@
   status: pass
   method: "Re-read the report-limit sentences against plugin_exec store_report, plugin_results _outcome and collect_report too_large on this branch."
   details: "Codex round 6: manifest cap before upload shared with filing; eval collector counts entries with folders."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:02:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-limit sentences against plugin_exec, plugin_results, analyses and the eval collector on this branch."
+  details: "Owner 2026-10-21: the report byte total is removed; per-file caps and every bundle's upload limits remain."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:02:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis report cap sentence against plugin_results and the analyses upload on this branch."
+  details: "Report byte total removed; per-file caps stay; upload follows bundle limits."

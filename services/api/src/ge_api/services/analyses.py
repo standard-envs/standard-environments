@@ -50,7 +50,6 @@ from ge_api.services.task_tree import (
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.layer_manifest import LayerEntry
 from ge_core.plugin_exec import (
-    MAX_REPORT_BYTES,
     report_file_limit,
 )
 from ge_core.ports.identity import Principal
@@ -60,7 +59,6 @@ from ge_core.ports.storage import ObjectStorage
 #: The file every analysis opens on, at the root of its tree.
 ENTRY_FILE = "SUMMARY.md"
 #: A report is prose and tables; an in-app run applies the same caps before upload.
-MAX_ANALYSIS_UNPACKED_BYTES = MAX_REPORT_BYTES
 #: The most jobs one `jobs` analysis may name, as many as a page of My tasks selects.
 MAX_ANALYSIS_JOBS = 200
 
@@ -337,7 +335,6 @@ async def store_analysis(
     streamed = await store_streamed_bundle(
         storage,
         body,
-        max_unpacked=MAX_ANALYSIS_UNPACKED_BYTES,
         entry_file=ENTRY_FILE,
         member_scan=member_scan(key_prefix),
     )

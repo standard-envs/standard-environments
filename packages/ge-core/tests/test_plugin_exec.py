@@ -534,6 +534,26 @@ async def test_a_report_past_the_bundle_entry_limit_is_refused_before_any_upload
     assert result.error == "the report holds more than 1 entries"
 
 
+async def test_a_report_past_64_mib_is_collected(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): a report's total is capped at 10 TiB, not 64 MiB;
+    files are hashed and uploaded one at a time, so nothing is held whole."""
+    big = (
+        "for n in range(40):\n"
+        "    with open(out / 'sections' / f'big-{n}.md', 'wb') as f:\n"
+        "        f.truncate(2 * 1024 * 1024)\n"
+    )
+
+    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN, then=big)
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert (
+        sum(e.size or 0 for e in entries if e.path.startswith("sections/big-"))
+        == 80 * 1024 * 1024
+    )
+
+
 async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) -> None:
     """Owner, 2026-10-21 (PR 1139): one analysis file per attempt can pass 5,000
     files; a report is bounded by its bytes, so the file-count cap is gone."""

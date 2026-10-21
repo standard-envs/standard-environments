@@ -2683,8 +2683,8 @@ the named target, and each response identifies its sources and baseline. A follo
 only accepts a run-group source and a distinct run-group target. Round, jobs and
 comparison targets cannot supply or evaluate prior recommendations; launch and staging
 enforce this boundary so alternate target aliases cannot reuse the original evidence. Structured `metrics.json`
-uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
-whole report at 64 MiB. Comparison admission and staging share a 32 MiB aggregate
+uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB, and a
+report has no byte total (2026-10-21): its upload follows every bundle's limits. Comparison admission and staging share a 32 MiB aggregate
 source-file budget, checked from verified manifests before decoding metrics. API
 admission takes one of two request slots per process/event loop before authentication
 or request-session SQL and holds it through session cleanup. Metrics decode on a

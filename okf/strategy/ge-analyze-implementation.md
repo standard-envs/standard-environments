@@ -389,8 +389,9 @@ list names each suggestion's and verdict's configuration. A suggestion id and re
 of its task, and the verdict line counts it once with its verdict count. `run.json`'s task `report` points at the
 summary when the task ran on one configuration and is left out otherwise, so the job page falls
 back to `SUMMARY.md`. Reports have no file-count cap any more (`plugin_exec`, filing, upload and the
-eval collect hook): a file per attempt can pass 5,000 files, and the 64 MiB total and per-file byte
-caps still bound a report (owner, 2026-10-21). Collection and filing stop at the 100,000 entries every
+eval collect hook): a file per attempt can pass 5,000 files. Reports have no byte total either: files
+move one at a time and nothing holds a report whole, so only the per-file caps a reader opens under
+apply, and an upload follows every bundle's limits (owner, 2026-10-21). Collection and filing stop at the 100,000 entries every
 bundle upload allows (`MAX_BUNDLE_ENTRIES`), folders included (`plugin_exec.report_folders`), and
 the readable check runs 16 readers that each read a file through its own entry and stop at the
 first refusal. Collection also encodes the manifest before any upload and refuses one past the 16 MiB

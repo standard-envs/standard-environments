@@ -293,25 +293,24 @@ async def test_a_scan_that_runs_out_of_time_fails_the_analysis(
     )
 
 
-async def test_a_report_past_the_total_limit_is_refused_before_it_is_read(
-    session, users, tmp_path: Path, api_app, monkeypatch
-) -> None:
-    """The 64 MiB total is checked on the layer's sizes before any byte is scanned."""
+async def test_filing_takes_a_report_past_64_mib(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): filing sets no byte total on a report; only the
+    per-file caps a reader opens under apply."""
     from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
 
-    scanned: list[object] = []
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    size = 2 * 1024 * 1024
+    files = [
+        LayerEntry(f"a-{n}.md", blob.digest, size, mode=REGULAR_MODE) for n in range(40)
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
 
-    async def scan(storage, entries):  # noqa: ANN001, ANN202
-        """Record that the scan ran."""
-        scanned.append(entries)
+    entries = await plugin_results._report_entries(storage, digest)
 
-    monkeypatch.setattr(plugin_results, "check_written_files", scan)
-    monkeypatch.setattr(plugin_results, "MAX_ANALYSIS_UNPACKED_BYTES", 10)
-    analysis = await _filed(session, api_app, tmp_path, REPORT)
-
-    assert analysis.status == AnalysisStatus.FAILED
-    assert analysis.error is not None and "64 MiB" in analysis.error
-    assert scanned == []
+    assert sum(entry.size or 0 for entry in entries) == 40 * size
 
 
 async def test_a_summary_that_cannot_be_read_fails_the_analysis(

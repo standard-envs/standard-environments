@@ -52,15 +52,11 @@ def too_large(source: Path, files: list[Path], limits: dict) -> str | None:
     folders = {parent for rel in files for parent in rel.parents if parent != Path(".")}
     if len(files) + len(folders) > limits["max_entries"]:
         return f"the report holds more than {limits['max_entries']} entries"
-    total = 0
     for rel in files:
         size = (source / rel).stat().st_size
         limit = limits["file_limits"].get(rel.as_posix(), limits["file_bytes"])
         if size > limit:
             return f"a report file is past the {limit // MIB} MiB a reader can open"
-        total += size
-        if total > limits["max_bytes"]:
-            return f"the report is past the {limits['max_bytes'] // MIB} MiB an analysis holds"
     return None
 
 

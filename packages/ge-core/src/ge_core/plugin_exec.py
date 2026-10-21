@@ -62,8 +62,8 @@ SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 WORK_DIR = Path("/work/plugin-run")
 #: An API key is read from this 0600 file inside the sandbox, never passed in argv.
 _KEY_FILE = ".plugin-api-key"
-#: A report's byte caps; filing applies the same, so nothing past them uploads.
-MAX_REPORT_BYTES = 64 * 1024 * 1024
+#: A report has no byte total (owner, 2026-10-21): files move one at a time, never
+#: whole. The per-file caps below bound what a reader opens; filing applies the same.
 #: The encoded manifest a reader opens (the API's MAX_MANIFEST_BYTES).
 MAX_REPORT_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
@@ -341,13 +341,11 @@ def _report_files(
     *material* value before any file is hashed or uploaded."""
     files: list[LayerEntry] = []
     folders: set[str] = set()
-    total = 0
     for path in sorted(out.rglob("*")):  # never descends a linked folder
         relative = path.relative_to(out).as_posix()
         if not (found.records(relative) and plain_file(out, path)):
             continue
         size = path.stat().st_size
-        total += size
         if size > report_file_limit(relative):
             # No path in the message: an agent-chosen name can be key-shaped.
             raise ReportTooLarge(
@@ -361,8 +359,6 @@ def _report_files(
             raise ReportTooLarge(
                 f"the report holds more than {MAX_BUNDLE_ENTRIES} entries"
             )
-        if total > MAX_REPORT_BYTES:
-            raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
         # A file's name is shown to readers as well as its bytes.
         held = any(value in relative for value in material)
         if material and (held or _holds_material(path, material)):
