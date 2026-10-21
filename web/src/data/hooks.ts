@@ -609,6 +609,9 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
+/** How often an open dataset leaderboard rereads while its scores are being stored. */
+const SCORES_UPDATING_POLL_MS = 10_000;
+
 /** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
@@ -625,6 +628,7 @@ export function useDatasetLeaderboard(
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
+    refetchInterval: (current) => current.state.data?.scoresUpdating ? SCORES_UPDATING_POLL_MS : false,
   });
   const progress = useBenchmarkQuery({
     queryKey: [...queryKeys.dataset(datasetId, devUserId), "leaderboard", "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0],

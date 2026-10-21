@@ -353,6 +353,23 @@ async def test_retained_wildcard_of_a_deleted_task_reads_as_empty(
     assert response.json()["items"] == []
 
 
+async def test_a_wildcard_revision_past_the_bind_limit_still_reads(
+    client, session, users
+):
+    """Legacy `*` members are looked up through one array bind, so a revision with more
+    than asyncpg's 32,767 parameters still reads instead of failing to bind."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    members = {str(uuid4()): "*" for _ in range(32_768)}
+    group.benchmark_snapshot_digest = await retain_benchmark_snapshot(
+        session, benchmark.benchmark_id, members
+    )
+    await session.flush()
+    response = await _read(client, benchmark, revision=snapshot_digest(members))
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
 async def test_equal_means_tie_despite_float_representation(client, session, users):
     """Equivalent decimal means keep one rank even across different round counts."""
     benchmark, tasks = await _benchmark(session, 1)

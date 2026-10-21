@@ -151,14 +151,15 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
 /** How often rounds are reread while one is still in progress. */
 const ROUNDS_POLL_MS = 10_000;
 
-/** The benchmark's rounds; rereads every few seconds while a run group works or any
- * round is in progress, so the first score shows without a reload. */
+/** The benchmark's rounds; rereads every few seconds while a run group works, a round
+ * is in progress or its scores are still being stored, so new scores show unreloaded. */
 export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string, working = false) {
   return useQuery({
     queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
     refetchInterval: (query) =>
-      working || query.state.data?.items.some((round) => !round.complete) ? ROUNDS_POLL_MS : false,
+      working || query.state.data?.scoresUpdating
+        || query.state.data?.items.some((round) => !round.complete) ? ROUNDS_POLL_MS : false,
   });
 }
 

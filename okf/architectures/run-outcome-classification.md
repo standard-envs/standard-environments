@@ -1659,7 +1659,9 @@ Each leaderboard response carries `scores_updating` and `scores_stale` for its t
 families, and the page says so, as the runs table does. Every reader (`score_state.py`'s
 `family_states`) reads that status before its first stored outcome, so a projection
 committing mid-read leaves the page saying "updating" rather than calling replaced scores
-current (PR 1140; a statement-order test per reader).
+current (PR 1140; a statement-order test per reader). A page showing "updating" also
+rereads until the flag clears: Run scores and the dataset leaderboard every 10 s, while the
+custom benchmark leaderboard (10–30 s) and the runs table already poll.
 
 ## Browser benchmark cache
 

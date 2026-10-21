@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
@@ -286,7 +287,9 @@ async def _matching_samples(
     legacy = [UUID(key) for key, value in members.items() if value == ANY_TASK_VERSION]
     if legacy:
         for task_id, org, name in await session.execute(
-            sa.select(Task.task_id, Task.org, Task.name).where(Task.task_id.in_(legacy))
+            sa.select(Task.task_id, Task.org, Task.name).where(
+                Task.task_id == sa.any_(uuid_array(legacy))
+            )
         ):
             families[str(task_id)] = [org, name]
     base = (

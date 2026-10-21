@@ -96,3 +96,10 @@
   status: pass
   method: "Merging main (#1138) brought requeue_on_new_projection and the hashed PROJECTION_VERSION; rewrote the L3 sentences against score_projection.py after removing the per-row projection_version column. Read the two projector-versioning paragraphs only."
   details: "The L3 columns fill through main's code-hash re-queue at start; no per-row version."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T12:23:18Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentence from useCustomBenchmarkRounds and useDatasetLeaderboard (refetchInterval), useLeaderboardComparison's 10/30 s poll and task-graded-runs' interval; the two hook tests failed before and pass after. Only the stored-scores flags paragraph was re-read."
+  details: "Pages showing updating reread until it clears."

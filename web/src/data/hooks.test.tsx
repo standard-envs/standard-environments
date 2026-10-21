@@ -162,6 +162,44 @@ describe("useDatasetLeaderboard", () => {
     }
   });
 
+  // Code review, PR 1140: a page read while a family was queued said "updating"
+  // with no interval, so the open page kept the pre-projection rows.
+  it.each([
+    [true, 10_000],
+    [false, false],
+  ])("rereads the leaderboard while its scores are updating (%s)", async (updating, expected) => {
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+      taskCount: 1,
+      nearestIncompleteRound: null,
+      incompleteRoundTotal: 0,
+      incompleteRoundOffset: 0,
+      scoresUpdating: updating,
+      scoresStale: false,
+    });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(mounted.result.current.data).toBeTruthy());
+      const query = client.getQueryCache().find({
+        queryKey: [...queryKeys.dataset("dataset-1", "dev-contributor"), "leaderboard", {}],
+      });
+      const options = query?.options as unknown as {
+        refetchInterval?: (current: unknown) => number | false;
+      };
+      expect(options.refetchInterval?.(query) ?? false).toBe(expected);
+    } finally {
+      mounted.unmount();
+      client.clear();
+    }
+  });
+
   it("can fetch every completed round as one inline result", async () => {
     const fetchOne = vi.spyOn(datasetApi, "fetchDatasetLeaderboard");
     const fetchAll = vi
