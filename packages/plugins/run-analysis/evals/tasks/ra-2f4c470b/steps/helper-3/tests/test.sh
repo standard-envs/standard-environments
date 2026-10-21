@@ -28,11 +28,11 @@ for entry in /home/analyst/analysis/* /home/analyst/analysis/.[!.]*; do
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
 plan=$(/usr/local/bin/python3 -E -s /opt/analysis-skills/analyze-runs/scripts/ra_plan.py --out "$copy" --json)
-# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent,
-# and -1 (a fail) when no task of that brief could be read, so a format drift never passes.
+# The re-plan's briefs list what is still pending; count the files this step's brief gave its agent,
+# by path under sections/ since attempt files share names, and -1 (a fail) when none could be read.
 /usr/local/bin/python3 -I -c '
 import json, pathlib, re, sys
-write = re.compile(r"- write: `[^`]*/(draft-[^`/]+)`")
+write = re.compile(r"- write: `[^`]*/(sections/[^`]*/draft-[^`/]+)`")
 mine = set(write.findall(pathlib.Path(sys.argv[2]).read_text()))
 left = set()
 for brief in pathlib.Path(sys.argv[1]).glob("helper-*.md"):

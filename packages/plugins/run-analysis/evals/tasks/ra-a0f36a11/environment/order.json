@@ -13,8 +13,7 @@
   "c5f5db17-e5e0-43a8-b9c8-738b31eab9b8"
  ],
  "report_limits": {
-  "max_files": 5000,
-  "max_bytes": 67108864,
+  "max_entries": 100000,
   "file_bytes": 2097152,
   "file_limits": {
    "metrics.json": 16777216

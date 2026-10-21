@@ -1,6 +1,6 @@
 ---
 name: analyze-runs
-description: "Explain a finished benchmark run from its files: fetch one or more run groups, one job, or one completed leaderboard round without archive files, analyze every task round by round with subagents, and write per-capability reports, a master summary and results.csv with a typed failure cause per attempt. Use when asked why tasks in a run group passed or failed, what changed across reruns, or for a failure-cause breakdown of a run."
+description: "Explain a finished benchmark run from its files: fetch one or more run groups, one job, or one completed leaderboard round without archive files, analyze every attempt of every task and configuration with subagents, and write per-capability reports, a master summary and results.csv with a typed failure cause per attempt. Use when asked why tasks in a run group passed or failed, what changed across reruns, or for a failure-cause breakdown of a run."
 ---
 
 # Analyze runs

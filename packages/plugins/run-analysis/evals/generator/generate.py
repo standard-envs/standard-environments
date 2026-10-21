@@ -29,7 +29,8 @@ from functools import partial
 from pathlib import Path
 from typing import IO
 
-from ge_core.plugin_exec import MAX_REPORT_BYTES, MAX_REPORT_FILE_BYTES, MAX_REPORT_FILES, REPORT_FILE_LIMITS
+from ge_core.bundle import MAX_BUNDLE_ENTRIES
+from ge_core.plugin_exec import MAX_REPORT_FILE_BYTES, REPORT_FILE_LIMITS
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 
 HERE = Path(__file__).resolve().parent
@@ -329,8 +330,11 @@ def order_facts(case: dict, folder: Path) -> dict:
 
 def report_limits() -> dict:
     """The app's report caps (`ge_core.plugin_exec`), for the collect hook to apply."""
-    return {"max_files": MAX_REPORT_FILES, "max_bytes": MAX_REPORT_BYTES,
-            "file_bytes": MAX_REPORT_FILE_BYTES, "file_limits": dict(REPORT_FILE_LIMITS)}  # fmt: skip
+    # Review (PR 1139), shown invalid: the app's 16 MiB encoded-manifest check is left
+    # out on purpose; a case's report holds tens of files, and encoding it here would
+    # copy `encode_layer_manifest` into an image that runs without ge_core.
+    return {"max_entries": MAX_BUNDLE_ENTRIES, "file_bytes": MAX_REPORT_FILE_BYTES,
+            "file_limits": dict(REPORT_FILE_LIMITS)}  # fmt: skip
 
 
 # --- file templates ------------------------------------------------------------------------
@@ -504,11 +508,11 @@ for entry in {out}/* {out}/.[!.]*; do
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
 plan=$({py} -E -s {s}/ra_plan.py --out "$copy" --json)
-# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent,
-# and -1 (a fail) when no task of that brief could be read, so a format drift never passes.
+# The re-plan's briefs list what is still pending; count the files this step's brief gave its agent,
+# by path under sections/ since attempt files share names, and -1 (a fail) when none could be read.
 {py} -I -c '
 import json, pathlib, re, sys
-write = re.compile(r"- write: `[^`]*/(draft-[^`/]+)`")
+write = re.compile(r"- write: `[^`]*/(sections/[^`]*/draft-[^`/]+)`")
 mine = set(write.findall(pathlib.Path(sys.argv[2]).read_text()))
 left = set()
 for brief in pathlib.Path(sys.argv[1]).glob("helper-*.md"):

@@ -154,7 +154,7 @@ def group_files(out: Path, capability: str) -> tuple[Path, Path]:
 
 def promote_drafts(out: Path, index: dict[str, Any]) -> None:
     """Move each agent-written draft over the final file it stands for."""
-    finals = [out / analysis_path(index, task_id) for task_id in index["tasks"]]
+    finals = [out / path for unit in units(index).values() for path in unit_files(index, unit)]
     for capability in sorted({task["capability_key"] for task in index["tasks"].values()}):
         finals += group_files(out, capability)
     for final in [*finals, out / "SUMMARY.md"]:
@@ -190,23 +190,34 @@ def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
+def prior_for(prior: dict[str, list[dict[str, Any]]], task: str, configuration: str) -> list[dict[str, Any]]:
+    """The earlier suggestions one task x configuration judges: its own, and any that name no configuration."""
+    return [item for item in prior.get(task, []) if item.get("configuration") in (None, configuration)]
+
+
 def prior_run_suggestions(out: Path) -> list[dict[str, Any]]:
     """The previous analysis's run suggestions, the ones that name their `tasks`."""
     return [item for item in _previous_suggestions(out) if isinstance(item.get("tasks"), list)]
 
 
-def report_path(task: dict[str, Any]) -> str:
-    """Where a task's analysis lives under the output folder, from its run.json record."""
-    return f"sections/{task['capability_key']}/tasks/{task['slug']}.md"
+def configuration_folder(execution: dict[str, Any]) -> str:
+    """A configuration's folder: a readable prefix of its label and a digest of its raw values, so a
+    long label fits the file-name limit and two configurations that read alike never share one."""
+    effort = (execution.get("configuration") or {}).get("reasoning_effort")
+    raw = json.dumps([execution["harness"], execution["model"], effort])
+    return f"{slug(configuration(execution))[:48].rstrip('-.')}-{hashlib.sha256(raw.encode()).hexdigest()[:8]}"
 
 
-def analysis_path(index: dict[str, Any], task_id: str) -> str:
-    """Where a task's analysis lives under the output folder."""
-    return report_path(index["tasks"][task_id])
+def configuration(execution: dict[str, Any]) -> str:
+    """The harness, model and reasoning setting an execution ran on, as one line."""
+    effort = (execution.get("configuration") or {}).get("reasoning_effort")
+    parts = (execution["harness"], execution["model"], *([effort] if effort else []))
+    return one_line(" · ".join(str(part) for part in parts))
 
 
-def rounds(index: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Each task's executions oldest first, each with its `round` and its target's `task_status`."""
+def units(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Each task x configuration that ran, by unit id: its task, configuration, folder name and
+    executions oldest first, each with its `round` and that configuration's `task_status`."""
     created = {g["group_id"]: g["created_at"] for g in index["run_groups"]}
     ordered = sorted(
         index["executions"],
@@ -217,16 +228,50 @@ def rounds(index: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
             e["started_at"] or "",
         ),
     )
-    by_target: dict[tuple[str, str | None, str | None], list[dict[str, Any]]] = {}
+    found: dict[str, dict[str, Any]] = {}
     for execution in ordered:
-        target = by_target.setdefault((execution["task_id"], execution["harness"], execution["model"]), [])
-        target.append({**execution, "round": len(target) + 1})
-    by_task: dict[str, list[dict[str, Any]]] = {task_id: [] for task_id in index["tasks"]}
-    for (task_id, _, _), executions in by_target.items():
-        wins = [e["round"] for e in executions if e["passed"]]
+        label = configuration(execution)
+        folder = configuration_folder(execution)
+        unit = found.setdefault(
+            f"{execution['task_id']}/{folder}",
+            {"task_id": execution["task_id"], "configuration": label, "slug": folder, "executions": []},
+        )
+        unit["executions"].append({**execution, "round": len(unit["executions"]) + 1})
+    for unit in found.values():
+        wins = [e["round"] for e in unit["executions"] if e["passed"]]
         status = "never passed" if not wins else "passed in the first round" if wins[0] == 1 else "passed after a rerun"
-        by_task[task_id] += [{**e, "task_status": status} for e in executions]
+        unit["executions"] = [{**e, "task_status": status} for e in unit["executions"]]
+    return found
+
+
+def rounds(index: dict[str, Any], built: dict[str, dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Each task's executions across its configurations, each with its `round` and `task_status`;
+    pass *built* (from `units`) to reuse its executions instead of projecting them again."""
+    by_task: dict[str, list[dict[str, Any]]] = {task_id: [] for task_id in index["tasks"]}
+    for unit in (units(index) if built is None else built).values():
+        by_task[unit["task_id"]] += unit["executions"]
     return by_task
+
+
+def unit_dir(index: dict[str, Any], unit: dict[str, Any]) -> str:
+    """The folder holding one task x configuration's attempt files and summary."""
+    task = index["tasks"][unit["task_id"]]
+    return f"sections/{task['capability_key']}/tasks/{task['slug']}/{unit['slug']}"
+
+
+def summary_path(index: dict[str, Any], unit: dict[str, Any]) -> str:
+    """Where a task x configuration's summary of its attempts lives under the output folder."""
+    return f"{unit_dir(index, unit)}/summary.md"
+
+
+def attempt_path(index: dict[str, Any], unit: dict[str, Any], execution: dict[str, Any]) -> str:
+    """Where one attempt's own analysis lives under the output folder."""
+    return f"{unit_dir(index, unit)}/attempt-{execution['round']}.md"
+
+
+def unit_files(index: dict[str, Any], unit: dict[str, Any]) -> list[str]:
+    """A unit's analysis files: one per attempt, then its summary."""
+    return [*(attempt_path(index, unit, e) for e in unit["executions"]), summary_path(index, unit)]
 
 
 MARKER_RE = re.compile(r"<!-- built-from: ([0-9a-f]{16}) -->")

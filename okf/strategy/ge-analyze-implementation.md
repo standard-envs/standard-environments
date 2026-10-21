@@ -370,6 +370,37 @@ forbade re-briefing, leaving 142 tasks unwritten; across 69 plugin runs no sessi
 came near its window. Argon's analyses were flagged for answer-leak in 3 of 3 trials, which the
 reframing targets.
 
+Run-analysis 0.9.0 analyzes each task per configuration (harness, model and reasoning setting,
+`ra_common.units`) and never joins two configurations: each attempt gets its own file
+(`sections/<group>/tasks/<task>/<configuration>/attempt-<n>.md`, the execution's error type,
+failure mode, strengths, weaknesses and observations) and each task and configuration a
+`summary.md` comparing its attempts, whose block lists the `attempts` it compares and carries the
+misses, suggestions and verdicts. A `<configuration>` folder is the label's first 48 folder-safe
+characters plus an 8-character digest of its raw harness, model and reasoning values
+(`ra_common.configuration_folder`, which
+`ra_fetch` also uses), so a long model name stays under the file-name limit and two labels that read
+alike never share a folder. Facts are written per configuration
+(`facts/<task>/<configuration>.json`), the ledger has one row per task and configuration, helpers
+share task-and-configuration entries by attempt count, and the group brief reads the summaries.
+`results.csv` keeps `analysis_path` on the summary and adds `configuration` and `attempt_path`. The
+analysis page (`ge-analysis-results.tsx`) shows one row per task and configuration, each opening its
+own summary, and names the configuration only for a task that ran on several; its recommendations
+list names each suggestion's and verdict's configuration. A suggestion id and record name the configuration; an earlier suggestion without one is judged by every configuration
+of its task, and the verdict line counts it once with its verdict count. `run.json`'s task `report` points at the
+summary when the task ran on one configuration and is left out otherwise, so the job page falls
+back to `SUMMARY.md`. Reports have no file-count cap any more (`plugin_exec`, filing, upload and the
+eval collect hook): a file per attempt can pass 5,000 files. Reports have no byte total either: files
+move one at a time and nothing holds a report whole, so only the per-file caps a reader opens under
+apply, and an upload follows every bundle's limits (owner, 2026-10-21). Collection and filing stop at the 100,000 entries every
+bundle upload allows (`MAX_BUNDLE_ENTRIES`), folders included (`plugin_exec.report_folders`), and
+the readable check runs 16 readers that each read a file through its own entry and stop at the
+first refusal, which also cancels the reads still in flight. An upload refuses a file past its reader
+cap as it streams in, before any of its bytes are stored. Collection also encodes the manifest before any upload and refuses one past the 16 MiB
+a reader opens (`MAX_REPORT_MANIFEST_BYTES`, which filing imports), and the eval collect hook counts
+files plus folders against the same entry limit. Cause: rounds were keyed by task, harness and model without the reasoning
+setting, and every model's attempts of a task shared one file, so a leaderboard row's analysis
+(one model at one reasoning setting) could mix in another row's attempts.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and

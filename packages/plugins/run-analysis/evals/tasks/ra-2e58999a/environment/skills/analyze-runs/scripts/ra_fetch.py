@@ -25,11 +25,12 @@ from ra_common import (
     INDEX_NAME,
     Fatal,
     cli,
+    configuration_folder,
     emit,
     load_config,
     passed,
-    report_path,
     slug,
+    summary_path,
     write_json,
 )
 
@@ -426,13 +427,17 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
             candidate = f"{candidate}-{suffix}"
         taken.add(candidate)
         task["slug"] = candidate
-        task["report"] = report_path(task)
     for execution in executions:
         # Review 2026-10-07 asked to uid()-check ids the platform returns: they are UUID primary keys from the
         # caller's own platform, and file paths inside a trial are already confined by omit_reason's unsafe_path.
         scope = (execution["run_group_id"] or "job")[:8]
         execution["files"]["dir"] = f"raw/{scope}/{tasks[execution['task_id']]['slug']}/{execution['execution_id'][:8]}"
     for task_id, task in tasks.items():
+        # The web opens a task's one summary; a task run on several configurations has none to name.
+        ran = {configuration_folder(e) for e in executions if e["task_id"] == task_id}
+        if len(ran) == 1:
+            (folder,) = ran
+            task["report"] = summary_path({"tasks": tasks}, {"task_id": task_id, "slug": folder})
         task["draft_revisions"] = sorted(
             {e["draft_revision_id"] for e in executions if e["task_id"] == task_id and e.get("draft_revision_id")}
         )
