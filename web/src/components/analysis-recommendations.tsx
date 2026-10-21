@@ -6,9 +6,10 @@ import { useSearchParams } from "next/navigation";
 import { z } from "zod";
 import { fetchAnalysisFile } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
+import { withConfiguration } from "./ge-analysis-results";
 
 const recommendationsSchema = z.object({
-  suggestions: z.array(z.object({ id: z.string(), task: z.string(), where: z.string(), change: z.string(), expect: z.string() })),
+  suggestions: z.array(z.object({ id: z.string(), task: z.string(), configuration: z.string().optional(), where: z.string(), change: z.string(), expect: z.string() })),
 });
 
 /** Earlier recommendations beside the manual editor, preserving their analysis provenance. */
@@ -27,6 +28,6 @@ export function AnalysisRecommendations() {
     <p>Edit prompts manually below, then run edited against committed. The next analysis can assess these recommendations.</p>
     {query.isPending ? <p>Loading recommendations…</p> : null}
     {query.error ? <p role="alert">{query.error.message}</p> : null}
-    {query.data?.suggestions.map((s) => <details key={s.id}><summary>{s.task} · {s.where.replaceAll("_", " ")}</summary><p>{s.change}</p><p className="text-muted">Expected: {s.expect}</p></details>)}
+    {query.data?.suggestions.map((s) => <details key={s.id}><summary>{withConfiguration(s)} · {s.where.replaceAll("_", " ")}</summary><p>{s.change}</p><p className="text-muted">Expected: {s.expect}</p></details>)}
   </aside>;
 }

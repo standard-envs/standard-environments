@@ -1125,8 +1125,10 @@ registered, and the sweep then reports the failure. Responses carry
 A completed round can carry published analyses (2026-10-08): reports a plugin such as
 run-analysis wrote about the round's member trials. `POST /rounds/{round_id}/analyses` takes
 the report packed as `.tar.gz` with `SUMMARY.md` at its root. It refuses, recording nothing: a
-body past the upload cap (413); a report past 64 MB unpacked or 5,000 members, counting a
-repeated path and the archive root each time; tar extended headers past 1 MiB (global ones summed over the
+body past the upload cap (413); a report past the 2 GiB unpacked limit every bundle upload shares
+(`MAX_BUNDLE_DECOMPRESSED_BYTES`; a report has no byte total of its own since 2026-10-21) or past the 100,000 members every
+bundle upload allows, counting a repeated path and the archive root each time (no report-specific
+file count since run-analysis 0.9.0 writes a file per attempt, owner 2026-10-21); tar extended headers past 1 MiB (global ones summed over the
 upload, a member's own summed and at most 8, checked before tarfile reads them, as for every
 `store_streamed_bundle` upload); a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, or a tree past the
 reader's 100,000 entries with its folders, counted as members arrive; a file past the 2 MiB a reader can open; a
@@ -1617,7 +1619,9 @@ details and validity; collecting agent usage does not make the grader complete.
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
 `job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
 families through its trials), and every grade a row in `trial_grades`, rebuilt per task family by the
-score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The rows are
+score projector (`okf/runbooks/worker-loop.md`, Stored score projection). The first reader is
+`POST /runs/by-tasks`, whose per-configuration totals and grade counts are summed from these rows
+(`run-submission.md`, Read-only bulk task results). The rows are
 derived and never edited: `eligible` is the same expression the community leaderboard
 uses (`eligible_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
@@ -1625,6 +1629,13 @@ void, scored, then unscored, with `no_answer` kept as its own flag. `score_rewar
 primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
 value the runs table shows. Each eligible row also stores its sample-order key and its
 agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`.
+
+Beside each outcome the projector stores `trial_metric_values`: tokens, cost, phase times,
+gateway counts, scored reward dimensions, the criterion pass fraction, answer-key recall,
+precision and F1, and the trace counts (turns, tool calls, LLM calls, commands, tool-class
+shares, read:edit). A metric the trial did not record has no row, and a value built from only
+some of its sources stores `complete = false`. They are read by the Analyze matrix in a later
+layer; every value equals what `projectRunObservability` derived for the same trial.
 
 A regrade adds a grade and never replaces a run: every trial in a regrade lineage keeps
 its outcome row with `root_trial_id` naming the run it grades, and `trial_grades` keeps
@@ -1636,9 +1647,9 @@ decides. A job's `best_display_reward` is the runs table's own `best_reward_summ
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 
-No page reads these tables yet. The runs table, task inspector, leaderboards, comparison
-groups and catalog counters move to them in later layers, each switched only after
-`ge-ingest score-projection-check` reports no differences.
+The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-10-20, PR
+1137). Leaderboards, comparison groups, rounds and catalog counters move to them in later
+layers, each switched only after `ge-ingest score-projection-check` reports no differences.
 
 ## Browser benchmark cache
 

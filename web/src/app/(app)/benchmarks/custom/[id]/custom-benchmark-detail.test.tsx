@@ -78,6 +78,9 @@ import {
   serve,
 } from "./custom-benchmark-detail.test-support";
 
+/** A batch page as the server sends it when it has no totals to report. */
+const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
+
 beforeEach(() => {
   synced.zero = undefined;
   // No repository keeps these benchmarks, so the repository panel stays empty.
@@ -1009,14 +1012,15 @@ it("opens Tasks for a non-admin following a Task QA link", async () => {
   expect(screen.getByRole("tab", { name: /Tasks/ })).toHaveAttribute("aria-selected", "true");
 });
 
-/** First-open task discovery must finish before a no-run conversation captures its scope. */
-it("waits for delayed benchmark members before starting Task QA", async () => {
+/** First-open task discovery must finish, including recovery, before a no-run chat captures its scope. */
+it.each(["delayed", "failed"])("waits for %s benchmark members before starting Task QA", async (state) => {
   identityStore.setIdentity(identityStore.PRESETS.admin);
   localStorage.clear();
   serve([member(1)]);
   const page = { items: [member(1)], total: 1, limit: 500, offset: 0 };
   let release!: (value: typeof page) => void;
   vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+  if (state === "failed") vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mockRejectedValueOnce(new Error("Member discovery failed"));
   vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockResolvedValue({ archived: false, groups: [] });
   let session: taskQaApi.QaSession = { session_id: "qa-session", title: "Task QA",
     context: { task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: [] },
@@ -1033,6 +1037,14 @@ it("waits for delayed benchmark members before starting Task QA", async () => {
   const start = await screen.findByRole("button", { name: "Start conversation" });
   try {
     expect(start).toBeDisabled();
+    if (state === "failed") {
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not load benchmark tasks: Member discovery failed");
+      await user.click(start);
+      expect(vi.mocked(taskQaApi.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+      await user.click(screen.getByRole("button", { name: "Retry benchmark tasks" }));
+      await waitFor(() => expect(customBenchmarksApi.fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(2));
+      expect(start).toBeDisabled();
+    }
     expect(screen.getByText("Loading benchmark tasks…")).toBeInTheDocument();
     await user.click(start);
     expect(vi.mocked(taskQaApi.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
@@ -1398,7 +1410,7 @@ it("expands a member's graded runs into the completed runs table", async () => {
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [gradedRun(first.task.id)],
-    hasMore: false,
+    ...NO_RUN_TOTALS, hasMore: false,
     limit: 20,
     offset: 0,
   }]]));
@@ -1432,7 +1444,7 @@ it("lists the runs of every version of a member, each marked with its version", 
   };
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }, earlier],
-    hasMore: false,
+    ...NO_RUN_TOTALS, hasMore: false,
     limit: 20,
     offset: 0,
   }]]));
@@ -1457,7 +1469,7 @@ it("keeps asking for every version on later pages", async () => {
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset = 0) => new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }],
-    hasMore: offset === 0,
+    ...NO_RUN_TOTALS, hasMore: offset === 0,
     limit: 20,
     offset,
   }]]));
@@ -1479,7 +1491,7 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
   serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
   );
   const user = userEvent.setup();
   renderDetail();
@@ -1495,7 +1507,7 @@ it("shows every graded task's runs from one batch read", async () => {
   const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
   );
   const user = userEvent.setup();
 

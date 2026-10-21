@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-instruction-location"
+  at: "2026-10-21T06:24:59Z"
+  kind: reread
+  status: pass
+  method: "Reread the instruction recovery and shared location sections against the producer, retained identity lookup, and normal plus retained read/save/discard consumers. Confirmed path eligibility, old draft identity, revision fencing, and response behavior remain unchanged; the existing recovery/path controls passed before and after on the task's own test database."
+  details: "Added a frozen named instruction-location record with folder, task_id and relative path fields. This is a representation-only cleanup."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-instruction-location"
+  at: "2026-10-21T06:25:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names this note through its dependency on prompt-workspaces.md. Searched for repository prompt recovery and instruction-eligibility references; the Task QA note was not reread after the workspace-note edit. The internal location refactor does not change Task QA selection or recovery behavior."

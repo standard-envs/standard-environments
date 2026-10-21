@@ -70,6 +70,8 @@ async def load_base(
 ) -> WorkspaceBase:
     """The caller's benchmark with its repository and imported commit; not found for
     anyone else's, and refused until imported (or archived, when *writable*)."""
+    # Detached picks retain no benchmark row; clean ORM identities are weakly held.
+    # The request reloads liveness after GitHub, even with expire_on_commit=False.
     try:
         benchmark = await load_owned(session, principal, benchmark_id)
         if writable:
@@ -178,9 +180,17 @@ async def fetch_repo_read(
         return await _fetch_repo_read(prepared, github)
 
 
-async def read_repo(base: WorkspaceBase, github: GithubApp) -> RepoRead:
-    """Read the imported repository under its owner's access."""
-    return await _fetch_repo_read(_repo_read_input(base, base.source.owner_id), github)
+async def read_repo(
+    base: WorkspaceBase,
+    github: GithubApp,
+    principal: Principal,
+    *,
+    admitted: bool = False,
+) -> RepoRead:
+    """Read the owner's repository under the caller's shared discovery admission."""
+    return await fetch_repo_read(
+        _repo_read_input(base, principal.user_id), github, admitted=admitted
+    )
 
 
 async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:
@@ -227,38 +237,6 @@ async def lock_source(session: AsyncSession, benchmark_id: UUID) -> None:
     )
 
 
-async def read_prompt_source_identity(
-    session: AsyncSession, benchmark_id: UUID
-) -> PromptSourceIdentity | None:
-    """Read current configured source values without ORM identity-map caching."""
-    row = (
-        await session.execute(
-            sa.select(
-                RepoBenchmark.source_id,
-                RepoBenchmark.import_id,
-                PromptWorkspace.picked_skills,
-                PromptWorkspace.picked_files,
-            )
-            .outerjoin(
-                PromptWorkspace,
-                PromptWorkspace.benchmark_id == RepoBenchmark.benchmark_id,
-            )
-            .where(RepoBenchmark.benchmark_id == benchmark_id)
-        )
-    ).one_or_none()
-    if row is None:
-        return None
-    chosen = (
-        prompts_from_picks(row[2] or [], row[3] or []) if row[2] is not None else None
-    )
-    return PromptSourceIdentity(
-        row[0],
-        row[1],
-        tuple(chosen.skills) if chosen is not None else None,
-        tuple(chosen.files) if chosen is not None else None,
-    )
-
-
 def prompts_from_picks(skills: list[str], files: list[str]) -> Prompts:
     """Convert picks to prompts, with a picked `SKILL.md` denoting its skill folder."""
     folders = [
@@ -301,3 +279,35 @@ def revalidate_repo_read(base: WorkspaceBase, read: RepoRead) -> None:
         raise WorkspaceRefused(
             "Repository source or import changed; reload before continuing"
         )
+
+
+async def read_prompt_source_identity(
+    session: AsyncSession, benchmark_id: UUID
+) -> PromptSourceIdentity | None:
+    """Read current configured source values without ORM identity-map caching."""
+    row = (
+        await session.execute(
+            sa.select(
+                RepoBenchmark.source_id,
+                RepoBenchmark.import_id,
+                PromptWorkspace.picked_skills,
+                PromptWorkspace.picked_files,
+            )
+            .outerjoin(
+                PromptWorkspace,
+                PromptWorkspace.benchmark_id == RepoBenchmark.benchmark_id,
+            )
+            .where(RepoBenchmark.benchmark_id == benchmark_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    chosen = (
+        prompts_from_picks(row[2] or [], row[3] or []) if row[2] is not None else None
+    )
+    return PromptSourceIdentity(
+        row[0],
+        row[1],
+        tuple(chosen.skills) if chosen is not None else None,
+        tuple(chosen.files) if chosen is not None else None,
+    )

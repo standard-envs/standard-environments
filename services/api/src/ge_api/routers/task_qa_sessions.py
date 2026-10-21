@@ -30,6 +30,7 @@ from ge_api.deps import (
     OptionalGithub,
     Storage,
 )
+from ge_api.prompt_listing_limits import LISTING_ADMISSION_RESPONSES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
@@ -166,7 +167,7 @@ async def list_sessions(
     }
 
 
-@router.post("/sessions", status_code=201)
+@router.post("/sessions", status_code=201, responses=LISTING_ADMISSION_RESPONSES)
 async def start_session(
     body: QaCreate,
     principal: Admin,
@@ -299,7 +300,7 @@ async def read_session(
     }
 
 
-@router.put("/sessions/{session_id}/context")
+@router.put("/sessions/{session_id}/context", responses=LISTING_ADMISSION_RESPONSES)
 async def update_context(
     session_id: UUID,
     body: QaContextUpdate,
@@ -527,7 +528,9 @@ async def export(
     }
 
 
-@proposals_router.get("/sessions/{session_id}/prompts")
+@proposals_router.get(
+    "/sessions/{session_id}/prompts", responses=LISTING_ADMISSION_RESPONSES
+)
 async def prompts(
     session_id: UUID,
     principal: Admin,
@@ -568,7 +571,10 @@ async def prompts(
     return discovery.files
 
 
-@proposals_router.post("/sessions/{session_id}/proposals/{proposal_id}/approve")
+@proposals_router.post(
+    "/sessions/{session_id}/proposals/{proposal_id}/approve",
+    responses=LISTING_ADMISSION_RESPONSES,
+)
 async def approve(
     session_id: UUID,
     proposal_id: UUID,
@@ -588,7 +594,10 @@ async def approve(
     return _proposal(proposal)
 
 
-@proposals_router.post("/sessions/{session_id}/proposals/{proposal_id}/experiment")
+@proposals_router.post(
+    "/sessions/{session_id}/proposals/{proposal_id}/experiment",
+    responses=LISTING_ADMISSION_RESPONSES,
+)
 async def experiment(
     session_id: UUID,
     proposal_id: UUID,

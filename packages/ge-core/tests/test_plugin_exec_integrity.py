@@ -171,7 +171,7 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
 
     async def checked_store(found, out, storage, material):
         """Verify regenerated facts before publication removes transient evidence."""
-        facts = json.loads(next((out / "facts").glob("*.json")).read_text())
+        facts = json.loads(next((out / "facts").glob("*/*.json")).read_text())
         measured = facts["executions"][0]["observability"]["metrics"]
         assert measured["input_tokens"]["value"] == 10
         return await real_store(found, out, storage, material)
@@ -238,21 +238,27 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
         f"assert ra_fetch.main(['--job', {job_id!r}, '--recorded', "
         f"str(skill / 'inputs'), '--out', str(out)]) == 0\n"
         "assert ra_plan.main(['--out', str(out)]) == 0\n"
-        "facts_path = next((out / 'facts').glob('*.json'))\n"
+        "facts_path = next((out / 'facts').glob('*/*.json'))\n"
         "index = ra_common.load_index(out)\n"
         "execution = index['executions'][0]\n"
-        "block = {'task_id': execution['task_id'], "
-        "'executions': [{'execution_id': execution['execution_id'], "
+        "unit = next(u for u in ra_common.units(index).values() "
+        "if u['executions'][0]['execution_id'] == execution['execution_id'])\n"
+        "entry = {'execution_id': execution['execution_id'], "
         "'error_type': None, 'error_reason': '', 'failure_mode': '', "
-        "'strengths': [], 'weaknesses': []}], 'misses': [], "
-        "'what_changed': '', 'improvement': ''}\n"
-        "block['executions'][0]['observations'] = [{'kind': 'usage', "
+        "'strengths': [], 'weaknesses': []}\n"
+        "entry['observations'] = [{'kind': 'usage', "
         "'finding': 'Recorded input usage', 'basis': 'observed', "
         "'evidence': [{'path': facts_path.relative_to(out).as_posix(), "
         "'locator': '/executions/0/observability/metrics/input_tokens'}]}]\n"
-        "ra_common.write_text(out / ra_common.analysis_path(index, "
-        "execution['task_id']), "
-        "'# Analysis\\n```json\\n' + json.dumps(block) + '\\n```\\n')\n"
+        "summary = {'task_id': unit['task_id'], "
+        "'configuration': unit['configuration'], "
+        "'attempts': [e['execution_id'] for e in unit['executions']], "
+        "'misses': [], 'what_changed': '', 'improvement': ''}\n"
+        "first = unit['executions'][0]\n"
+        "for path, block in ((ra_common.attempt_path(index, unit, first), entry), "
+        "(ra_common.summary_path(index, unit), summary)):\n"
+        "    ra_common.write_text(out / path, "
+        "'```json\\n' + json.dumps(block) + '\\n```\\n')\n"
         + (
             "facts_path.write_text('{}')\n"
             "execution.update(reward=0, tokens_in=999, cost_usd=999)\n"

@@ -1161,6 +1161,35 @@ async def retained_trial_cost_totals(
     return {job_id: float(cost) for job_id, cost in rows.all()}
 
 
+def public_evaluation_configuration(
+    digest: str | None, document: object
+) -> EvaluationConfigurationRead | None:
+    """A trial's configuration as every viewer of its run reads it, under its public
+    digest; None when the trial recorded no valid configuration."""
+    if digest is None or not isinstance(document, dict):
+        return None
+    try:
+        configuration = EvaluationConfigurationRead.model_validate(
+            {"digest": digest, **document}
+        )
+    except ValidationError:
+        return None
+    public_document = configuration.model_dump(mode="json", exclude={"digest"})
+    # A run's configurations are read by everyone who may see the run.
+    load_settings = published_load_settings(public_document["model_load_settings"])
+    public_document["model_load_settings"] = load_settings or None
+    for frozen_key in ("model_parameters", "model_load_settings"):
+        # Only a self-hosted run froze any; absent keeps other digests as they were.
+        if public_document[frozen_key] is None:
+            del public_document[frozen_key]
+    return configuration.model_copy(
+        update={
+            "digest": public_evaluation_configuration_digest(public_document),
+            "model_load_settings": load_settings or None,
+        }
+    )
+
+
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> tuple[
@@ -1249,33 +1278,12 @@ async def _trial_evidence_by_job(
     for job_id, digest, document, count in configuration_rows.all():
         if job_id is None:
             continue
-        if digest is None or not isinstance(document, dict):
+        public_configuration = public_evaluation_configuration(digest, document)
+        if public_configuration is None:
             unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
-        try:
-            configuration = EvaluationConfigurationRead.model_validate(
-                {"digest": digest, **document}
-            )
-        except ValidationError:
-            unresolved[job_id] = unresolved.get(job_id, 0) + count
-            continue
-        public_document = configuration.model_dump(mode="json", exclude={"digest"})
-        # A run's configurations are read by everyone who may see the run.
-        load_settings = published_load_settings(public_document["model_load_settings"])
-        public_document["model_load_settings"] = load_settings or None
-        for frozen_key in ("model_parameters", "model_load_settings"):
-            # Only a self-hosted run froze any; absent keeps other digests as they were.
-            if public_document[frozen_key] is None:
-                del public_document[frozen_key]
-        public_digest = public_evaluation_configuration_digest(public_document)
-        public_configuration = configuration.model_copy(
-            update={
-                "digest": public_digest,
-                "model_load_settings": load_settings or None,
-            }
-        )
         configurations.setdefault(job_id, {}).setdefault(
-            public_digest, public_configuration
+            public_configuration.digest, public_configuration
         )
     return (
         {job_id: tuple(ids) for job_id, ids in trials.items()},

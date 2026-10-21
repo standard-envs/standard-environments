@@ -223,12 +223,9 @@ export function Refinement({
 
   /** Reuse the revision's file scope and feedback for the next explicit proposal. */
   async function revise(revision: Revision) {
-    let available = targets.data;
-    if (!available) {
-      const loaded = await targets.refetch();
-      if (loaded.error) throw loaded.error;
-      available = loaded.data;
-    }
+    const loaded = await targets.refetch();
+    if (loaded.error) throw loaded.error;
+    const available = loaded.data;
     const selected = available?.find((item) => targetMatchesRevision(item, revision));
     if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
       setTargetKey(selected.key);

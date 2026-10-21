@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Order executions into rounds, write a facts digest per task, and brief the task agents.
-Writes facts/, one briefs/tasks-<capability>.md per group and briefs/plan.json; prints the agent count."""
+Writes facts/, one brief per helper (at most MAX_HELPERS) and briefs/plan.json; prints the agent count."""
 
 from __future__ import annotations
 
@@ -34,6 +34,13 @@ SCOPE_ONE_JOB = (
     " reasoning effort, harness, prompt caching) and its `change` cites the cost, token or time number"
     " from the facts it rests on."
 )
+#: Most helper agents one analysis starts: a larger run gives each helper more tasks, never more
+#: helpers. Review note (PR 1129): the source stays named because a cap must carry its reason beside
+#: it, and this one is the principal's number (2026-10-20), not a measurement.
+MAX_HELPERS = 6
+#: Fewest tasks a helper is given, so a small run is not cut thin: the principal asked for "say 3 or
+#: 4" helpers on a 10-task group (2026-10-20), and 10 // 3 is 3.
+MIN_TASKS_PER_HELPER = 3
 MAX_JSON_BYTES = 16_000_000
 TAIL_BYTES = 1500
 MAX_LISTED_FILES = 60
@@ -174,36 +181,66 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
     return facts
 
 
-def task_section(run: ra_report.Run, task_id: str) -> str:
-    """One task's entry in a brief: its ids, paths and rounds."""
+def helper_count(tasks: int) -> int:
+    """How many helpers share *tasks* pending tasks: one per MIN_TASKS_PER_HELPER, 1 to MAX_HELPERS."""
+    return max(1, min(MAX_HELPERS, tasks // MIN_TASKS_PER_HELPER))
+
+
+def share(task_ids: list[str], weights: dict[str, int], helpers: int) -> list[list[str]]:
+    """*task_ids*, in order, cut into at most *helpers* runs of about equal weight; none is empty.
+    Each cut lands nearest the even share of the weight still left, so one heavy task cannot
+    leave the rest in a single run."""
+    rest = list(task_ids)
+    runs: list[list[str]] = []
+    for left in range(helpers, 0, -1):
+        if not rest:
+            break
+        target = sum(weights[t] for t in rest) / left
+        run: list[str] = []
+        done = 0.0
+        # Keep a task for each later run; take the next one while it lands nearer the target (a tie cuts).
+        while len(rest) > left - 1 and (not run or left == 1 or done + weights[rest[0]] / 2 < target):
+            done += weights[rest[0]]
+            run.append(rest.pop(0))
+        runs.append(run)
+    return runs
+
+
+def unit_section(run: ra_report.Run, unit_id: str) -> str:
+    """One task x configuration's entry in a brief: its ids, group, facts, and a file to write per
+    attempt and for the summary."""
+    unit = run.units[unit_id]
+    task_id = unit["task_id"]
     task = run.index["tasks"][task_id]
     lines = [
-        f"### {ra_common.one_line(task['name'])}",
+        f"### {ra_common.one_line(task['name'])} · {unit['configuration']}",
         f"- task id: `{task_id}`",
-        f"- facts: `{run.out / 'facts' / (task['slug'] + '.json')}`",
-        f"- write: `{ra_common.draft(run.out / ra_common.analysis_path(run.index, task_id))}`",
+        f"- configuration: {unit['configuration']}",
+        f"- capability group: {run.label(task['capability_key'])}",
+        f"- facts: `{run.out / ra_report.facts_path(run, unit_id)}`",
     ]
-    state, messages = run.results.get(task_id, ("", []))
+    state, messages = run.results.get(unit_id, ("", []))
     if state == "invalid":
         # Review (PR 1054), shown invalid: the echoed values come from run files this analyst
         # reads anyway, and the brief says to treat their text as data; naming the rejected
         # value is what lets it fix the field. one_line keeps each on its own line.
         reasons = "; ".join(ra_common.one_line(message) for message in messages)
-        lines.append(f"- your previous analysis of this task was refused; fix: {reasons}")
-    lines.append("- executions:")
-    for e in run.by_task[task_id]:
+        lines.append(f"- your previous analysis was refused; fix: {reasons}")
+    for e in unit["executions"]:
         result = f"{e['outcome']}, reward {e['reward']}, {'passed' if e['passed'] else 'did not pass'}"
-        target = ra_common.one_line(f"{e['harness']} / {e['model']}")
         unread = (
             " (its files are not readable with this key: judge it from the facts only)"
             if e["files"].get("unreadable")
             else ""
         )
         draft = f" (ran draft revision {e['draft_revision_id'][:8]})" if e.get("draft_revision_id") else ""
-        lines.append(f"  - round {e['round']} ({target}): `{e['execution_id']}` {result}{draft}{unread}")
-    earlier = ra_common.prior_suggestions(run.out).get(task["name"], [])
+        lines.append(f"- attempt {e['round']}: `{e['execution_id']}` {result}{draft}{unread}")
+        lines.append(f"  - write: `{ra_common.draft(run.out / ra_common.attempt_path(run.index, unit, e))}`")
+    lines.append("- summary of these attempts:")
+    lines.append(f"  - write: `{ra_common.draft(run.out / run.summary_path(unit_id))}`")
+    earlier = ra_common.prior_for(ra_common.prior_suggestions(run.out), task["name"], unit["configuration"])
     if earlier:
-        lines.append("- earlier suggestions to judge, from the previous analysis (one verdict each):")
+        lines.append("- earlier suggestions to judge in the summary, from the previous analysis (one verdict each):")
         for item in earlier:
             version = item.get("task_version") or "?"
             lines.append(
@@ -220,98 +257,104 @@ def main(argv: list[str] | None = None) -> int:
     """Plan the analysis of an output folder."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", required=True, type=Path, help="output folder holding run.json")
-    parser.add_argument(
-        "--capability", help="plan only this capability group again: its unfinished tasks, for a fresh agent"
-    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
     out = args.out.resolve()
     run = ra_report.Run(out)
-    only = args.capability
-    if only is not None and only not in run.capabilities():
-        raise ra_common.Fatal(f"no capability group {only!r} in this run")
     registry = ra_common.load_config("error-types.toml")
-    for task_id, executions in run.by_task.items():
-        if executions and only in (None, run.index["tasks"][task_id]["capability_key"]):
-            task = run.index["tasks"][task_id]
-            ra_common.write_json(
-                out / "facts" / f"{task['slug']}.json",
-                {
-                    "task_id": task_id,
-                    "task": task["name"],
-                    "capability": task["capability_label"],
-                    "executions": [execution_facts(out, task["slug"], e, registry) for e in executions],
-                },
-            )
+    for unit_id, unit in run.units.items():
+        task = run.index["tasks"][unit["task_id"]]
+        ra_common.write_json(
+            out / ra_report.facts_path(run, unit_id),
+            {
+                "task_id": unit["task_id"],
+                "task": task["name"],
+                "configuration": unit["configuration"],
+                "capability": task["capability_label"],
+                "executions": [execution_facts(out, task["slug"], e, registry) for e in unit["executions"]],
+            },
+        )
 
-    for stale in (out / "briefs").glob(f"tasks-{only or '*'}.md"):
-        stale.unlink()
+    # `tasks-*.md` are the per-group briefs 0.7.0 wrote, left in a folder an older version analyzed.
+    for pattern in ("helper-*.md", "tasks-*.md"):
+        for stale in (out / "briefs").glob(pattern):
+            stale.unlink()
     error_types = "\n".join(f"- `{key}` ({row['label']}): {row['definition']}" for key, row in registry.items())
     causes = ra_common.load_config("miss-causes.toml")
     miss_causes = "\n".join(f"- `{key}` ({row['label']}): {row['definition']}" for key, row in causes.items())
     scope = SCOPE_ONE_JOB if ra_common.single_task(run.index) else SCOPE_TASK
+    # Pending task x configurations in group order, cut into even shares by attempt count, so a
+    # group spans as few helpers as the split allows; the helper holding a group's last one writes
+    # its reports.
+    todo = [u for task_ids in run.capabilities().values() for u in run.units_of(task_ids) if not run.valid(u)]
+    weights = {u: len(run.units[u]["executions"]) for u in todo}
+    shares = share(todo, weights, helper_count(len(todo))) if todo else []
+    single_job = ra_common.single_task(run.index)
+    pending_tasks = {run.units[u]["task_id"] for u in todo}
+    groups = [
+        c
+        for c, task_ids in run.capabilities().items()
+        if pending_tasks & set(task_ids) or (not single_job and c in run.reported() and not run.group_reusable(c))
+    ]
+    group_of = {u: run.index["tasks"][run.units[u]["task_id"]]["capability_key"] for u in todo}
+    last_holder = {group_of[u]: n for n, units in enumerate(shares) for u in units}
+    helpers: list[dict[str, Any]] = []
     briefs: list[str] = []
-    planned: set[str] = set()
-    # One agent per capability group works its tasks one at a time (principal, 2026-10-07).
-    for capability, task_ids in run.capabilities().items():
-        if only not in (None, capability):
-            continue
-        todo = [
-            task_id
-            for task_id in sorted(task_ids, key=lambda t: run.index["tasks"][t]["name"])
-            if run.by_task[task_id] and run.results[task_id][0] != "valid"
-        ]
-        if not todo:
-            continue
-        brief = out / "briefs" / f"tasks-{capability}.md"
+    for number, units in enumerate(shares, 1):
+        name = f"helper-{number}.md"
         ra_common.write_text(
-            brief,
+            out / "briefs" / name,
             ra_common.render(
                 "TASK-BRIEF.md.tmpl",
                 {
-                    "capability_label": run.label(capability),
+                    "helper": f"helper {number} of {len(shares)}",
                     "out": str(out),
                     "error_types": error_types,
                     "miss_causes": miss_causes,
                     "suggestion_scope": scope,
-                    "tasks": "\n\n".join(task_section(run, task_id) for task_id in todo),
+                    "tasks": "\n\n".join(unit_section(run, u) for u in units),
                 },
             ),
         )
-        briefs.append(str(brief))
-        planned.update(todo)
-
-    single_job = ra_common.single_task(run.index)
-    group_agents = [
-        c
-        for c, task_ids in run.capabilities().items()
-        if only in (None, c)
-        and (planned & set(task_ids) or (not single_job and c in run.reported() and not run.group_reusable(c)))
-    ]
-    master_agents = 0 if single_job else int(bool(group_agents) or not run.master_reusable())
-    ran = [task_id for task_id, executions in run.by_task.items() if executions]
+        briefs.append(str(out / "briefs" / name))
+        helpers.append(
+            {
+                "brief": name,
+                "tasks": len(units),
+                "attempts": sum(weights[u] for u in units),
+                "capabilities": list(dict.fromkeys(group_of[u] for u in units)),
+                "reports": [],
+            }
+        )
+    if not single_job:
+        for capability in groups:
+            if not helpers:  # only stale reports: one helper writes them, with no task to analyze
+                helpers.append({"brief": None, "tasks": 0, "attempts": 0, "capabilities": [], "reports": []})
+            helpers[last_holder.get(capability, len(helpers) - 1)]["reports"].append(capability)
+    master_agents = 0 if single_job else int(bool(groups) or not run.master_reusable())
+    ran = {unit["task_id"] for unit in run.units.values()}
     files = [e["files"] for e in run.index["executions"]]
     plan = {
-        "capability_group_agents": len(group_agents),
+        "helper_agents": len(helpers),
         "master_agents": master_agents,
-        "total_agents": len(group_agents) + master_agents,
-        "tasks_to_analyze": len(planned),
-        "tasks_reused": len(ran) - len(planned),
-        "tasks_never_ran": len(run.by_task) - len(ran),
+        "total_agents": len(helpers) + master_agents,
+        "tasks_to_analyze": len(todo),
+        "tasks_reused": len(run.units) - len(todo),
+        "tasks_never_ran": len(run.index["tasks"]) - len(ran),
         "executions": len(run.index["executions"]),
         "downloaded_files": sum(f["count"] for f in files),
         "downloaded_bytes": sum(f["bytes"] for f in files),
-        "groups": group_agents,
+        "groups": groups,
+        "helpers": helpers,
         "briefs": briefs,
     }
-    # A group's re-plan keeps its own file: plan.json is the whole run's, read by the master brief.
-    ra_common.write_json(out / "briefs" / (f"plan-{only}.json" if only else "plan.json"), plan)
+    ra_common.write_json(out / "briefs" / "plan.json", plan)
     emit(
         plan,
         args.json,
-        [f"{name}: {value}" for name, value in plan.items() if name not in ("briefs", "groups")]
-        + [f"group: {c}" for c in group_agents]
+        [f"{name}: {value}" for name, value in plan.items() if name not in ("briefs", "groups", "helpers")]
+        + [f"group: {c}" for c in groups]
         + briefs,
     )
     return EXIT_OK

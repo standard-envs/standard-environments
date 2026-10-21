@@ -1,0 +1,63 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:52Z"
+  kind: reread
+  status: pass
+  method: "Read the shared admission and API response paragraphs against the two routers and prompt_listing_limits.py. Compared every replaced response expression and the two descriptions, then checked complete OpenAPI identity and the same seven schema parity cases before and after. Other note sections were not reread."
+  details: "Two typed response constants now live beside the neutral admission owner and are reused by both routers. Listing and file-preparation wording, generated schema and runtime admission remain unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:52Z"
+  kind: reread
+  status: pass
+  method: "Read the shared admission and API response paragraphs against the two routers and prompt_listing_limits.py. Compared every replaced response expression and the two descriptions, then checked complete OpenAPI identity and the same seven schema parity cases before and after. Other note sections were not reread."
+  details: "Two typed response constants now live beside the neutral admission owner and are reused by both routers. Listing and file-preparation wording, generated schema and runtime admission remain unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependency-mapped notes for both new response constant names, both admission descriptions and 429. The matching policies concern other provider, upload or pool limits; this constants-only refactor preserves the complete generated OpenAPI document. Full note bodies were not reread."
+  details: "No described API policy or schema changes. Existing note verification metadata remains untouched."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependency-mapped notes for both new response constant names, both admission descriptions and 429. The matching policies concern other provider, upload or pool limits; this constants-only refactor preserves the complete generated OpenAPI document. Full note bodies were not reread."
+  details: "No described API policy or schema changes. Existing note verification metadata remains untouched."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependency-mapped notes for both new response constant names, both admission descriptions and 429. The matching policies concern other provider, upload or pool limits; this constants-only refactor preserves the complete generated OpenAPI document. Full note bodies were not reread."
+  details: "No described API policy or schema changes. Existing note verification metadata remains untouched."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependency-mapped notes for both new response constant names, both admission descriptions and 429. The matching policies concern other provider, upload or pool limits; this constants-only refactor preserves the complete generated OpenAPI document. Full note bodies were not reread."
+  details: "No described API policy or schema changes. Existing note verification metadata remains untouched."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependency-mapped notes for both new response constant names, both admission descriptions and 429. The matching policies concern other provider, upload or pool limits; this constants-only refactor preserves the complete generated OpenAPI document. Full note bodies were not reread."
+  details: "No described API policy or schema changes. Existing note verification metadata remains untouched."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependency-mapped notes for both new response constant names, both admission descriptions and 429. The matching policies concern other provider, upload or pool limits; this constants-only refactor preserves the complete generated OpenAPI document. Full note bodies were not reread."
+  details: "No described API policy or schema changes. Existing note verification metadata remains untouched."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T03:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependency-mapped notes for both new response constant names, both admission descriptions and 429. The matching policies concern other provider, upload or pool limits; this constants-only refactor preserves the complete generated OpenAPI document. Full note bodies were not reread."
+  details: "No described API policy or schema changes. Existing note verification metadata remains untouched."

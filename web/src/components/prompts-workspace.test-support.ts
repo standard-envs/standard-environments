@@ -16,7 +16,7 @@ export const twoTasks = (edited = true) =>
       },
     ],
     tasks: [
-      { ...listingWire().tasks[0], edited, ...(edited ? {} : { draft_id: null, revision_id: null, other_changes: [] }) },
+      { ...listingWire().tasks[0], edited, instruction_edited: edited, ...(edited ? {} : { draft_id: null, revision_id: null, other_changes: [] }) },
       {
         task_id: OTHER_TASK,
         name: "dev-contributor/ge-002",
@@ -24,6 +24,7 @@ export const twoTasks = (edited = true) =>
         path: "evals/tasks/ge-002/instruction.md",
         instruction_paths: ["evals/tasks/ge-002/instruction.md"],
         edited: false,
+        instruction_edited: false,
         draft_id: null,
         revision_id: null,
         other_changes: [],

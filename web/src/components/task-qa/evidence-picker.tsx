@@ -152,7 +152,7 @@ export function EvidencePicker({
         {analyze?.data && selectionKey(analyze.data) !== selectionKey(row.context) ? <div className="space-y-2 rounded border border-border-soft p-3">
           <p>Current Analyze selection · updates future messages.</p>
           <AnalyzeSelection context={analyze.data} />
-          {/* taskScope preserves saved editable_paths when prompt_selection is present; the Analyze regression covers both values. */}
+          {/* taskScope preserves saved editable_paths when prompt_selection is present. */}
           <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids), prompt_selection: row.context.prompt_selection })}>Update from Analyze</button>
         </div> : null}
         {analyze?.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}

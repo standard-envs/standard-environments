@@ -20,6 +20,8 @@ class PromptFileRead(BaseModel):
     edited: bool = False
     #: Edited from a blob the imported commit no longer has.
     changed_upstream: bool = False
+    #: An exact retained instruction edit can use the instruction recovery routes.
+    instruction_recovery: bool = False
     #: The edit's content digest, so a client can tell one edit from the next.
     digest: str | None = None
 
@@ -42,6 +44,8 @@ class PromptTaskRead(BaseModel):
     #: Executable root and single-step instruction files in the imported bundle.
     instruction_paths: list[str] = Field(default_factory=list)
     edited: bool = False
+    #: Whether this revision changes an executable instruction declared by the task.
+    instruction_edited: bool = False
     draft_id: UUID | None = None
     #: The draft's current revision, which a launch names to run it.
     revision_id: UUID | None = None
@@ -75,6 +79,30 @@ class PromptViewRead(PromptViewWrite):
     saved: bool = False
 
 
+class PromptRecoveryPrecondition(BaseModel):
+    """Expected retained draft identity, supplied only for recovery operations."""
+
+    draft_id: UUID
+    revision_id: UUID
+
+
+class PromptInstructionRecoveryRead(PromptFileRead):
+    """A retained instruction and its exact old draft identity."""
+
+    folder: str
+    task_id: UUID
+    draft_id: UUID
+    revision_id: UUID
+
+
+class PromptRebaseConflictRead(BaseModel):
+    """Legacy edits that must be reviewed before the workspace changes imports."""
+
+    message: str
+    import_id: UUID | None
+    instructions: list[PromptInstructionRecoveryRead]
+
+
 class PromptListingRead(BaseModel):
     """What a benchmark's repository declares as prompts at the imported commit."""
 
@@ -97,6 +125,7 @@ class PromptListingRead(BaseModel):
     unlisted: list[PromptFileRead] = []
     #: The caller's own ticks from their last visit, wherever it was.
     view: PromptViewRead = Field(default_factory=lambda: PromptViewRead())
+    rebase_conflict: PromptRebaseConflictRead | None = None
 
 
 class PromptEditRead(BaseModel):
@@ -106,6 +135,7 @@ class PromptEditRead(BaseModel):
     edited: bool
     size: int
     draft_id: UUID | None = None
+    revision_id: UUID | None = None
 
 
 class ReplaceInstructions(BaseModel):

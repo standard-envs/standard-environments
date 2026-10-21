@@ -4,8 +4,11 @@ Explains a finished benchmark run from its files. Given one or more run groups o
 benchmark, one job, or one completed leaderboard round, it downloads each run's files (never a compressed archive), lines the
 attempts of every task up as rounds across the run groups, and produces:
 
-- one analysis per task: what the task asks, what the agent did each round, strengths,
-  weaknesses, errors and failure modes, what changed between rounds, how it could improve;
+- one analysis per attempt: what the agent did, strengths, weaknesses, its error and failure
+  mode;
+- one summary per task and configuration (harness, model and reasoning setting), comparing its
+  attempts: what the task asks, what differed, common failure modes, how it could improve. Two
+  configurations of one task are never joined;
 - one analysis and one short summary per capability group;
 - `SUMMARY.md` across everything;
 - `results.csv`, one line per attempt that ran, with pass or fail and a typed failure cause.
@@ -38,16 +41,17 @@ Python 3.12 or later, standard library only.
 
 The skill runs the scripts below in order, shows how much was downloaded and how many agents
 it would start, and waits for a yes before starting any.
-It starts one agent per capability group at a time, which analyzes that group's tasks one at
-a time and then writes the group's reports, plus one agent for the master summary. In an app
-job (`--yes`), fresh agents continue with a group's pending or refused tasks until a round
-finishes none.
+The plan shares the pending tasks among helper agents, one per 3 tasks and at most 6, evenly by
+attempt count and in capability-group order; each helper analyzes its tasks one at a time, the
+helper holding a group's last task writes that group's reports, and, except for one job, one
+more agent writes the master summary. A helper that stops early is resumed on its remaining tasks, so the plan's
+agent count is final.
 
 | Script | What it does | Exit codes |
 |---|---|---|
 | `scripts/ra_fetch.py --group ID... [--benchmark ID] --out DIR`, `--job ID... --out DIR` (repeat `--job` for a set of tasks) or `--round ID --out DIR` | Writes `run.json` and `raw/`; a round's members whose files the key cannot read are marked `unreadable` | 0 done, 1 a download failed (run again), 2 usage or access |
 | `scripts/ra_previous.py --analysis ID\|--file PATH --out DIR` | Reads an earlier analysis's `recommendations.json` into `previous/`, so the task briefs list each task's earlier suggestions to judge | 0 done, 2 not found or not readable |
-| `scripts/ra_plan.py --out DIR` | Rounds, `facts/`, one task brief per capability group, the agent count | 0 |
+| `scripts/ra_plan.py --out DIR` | Rounds, `facts/`, one task brief per helper (`briefs/helper-<n>.md`), the agent count | 0 |
 | `scripts/ra_check.py --out DIR` | Validates task analyses, writes `ledger.tsv` | 0 all valid, 1 problems listed |
 | `scripts/ra_report.py groups [--capability KEY]\|master\|finish --out DIR` | Numbers, group and master briefs, `results.csv`, final check | 0 done, 1 something missing |
 | `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
@@ -61,10 +65,11 @@ to pass; by default any reward above 0 passes.
 <out>/
   run.json        index: run groups, tasks, executions, outcome and pass per execution, omitted files
   raw/<run-group>/<task>/<execution>/   the trial's files, no archive files
-  facts/          per-task facts digest and a transcript outline per execution
+  facts/<task>/<configuration>.json   facts digest per task and configuration; a transcript outline per execution
   briefs/         generated agent briefs and plan.json
-  ledger.tsv      one row per task: pending, valid or invalid
-  sections/<capability>/tasks/<task>.md
+  ledger.tsv      one row per task and configuration: pending, valid or invalid
+  sections/<capability>/tasks/<task>/<configuration>/attempt-<n>.md
+  sections/<capability>/tasks/<task>/<configuration>/summary.md
   sections/<capability>/analysis.md
   sections/<capability>/summary.md
   SUMMARY.md

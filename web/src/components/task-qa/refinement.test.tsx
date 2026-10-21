@@ -651,6 +651,39 @@ it("loads skills before revising a restored proposal with collapsed controls", a
   })));
 });
 
+/** Revision restoration must recheck server choices even when an earlier selection remains cached. */
+it.each(["disabled files", "lookup failure"])("refreshes cached skill choices before revision restoration: %s", async (change) => {
+  const candidate = { ...preparedRevision({ objective: "Restored proposal", editable_paths: ["review/SKILL.md"], prompt_workspace: true }),
+    refinement_id: "candidate", status: "proposed" };
+  let changed = false;
+  let targetRequests = 0;
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) {
+      targetRequests += 1;
+      if (changed && change === "lookup failure") throw new Error("Current skills unavailable");
+      return [{ key: "prompts", label: "Prompts", prompt_workspace: true,
+        paths: changed ? ["security/SKILL.md"] : ["review/SKILL.md"] }];
+    }
+    return [candidate];
+  });
+  const user = userEvent.setup();
+  mount({ staleTime: 30_000, refetchOnWindowFocus: false });
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByLabelText("review/SKILL.md");
+  expect(targetRequests).toBe(1);
+  changed = true;
+
+  await user.click(screen.getByRole("button", { name: "Revise proposal" }));
+
+  expect(await within(screen.getByRole("region", { name: "Current proposal" })).findByRole("alert"))
+    .toHaveTextContent(change === "lookup failure" ? "Current skills unavailable" : "files no longer enabled in Prompts");
+  expect(targetRequests).toBe(2);
+  expect(screen.getByLabelText("What should improve?")).toHaveValue("");
+  expect(screen.queryByText(/Using feedback from revision/)).not.toBeInTheDocument();
+  if (change === "disabled files") expect(screen.getByLabelText("security/SKILL.md")).toBeChecked();
+  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/refinements"))).toBe(false);
+});
+
 /** Skill lookup failures stay visible on the restored card that initiated the action. */
 it("shows restored proposal skill-loading failures beside its revision action", async () => {
   vi.mocked(qaRequest).mockImplementation(async (path) => {

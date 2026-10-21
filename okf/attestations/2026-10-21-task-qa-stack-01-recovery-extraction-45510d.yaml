@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01-recovery-extraction"
+  at: "2026-10-21T02:48:14Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompts module-boundary paragraph against prompts-workspace.tsx and the extracted recovery, editor and styles modules; compared moved component bodies with HEAD and ran the same 19 focused recovery/editor tests before and after. Unrelated UI architecture sections were not re-read."
+  details: "Extracted retained-draft recovery state and shared prompt editor without changing props, cache keys, bound revision identity, dirty-buffer retention or controls."

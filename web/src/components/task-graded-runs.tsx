@@ -7,7 +7,9 @@ import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
 import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
-import { fetchTaskRunBatch, type TaskRunBatchPage } from "@/data/runs-client";
+import {
+  configurationTotalKey, fetchTaskRunBatch, type ConfigurationTotal, type TaskRunBatchPage,
+} from "@/data/runs-client";
 import { useTaskRunBatch } from "@/data/runs-hooks";
 import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
 
@@ -206,10 +208,19 @@ export function TaskRunExpansion({
   if (!pages) return <p className="text-faint">loading…</p>;
   const items = Array.from(new Map(pages.flatMap((page) => page?.items ?? [])
     .map((run) => [run.jobId, run])).values());
+  const loaded = pages.filter((page): page is TaskRunBatchPage => page !== null);
+  // Every page totals the same runs; a later page only adds configurations.
+  const totals = new Map<string, ConfigurationTotal>(loaded.flatMap((page) => page.configurations
+    .map((total) => [configurationTotalKey(total.taskId, total.configurationDigest), total] as const)));
+  const gradeCounts = Object.assign({}, ...loaded.map((page) => page.gradeCounts)) as Record<string, number>;
+  const updating = loaded.some((page) => page.scoresUpdating);
+  const stale = loaded.some((page) => page.scoresStale);
 
   return (
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
       <h3 className="section-label">completed graded runs</h3>
+      {stale ? <p role="status" className="text-warn">Scores may be stale: their last update failed.</p>
+        : updating ? <p role="status" className="text-faint">Scores are still updating.</p> : null}
       <FourRowScroll
         viewportRef={viewport}
         label={`Graded runs for task ${taskId}`}
@@ -223,7 +234,7 @@ export function TaskRunExpansion({
           <p className="text-faint">No completed graded runs.</p>
         ) : (
           <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained groupRounds active={active}
-            moreRoundsAvailable={hasNextPage} onShowAllRounds={() => setLoadAllRounds(true)} />
+            totals={totals} gradeCounts={gradeCounts} onShowAllRounds={() => setLoadAllRounds(true)} />
         )}
         <div ref={sentinel} aria-hidden="true" className="h-px" />
         {runs.isFetchingNextPage && <p role="status" className="text-faint">Loading older runs…</p>}

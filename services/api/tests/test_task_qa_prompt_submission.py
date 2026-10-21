@@ -23,7 +23,7 @@ from ge_api.testing import as_user
 
 @pytest.mark.parametrize("operation", ["create", "update", "send"])
 @pytest.mark.parametrize(
-    "failure", ["no_archive", "corrupt_manifest", "capacity", "admission"]
+    "failure", ["no_archive", "corrupt_manifest", "oversized_manifest", "admission"]
 )
 async def test_prompt_discovery_failures_use_shared_conflict_response(
     client, session, bundle_storage, qa, repo, monkeypatch, operation, failure
@@ -36,8 +36,11 @@ async def test_prompt_discovery_failures_use_shared_conflict_response(
     listing = await _listing(client, benchmark, ADMIN)
     assert listing.status_code == 200, listing.text
     task = await session.get_one(Task, UUID(listing.json()["tasks"][0]["task_id"]))
-    if failure == "capacity":
-        monkeypatch.setattr(prompt_listing_limits, "MAX_TASK_MANIFESTS", 0)
+    if failure == "oversized_manifest":
+        from ge_api.services.task_tree import MAX_MANIFEST_BYTES
+
+        oversized = await bundle_storage.put_bytes(b"x" * (MAX_MANIFEST_BYTES + 1))
+        task.archive_digest = oversized.digest
     elif failure == "no_archive":
         task.archive_digest = None
     elif failure == "corrupt_manifest":
@@ -79,7 +82,9 @@ async def test_prompt_discovery_failures_use_shared_conflict_response(
     assert response.status_code == (429 if failure == "admission" else 409), (
         response.text
     )
-    expected = {"capacity": "capacity", "admission": "busy"}.get(failure, "bundle")
+    expected = {"oversized_manifest": "manifest exceeds", "admission": "busy"}.get(
+        failure, "bundle"
+    )
     assert expected in response.json()["detail"]
     if failure == "admission":
         assert response.headers["retry-after"] == "30"

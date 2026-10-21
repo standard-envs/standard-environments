@@ -1,0 +1,583 @@
+"""One trial's stored facts become per-metric values; trace documents come from
+`compact_trajectory`, the writer of `trial_metric_projections.document`."""
+
+from typing import Any
+
+import pytest
+
+from ge_api.services.metric_registry import (
+    STORED_METRICS,
+    CriterionInput,
+    RewardInput,
+    TrialMetricInput,
+    extract_metrics,
+    metric_row,
+)
+from ge_api.services.trace_metrics import compact_trajectory
+from ge_api.services.trace_tool_metrics import TOOL_CLASSES, tool_class
+
+
+def _trace(agent: str, *calls: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+    """The projection `compact_trajectory` writes for one ATIF step per call."""
+    steps = [
+        {
+            "step_id": i + 1,
+            "source": "agent",
+            "llm_call_count": 1,
+            "tool_calls": [
+                {"tool_call_id": f"c{i}", "function_name": name, "arguments": args}
+            ],
+            "metrics": {"prompt_tokens": 10, "completion_tokens": 2},
+        }
+        for i, (name, args) in enumerate(calls)
+    ]
+    return compact_trajectory(
+        {"schema_version": "ATIF-v1.6", "agent": {"name": agent}, "steps": steps}
+    )
+
+
+def _values(**fields: Any) -> dict[str, tuple[float, bool]]:
+    """Extract every stored metric of one trial built from `fields`."""
+    return {
+        key: (m.value, m.complete)
+        for key, m in extract_metrics(TrialMetricInput(**fields)).items()
+    }
+
+
+def test_registry_rows_are_unique_and_fully_described():
+    """Every row carries what the page renders: label, unit, direction, method."""
+    keys = [row.key for row in STORED_METRICS]
+    assert len(keys) == len(set(keys))
+    for row in STORED_METRICS:
+        assert row.label and row.unit and row.method
+        assert row.direction in {"higher", "lower", "neutral"}
+        assert row.group in {
+            "Quality",
+            "Reliability",
+            "Efficiency and cost",
+            "Behaviour",
+        }
+        assert row.needs == "stored"
+        assert row.task_aggregate == "mean"
+        assert row.config_aggregate in {"mean", "median"}
+        assert metric_row(row.key) is row
+
+
+def test_claude_code_counts_give_read_edit_ratio_and_class_shares():
+    """Read 6, Grep 2, Edit 2, Bash 3: (read + search) / edit is 4.0."""
+    calls = (
+        [("Read", {"file_path": f"f{i}.py"}) for i in range(6)]
+        + [("Grep", {"pattern": "x"})] * 2
+        + [("Edit", {"file_path": "a.py"})] * 2
+        + [("Bash", {"command": "pytest -q"})] * 3
+    )
+    values = _values(agent_name="claude-code", trace=_trace("claude-code", *calls))
+    assert values["read_edit_ratio"] == (4.0, True)
+    shares = {k: values[f"share_{k}"][0] for k in ("read", "search", "edit", "run")}
+    assert shares == pytest.approx(
+        {"read": 6 / 13, "search": 2 / 13, "edit": 2 / 13, "run": 3 / 13}
+    )
+    assert values["share_other"] == (0.0, True)
+    assert values["commands"] == (3.0, True)
+    assert values["tool_calls"] == (13.0, True)
+    assert values["turns"] == (13.0, True)
+    assert values["llm_calls"] == (13.0, True)
+
+
+def test_codex_exec_and_apply_patch_map_through_their_own_rows():
+    """Codex shell and patch tools are run and edit, not claude-code's names."""
+    calls = [
+        ("exec_command", {"cmd": "rg foo"}),
+        ("exec_command", {"cmd": "pytest"}),
+        ("apply_patch", {"input": "*** Begin Patch"}),
+    ]
+    values = _values(agent_name="codex", trace=_trace("codex", *calls))
+    # `rg` through the shell is a search (COMMAND_CLASSES); `pytest` stays a run.
+    assert values["share_run"][0] == pytest.approx(1 / 3)
+    assert values["share_search"][0] == pytest.approx(1 / 3)
+    assert values["share_edit"][0] == pytest.approx(1 / 3)
+    assert values["share_other"] == (0.0, True)
+    # The same names under claude-code are unknown there, so they count as other.
+    other = _values(agent_name="claude-code", trace=_trace("claude-code", *calls))
+    assert other["share_other"] == (1.0, True)
+
+
+def test_shell_reads_and_searches_count_by_program_for_every_harness():
+    """Codex reads through its shell: `cat` is a read and `rg` a search, not a run."""
+    calls = [
+        ("exec_command", {"cmd": "cat a.py"}),
+        ("exec_command", {"cmd": "rg foo"}),
+        ("exec_command", {"cmd": "pytest -q"}),
+        ("apply_patch", {"input": "*** Begin Patch"}),
+    ]
+    values = _values(agent_name="codex", trace=_trace("codex", *calls))
+    shares = {k: values[f"share_{k}"][0] for k in ("read", "search", "edit", "run")}
+    assert shares == pytest.approx(
+        {"read": 0.25, "search": 0.25, "edit": 0.25, "run": 0.25}
+    )
+    assert values["read_edit_ratio"] == (2.0, True)
+
+
+@pytest.mark.parametrize(
+    ("harness", "name", "expected"),
+    [
+        # Names and agents from production trial_metric_projections, 2026-10-20.
+        ("antigravity-cli", "view_file", "read"),
+        ("antigravity-cli", "grep_search", "search"),
+        ("antigravity-cli", "replace_file_content", "edit"),
+        ("antigravity-cli", "run_command", "run"),
+        ("claude-code", "bash", "run"),
+        ("goose", "shell", "run"),
+        ("goose", "edit", "edit"),
+        ("grok-build", "read_file", "read"),
+        ("grok-build", "search_replace", "edit"),
+        ("grok-build", "run_terminal_command", "run"),
+        ("opencode", "apply_patch", "edit"),
+        ("terminus-2", "bash_command", "run"),
+        ("trae-agent", "str_replace_based_edit_tool", "edit"),
+    ],
+)
+def test_every_agent_seen_in_production_has_tool_class_rows(harness, name, expected):
+    """Each agent with stored traces classifies its own tool names."""
+    assert tool_class(harness, name) == expected
+
+
+def test_a_harness_without_tool_class_rows_stores_no_class_shares():
+    """With no rows for its tools, shares would all read "other": none are stored."""
+    values = _values(
+        agent_name="new-agent",
+        trace=_trace("new-agent", ("bash", {"command": "cat a.py"}), ("edit", {})),
+    )
+    assert values["tool_calls"] == (2.0, True)
+    assert not {k for k in values if k.startswith("share_") or k == "read_edit_ratio"}
+
+
+def test_unknown_tool_counts_as_other_and_is_not_a_table_row():
+    """A name without a row is `other`, and the table can say it is unknown."""
+    assert tool_class("claude-code", "Read") == "read"
+    assert tool_class("claude-code", "BrandNewTool") == "other"
+    assert ("claude-code", "BrandNewTool") not in TOOL_CLASSES
+    values = _values(
+        agent_name="claude-code",
+        trace=_trace("claude-code", ("BrandNewTool", {}), ("Edit", {})),
+    )
+    assert values["share_other"] == (0.5, True)
+    assert "read_edit_ratio" in values  # edit is 1, read+search is 0
+
+
+def test_no_edit_leaves_the_ratio_unstored():
+    """A trial that never edited has no read:edit, not infinity."""
+    values = _values(
+        agent_name="claude-code", trace=_trace("claude-code", ("Read", {}))
+    )
+    assert "read_edit_ratio" not in values and values["share_read"] == (1.0, True)
+
+
+def test_a_trial_without_a_trace_stores_no_trace_metrics():
+    """No projection means no turns, tool calls or shares at all."""
+    values = _values(agent_name="claude-code", n_input_tokens=5)
+    assert values == {"input_tokens": (5.0, True)}
+
+
+def test_partial_trace_stores_no_counts_beyond_what_the_writer_kept():
+    """`compact_trajectory` keeps only unavailable counts when coverage is short."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "extra": {
+                "_ge_retained_metrics": {
+                    "total_trajectories": 2,
+                    "observed_trajectories": 1,
+                }
+            },
+            "steps": [
+                {"step_id": 1, "source": "agent", "tool_calls": [], "llm_call_count": 1}
+            ],
+        }
+    )
+    values = _values(agent_name="codex", trace=trace)
+    assert "turns" not in values and "share_run" not in values
+    assert "commands" not in values and "llm_calls" not in values
+
+
+def test_tokens_cost_time_and_cache_rate_come_from_the_trial():
+    """Tokens and cost are the trial's own; cached over input is the cache rate."""
+    values = _values(
+        n_input_tokens=1000,
+        n_cache_tokens=250,
+        n_output_tokens=40,
+        cost_usd=0.5,
+        runtime_seconds=90.0,
+    )
+    assert values == {
+        "input_tokens": (1000.0, True),
+        "cached_tokens": (250.0, True),
+        "output_tokens": (40.0, True),
+        "cost_usd": (0.5, True),
+        "wall_seconds": (90.0, True),
+        "cache_hit_rate": (0.25, True),
+    }
+
+
+def test_measured_zero_is_stored_and_missing_is_not():
+    """Zero cached tokens is a measurement; a null one is not recorded."""
+    zero = _values(n_input_tokens=100, n_cache_tokens=0)
+    assert zero["cached_tokens"] == (0.0, True) and zero["cache_hit_rate"] == (
+        0.0,
+        True,
+    )
+    missing = _values(n_input_tokens=100)
+    assert "cached_tokens" not in missing and "cache_hit_rate" not in missing
+    assert "cache_hit_rate" not in _values(n_input_tokens=0, n_cache_tokens=0)
+
+
+def _payload(**fields: Any) -> dict[str, Any]:
+    """Harbor result.json timings and gateway usage as ingest stores them."""
+    return fields
+
+
+def _phase(start: str, finish: str) -> dict[str, str]:
+    """One Harbor `TimingInfo`."""
+    return {"started_at": start, "finished_at": finish}
+
+
+def test_phase_times_come_from_the_payload():
+    """Agent, setup, agent setup and verifier seconds are read from timings."""
+    payload = _payload(
+        agent_execution=_phase(
+            "2026-10-20T10:00:00+00:00", "2026-10-20T10:01:30+00:00"
+        ),
+        environment_setup=_phase(
+            "2026-10-20T09:59:00+00:00", "2026-10-20T09:59:45+00:00"
+        ),
+        agent_setup=_phase("2026-10-20T09:59:45+00:00", "2026-10-20T10:00:00+00:00"),
+        verifier=_phase("2026-10-20T10:01:30+00:00", "2026-10-20T10:01:40+00:00"),
+    )
+    values = _values(harbor_payload=payload)
+    assert values == {
+        "agent_execution_seconds": (90.0, True),
+        "setup_seconds": (45.0, True),
+        "agent_setup_seconds": (15.0, True),
+        "verifier_seconds": (10.0, True),
+    }
+
+
+def test_step_phases_sum_and_a_short_step_makes_agent_time_incomplete():
+    """Without a whole-run timing, agent time sums the steps that recorded one."""
+    payload = _payload(
+        step_results=[
+            {"agent_execution": _phase("2026-10-20T10:00:00Z", "2026-10-20T10:00:30Z")},
+            {"agent_execution": None},
+        ]
+    )
+    values = _values(harbor_payload=payload)
+    assert values["agent_execution_seconds"] == (30.0, False)
+    # A verifier sum over only some steps is not the trial's verifier time.
+    assert "verifier_seconds" not in values
+
+
+def test_unordered_or_malformed_timings_stay_unrecorded():
+    """A finish before its start, or a non-timing value, records nothing."""
+    payload = _payload(
+        agent_execution=_phase("2026-10-20T10:01:00Z", "2026-10-20T10:00:00Z"),
+        verifier="not a timing",
+    )
+    assert _values(harbor_payload=payload) == {}
+    assert _values(harbor_payload=["not", "an", "object"]) == {}
+
+
+def test_gateway_counts_need_a_single_trial_job_when_job_scoped():
+    """Job-scoped usage is copied into every trial, so it is a trial's own only
+    when the job ran one trial."""
+    usage = {
+        "_ge_gateway_usage": {"scope": "job", "requests": 17, "failed_requests": 3}
+    }
+    shared = _values(harbor_payload=usage, job_trial_count=2)
+    assert "gateway_requests" not in shared
+    alone = _values(harbor_payload=usage, job_trial_count=1)
+    assert alone == {
+        "gateway_requests": (17.0, True),
+        "gateway_failed_requests": (3.0, True),
+    }
+    trial_scope = {"_ge_gateway_usage": {"scope": "trial", "requests": 4}}
+    scoped = _values(harbor_payload=trial_scope, job_trial_count=5)
+    assert scoped == {"gateway_requests": (4.0, True)}
+
+
+def _criterion(name: str, score: float | None, **fields: Any) -> CriterionInput:
+    """One `trial_criterion_results` row of a scored binary criterion."""
+    status = fields.pop("status", "scored")
+    return CriterionInput(
+        criterion_id=name,
+        dimension=fields.pop("dimension", "recall"),
+        score=score,
+        passed=None if score is None else score >= 1,
+        status=status,
+        error=fields.pop("error", None),
+    )
+
+
+def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:
+    """The scored `recall` and `findings` reward dimensions of a code review."""
+    return (
+        RewardInput("recall", recall, "scored"),
+        RewardInput("findings", findings, "scored"),
+    )
+
+
+def test_answer_key_metrics_for_three_of_four_matched_and_five_submitted():
+    """Count recall 0.75, precision 0.6 and F1 2pr/(p+r) over the key."""
+    criteria = tuple(_criterion(f"bug-{i}", 1.0 if i < 3 else 0.0) for i in range(4))
+    values = _values(rewards=_recall_rewards(0.5, 5), criteria=criteria)
+    assert values["key_recall"] == (0.75, True)
+    assert values["key_precision"] == (0.6, True)
+    assert values["key_f1"][0] == pytest.approx(2 * 0.6 * 0.75 / 1.35)
+    assert values["weighted_recall"] == (0.5, True)
+    assert values["weighted_key_f1"][0] == pytest.approx(2 * 0.6 * 0.5 / 1.1)
+    assert (values["known_bugs"][0], values["matched_bugs"][0]) == (4.0, 3.0)
+    assert values["submitted_findings"] == (5.0, True)
+
+
+def test_an_errored_criterion_leaves_recall_precision_and_f1_unstored():
+    """A grading error means the key was not fully scored."""
+    criteria = (
+        _criterion("bug-0", 1.0),
+        _criterion("bug-1", None, status="errored", error="judge timed out"),
+    )
+    values = _values(rewards=_recall_rewards(0.5, 5), criteria=criteria)
+    for key in ("key_recall", "key_precision", "key_f1", "weighted_key_f1"):
+        assert key not in values
+    assert values["weighted_recall"] == (0.5, True)
+
+
+def test_more_matches_than_findings_and_zero_findings_leave_precision_unstored():
+    """Precision needs at least as many submissions as matches."""
+    criteria = tuple(_criterion(f"bug-{i}", 1.0) for i in range(3))
+    over = _values(rewards=_recall_rewards(1.0, 2), criteria=criteria)
+    assert over["key_recall"] == (1.0, True) and "key_precision" not in over
+    none = _values(rewards=_recall_rewards(0.0, 0), criteria=criteria)
+    assert "key_precision" not in none and none["submitted_findings"] == (0.0, True)
+
+
+def test_namespaced_recall_criteria_count_only_when_one_step_owns_them():
+    """`<step>/recall` criteria are the key for exactly one namespace."""
+    one = tuple(_criterion(f"b{i}", 1.0, dimension="review/recall") for i in range(2))
+    assert _values(rewards=_recall_rewards(1.0, 2), criteria=one)["key_recall"] == (
+        1.0,
+        True,
+    )
+    two = one + (_criterion("c", 1.0, dimension="other/recall"),)
+    assert "key_recall" not in _values(rewards=_recall_rewards(1.0, 2), criteria=two)
+
+
+def test_criterion_fraction_and_all_pass_for_three_of_four():
+    """Three of four criteria passing is 0.75, and not all passed."""
+    criteria = tuple(
+        _criterion(f"c{i}", 1.0 if i < 3 else 0.0, dimension="reward") for i in range(4)
+    )
+    values = _values(criteria=criteria)
+    assert values["criterion_pass_fraction"] == (0.75, True)
+    assert values["criterion_all_pass"] == (0.0, True)
+
+
+def test_an_errored_criterion_makes_the_fraction_incomplete():
+    """Passed over scored criteria, flagged incomplete while one is unscored."""
+    criteria = (
+        _criterion("a", 1.0, dimension="reward"),
+        _criterion("b", None, dimension="reward", status="errored", error="boom"),
+    )
+    values = _values(criteria=criteria)
+    assert values["criterion_pass_fraction"] == (1.0, False)
+    assert "criterion_all_pass" not in values  # unknown while one is unscored
+
+
+def test_every_scored_reward_dimension_is_a_metric():
+    """Each recorded scored dimension is stored under `reward:<dimension>`."""
+    rewards = (
+        RewardInput("reward", 0.5, "scored"),
+        RewardInput("style", 0.9, "scored"),
+        RewardInput("broken", None, "errored"),
+    )
+    values = _values(rewards=rewards)
+    assert values == {"reward:reward": (0.5, True), "reward:style": (0.9, True)}
+    row = metric_row("reward:style")
+    assert row is not None and row.label == "style" and row.group == "Quality"
+    assert metric_row("reward:") is None and metric_row("nonsense") is None
+
+
+def test_an_answer_key_row_naming_an_unknown_metric_fails_at_definition():
+    """A typo fails at import, not inside the projector's transaction."""
+    from ge_api.services.metric_registry import _answer_key
+
+    with pytest.raises(ValueError, match="key_recal"):
+        _answer_key("key_recal")
+
+
+@pytest.mark.parametrize(
+    ("agent", "name", "args"),
+    [
+        # Argument shapes read from production trajectories, 2026-10-20.
+        ("grok-build", "run_terminal_command", {"command": "cat a.py"}),
+        ("antigravity-cli", "run_command", {"CommandLine": "cat a.py", "Cwd": "/app"}),
+    ],
+)
+def test_grok_and_antigravity_shell_calls_count_their_programs(agent, name, args):
+    """Their shell tools record the program, so `cat` is a command and a read."""
+    values = _values(agent_name=agent, trace=_trace(agent, (name, args)))
+    assert values["commands"] == (1.0, True)
+    assert values["share_read"] == (1.0, True)
+
+
+def test_every_classed_agent_has_a_shell_tool_the_extractor_reads():
+    """An agent with tool rows but no SHELL_TOOLS entry would store zero commands."""
+    from ge_api.services.trace_tool_metrics import _TOOL_CLASS_ROWS, SHELL_TOOLS
+
+    missing = [
+        agent
+        for agent, classes in _TOOL_CLASS_ROWS.items()
+        if not set(classes.get("run", ())) & set(SHELL_TOOLS)
+    ]
+    assert missing == []
+
+
+def test_terminus_keystrokes_count_their_program():
+    """Terminus sends `keystrokes`, as terminus_2.py writes its bash_command calls."""
+    trace = _trace(
+        "terminus-2", ("bash_command", {"keystrokes": "cat a.py\n", "duration": 0.1})
+    )
+    values = _values(agent_name="terminus-2", trace=trace)
+    assert values["commands"] == (1.0, True)
+    assert values["share_read"] == (1.0, True)
+
+
+def test_a_blank_reward_dimension_stores_no_metric():
+    """`reward:` has no registry row, so a blank dimension is not stored."""
+    values = _values(rewards=[RewardInput("", 1.0, "scored")])
+    assert not [k for k in values if k.startswith("reward:")]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cat > report.txt << 'EOF'\nhello\nEOF", "run"),
+        ("cat a.py | tee b.py", "run"),
+        ("rg foo > hits.txt", "run"),
+        ("cat a.py 2>/dev/null | head -5", "read"),
+        ("cd src && rg foo", "search"),
+        ("cat a.py | python3 x.py", "run"),
+    ],
+)
+def test_a_shell_call_moves_to_read_or_search_only_when_wholly_read_only(
+    command, expected
+):
+    """A heredoc write through `cat` or a redirect into a file stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[f"share_{expected}"] == (1.0, True)
+
+
+def test_a_background_command_chain_stays_a_run():
+    """`cat a & rm b` runs rm too, so the call is not a read."""
+    trace = _trace("claude-code", ("Bash", {"command": "cat a.py & rm generated.py"}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find . -name '*.pyc' -delete",
+        "find . -exec rm {} +",
+        "find . -fprint0 results",
+        "find . -fprintf out '%p'",
+        "find . -fls listing",
+    ],
+)
+def test_a_find_that_deletes_or_executes_stays_a_run(command):
+    """`find -delete` and `find -exec` change files, so the call is not a search."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+def test_a_long_digit_run_classifies_in_linear_time():
+    """A model-controlled command of 40,000 digits must not backtrack quadratically."""
+    import time
+
+    from ge_api.services.trace_tool_metrics import shell_class
+
+    started = time.perf_counter()
+    shell_class("cat " + "1" * 40_000)
+    assert time.perf_counter() - started < 0.5
+
+
+def test_the_projection_version_covers_the_trace_projection_rules():
+    """`current_projection` and `revision_of` decide which traces count, and the
+    gateway payload key decides gateway usage, so both move the re-queue version."""
+    import hashlib
+    from pathlib import Path
+
+    from ge_api.services import (
+        metric_registry,
+        score_projection,
+        trace_metrics,
+        trace_tool_metrics,
+    )
+    from ge_api.services.results import GATEWAY_USAGE_KEY
+
+    expected = hashlib.sha256(
+        b"".join(
+            Path(m.__file__).read_bytes()
+            for m in (
+                score_projection,
+                metric_registry,
+                trace_tool_metrics,
+                trace_metrics,
+            )
+        )
+        + GATEWAY_USAGE_KEY.encode()
+    ).hexdigest()[:16]
+    assert expected == score_projection.PROJECTION_VERSION
+
+
+@pytest.mark.parametrize(
+    "command", ['cat "$(touch marker.txt)"', "cat `rm -f x`", "cat <(rm a)"]
+)
+def test_a_command_substitution_keeps_a_shell_call_a_run(command):
+    """A substitution runs a command the program split never sees, so it stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command", ["source ./mutate.sh && cat a.py", ". ./mutate.sh; ls"]
+)
+def test_sourcing_a_script_keeps_a_shell_call_a_run(command):
+    """A sourced script runs commands nobody parsed, so the call stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("command", "share"),
+    [
+        ("fd -e py -x rm", "share_run"),
+        ("fd --exec-batch rm", "share_run"),
+        ("tree -o listing.txt", "share_run"),
+        ("rg --pre ./decode.sh secret", "share_run"),
+        ("rg --pre=./decode.sh secret", "share_run"),
+        ("cat a.py >/dev/null.txt", "share_run"),
+        ("grep -o needle a.py", "share_search"),
+        ("grep -e -delete README.md", "share_search"),
+        ("cat a.py >/dev/null 2>&1", "share_read"),
+    ],
+)
+def test_write_flags_count_only_for_the_program_that_writes(command, share):
+    """fd/tree/rg write or execute flags keep a call a run; the same letters on
+    grep do not, and only a complete /dev/null target is a harmless redirect."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[share] == (1.0, True)
