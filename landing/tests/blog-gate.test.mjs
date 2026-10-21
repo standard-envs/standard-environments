@@ -63,3 +63,13 @@ describe("a post naming a topic that is not registered", () => {
     assert.match(site.log, /evalutions/);
   });
 });
+
+describe("a chart naming a column its CSV does not have", () => {
+  const site = buildSite("bad-chart", "bad-chart");
+
+  test("fails the build, naming the chart and the column", () => {
+    assert.notEqual(site.status, 0);
+    assert.match(site.log, /"Scores"/);
+    assert.match(site.log, /value="scores"/);
+  });
+});

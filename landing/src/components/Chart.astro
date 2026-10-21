@@ -32,8 +32,16 @@ interface Props {
   yLabel?: string;
 }
 
+/** The column props each kind plots; every one must name a column in the CSV. */
+const REQUIRED_COLUMNS = { bars: ["value"], intervals: ["estimate", "low", "high"], scatter: ["x", "y"] } as const;
+
 const p = Astro.props;
 const { columns, rows: parsed } = parseCsv(p.data);
+const missing = REQUIRED_COLUMNS[p.kind].filter((prop) => !columns.includes(p[prop] ?? ""));
+if (missing.length > 0) {
+  const named = missing.map((prop) => `${prop}="${p[prop] ?? ""}"`).join(", ");
+  throw new Error(`Chart "${p.title}" (${p.kind}): ${named} names no column; the CSV has ${columns.join(", ")}.`);
+}
 const rows = p.sort ? [...parsed].sort(p.sort) : parsed;
 const label = p.label ?? ((r: Row) => String(r[columns[0]]));
 const fmt: Format = p.tickFormat ?? ((v) => String(v));

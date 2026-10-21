@@ -1,6 +1,8 @@
 // POST /api/contact: validate the form, verify Turnstile, send one email to the inbox, store nothing (R23, R24).
 
+/** The Cloudflare send_email binding, as configured in wrangler.jsonc. */
 export interface SendEmail {
+  /** Sends one message; rejects with an error carrying a `code` when delivery fails. */
   send(message: {
     from: { email: string; name: string };
     to: string;
