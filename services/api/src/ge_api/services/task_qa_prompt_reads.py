@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-from contextlib import aclosing
 from typing import Any
 
 from fastapi import HTTPException
@@ -11,8 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services import prompt_workspaces as workspace
+from ge_api.services import repo_blobs
 from ge_api.services import task_qa_prompt_discovery as discovery_service
-from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.task_qa_prompt_types import PromptInputs
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
@@ -66,22 +64,23 @@ async def prepare_prompt_inputs(
     blobs: dict[str, StoredObject] = {}
     if prepared is not None:
         assert github is not None
+        source_id = prepared.prepared.source.source_id
+        blobs = await repo_blobs.kept_blobs(db, source_id, (sha for _, sha in remote))
+        await db.rollback()
         for path, sha in remote:
             if sha in blobs:
                 continue
-            data = bytearray()
-            async with aclosing(
-                github.blob(prepared.token, prepared.full_name, sha)
-            ) as chunks:
-                async for chunk in chunks:
-                    if len(data) + len(chunk) > MAX_FILE_BYTES:
-                        raise HTTPException(413, "Prompt exceeds 2 MiB")
-                    data.extend(chunk)
-            actual = hashlib.sha1(b"blob %d\0" % len(data), usedforsecurity=False)
-            actual.update(data)
-            if actual.hexdigest() != sha:
+            try:
+                data = await repo_blobs.fetch_verified_blob(
+                    github, prepared.token, prepared.full_name, sha
+                )
+            except repo_blobs.BlobTooLarge as exc:
+                raise HTTPException(413, "Prompt exceeds 2 MiB") from exc
+            except workspace.WorkspaceRefused as exc:
                 raise workspace.WorkspaceRefused(
                     f"Prepared prompt base changed: {path}"
-                )
-            blobs[sha] = await storage.put_bytes(bytes(data))
+                ) from exc
+            blobs[sha] = await repo_blobs.keep_blob(db, storage, source_id, sha, data)
+            # Commit each copy so the next GitHub read starts outside a transaction.
+            await db.commit()
     return PromptInputs(discovery, prepared, blobs)

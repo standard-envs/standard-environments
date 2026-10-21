@@ -1,0 +1,106 @@
+"""Prompt reads keep the import's tree and committed blobs, and are never refused."""
+
+import asyncio
+
+import sqlalchemy as sa
+from prompt_workspace_helpers import (
+    ORCHESTRATOR,
+    PLUGIN_FILES,
+    PROMPTS_MANIFEST,
+    _files,
+    _linked,
+    _listing,
+    committed,
+)
+from prompt_workspace_helpers import (
+    repo as repo,
+)
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_prompt_lock_order import session as session
+from test_repo_imports_api import REPO
+from test_repo_sources_api import OWNER, PERMISSION, recorded
+
+from ge_api.db.tables import RepoBlobObject, RepoImport
+from ge_api.deps import get_session
+from ge_api.services import prompt_workspaces as workspace
+from ge_api.testing import as_user
+
+
+async def _read(client, benchmark_id: str, path: str = ORCHESTRATOR):
+    """GET one prompt file as its owner."""
+    return await client.get(_files(benchmark_id, path), headers=as_user(OWNER))
+
+
+async def test_second_read_makes_no_github_tree_or_blob_calls(
+    client, session, users, repo
+) -> None:
+    """The first read keeps the commit tree and the blob; later reads use the copies."""
+    benchmark, _ = await _linked(client, repo)
+    first = await _read(client, benchmark)
+    assert first.status_code == 200, first.text
+    assert first.content == PLUGIN_FILES[ORCHESTRATOR]
+    imported = await session.scalar(sa.select(RepoImport))
+    assert imported is not None and imported.prompt_tree is not None
+    sha = workspace._blob_sha(PLUGIN_FILES[ORCHESTRATOR])
+    assert await session.scalar(
+        sa.select(RepoBlobObject.digest).where(RepoBlobObject.blob_sha == sha)
+    )
+
+    repo.blob_reads = repo.tree_reads = 0
+    again = await _read(client, benchmark)
+    listing = await _listing(client, benchmark)
+
+    assert again.status_code == 200 and again.content == PLUGIN_FILES[ORCHESTRATOR]
+    assert listing.status_code == 200, listing.text
+    assert repo.blob_reads == 0
+    assert repo.tree_reads == 0
+
+
+async def test_ten_concurrent_reads_by_one_user_all_succeed(
+    client, session, users, repo, isolated_engine, api_app, monkeypatch
+) -> None:
+    """No per-user or per-process slot refuses parallel prompt reads."""
+    benchmark, _ = await _linked(client, repo)
+    await session.commit()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+
+    responses = await asyncio.gather(*(_read(client, benchmark) for _ in range(10)))
+
+    assert [response.status_code for response in responses] == [200] * 10
+    assert {response.content for response in responses} == {PLUGIN_FILES[ORCHESTRATOR]}
+
+
+async def test_blob_with_other_bytes_is_refused_and_not_kept(
+    client, session, users, repo
+) -> None:
+    """GitHub bytes that do not hash to the tree's sha never enter the cache."""
+    benchmark, _ = await _linked(client, repo)
+    sha = workspace._blob_sha(PLUGIN_FILES[ORCHESTRATOR])
+    repo.install(
+        committed(repo, manifest=PROMPTS_MANIFEST)
+        | {f"GET {REPO}/git/blobs/{sha}": (200, b"tampered bytes\n")}
+    )
+
+    refused = await _read(client, benchmark)
+
+    assert refused.status_code == 409, refused.text
+    assert await session.scalar(sa.select(sa.func.count(RepoBlobObject.blob_sha))) == 0
+
+
+async def test_revoked_access_refuses_a_kept_blob(client, session, users, repo) -> None:
+    """A cached file still passes the live GitHub access check before it is served."""
+    benchmark, _ = await _linked(client, repo)
+    assert (await _read(client, benchmark)).status_code == 200
+    repo.install(
+        committed(repo, manifest=PROMPTS_MANIFEST)
+        | {PERMISSION: (200, recorded("collaborator_permission_none"))}
+    )
+
+    refused = await _read(client, benchmark)
+
+    assert refused.status_code == 409, refused.text
+    assert "no longer has access" in refused.json()["detail"]

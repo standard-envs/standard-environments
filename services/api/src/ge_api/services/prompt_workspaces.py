@@ -70,6 +70,7 @@ from ge_api.services.prompt_discovery import (
     WorkspaceNotFound,
     WorkspaceRefused,
     fetch_repo_read,
+    keep_import_tree,
     load_base,
     lock_source,
     lock_source_import,
@@ -100,6 +101,7 @@ from ge_api.services.prompt_task_listing import (
     workspace_drafts,
 )
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
+from ge_api.services.repo_blobs import committed_blob, kept_blobs
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
 from ge_api.services.task_tree import (
@@ -196,6 +198,7 @@ async def open_repo(
             "this import's eval set cannot be told from its folders; import again"
         )
     report = named[0]
+    await keep_import_tree(session, base.imported, report)
     if report.status == "invalid":
         raise WorkspaceRefused(
             f"ge.toml at {base.imported.commit_sha[:7]}: {report.reason}"
@@ -1018,7 +1021,15 @@ async def read_prompt_file(
             )
         stored = committed_blobs[entry.sha]
         return stored_chunks(storage, stored.digest, stored.size_bytes)
-    return github.blob(repo.token, base.source.full_name, entry.sha)
+    return await committed_blob(
+        session,
+        storage,
+        github,
+        repo.token,
+        base.source.full_name,
+        base.source.source_id,
+        entry,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1095,17 +1106,21 @@ def _skill_members(
     full_name: str,
     folders: Mapping[str, list[TreeEntry]],
     edits: Mapping[str, PromptWorkspaceFile],
+    kept: Mapping[str, StoredObject],
 ) -> list[ArchiveMember]:
-    """Every file of the skill folders, an edited one read from the content store and
-    the rest from GitHub, laid out as the overlay's top-level skill folders."""
+    """Every skill file as the overlay's top-level folders: edits and kept blobs from
+    the content store, the rest from GitHub."""
     members: list[ArchiveMember] = []
     paths = {source: path for path, source in skill_source_paths(folders).items()}
     for files in folders.values():
         for entry in files:
             edit = edits.get(entry.path)
+            copy = kept.get(entry.sha)
             source = (
                 partial(stored_chunks, storage, edit.digest, edit.size_bytes)
                 if edit
+                else partial(stored_chunks, storage, copy.digest, copy.size_bytes)
+                if copy
                 else partial(github.blob, repo.token, full_name, entry.sha)
             )
             members.append(
@@ -1193,11 +1208,16 @@ async def build_overlays(
     }
     owner_id, name = base.benchmark.owner_id, base.benchmark.name
     full_name, commit = base.source.full_name, base.imported.commit_sha
+    kept = await kept_blobs(
+        session,
+        base.source.source_id,
+        [entry.sha for files in folders.values() for entry in files],
+    )
     workspace_id, committed_id = workspace.workspace_id, None
     if workspace.committed_commit == commit:
         committed_id = workspace.committed_overlay_id
     if committed_id is None:
-        members = _skill_members(github, repo, storage, full_name, folders, {})
+        members = _skill_members(github, repo, storage, full_name, folders, {}, kept)
         row = await _build_overlay(
             session,
             storage,
@@ -1216,7 +1236,7 @@ async def build_overlays(
         await session.flush()
     edited_id = committed_id
     if edits:
-        members = _skill_members(github, repo, storage, full_name, folders, edits)
+        members = _skill_members(github, repo, storage, full_name, folders, edits, kept)
         row = await _build_overlay(
             session,
             storage,

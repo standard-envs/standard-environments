@@ -99,7 +99,8 @@ async def test_cancelled_file_write_rolls_back_completed_child_mutation(
 async def test_file_route_commits_and_releases_preparation_before_streaming(
     client, session, users, repo, bundle_storage, api_app, monkeypatch, edited, ending
 ):
-    """The route commits before committed and CAS streams begin."""
+    """The route commits before the CAS stream begins; a first committed read copies
+    the GitHub blob into CAS and closes that response during preparation."""
     from uuid import UUID
 
     from prompt_workspace_helpers import ORCHESTRATOR, PLUGIN_FILES
@@ -142,7 +143,8 @@ async def test_file_route_commits_and_releases_preparation_before_streaming(
     )
     assert response.status_code == 200
     assert not session.in_transaction()
-    assert readers == [] and responses == []
+    assert readers == []
+    assert [r.is_closed for r in responses] == ([] if edited else [True])
     chunks = response.body_iterator
     try:
         if ending == "complete":
@@ -152,7 +154,5 @@ async def test_file_route_commits_and_releases_preparation_before_streaming(
         assert data == expected
     finally:
         await chunks.aclose()
-    if edited:
-        assert len(readers) == 1 and readers[0].closed
-    else:
-        assert len(responses) == 1 and responses[0].is_closed
+    assert len(readers) == 1 and readers[0].closed
+    assert len(responses) == (0 if edited else 1)

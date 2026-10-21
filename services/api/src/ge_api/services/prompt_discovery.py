@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -30,9 +31,9 @@ from ge_api.services.repo_sources import (
     manifest_at,
 )
 from ge_core.bundle import SKILL_FILE
-from ge_core.github_app import GithubApp, GithubFileMissing
+from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.identity import Principal
-from ge_core.repo_manifest import Prompts
+from ge_core.repo_manifest import Prompts, RepoManifest
 
 
 class WorkspaceNotFound(LookupError):
@@ -102,6 +103,9 @@ class RepoReadInput:
     import_id: UUID
     commit: str
     manifest_path: str | None
+    #: The import's stored tree and parsed manifest, when an earlier read kept them.
+    tree: tuple[TreeEntry, ...] | None = None
+    manifest: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +151,36 @@ def _repo_read_input(base: WorkspaceBase, principal_id: str) -> RepoReadInput:
         base.imported.import_id,
         base.imported.commit_sha,
         base.imported.manifest_path,
+        stored_tree(base.imported),
+        base.imported.prompt_manifest,
     )
+
+
+def stored_tree(imported: RepoImport) -> tuple[TreeEntry, ...] | None:
+    """The import's kept commit tree, or None before the first read stored it."""
+    if imported.prompt_tree is None:
+        return None
+    return tuple(TreeEntry(*row) for row in imported.prompt_tree)
+
+
+async def keep_import_tree(
+    session: AsyncSession, imported: RepoImport, report: ManifestReport
+) -> None:
+    """Keep a found report's tree and manifest on its import; its commit never moves."""
+    if (
+        imported.prompt_tree is not None
+        or report.status != "found"
+        or report.commit != imported.commit_sha
+        or report.path != imported.manifest_path
+        or report.tree is None
+        or report.manifest is None
+    ):
+        return
+    imported.prompt_tree = [
+        [e.path, e.mode, e.kind, e.sha, e.size] for e in report.tree
+    ]
+    imported.prompt_manifest = report.manifest.model_dump(mode="json", by_alias=True)
+    await session.flush()
 
 
 async def prepare_repo_read(
@@ -193,6 +226,18 @@ async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRe
         repository.full_name,
         repository.default_branch,
     )
+    if prepared.manifest_path is not None and prepared.tree is not None:
+        assert prepared.manifest is not None
+        kept = ManifestReport(
+            "found",
+            prepared.commit,
+            manifest=RepoManifest.model_validate(prepared.manifest),
+            path=prepared.manifest_path,
+            tree=list(prepared.tree),
+        )
+        return RepoRead(
+            prepared, token, source.full_name, source.default_branch, (kept,)
+        )
     reports = (
         [
             await manifest_at(
