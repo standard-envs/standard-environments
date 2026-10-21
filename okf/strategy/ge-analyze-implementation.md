@@ -375,13 +375,16 @@ Run-analysis 0.9.0 analyzes each task per configuration (harness, model and reas
 (`sections/<group>/tasks/<task>/<configuration>/attempt-<n>.md`, the execution's error type,
 failure mode, strengths, weaknesses and observations) and each task and configuration a
 `summary.md` comparing its attempts, whose block lists the `attempts` it compares and carries the
-misses, suggestions and verdicts. Facts are written per configuration
+misses, suggestions and verdicts. A `<configuration>` folder is the label's first 48 folder-safe
+characters plus an 8-character digest of the whole label (`ra_common.configuration_folder`, which
+`ra_fetch` also uses), so a long model name stays under the file-name limit and two labels that read
+alike never share a folder. Facts are written per configuration
 (`facts/<task>/<configuration>.json`), the ledger has one row per task and configuration, helpers
 share task-and-configuration entries by attempt count, and the group brief reads the summaries.
 `results.csv` keeps `analysis_path` on the summary and adds `configuration` and `attempt_path`. The
 analysis page (`ge-analysis-results.tsx`) shows one row per task and configuration, each opening its
-own summary, and names the configuration only for a task that ran on several. A suggestion id and
-record name the configuration; an earlier suggestion without one is judged by every configuration
+own summary, and names the configuration only for a task that ran on several; its recommendations
+list names each suggestion's and verdict's configuration. A suggestion id and record name the configuration; an earlier suggestion without one is judged by every configuration
 of its task, and the verdict line counts it once with its verdict count. `run.json`'s task `report` points at the
 summary when the task ran on one configuration and is left out otherwise, so the job page falls
 back to `SUMMARY.md`. Cause: rounds were keyed by task, harness and model without the reasoning

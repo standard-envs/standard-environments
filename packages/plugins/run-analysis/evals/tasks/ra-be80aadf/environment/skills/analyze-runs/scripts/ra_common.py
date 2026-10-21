@@ -200,6 +200,12 @@ def prior_run_suggestions(out: Path) -> list[dict[str, Any]]:
     return [item for item in _previous_suggestions(out) if isinstance(item.get("tasks"), list)]
 
 
+def configuration_folder(label: str) -> str:
+    """A configuration's folder name: a readable prefix and a digest of the whole label, so a long
+    label stays under the file-name limit and two labels that read alike never share a folder."""
+    return f"{slug(label)[:48].rstrip('-.')}-{hashlib.sha256(label.encode()).hexdigest()[:8]}"
+
+
 def configuration(execution: dict[str, Any]) -> str:
     """The harness, model and reasoning setting an execution ran on, as one line."""
     effort = (execution.get("configuration") or {}).get("reasoning_effort")
@@ -223,14 +229,11 @@ def units(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for execution in ordered:
         label = configuration(execution)
-        unit_id = f"{execution['task_id']}/{slug(label)}"
+        folder = configuration_folder(label)
         unit = found.setdefault(
-            unit_id, {"task_id": execution["task_id"], "configuration": label, "slug": slug(label), "executions": []}
+            f"{execution['task_id']}/{folder}",
+            {"task_id": execution["task_id"], "configuration": label, "slug": folder, "executions": []},
         )
-        if unit["configuration"] != label:
-            raise Fatal(
-                f"configurations {unit['configuration']!r} and {label!r} share the folder name {unit['slug']!r}"
-            )
         unit["executions"].append({**execution, "round": len(unit["executions"]) + 1})
     for unit in found.values():
         wins = [e["round"] for e in unit["executions"] if e["passed"]]

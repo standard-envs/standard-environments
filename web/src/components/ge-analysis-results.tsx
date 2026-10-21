@@ -13,8 +13,8 @@ import { Markdown } from "@/components/ui/markdown";
 import { CHART_COLORS } from "@/data/observability-labels";
 
 const recommendationsSchema = z.object({
-  suggestions: z.array(z.object({ id: z.string(), task: z.string(), where: z.string(), change: z.string(), expect: z.string() })),
-  verdicts: z.array(z.object({ id: z.string(), task: z.string(), verdict: z.string(), evidence: z.string() })).default([]),
+  suggestions: z.array(z.object({ id: z.string(), task: z.string(), configuration: z.string().optional(), where: z.string(), change: z.string(), expect: z.string() })),
+  verdicts: z.array(z.object({ id: z.string(), task: z.string(), configuration: z.string().optional(), verdict: z.string(), evidence: z.string() })).default([]),
 });
 const observationsSchema = z.array(z.object({ kind: z.string(), finding: z.string(), basis: z.enum(["observed", "inferred"]), evidence: z.array(z.object({ path: z.string(), locator: z.string() })) }));
 
@@ -55,6 +55,9 @@ function TaskReport({ report, path, paths, onOpen, what = "task report" }: { rep
   if (report.error) return <p role="alert" className="text-err">The {what} could not be read.</p>;
   return <div className="max-h-[min(28rem,55vh)] max-w-[75ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false} components={citations}>{withoutComments(report.data)}</Markdown></div>;
 }
+
+/** A recommendation's task, and the configuration it came from when the record names one. */
+const withConfiguration = ({ task, configuration }: { task: string; configuration?: string }) => (configuration ? `${task} · ${configuration}` : task);
 
 /** The id a row's task goes by: its task id, or its name in older reports. */
 const taskKey = (row: Record<string, string>) => row.task_id?.trim() || row.task_name;
@@ -211,11 +214,11 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
       {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>
         <ol className="report-rows overflow-hidden rounded-lg border border-border">{recommendations.suggestions.map((suggestion) => <li key={suggestion.id} className="space-y-1.5 px-4 py-3 text-sm">
-          <p className="flex flex-wrap items-center gap-2"><span className="font-medium text-text">{suggestion.task}</span><span className="rounded bg-elev2 px-1.5 py-0.5 text-xs text-muted">{suggestion.where.replaceAll("_", " ")}</span></p>
+          <p className="flex flex-wrap items-center gap-2"><span className="font-medium text-text">{withConfiguration(suggestion)}</span><span className="rounded bg-elev2 px-1.5 py-0.5 text-xs text-muted">{suggestion.where.replaceAll("_", " ")}</span></p>
           <p className="max-w-[75ch] text-text">{suggestion.change}</p>
           <p className="max-w-[75ch] text-muted">Expected next run: {suggestion.expect}</p>
-        </li>)}{recommendations.verdicts.map((verdict) => <li key={`${verdict.task}-${verdict.id}`} className="space-y-1.5 px-4 py-3 text-sm">
-          <p className="font-medium text-text">{verdict.task} · {verdict.verdict.replaceAll("_", " ")}</p>
+        </li>)}{recommendations.verdicts.map((verdict) => <li key={`${verdict.task}-${verdict.configuration ?? ""}-${verdict.id}`} className="space-y-1.5 px-4 py-3 text-sm">
+          <p className="font-medium text-text">{withConfiguration(verdict)} · {verdict.verdict.replaceAll("_", " ")}</p>
           <p className="max-w-[75ch] text-muted">{verdict.evidence}</p>
         </li>)}</ol>
       </ReportSection> : null}

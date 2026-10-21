@@ -26,6 +26,7 @@ from ra_common import (
     Fatal,
     cli,
     configuration,
+    configuration_folder,
     emit,
     load_config,
     passed,
@@ -437,7 +438,7 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
         ran = {configuration(e) for e in executions if e["task_id"] == task_id}
         if len(ran) == 1:
             (label,) = ran
-            task["report"] = summary_path({"tasks": tasks}, {"task_id": task_id, "slug": slug(label)})
+            task["report"] = summary_path({"tasks": tasks}, {"task_id": task_id, "slug": configuration_folder(label)})
         task["draft_revisions"] = sorted(
             {e["draft_revision_id"] for e in executions if e["task_id"] == task_id and e.get("draft_revision_id")}
         )

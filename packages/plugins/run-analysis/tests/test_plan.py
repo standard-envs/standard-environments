@@ -533,3 +533,14 @@ def test_a_run_of_a_draft_names_its_revision_in_the_index_and_the_brief(api, out
     assert index["tasks"][ran["task_id"]]["draft_revisions"] == [revision]
     briefs = "".join(p.read_text() for p in (out / "briefs").glob("helper-*.md"))
     assert f"`{ran['execution_id']}`" in briefs and "(ran draft revision 5d1e0c8a)" in briefs
+
+
+def test_configuration_folders_are_bounded_and_tell_near_identical_labels_apart(api, out):
+    """Review (Codex, PR 1139): a 400-character label overflowed the file-name limit, and `a/b` and
+    `a-b` shared one folder; each folder is now a bounded prefix and a digest of the full label."""
+    index = fetch(out, EARLY, RERUN)
+    attempts = [e for e in index["executions"] if e["task_id"] == TASK_FAILED_THEN_PASSED]
+    attempts[0]["model"], attempts[1]["model"] = "self-hosted/a/b" + "x" * 300, "self-hosted/a-b" + "x" * 300
+    units = task_units(index, TASK_FAILED_THEN_PASSED)
+    assert len(units) == 2 and len({u["slug"] for u in units}) == 2
+    assert all(len(u["slug"]) <= 64 for u in units)

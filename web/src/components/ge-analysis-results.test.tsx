@@ -190,6 +190,18 @@ it("keeps one task's configurations as separate rows, each opening its own summa
   await waitFor(() => expect(fetchFile).toHaveBeenCalledWith("saved-report", `${base}/cc-m-max/summary.md`, expect.anything()));
 });
 
+/** Review (Codex, PR 1139): each configuration's verdict on one earlier suggestion is its own row. */
+it("labels recommendations and verdicts with their configuration and keeps one verdict per configuration", async () => {
+  const verdict = (configuration: string) => ({ id: "task-b:1", task: "task-b", configuration, verdict: "no_change", evidence: `Seen on ${configuration}` });
+  const recommendations = { suggestions: [{ id: "task-b@v1/low:1", task: "task-b", configuration: "cc · m · low", where: "grader", change: "Accept it.", expect: "Passes." }], verdicts: [verdict("cc · m · low"), verdict("cc · m · max")] };
+  await citingReport({ "SUMMARY.md": "# Master", "results.csv": "task_id,task_name,passed\nt1,task-b,True\n", "recommendations.json": JSON.stringify(recommendations) });
+  const section = await screen.findByRole("region", { name: /Recommendations/ });
+  expect(within(section).getByText(/task-b · cc · m · low$/)).toBeTruthy();
+  expect(within(section).getByText("Seen on cc · m · low")).toBeTruthy();
+  expect(within(section).getByText("Seen on cc · m · max")).toBeTruthy();
+  expect(within(section).getByText(/task-b · cc · m · max · no change/)).toBeTruthy();
+});
+
 /** PR 1102 review: every execution shows its outcome, and an unrecorded one is not counted as a miss. */
 it("labels every execution of a task and leaves unrecorded outcomes out of its pass count", async () => {
   const user = userEvent.setup();

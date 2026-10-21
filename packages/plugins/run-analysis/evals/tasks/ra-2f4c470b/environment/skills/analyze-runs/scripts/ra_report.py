@@ -203,9 +203,7 @@ class Run:
 
     def target(self, execution: dict[str, Any]) -> str:
         """The harness, model and reasoning effort an execution ran on, as one table cell."""
-        effort = (execution.get("configuration") or {}).get("reasoning_effort")
-        parts = (execution["harness"], execution["model"], *([effort] if effort else []))
-        return ra_common.one_line(" · ".join(str(p) for p in parts)).replace("|", "/")
+        return ra_common.configuration(execution).replace("|", "/")
 
     def usage_markdown(self, task_ids: list[str]) -> str:
         """Cost, tokens and time for a set of tasks: one row per target, from the platform's values."""

@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the edited 0.9.0 sentences against ra_report CSV_COLUMNS, csv_text and verdict_table and web ge-analysis-results.tsx byTask and TaskAnalysis on this branch."
   details: "Review fixes: CSV configuration column; results page groups by task and configuration; verdict line counts a suggestion judged by several configurations once."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T00:42:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.9.0 paragraph against ra_common configuration_folder and units, ra_fetch file_tasks and the recommendations schema and rendering in ge-analysis-results.tsx on this branch."
+  details: "Review round 2: bounded digest configuration folders shared by fetch; recommendations and verdicts show their configuration."
