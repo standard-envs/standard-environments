@@ -112,7 +112,7 @@ class Run:
         self.out = out.resolve()
         self.index = ra_common.load_index(out)
         self.units = ra_common.units(self.index)
-        self.by_task = ra_common.rounds(self.index)
+        self.by_task = ra_common.rounds(self.index, self.units)
         self.results = ra_check.check_all(out, self.index)
         self.judged: dict[str, dict[str, Any]] = {}
         self.measured: dict[str, dict[str, Any]] = {}

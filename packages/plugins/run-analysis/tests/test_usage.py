@@ -133,3 +133,12 @@ def test_one_groups_step_reads_only_its_own_executions_files(analyzed, out, caps
 
     assert ra_report.main(["groups", "--out", str(out), "--capability", capability, "--json"]) == 0
     assert read and set(read) <= mine and len(read) == len(set(read))
+
+
+def test_a_run_projects_its_executions_once(analyzed, out):
+    """Review (#1139): Run built the task x configuration units, then `rounds` built them again, so
+    every execution was held twice. The task-wide lists now hold the units' own executions."""
+    run = ra_report.Run(out)
+    projected = {id(e) for unit in run.units.values() for e in unit["executions"]}
+    by_task = [e for executions in run.by_task.values() for e in executions]
+    assert by_task and {id(e) for e in by_task} == projected

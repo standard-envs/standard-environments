@@ -244,10 +244,11 @@ def units(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return found
 
 
-def rounds(index: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Each task's executions across its configurations, each with its `round` and `task_status`."""
+def rounds(index: dict[str, Any], built: dict[str, dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Each task's executions across its configurations, each with its `round` and `task_status`;
+    pass *built* (from `units`) to reuse its executions instead of projecting them again."""
     by_task: dict[str, list[dict[str, Any]]] = {task_id: [] for task_id in index["tasks"]}
-    for unit in units(index).values():
+    for unit in (units(index) if built is None else built).values():
         by_task[unit["task_id"]] += unit["executions"]
     return by_task
 
