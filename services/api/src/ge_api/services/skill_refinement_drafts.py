@@ -50,7 +50,7 @@ async def prompt_snapshot(
         db, storage, principal, base, create=True
     )
     assert current is not None
-    repo = await workspace.open_repo(db, base, github)
+    repo = await workspace.open_repo(db, base, github, principal)
     folders = workspace.skill_files(repo.tree, repo.prompts.skills)
     paths = workspace.skill_source_paths(folders)
     edits = await db.scalars(

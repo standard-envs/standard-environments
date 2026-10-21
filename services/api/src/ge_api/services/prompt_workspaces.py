@@ -172,11 +172,13 @@ async def open_repo(
     session: AsyncSession,
     base: WorkspaceBase,
     github: GithubApp,
+    principal: Principal,
     *,
     prepared: RepoRead | None = None,
+    admitted: bool = False,
 ) -> RepoPrompts:
     """Bind authorized remote data to revalidated rows in the caller transaction."""
-    read = prepared or await read_repo(base, github)
+    read = prepared or await read_repo(base, github, principal, admitted=admitted)
     revalidate_repo_read(base, read)
     if (base.source.full_name, base.source.default_branch) != (
         read.full_name,
@@ -530,14 +532,17 @@ async def _list_prompts(
     """Collect a complete prompt selection under the caller's listing admission."""
     if prepared is None:
         prepared = await read_repo(
-            await load_base(session, principal, benchmark_id), github
+            await load_base(session, principal, benchmark_id),
+            github,
+            principal,
+            admitted=True,
         )
     await lock_source(session, benchmark_id)
     await lock_source_import(session, benchmark_id)
     base = await load_base(
         session, principal, benchmark_id, refresh=prepared is not None
     )
-    repo = await open_repo(session, base, github, prepared=prepared)
+    repo = await open_repo(session, base, github, principal, prepared=prepared)
     members = await listed_task_rows(session, base)
     budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
     output = InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
@@ -653,6 +658,22 @@ async def _retained_instruction(
     )
 
 
+async def _locked_base(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    writable: bool = True,
+) -> WorkspaceBase:
+    """Authorize, then pin source and import before workspace or task mutation."""
+    await load_base(session, principal, benchmark_id, writable=writable)
+    await lock_source(session, benchmark_id)
+    await lock_source_import(session, benchmark_id)
+    return await load_base(
+        session, principal, benchmark_id, writable=writable, refresh=True
+    )
+
+
 async def read_view(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> PromptViewRead:
@@ -749,7 +770,7 @@ async def save_prompt_file(
 ) -> PromptEditRead:
     """Save declared prompt bytes through task drafts or the shared workspace."""
     _check_file_size(data)
-    base = await load_base(session, principal, benchmark_id, writable=True)
+    base = await _locked_base(session, principal, benchmark_id)
     retained = await _retained_instruction(session, storage, principal, base, path)
     _require_recovery_identity(retained, recovery)
     if retained is not None:
@@ -787,7 +808,7 @@ async def save_prompt_file(
             if saved_draft_id
             else None,
         )
-    repo = await open_repo(session, base, github)
+    repo = await open_repo(session, base, github, principal, admitted=True)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
@@ -894,7 +915,7 @@ async def discard_prompt_file(
 ) -> None:
     """Return *path* to its committed content: an instruction's draft is written back
     to the committed text, and any other file's edit is dropped."""
-    base = await load_base(session, principal, benchmark_id, writable=True)
+    base = await _locked_base(session, principal, benchmark_id)
     retained = await _retained_instruction(session, storage, principal, base, path)
     _require_recovery_identity(retained, recovery)
     if retained is not None:
@@ -942,7 +963,7 @@ async def read_prompt_file(
     recovery: PromptRecoveryPrecondition | None = None,
 ) -> AsyncIterator[bytes]:
     """Read current edits or committed bytes from an authorized repository."""
-    base = await load_base(session, principal, benchmark_id)
+    base = await _locked_base(session, principal, benchmark_id, writable=False)
     retained = await _retained_instruction(session, storage, principal, base, path)
     _require_recovery_identity(retained, recovery)
     if retained is not None:
@@ -957,7 +978,7 @@ async def read_prompt_file(
             session, storage, principal, workspace, *task, missing_as_empty=True
         )
         return _once(text.encode())
-    repo = await open_repo(session, base, github)
+    repo = await open_repo(session, base, github, principal, admitted=True)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
@@ -1110,13 +1131,18 @@ async def build_overlays(
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
     when no skill file is edited, and a repository with no skills has neither."""
-    base = await load_base(session, principal, benchmark_id, writable=True)
+    # Refinement callers retain source/import locks from prompt_snapshot.
+    base = (
+        await load_base(session, principal, benchmark_id, writable=True, refresh=True)
+        if preserve_transaction
+        else await _locked_base(session, principal, benchmark_id)
+    )
     workspace = None
     if preserve_transaction:
         workspace = await synchronize_workspace(
             session, storage, principal, base, create=True
         )
-    repo = await open_repo(session, base, github)
+    repo = await open_repo(session, base, github, principal)
     folders = skill_files(repo.tree, repo.prompts.skills)
     if not folders:
         return PromptOverlaysRead()
@@ -1265,7 +1291,7 @@ async def edit_instructions(
 ) -> InstructionsEditRead:
     """Apply one replace or append to each selected task's instruction through its
     draft, all or none; a task it leaves as it was is reported and gets no draft."""
-    base = await load_base(session, principal, benchmark_id, writable=True)
+    base = await _locked_base(session, principal, benchmark_id)
     members = {
         task_id: folder for folder, task_id, _, _ in await task_rows(session, base)
     }
@@ -1303,7 +1329,7 @@ async def prompt_tree(
 ) -> PromptTreeRead:
     """The repository's folders and files at the imported commit, to pick from."""
     base = await load_base(session, principal, benchmark_id)
-    repo = await open_repo(session, base, github)
+    repo = await open_repo(session, base, github, principal)
     return PromptTreeRead(
         commit=base.imported.commit_sha,
         entries=[
@@ -1354,7 +1380,7 @@ async def set_picks(
     base = await load_base(
         session, principal, benchmark_id, writable=True, refresh=True
     )
-    repo = await open_repo(session, base, github, prepared=prepared)
+    repo = await open_repo(session, base, github, principal, prepared=prepared)
     chosen = _checked_picks(repo.tree, picks)
     members = await listed_task_rows(session, base)
     budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
@@ -1461,8 +1487,8 @@ async def push_pull_request(
 ) -> PromptPullRequestRead:
     """Commit the edits as the owner and open the pull request, or add to the open one;
     the user token for *code* is revoked before this returns (okf prompt-workspaces)."""
-    base = await load_base(session, principal, benchmark_id, writable=True)
-    repo = await open_repo(session, base, github)
+    base = await _locked_base(session, principal, benchmark_id)
+    repo = await open_repo(session, base, github, principal)
     workspace = await synchronize_workspace(session, storage, principal, base)
     edits = await _edited_files(session, workspace)
     drafts = await workspace_drafts(session, workspace)

@@ -3,7 +3,7 @@
   at: "2026-10-20T22:58:43Z"
   kind: reread
   status: pass
-  method: "Read declaration read_file verification and workspace error translation against the configuration integrity wording. Added a real imported-task API test corrupting same-size bytes in the local CAS, asserting409 with no partial tasks, then restoring bytes and identical task projection. Existing behavior already passes; no runtime change or fabricated red. Other flows were not reread."
+  method: "Read declaration read_file verification and workspace error translation against the configuration integrity wording. Added a real imported-task API test corrupting same-size bytes in the local CAS, asserting 409 with no partial tasks, then restoring bytes and identical task projection. Existing behavior already passes; no runtime change or fabricated red. Other flows were not reread."
   details: "Cover actual task.toml content-address corruption through the prompt listing API."
 - note: "okf/architectures/task-qa.md"
   by: "codex/task-qa-stack-01-configuration-integrity"

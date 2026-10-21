@@ -3,7 +3,7 @@
   at: "2026-10-21T00:49:30Z"
   kind: reread
   status: pass
-  method: "Scoped reread of extracted retained lookup/identity guard and read/save/discard, unchanged shared instruction helpers, locked-workspace delegate, unchanged admission decorator and actual-writer cancellation test patch against the added ownership paragraph. Seven moved helpers/DTO have identical AST; lookup receives the same locked workspace from the orchestrator. Same45focused recovery/admission cases pass before and after. Routes, schemas, unrelated workspace/QA flows and browser/provider execution were not reverified; no behavioral bug or artificial red claimed."
+  method: "Scoped reread of extracted retained lookup/identity guard and read/save/discard, unchanged shared instruction helpers, locked-workspace delegate, unchanged admission decorator and actual-writer cancellation test patch against the added ownership paragraph. Seven moved helpers/DTO have identical AST; lookup receives the same locked workspace from the orchestrator. The same 45 focused recovery/admission cases pass before and after. Routes, schemas, unrelated workspace/QA flows and browser/provider execution were not reverified; no behavioral bug or artificial red claimed."
   details: "Separate instruction recovery from workspace orchestration without callbacks, reverse imports, new transaction ownership or changed file contracts."
 - note: "okf/architectures/task-qa.md"
   by: "codex/task-qa-stack-01-instruction-recovery"

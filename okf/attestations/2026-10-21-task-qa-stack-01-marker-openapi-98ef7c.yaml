@@ -3,40 +3,40 @@
   at: "2026-10-21T01:43:29Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read the complete10line generated OpenAPI delta: only instruction_recovery:boolean defaultfalse in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
+  method: "Dependency-only: Read the complete 10-line generated OpenAPI delta: only instruction_recovery:boolean default false in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
   details: "Generated-schema dependency-only record; no claim in these notes changed. No aggregate manifest cap or performance claim."
 - note: "okf/architectures/run-submission.md"
   by: "codex/task-qa-stack-01-marker-openapi"
   at: "2026-10-21T01:43:29Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read the complete10line generated OpenAPI delta: only instruction_recovery:boolean defaultfalse in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
+  method: "Dependency-only: Read the complete 10-line generated OpenAPI delta: only instruction_recovery:boolean default false in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
   details: "Generated-schema dependency-only record; no claim in these notes changed. No aggregate manifest cap or performance claim."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "codex/task-qa-stack-01-marker-openapi"
   at: "2026-10-21T01:43:29Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read the complete10line generated OpenAPI delta: only instruction_recovery:boolean defaultfalse in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
+  method: "Dependency-only: Read the complete 10-line generated OpenAPI delta: only instruction_recovery:boolean default false in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
   details: "Generated-schema dependency-only record; no claim in these notes changed. No aggregate manifest cap or performance claim."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "codex/task-qa-stack-01-marker-openapi"
   at: "2026-10-21T01:43:29Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read the complete10line generated OpenAPI delta: only instruction_recovery:boolean defaultfalse in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
+  method: "Dependency-only: Read the complete 10-line generated OpenAPI delta: only instruction_recovery:boolean default false in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
   details: "Generated-schema dependency-only record; no claim in these notes changed. No aggregate manifest cap or performance claim."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "codex/task-qa-stack-01-marker-openapi"
   at: "2026-10-21T01:43:29Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read the complete10line generated OpenAPI delta: only instruction_recovery:boolean defaultfalse in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
+  method: "Dependency-only: Read the complete 10-line generated OpenAPI delta: only instruction_recovery:boolean default false in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
   details: "Generated-schema dependency-only record; no claim in these notes changed. No aggregate manifest cap or performance claim."
 - note: "okf/schemas/agent-roster.md"
   by: "codex/task-qa-stack-01-marker-openapi"
   at: "2026-10-21T01:43:29Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read the complete10line generated OpenAPI delta: only instruction_recovery:boolean defaultfalse in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
+  method: "Dependency-only: Read the complete 10-line generated OpenAPI delta: only instruction_recovery:boolean default false in PromptFileRead and PromptInstructionRecoveryRead. Searched these six mapped notes for instruction_recovery, instructionRecovery and both exact response model names; no matches. Their other contracts and implementation paths were not reread or tested. Runtime and primary prompt-workspaces marker contract were handled in c731bf8d1; no route or other schema delta here."
   details: "Generated-schema dependency-only record; no claim in these notes changed. No aggregate manifest cap or performance claim."

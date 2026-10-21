@@ -791,7 +791,9 @@ async def read_cited_source(
 
 # Refinement routes share conversation authorization; orchestration lives in services.
 # CLAUDE.md's size guideline concerns PRs; splitting adds no contract boundary.
-@router.get("/sessions/{session_id}/refinement-targets")
+@router.get(
+    "/sessions/{session_id}/refinement-targets", responses=_PROMPT_ADMISSION_RESPONSES
+)
 async def refinement_targets(
     session_id: UUID,
     principal: CurrentUser,
@@ -955,7 +957,9 @@ async def refresh_refinements(
     return records
 
 
-@router.post("/sessions/{session_id}/refinements")
+@router.post(
+    "/sessions/{session_id}/refinements", responses=_PROMPT_ADMISSION_RESPONSES
+)
 async def prepare_refinement(
     session_id: UUID,
     body: RefinementCreate,
@@ -1054,7 +1058,10 @@ async def refinement_experiment(
     return {"proposal_id": str(proposal.proposal_id), "spec": proposal.experiment}
 
 
-@router.post("/sessions/{session_id}/refinements/{refinement_id}/decision")
+@router.post(
+    "/sessions/{session_id}/refinements/{refinement_id}/decision",
+    responses=_PROMPT_ADMISSION_RESPONSES,
+)
 async def refinement_decision(
     session_id: UUID,
     refinement_id: UUID,

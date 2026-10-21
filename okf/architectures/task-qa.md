@@ -527,6 +527,8 @@ compatibility does not grant QA selection or proposal permission. Repository
 discovery shares the bounded Prompts listing and its explicit 404/409/429 failures.
 Session creation/selection, prompt listing, proposal approval/comparison preparation
 and runtime prompt tools declare 429 in OpenAPI; busy replies retain `Retry-After: 30`.
+Benchmark refinement targets, preparation and reviewed draft application use that
+same repository admission and declare its retryable 429 response.
 The separate instruction-array JSON output allowance also applies to My Tasks and
 ordinary collection discovery. Repository discovery refuses with 409 while Prompts
 reports a retained rebase conflict; recover the old edits before selecting current

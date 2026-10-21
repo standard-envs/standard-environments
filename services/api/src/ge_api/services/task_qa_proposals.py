@@ -511,7 +511,7 @@ async def prepare_experiment(
     )
     diffs = await comparison_diffs(db, storage, drafts)
     base = await workspace.load_base(db, principal, benchmark_id)
-    repo = await workspace.open_repo(db, base, github)
+    repo = await workspace.open_repo(db, base, github, principal)
     entries = {entry.path: entry for entry in repo.tree}
     for skill in listing.skills:
         for file in skill.files:

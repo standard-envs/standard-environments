@@ -169,9 +169,17 @@ async def fetch_repo_read(
         return await _fetch_repo_read(prepared, github)
 
 
-async def read_repo(base: WorkspaceBase, github: GithubApp) -> RepoRead:
-    """Read the imported repository under its owner's access."""
-    return await _fetch_repo_read(_repo_read_input(base, base.source.owner_id), github)
+async def read_repo(
+    base: WorkspaceBase,
+    github: GithubApp,
+    principal: Principal,
+    *,
+    admitted: bool = False,
+) -> RepoRead:
+    """Read the owner's repository under the caller's shared discovery admission."""
+    return await fetch_repo_read(
+        _repo_read_input(base, principal.user_id), github, admitted=admitted
+    )
 
 
 async def _fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRead:

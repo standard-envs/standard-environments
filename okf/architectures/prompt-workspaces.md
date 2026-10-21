@@ -56,6 +56,9 @@ covers:
   - "services/api/tests/test_prompt_workspaces_api.py"
   - "services/api/tests/test_prompt_instruction_saves_api.py"
   - "services/api/tests/test_prompt_discovery.py"
+  - "services/api/tests/test_prompt_file_import_race.py"
+  - "services/api/tests/test_prompt_repo_admission.py"
+  - "services/api/tests/test_prompt_repo_admission_routes.py"
   - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
   - "web/src/components/prompts-workspace-recovery.tsx"
@@ -111,6 +114,12 @@ Prompt listings and file preparation share admission of at most two requests per
 user and four per API process; excess concurrent work returns
 429 with `Retry-After: 30`. Admission is process-local; additional API processes
 would each enforce their own limits. Busy admission refuses before GitHub or manifest reads.
+Every repository discovery entrance uses this registry, including tree reads,
+refinement targets and snapshots, overlay construction and publication. Admission
+counts the authenticated caller; GitHub access still uses the source owner.
+Already admitted listing and file preparation pass their held slot explicitly.
+Tree, overlay, publication, refinement-target, refinement-preparation and
+refinement-decision routes document the same retryable 429 outcome.
 Read, save and discard hold admission through declaration, recovery and file
 preparation, including draining owned work after cancellation. Canceled writes drain
 before the router rolls back; preparation never commits. Returned file streams keep
@@ -209,6 +218,13 @@ between phases. Shared helpers never commit caller-owned writes.
 Prompts listing holds source-row then benchmark-link locks before refreshing its
 base and members through migration; resetting picks uses the same fence and refuses
 a stale workspace until listing synchronization and any retained recovery finish.
+File read/save/discard, bulk instruction edits, ordinary overlay snapshots and
+publication authorize first, then take the source advisory, source-row and
+benchmark-link locks before refreshing the base and locking the workspace.
+Import completion cannot remove a folder between declaration and an acknowledged
+mutation; unrelated saved draft links and revisions remain unchanged.
+Refinement overlay builds reuse their caller's snapshot locks. Ordinary overlay
+builds retain their existing commit before archive streaming.
 An open ordinary editor whose path is no longer available keeps its text read-only
 and copyable, disables Save, and offers local Discard without a file mutation.
 Only retained instruction paths remain writable through unlisted recovery; ordinary

@@ -266,7 +266,7 @@ async def discard_file(
 @router.post(
     "/{benchmark_id}/prompts/overlays",
     response_model=PromptOverlaysRead,
-    responses=_ERRORS,
+    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
     summary="Build the skill overlays of the committed and the edited prompts",
 )
 async def post_overlays(
@@ -324,7 +324,7 @@ async def post_instructions(
 @router.get(
     "/{benchmark_id}/prompts/tree",
     response_model=PromptTreeRead,
-    responses=_ERRORS,
+    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
     summary="The repository's folders and files at the imported commit",
 )
 async def read_tree(
@@ -425,7 +425,11 @@ async def start_pull_request(
 @router.post(
     "/{benchmark_id}/prompts/pull-request",
     response_model=PromptPullRequestRead,
-    responses={**_ERRORS, 403: {"description": "The sign-in is not this caller's"}},
+    responses={
+        **_ERRORS,
+        403: {"description": "The sign-in is not this caller's"},
+        429: {"description": "Prompt listing is busy; retry shortly"},
+    },
     summary="Commit the edits as the owner and open or update the pull request",
 )
 async def post_pull_request(

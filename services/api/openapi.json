@@ -30990,6 +30990,9 @@
           "422": {
             "description": "The path or change is not one the workspace can take"
           },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
+          },
           "502": {
             "description": "GitHub did not answer"
           }
@@ -31145,6 +31148,9 @@
           "422": {
             "description": "The path or change is not one the workspace can take"
           },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
+          },
           "502": {
             "description": "GitHub did not answer"
           }
@@ -31254,6 +31260,9 @@
           },
           "422": {
             "description": "The path or change is not one the workspace can take"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           },
           "502": {
             "description": "GitHub did not answer"
@@ -42170,6 +42179,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Refinement Targets",
@@ -42306,6 +42318,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Prepare Refinement",
@@ -42454,6 +42469,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Prompt listing is busy; retry shortly"
           }
         },
         "summary": "Refinement Decision",

@@ -837,7 +837,7 @@ async def test_open_repo_flushes_authorized_rename_without_committing_caller(
 
     sa.event.listen(session.sync_session, "after_commit", record_commit)
     try:
-        await workspace.open_repo(session, base, api_app.state.github_app)
+        await workspace.open_repo(session, base, api_app.state.github_app, principal)
         name = await session.scalar(
             sa.select(RepoSource.full_name).where(
                 RepoSource.source_id == UUID(source_id)

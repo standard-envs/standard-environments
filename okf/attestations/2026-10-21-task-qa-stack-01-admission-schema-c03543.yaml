@@ -3,47 +3,47 @@
   at: "2026-10-21T02:35:04Z"
   kind: reread
   status: pass
-  method: "Scoped reread of prompt discovery/selection/approval/comparison paragraph against complete editable_prompts/list_prompts caller graph, including runtime prompt tools. Six authenticated real repository flows saturate the existing listing registry, receive429/Retry-After30, then discover successfully after release; each failed only absent OpenAPI429 before metadata and passes after. Direct Prompts listing/picks/file schema parity and nonadmitted read-session control retained. Sevencases green12.30s; complete277path export checked, automated full-document audit proves only six429response entries differ. No admission behavior, limits, model/runtime execution, retained memory cap, broad suite or browser/provider validation."
-  details: "Declare existing prompt listing429 on six TaskQA operations using one shared router metadata mapping and map focused routing/schema coverage. Retention finding4332381691 remains pending user quota decision; no cap implemented."
+  method: "Scoped reread of prompt discovery/selection/approval/comparison paragraph against complete editable_prompts/list_prompts caller graph, including runtime prompt tools. Six authenticated real repository flows saturate the existing listing registry, receive 429 with Retry-After: 30, then discover successfully after release; each failed only absent OpenAPI 429 before metadata and passes after. Direct Prompts listing/picks/file schema parity and nonadmitted read-session control retained. Seven cases passed in 12.30 s; complete 277-path export checked, automated full-document audit proves only six 429 response entries differ. No admission behavior, limits, model/runtime execution, retained memory cap, broad suite or browser/provider validation."
+  details: "Declare existing prompt listing 429 on six Task QA operations using one shared router metadata mapping and map focused routing/schema coverage. Retention finding 4332381691 remains pending user quota decision; no cap implemented."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "codex/task-qa-stack-01-admission-schema"
   at: "2026-10-21T02:35:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read complete18line generated OpenAPI delta and audited whole document against prior JSON: exactly six TaskQA429response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and429; hits describe other upload/pool/provider policies, with no exact TaskQA route/busy-text claim. Other note contracts and implementations were not reread or tested."
+  method: "Dependency-only: Read complete 18-line generated OpenAPI delta and audited whole document against prior JSON: exactly six Task QA 429 response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and 429; hits describe other upload/pool/provider policies, with no exact Task QA route/busy-text claim. Other note contracts and implementations were not reread or tested."
   details: "Generated-schema dependency-only record; unrelated limits/status policies unchanged. No retained manifest aggregate cap or new quota."
 - note: "okf/architectures/run-submission.md"
   by: "codex/task-qa-stack-01-admission-schema"
   at: "2026-10-21T02:35:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read complete18line generated OpenAPI delta and audited whole document against prior JSON: exactly six TaskQA429response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and429; hits describe other upload/pool/provider policies, with no exact TaskQA route/busy-text claim. Other note contracts and implementations were not reread or tested."
+  method: "Dependency-only: Read complete 18-line generated OpenAPI delta and audited whole document against prior JSON: exactly six Task QA 429 response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and 429; hits describe other upload/pool/provider policies, with no exact Task QA route/busy-text claim. Other note contracts and implementations were not reread or tested."
   details: "Generated-schema dependency-only record; unrelated limits/status policies unchanged. No retained manifest aggregate cap or new quota."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "codex/task-qa-stack-01-admission-schema"
   at: "2026-10-21T02:35:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read complete18line generated OpenAPI delta and audited whole document against prior JSON: exactly six TaskQA429response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and429; hits describe other upload/pool/provider policies, with no exact TaskQA route/busy-text claim. Other note contracts and implementations were not reread or tested."
+  method: "Dependency-only: Read complete 18-line generated OpenAPI delta and audited whole document against prior JSON: exactly six Task QA 429 response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and 429; hits describe other upload/pool/provider policies, with no exact Task QA route/busy-text claim. Other note contracts and implementations were not reread or tested."
   details: "Generated-schema dependency-only record; unrelated limits/status policies unchanged. No retained manifest aggregate cap or new quota."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "codex/task-qa-stack-01-admission-schema"
   at: "2026-10-21T02:35:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read complete18line generated OpenAPI delta and audited whole document against prior JSON: exactly six TaskQA429response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and429; hits describe other upload/pool/provider policies, with no exact TaskQA route/busy-text claim. Other note contracts and implementations were not reread or tested."
+  method: "Dependency-only: Read complete 18-line generated OpenAPI delta and audited whole document against prior JSON: exactly six Task QA 429 response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and 429; hits describe other upload/pool/provider policies, with no exact Task QA route/busy-text claim. Other note contracts and implementations were not reread or tested."
   details: "Generated-schema dependency-only record; unrelated limits/status policies unchanged. No retained manifest aggregate cap or new quota."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "codex/task-qa-stack-01-admission-schema"
   at: "2026-10-21T02:35:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read complete18line generated OpenAPI delta and audited whole document against prior JSON: exactly six TaskQA429response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and429; hits describe other upload/pool/provider policies, with no exact TaskQA route/busy-text claim. Other note contracts and implementations were not reread or tested."
+  method: "Dependency-only: Read complete 18-line generated OpenAPI delta and audited whole document against prior JSON: exactly six Task QA 429 response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and 429; hits describe other upload/pool/provider policies, with no exact Task QA route/busy-text claim. Other note contracts and implementations were not reread or tested."
   details: "Generated-schema dependency-only record; unrelated limits/status policies unchanged. No retained manifest aggregate cap or new quota."
 - note: "okf/schemas/agent-roster.md"
   by: "codex/task-qa-stack-01-admission-schema"
   at: "2026-10-21T02:35:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Read complete18line generated OpenAPI delta and audited whole document against prior JSON: exactly six TaskQA429response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and429; hits describe other upload/pool/provider policies, with no exact TaskQA route/busy-text claim. Other note contracts and implementations were not reread or tested."
+  method: "Dependency-only: Read complete 18-line generated OpenAPI delta and audited whole document against prior JSON: exactly six Task QA 429 response declarations, no other changes. Searched these six mapped notes for /task-qa, exact Prompt listing busy text, Retry-After and 429; hits describe other upload/pool/provider policies, with no exact Task QA route/busy-text claim. Other note contracts and implementations were not reread or tested."
   details: "Generated-schema dependency-only record; unrelated limits/status policies unchanged. No retained manifest aggregate cap or new quota."

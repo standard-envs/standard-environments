@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read bulk membership validation, batch task visibility, the shared manifest/config transfer allowance, root-only request cache inputs against Harbor declaration and ManifestTree semantics, and the real-import performance, aggregate, authorization and tree-variant regressions. Subsequent draft authoring was checked through focused existing contracts; other workspace flows were not reread."
-  details: "Bulk preflight authorizes every selected task before storage, bounds unique manifest/config transfer, and reuses root decisions only for identical config entries and root kinds; preserve100k IDs through one UUID-array query."
+  details: "Bulk preflight authorizes every selected task before storage, bounds unique manifest/config transfer, and reuses root decisions only for identical config entries and root kinds; preserve 100k IDs through one UUID-array query."
 - note: "okf/architectures/task-qa.md"
   by: "codex/task-qa-stack-01-bulk-preflight"
   at: "2026-10-20T22:41:44Z"

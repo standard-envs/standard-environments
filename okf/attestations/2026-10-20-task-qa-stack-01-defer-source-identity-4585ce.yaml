@@ -3,11 +3,11 @@
   at: "2026-10-20T23:20:07Z"
   kind: reread
   status: pass
-  method: "Searched all01production and test callers of PromptSourceIdentity, read_prompt_source_identity and discover_prompts, then read their definitions, wrapper and normalized-picks tests. Removed only unused identity projection/query exports and tuple wrapper; listing retains admission, source locks, revalidation and existing projection. Verified normalized picks and phased source/transaction contracts; later PRs were not consulted or edited."
+  method: "Searched all layer 01 production and test callers of PromptSourceIdentity, read_prompt_source_identity and discover_prompts, then read their definitions, wrapper and normalized-picks tests. Removed only unused identity projection/query exports and tuple wrapper; listing retains admission, source locks, revalidation and existing projection. Verified normalized picks and phased source/transaction contracts; later PRs were not consulted or edited."
   details: "Defer unused identity APIs until an actual production caller requires them, retaining the listing alone."
 - note: "okf/architectures/task-qa.md"
   by: "codex/task-qa-stack-01-defer-source-identity"
   at: "2026-10-20T23:20:07Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched the dependent QA listing/source references. No01production caller consumed the removed identity tuple/query; actual listing and authorization behavior remain. QA note and runtime were not fully reread."
+  method: "Dependency-only: searched the dependent QA listing/source references. No layer 01 production caller consumed the removed identity tuple/query; actual listing and authorization behavior remain. QA note and runtime were not fully reread."
