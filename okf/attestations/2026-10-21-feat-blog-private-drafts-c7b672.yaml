@@ -18,3 +18,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check for services/api/src/ge_api/deps.py (one path added to _READ_POSTS) and main.py (one router included). Searched the note for _READ_POSTS, routers and the read-POST list: none described. The note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-blog-private-drafts"
+  at: "2026-10-21T17:38:54Z"
+  kind: reread
+  status: pass
+  method: "Read the token-minting paragraph against services/sync_reads.py (signing_key, issue_token, token_subject) and services/signed_tokens.py; test_sync_reads.py passes unchanged, including the claim-set test. The rest of the note was not re-read."
+  details: "The minting paragraph now says the key check and HS256 mint live in services/signed_tokens.py, shared with blog-draft tokens; the enable flag, 32-byte floor, claims and five-minute lifetime are unchanged."
