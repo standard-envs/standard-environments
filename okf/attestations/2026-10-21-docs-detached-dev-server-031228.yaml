@@ -1,0 +1,7 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/detached-dev-server"
+  at: "2026-10-21T16:43:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 1 paragraph against scripts/web_dev.py (serve starts the server with start_new_session=True; stop signals that group) and the web task in mise.toml; reproduced the hang and the own-session launch and stop on port 3090 from this worktree. Sections 2 to 13 were not re-read."
+  details: "Section 1 gains the own-session launch and kill commands for a worktree web, the rule that a worktree session never restarts the main checkout's servers, and why a plain mise run web from an exiting shell hangs the server."

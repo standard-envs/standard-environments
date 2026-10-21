@@ -79,6 +79,21 @@ Leave `NEXT_PUBLIC_GE_ZERO_URL` unset to use prepared REST reads without a repli
 | ticket-152 worktree | 8010 | 3010 | one |
 | ticket-164 worktree | 8020 | 3020 | one |
 
+Start a worktree's web in its own session, so it survives the shell that launched
+it, and stop it through that session; a worktree session never stops or restarts
+the main checkout's servers:
+
+```
+PORT=3090 nohup perl -MPOSIX -e 'setsid() or die; exec @ARGV' mise run web >/dev/null 2>&1 &
+kill -TERM -<pid of that mise run web>   # stops web_dev.py, tee and the Next server
+```
+
+`scripts/web_dev.py` starts the Next server in a process group of its own, so
+killing the shell that ran a plain `mise run web` kills `web_dev.py` and the log
+`tee` but leaves the server running. Its next log write fails on the closed pipe,
+Next logs that error with a source-mapped stack, that write fails too, and the
+server sits at 100% CPU timing out every request (2026-10-21, reproduced on :3090).
+
 There is no default database: `GE_API_DATABASE_URL` must be set. Sharing the
 Cloud SQL database (shared mode) is a deliberate trade, not isolation: it is what
 makes real benchmarks, credentials, and harness registry rows available to the
