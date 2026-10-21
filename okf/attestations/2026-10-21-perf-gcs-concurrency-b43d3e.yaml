@@ -1,0 +1,91 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GCS connection pool paragraph against gcs_http.py, gcs_storage.py (_operations, _executor, _thread, close) and storage_stream.install_blocking_pool; rest of note not re-read"
+  details: "Pool and concurrent-call default 10,000; adapter executor; API/worker default executor"
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
