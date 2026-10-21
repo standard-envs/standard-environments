@@ -5,18 +5,20 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import HTTPException
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
+    AnalysisFile,
     AnalysisJob,
     AnalysisSource,
     AnalysisTarget,
@@ -41,14 +43,12 @@ from ge_api.services.task_tree import (
     TaskFile,
     TaskFileNotFound,
     TaskFileUnsupported,
-    TaskTreeEntry,
     TaskTreeError,
-    project_entries,
     read_manifest,
     read_manifest_file,
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
-from ge_core.layer_manifest import LayerEntry
+from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
 from ge_core.plugin_exec import (
     MAX_REPORT_BYTES,
     MAX_REPORT_FILES,
@@ -74,9 +74,12 @@ __all__ = [
     "AnalysisTargetMissing",
     "AnalysisTargetSpec",
     "analysis_facts",
+    "analysis_file_page",
+    "find_analysis_file",
+    "iter_analysis_files",
     "list_analyses",
     "read_analysis_file",
-    "read_analysis_tree",
+    "record_analysis_files",
     "resolve_target",
     "store_analysis",
     "target_spec",
@@ -377,6 +380,7 @@ async def store_analysis(
         place_round(row, target, revision)
     session.add(row)
     await session.flush()
+    await record_analysis_files(session, row.analysis_id, streamed.entries)
     session.add_all(
         AnalysisJob(analysis_id=row.analysis_id, job_id=job_id)
         for job_id in spec.job_ids
@@ -429,15 +433,19 @@ def may_read_analysis_metrics(analysis: Analysis, principal: Principal) -> bool:
     )
 
 
-def may_read_analysis_file(analysis: Analysis, principal: Principal, path: str) -> bool:
-    """Existing reports stay public; enriched round evidence requires ownership."""
-    narrative = path in (
+def narrative_path(path: str) -> bool:
+    """Whether every reader of an analysis sees this file: its report narrative."""
+    return path in (
         "SUMMARY.md",
         "recommendations.json",
         "results.csv",
         "ledger.tsv",
     ) or (path.startswith("sections/") and path.endswith(".md"))
-    return may_read_analysis_metrics(analysis, principal) or narrative
+
+
+def may_read_analysis_file(analysis: Analysis, principal: Principal, path: str) -> bool:
+    """Existing reports stay public; enriched round evidence requires ownership."""
+    return may_read_analysis_metrics(analysis, principal) or narrative_path(path)
 
 
 async def retained_refinement_analysis_ids(
@@ -831,7 +839,7 @@ async def list_analyses(
 
 
 async def require_comparison_metrics(
-    storage: ObjectStorage, analysis: Analysis
+    session: AsyncSession, storage: ObjectStorage, analysis: Analysis
 ) -> None:
     """Only hosted extractor reports with supported metrics can feed a comparison."""
     if analysis.agent is None:
@@ -840,13 +848,14 @@ async def require_comparison_metrics(
         )
     if analysis.status != AnalysisStatus.READY:
         return
-    entries = await read_analysis_tree(storage, analysis)
-    if "metrics.json" not in {entry.path for entry in entries}:
+    if await find_analysis_file(session, storage, analysis, "metrics.json") is None:
         raise AnalysisRefused(
             "run GE Analyze again for this source to extract comparison metrics"
         )
     try:
-        content = (await read_analysis_file(storage, analysis, "metrics.json")).content
+        content = (
+            await read_analysis_file(session, storage, analysis, "metrics.json")
+        ).content
         metrics = await asyncio.to_thread(json.loads, content)
         supported = (
             isinstance(metrics, dict)
@@ -863,11 +872,13 @@ async def require_comparison_metrics(
 
 
 async def read_recommendations(
-    storage: ObjectStorage, analysis: Analysis
+    session: AsyncSession, storage: ObjectStorage, analysis: Analysis
 ) -> dict[str, Any]:
     """Require a readable recommendation object before accepting follow-up context."""
     try:
-        document = await read_analysis_file(storage, analysis, "recommendations.json")
+        document = await read_analysis_file(
+            session, storage, analysis, "recommendations.json"
+        )
         value = await asyncio.to_thread(json.loads, document.content)
     except (TaskTreeError, ValueError, RecursionError) as exc:
         raise AnalysisRefused(
@@ -880,24 +891,130 @@ async def read_recommendations(
     return value
 
 
-async def read_analysis_tree(
-    storage: ObjectStorage, analysis: Analysis
-) -> tuple[TaskTreeEntry, ...]:
-    """The analysis's files, sorted by path; none until a launched one is filed."""
+#: Rows per INSERT: Postgres binds at most 32,767 parameters a statement, five a row.
+_FILE_ROWS_PER_INSERT = 6_000
+#: Rows a full walk holds at once (`iter_analysis_files`).
+_FILE_PAGE = 1_000
+
+
+async def record_analysis_files(
+    session: AsyncSession, analysis_id: UUID, entries: Iterable[LayerEntry]
+) -> None:
+    """Record each file entry of an analysis as a row; folders are not rows."""
+    batch: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry.directory:
+            continue
+        assert entry.digest is not None
+        batch.append(
+            {
+                "analysis_id": analysis_id,
+                "path": entry.path,
+                "digest": entry.digest,
+                "size_bytes": entry.size or 0,
+                "narrative": narrative_path(entry.path),
+            }
+        )
+        if len(batch) == _FILE_ROWS_PER_INSERT:
+            await _insert_file_rows(session, batch)
+            batch = []
+    if batch:
+        await _insert_file_rows(session, batch)
+
+
+async def _insert_file_rows(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """One batch of file rows; a row another reader already recorded is kept."""
+    await session.execute(pg_insert(AnalysisFile).values(rows).on_conflict_do_nothing())
+
+
+async def _index_once(
+    session: AsyncSession, storage: ObjectStorage, analysis: Analysis
+) -> None:
+    """Rows for a ready analysis filed before rows existed, from its manifest, once;
+    every later read finds them and decodes nothing."""
     if analysis.manifest_digest is None:
-        return ()
-    return project_entries(
-        await read_manifest(storage, analysis.manifest_digest, subject="analysis")
+        return
+    indexed = await session.scalar(
+        sa.select(sa.literal(True))
+        .where(AnalysisFile.analysis_id == analysis.analysis_id)
+        .limit(1)
     )
+    if indexed:
+        return
+    entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
+    await record_analysis_files(session, analysis.analysis_id, entries)
+
+
+async def analysis_file_page(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    analysis: Analysis,
+    *,
+    after: str | None,
+    limit: int,
+    narrative_only: bool = False,
+    offset: int = 0,
+) -> list[AnalysisFile]:
+    """Up to *limit* files of the analysis after path *after* (or past the first
+    *offset*), sorted by path; only the narrative ones when *narrative_only*."""
+    await _index_once(session, storage, analysis)
+    query = (
+        sa.select(AnalysisFile)
+        .where(AnalysisFile.analysis_id == analysis.analysis_id)
+        .order_by(AnalysisFile.path)
+        .offset(offset)
+        .limit(limit)
+    )
+    if after is not None:
+        query = query.where(AnalysisFile.path > after)
+    if narrative_only:
+        query = query.where(AnalysisFile.narrative)
+    return list(await session.scalars(query))
+
+
+async def iter_analysis_files(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    analysis: Analysis,
+    *,
+    narrative_only: bool = False,
+) -> AsyncIterator[AnalysisFile]:
+    """Every file of the analysis by path, read a page at a time."""
+    after: str | None = None
+    while True:
+        page = await analysis_file_page(
+            session,
+            storage,
+            analysis,
+            after=after,
+            limit=_FILE_PAGE,
+            narrative_only=narrative_only,
+        )
+        for row in page:
+            yield row
+        if len(page) < _FILE_PAGE:
+            return
+        after = page[-1].path
+
+
+async def find_analysis_file(
+    session: AsyncSession, storage: ObjectStorage, analysis: Analysis, path: str
+) -> AnalysisFile | None:
+    """The row of one file of the analysis, or None when it has no such file."""
+    await _index_once(session, storage, analysis)
+    return await session.get(AnalysisFile, (analysis.analysis_id, path))
 
 
 async def read_analysis_file(
-    storage: ObjectStorage, analysis: Analysis, path: str
+    session: AsyncSession, storage: ObjectStorage, analysis: Analysis, path: str
 ) -> TaskFile:
-    """One bounded UTF-8 file of the analysis."""
+    """One bounded UTF-8 file of the analysis, found by its row."""
     if analysis.manifest_digest is None:
         raise TaskFileNotFound(f"analysis {analysis.analysis_id} has no report yet")
-    entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
+    row = await find_analysis_file(session, storage, analysis, path)
+    if row is None:
+        raise TaskFileNotFound(f"analysis has no file {path}")
+    entry = LayerEntry(row.path, row.digest, row.size_bytes, mode=REGULAR_MODE)
     return await read_manifest_file(
-        storage, entries, path, subject="analysis", max_bytes=report_file_limit(path)
+        storage, (entry,), path, subject="analysis", max_bytes=report_file_limit(path)
     )

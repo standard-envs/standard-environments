@@ -843,7 +843,7 @@ async def test_summary_only_result_is_a_reviewable_no_candidate(
     from ge_api.services.analyses import read_analysis_file
 
     assert (
-        await read_analysis_file(bundle_storage, analysis, "SUMMARY.md")
+        await read_analysis_file(session, bundle_storage, analysis, "SUMMARY.md")
     ).content == text.decode()
     response = await client.post(base + "/refresh", headers=as_user(ADMIN))
     assert response.status_code == 200, response.text

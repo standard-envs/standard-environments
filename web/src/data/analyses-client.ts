@@ -4,8 +4,6 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import {
   datasetJson,
-  manifestEntryFromWire,
-  manifestEntryWireSchema,
   taskFileFromWire,
   taskFileWireSchema,
   type ManifestEntry,
@@ -122,7 +120,11 @@ const analysisDetailWireSchema = analysisWireSchema.extend({
   config_digest: z.string().nullable().optional(),
   round_number: z.number().int().positive().nullable().optional(),
   entry_file: z.string().min(1),
-  files: z.array(manifestEntryWireSchema),
+});
+
+const analysisFilesPageWireSchema = z.object({
+  files: z.array(z.object({ path: z.string().min(1), digest: z.string(), size_bytes: z.number().int().nonnegative() })),
+  next: z.string().nullable(),
 });
 
 const launchOptionsWireSchema = z.object({
@@ -198,14 +200,32 @@ export function targetQuery(target: AnalysisTarget): URLSearchParams {
   return query;
 }
 
+/** Every file of an analysis the caller may read, walked a page at a time. */
+async function fetchAnalysisFiles(analysisId: string, signal?: AbortSignal): Promise<ManifestEntry[]> {
+  const files: ManifestEntry[] = [];
+  let after: string | null = null;
+  do {
+    const query = new URLSearchParams(after === null ? {} : { after });
+    const page = analysisFilesPageWireSchema.parse(
+      await datasetJson(`/analyses/${encodeURIComponent(analysisId)}/files?${query}`, signal),
+    );
+    for (const file of page.files) {
+      files.push({ path: file.path, directory: false, sizeBytes: file.size_bytes, digest: file.digest, mode: null });
+    }
+    after = page.next;
+  } while (after !== null);
+  return files;
+}
+
 /** One analysis with every file it holds; a queued or failed one has none. */
 export async function fetchAnalysis(
   analysisId: string,
   signal?: AbortSignal,
 ): Promise<AnalysisDetail> {
-  const wire = analysisDetailWireSchema.parse(
-    await datasetJson(`/analyses/${encodeURIComponent(analysisId)}`, signal),
-  );
+  const [wire, files] = await Promise.all([
+    datasetJson(`/analyses/${encodeURIComponent(analysisId)}`, signal).then((body) => analysisDetailWireSchema.parse(body)),
+    fetchAnalysisFiles(analysisId, signal),
+  ]);
   return {
     ...analysisFromWire(wire),
     datasetId: wire.dataset_id ?? null,
@@ -213,7 +233,7 @@ export async function fetchAnalysis(
     configDigest: wire.config_digest ?? null,
     roundNumber: wire.round_number ?? null,
     entryFile: wire.entry_file,
-    files: wire.files.map(manifestEntryFromWire),
+    files,
   };
 }
 

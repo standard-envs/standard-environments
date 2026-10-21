@@ -28,12 +28,13 @@ from ge_api.deps import (
 from ge_api.plugin_run_files import PluginRunFiles
 from ge_api.schemas import (
     AnalysisDetailRead,
+    AnalysisFileRead,
+    AnalysisFilesPage,
     AnalysisRead,
     DeletionConfirm,
     PluginLaunchOptionsRead,
     PluginRunLaunch,
     TaskFileRead,
-    TaskTreeEntryRead,
 )
 from ge_api.services.analyses import (
     ENTRY_FILE,
@@ -44,10 +45,11 @@ from ge_api.services.analyses import (
     AnalysisTargetMissing,
     AnalysisTargetSpec,
     analysis_facts,
+    analysis_file_page,
     list_analyses,
     may_read_analysis_file,
+    may_read_analysis_metrics,
     read_analysis_file,
-    read_analysis_tree,
     resolve_target,
     store_analysis,
     target_spec,
@@ -471,17 +473,8 @@ async def _analysis(
 async def read_analysis(
     principal: CurrentUser, session: DbSession, storage: Storage, analysis_id: UUID
 ) -> AnalysisDetailRead:
-    """The analysis, its target's benchmark and every file it holds."""
+    """The analysis and its target's benchmark; its files page at /files."""
     row, facts = await _analysis(session, analysis_id, principal)
-    try:
-        entries = await read_analysis_tree(storage, row)
-    except TaskTreeUnavailable as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    entries = tuple(
-        entry for entry in entries if may_read_analysis_file(row, principal, entry.path)
-    )
     read = analysis_read(row, await _author(session, row), facts)
     context = (
         await session.get(Analysis, row.baseline_analysis_id)
@@ -511,7 +504,46 @@ async def read_analysis(
         config_digest=found_round.config_digest if found_round else None,
         round_number=found_round.round_number if found_round else None,
         entry_file=ENTRY_FILE,
-        files=[TaskTreeEntryRead.model_validate(entry) for entry in entries],
+    )
+
+
+@router.get(
+    "/{analysis_id}/files",
+    response_model=AnalysisFilesPage,
+    summary="A page of an analysis's files by path",
+)
+@legacy_router.get(
+    "/{analysis_id}/files",
+    response_model=AnalysisFilesPage,
+    name="list_round_analysis_files",
+    summary="A page of an analysis's files (first name of /analyses/{id}/files)",
+)
+async def list_analysis_files(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    analysis_id: UUID,
+    after: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+) -> AnalysisFilesPage:
+    """Files after path *after*, read from rows; evidence only for its readers."""
+    row, _ = await _analysis(session, analysis_id, principal)
+    try:
+        page = await analysis_file_page(
+            session,
+            storage,
+            row,
+            after=after,
+            limit=limit + 1,
+            narrative_only=not may_read_analysis_metrics(row, principal),
+        )
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    return AnalysisFilesPage(
+        files=[AnalysisFileRead.model_validate(found) for found in page[:limit]],
+        next=page[limit - 1].path if len(page) > limit else None,
     )
 
 
@@ -641,7 +673,7 @@ async def read_analysis_content(
             status_code=status.HTTP_404_NOT_FOUND, detail="no analysis file"
         )
     try:
-        found = await read_analysis_file(storage, row, path)
+        found = await read_analysis_file(session, storage, row, path)
     except TaskFileNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

@@ -44,7 +44,7 @@ from ge_api.services.upload_secrets import check_written_files
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.bundle import skill_reference_parts
 from ge_core.github_app import GithubApp
-from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -558,7 +558,11 @@ async def _collect_refinement_evidence(
     """Collect authorized executions, their identities and the complete baseline."""
     from ge_api.analysis_targets import AnalysisTarget
     from ge_api.plugin_inputs import record_inputs
-    from ge_api.services.analyses import AnalysisTargetSpec, may_read_analysis_file
+    from ge_api.services.analyses import (
+        AnalysisTargetSpec,
+        iter_analysis_files,
+        may_read_analysis_metrics,
+    )
 
     storage = reads.services.storage
     context = row.context
@@ -588,11 +592,20 @@ async def _collect_refinement_evidence(
     for analysis_id in context.get("analysis_ids", []):
         analysis = await db.get(Analysis, UUID(analysis_id))
         assert analysis and analysis.manifest_digest
-        entries.extend(
-            replace(e, path=f"reports/{analysis_id}/{e.path}")
-            for e in await read_manifest(storage, analysis.manifest_digest)
-            if not e.directory and may_read_analysis_file(analysis, principal, e.path)
-        )
+        async for found in iter_analysis_files(
+            db,
+            storage,
+            analysis,
+            narrative_only=not may_read_analysis_metrics(analysis, principal),
+        ):
+            entries.append(
+                LayerEntry(
+                    f"reports/{analysis_id}/{found.path}",
+                    found.digest,
+                    found.size_bytes,
+                    mode=REGULAR_MODE,
+                )
+            )
         analyses.append(analysis)
         executed = (
             await load_skill_overlay(db, principal, analysis.skill_overlay_id)
@@ -788,7 +801,7 @@ async def collect_candidate(
     db: AsyncSession, storage: ObjectStorage, principal: Principal, row: SkillRefinement
 ) -> SkillRefinement:
     """Validate a proposal against retained inputs before exposing its revision."""
-    from ge_api.services.analyses import read_analysis_file
+    from ge_api.services.analyses import find_analysis_file, read_analysis_file
 
     if (
         row.candidate_overlay_id
@@ -807,9 +820,8 @@ async def collect_candidate(
     packet = await read_packet(storage, row.packet_digest)
     if not analysis.manifest_digest:
         raise TaskTreeUnavailable("Completed refinement has no retained report")
-    report = await read_manifest(storage, analysis.manifest_digest)
-    if not any(entry.path == "candidate.json" for entry in report):
-        summary = await read_analysis_file(storage, analysis, "SUMMARY.md")
+    if await find_analysis_file(db, storage, analysis, "candidate.json") is None:
+        summary = await read_analysis_file(db, storage, analysis, "SUMMARY.md")
         if not summary.content.strip():
             raise ValueError("A refinement needs a nonempty summary")
         row.status = "no_candidate"
@@ -823,7 +835,7 @@ async def collect_candidate(
             },
         ]
         return row
-    document = await read_analysis_file(storage, analysis, "candidate.json")
+    document = await read_analysis_file(db, storage, analysis, "candidate.json")
     candidate = Candidate.model_validate_json(document.content)
     validate_candidate(packet, candidate)
     baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
