@@ -2093,7 +2093,7 @@ existing store, and live playback keeps the existing stream. See
 
 An analysis's report files stay in shared CAS under its `manifest_digest`; since
 2026-10-21 Cloud SQL also holds one `analysis_files` row per file (path, digest, size,
-whether every reader sees it), written in the transaction that files or uploads the
+mode, whether every reader sees it), written in the transaction that files or uploads the
 analysis. Every reader pages those rows and opens a file by its row's digest, so no read
 decodes the manifest; an older analysis is indexed from its manifest once, on first read.
 The rows cascade with the analysis, and the manifest stays the root the content sweep walks.

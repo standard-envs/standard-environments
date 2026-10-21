@@ -90,3 +90,10 @@
   status: pass
   method: "Read the changed sentence against analysis-files-hooks.ts (non-empty replica walk only)."
   details: "An empty replica walk falls back to REST."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T12:50:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against AnalysisFile (mode column) and record_analysis_files/read_analysis_file."
+  details: "Rows keep the manifest mode; a file reads back with it."

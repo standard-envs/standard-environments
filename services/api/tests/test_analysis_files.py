@@ -33,8 +33,27 @@ async def _rows(session, analysis_id) -> dict[str, bool]:  # noqa: ANN001
     return dict(found.tuples().all())
 
 
-async def _upload(client, session, tmp_path: Path) -> str:  # noqa: ANN001
-    """An uploaded report holding narrative and evidence files; its analysis id."""
+def _tar(root: Path, executable: str) -> bytes:
+    """A tar.gz of *root* with *executable* at 0755 (`archive_dir` writes all 0644)."""
+    import gzip
+    import io
+    import tarfile
+
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for path in sorted(p for p in root.rglob("*") if p.is_file()):
+            info = tar.gettarinfo(str(path), arcname=path.relative_to(root).as_posix())
+            info.mode = 0o755 if info.name == executable else 0o644
+            with path.open("rb") as body:
+                tar.addfile(info, body)
+    return gzip.compress(raw.getvalue())
+
+
+async def _upload(  # noqa: ANN001
+    client, session, tmp_path: Path, executable: str | None = None
+) -> str:
+    """An uploaded report holding narrative and evidence files, one of them made
+    executable when named; its analysis id."""
     from ge_api.services.bundles import archive_dir
 
     job_id = (await _job(session, OWNER)).job_id
@@ -46,7 +65,7 @@ async def _upload(client, session, tmp_path: Path) -> str:  # noqa: ANN001
         (root / "sections" / "g" / f"{name}.md").write_text(f"# {name}\n")
     response = await client.post(
         f"/analyses?job_id={job_id}&producer=p",
-        content=archive_dir(root),
+        content=archive_dir(root) if executable is None else _tar(root, executable),
         headers={**as_user(OWNER), **GZIP},
     )
     assert response.status_code == 201, response.text
@@ -293,6 +312,19 @@ async def test_an_unreadable_legacy_manifest_drops_only_its_own_grant(
 
     assert response.status_code == 200, response.text
     assert {r["id"] for r in response.json()["allowed"]} == {str(kept.analysis_id)}
+
+
+async def test_a_file_reads_back_with_the_mode_its_manifest_recorded(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Review (#1141): rows dropped the mode, so an executable read back as 0644."""
+    analysis_id = await _upload(client, session, tmp_path, executable="SUMMARY.md")
+    url = f"/analyses/{analysis_id}/files/content?path="
+
+    run = await client.get(f"{url}SUMMARY.md", headers=as_user(OWNER))
+    plain = await client.get(f"{url}sections/g/a.md", headers=as_user(OWNER))
+
+    assert (run.json()["mode"], plain.json()["mode"]) == ("0755", "0644")
 
 
 @pytest.mark.parametrize(

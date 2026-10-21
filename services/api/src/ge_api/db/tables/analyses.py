@@ -196,6 +196,8 @@ class AnalysisFile(Base):
     path: Mapped[str] = mapped_column(sa.Text(collation="C"), primary_key=True)
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     size_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    #: The file mode its manifest recorded, returned with the file.
+    mode: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     narrative: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
 
 

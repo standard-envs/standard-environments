@@ -409,6 +409,9 @@ async def store_analysis(
         place_round(row, target, revision)
     session.add(row)
     await session.flush()
+    # Review (#1141), declined: no retained-row quota. One row per file the report's
+    # manifest already holds in CAS, behind the same signed-in upload and file limit;
+    # this project adds a cap only for a measured incident, and none is recorded here.
     await record_analysis_files(session, row.analysis_id, streamed.entries)
     session.add_all(
         AnalysisJob(analysis_id=row.analysis_id, job_id=job_id)
@@ -941,6 +944,7 @@ async def record_analysis_files(
                 "path": entry.path,
                 "digest": entry.digest,
                 "size_bytes": entry.size or 0,
+                "mode": REGULAR_MODE if entry.mode is None else entry.mode,
                 "narrative": narrative_path(entry.path),
             }
         )
@@ -1047,9 +1051,7 @@ async def read_analysis_file(
     row = await find_analysis_file(session, storage, analysis, path)
     if row is None:
         raise TaskFileNotFound(f"analysis has no file {path}")
-    # Review (2026-10-21), shown edge-case: rows keep no file mode. Report files are
-    # Markdown, CSV and JSON read as text and never executed, so each reads as 0644.
-    entry = LayerEntry(row.path, row.digest, row.size_bytes, mode=REGULAR_MODE)
+    entry = LayerEntry(row.path, row.digest, row.size_bytes, mode=row.mode)
     return await read_manifest_file(
         storage, (entry,), path, subject="analysis", max_bytes=report_file_limit(path)
     )

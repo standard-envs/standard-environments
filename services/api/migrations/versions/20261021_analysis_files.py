@@ -17,6 +17,7 @@ def upgrade() -> None:
         sa.Column("path", sa.Text(collation="C"), nullable=False),
         sa.Column("digest", sa.Text(), nullable=False),
         sa.Column("size_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("mode", sa.Integer(), nullable=False),
         sa.Column("narrative", sa.Boolean(), nullable=False),
         sa.CheckConstraint("char_length(path) > 0", name="path_present"),
         sa.CheckConstraint("size_bytes >= 0", name="size_nonnegative"),
