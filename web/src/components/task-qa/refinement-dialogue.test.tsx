@@ -294,3 +294,34 @@ it("uses the latest refinement objective while retaining newer ordinary dialogue
     expect.objectContaining({ objective: "Keep evidence-backed coverage findings" })));
   expect(row.turns).toEqual(savedTurns);
 });
+
+/** A new composer draft takes precedence over a saved refinement objective. */
+it("prepares the current composer draft when a different refinement objective is saved", async () => {
+  const savedObjective = "Keep evidence-backed coverage findings";
+  const draftObjective = "Clarify the example without changing its scope";
+  row = { ...row, turns: [{ ...row.turns[0], turn_id: "saved-refinement", message: savedObjective,
+    answer: "I will preserve the examples.", status: "completed",
+    context: { ...row.context, intent: "refine" } }] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await screen.findByText("Skills from Prompts · 1 enabled");
+  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), draftObjective);
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+
+  await user.click(prepare);
+
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective: draftObjective })));
+  expect(row.turns[0].message).toBe(savedObjective);
+});

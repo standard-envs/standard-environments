@@ -198,8 +198,9 @@ dark, and links, errors, placeholders and keyboard focus use contrasting paper c
 The single composer selects Ask a question or Refine skills without clearing its text.
 Refine skills opens the selector rail and skill-file controls. Send continues the
 conversation with a refinement intent; Prepare proposal separately freezes the draft
-objective and saved discussion. Completed, failed and interrupted refinement turns
-can supply the latest objective after Send clears the composer. Ordinary questions
+objective and saved discussion. Nonempty composer text takes precedence over the saved
+refinement objective; completed, failed and interrupted refinement turns supply that
+fallback after Send clears the composer. Ordinary questions
 remain background discussion and do not replace that objective; without a saved
 refinement message, preparation requires an explicit objective. Objectives over 16,000
 characters disable Prepare with guidance to enter a concise objective; the saved

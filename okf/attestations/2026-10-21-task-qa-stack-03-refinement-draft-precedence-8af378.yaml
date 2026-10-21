@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-03"
+  at: "2026-10-21T12:13:35Z"
+  kind: reread
+  status: pass
+  method: "Read Conversation and evidence and Skill refinement sections against conversation.tsx and the draft precedence regression; did not reread unrelated Task QA concepts."
+  details: "Clarifies composer draft precedence over saved refinement fallback and adds a direct regression."
