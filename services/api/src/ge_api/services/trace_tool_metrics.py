@@ -4,6 +4,8 @@ import re
 from collections import Counter
 from typing import Any
 
+from ge_core.claude_code_projection import MISSING_RESULT_KEY
+
 MAX_TOOL_KEY_BYTES = 256
 MAX_TOOL_MAP_ENTRIES = 1024
 
@@ -339,6 +341,7 @@ def shell_class(line: str) -> str | None:
 IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
     ("claude-code", "Skill"): ("skills", "skill"),
     ("antigravity-cli", "call_mcp_tool"): ("mcp_servers", "ServerName"),
+    ("grok-build", "use_tool"): ("mcp_servers", "tool_name"),
 }
 #: Per harness, how a direct MCP tool's name carries its server.
 MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
@@ -413,8 +416,15 @@ def invocations(
         row = IDENTITY_ARGUMENTS.get((harness or "", name))
         if row is not None:
             value = args.get(row[1])
-            if isinstance(value, str) and value:
-                count_key(found[row[0]], label_key(value))
+            if not isinstance(value, str) or not value:
+                continue
+            # A dispatched tool name (Grok's use_tool) carries its server as a
+            # direct MCP name would; one that does not is the harness's own tool.
+            if row[0] == "mcp_servers" and pattern is not None:
+                if not (named := pattern.match(value)):
+                    continue
+                value = named[1]
+            count_key(found[row[0]], label_key(value))
         elif pattern is not None and (match := pattern.match(name)):
             count_key(found["mcp_servers"], label_key(match[1]))
     for _tool, line in _entries(calls):
@@ -437,6 +447,8 @@ def tool_errors(
     for result in results:
         raw_extra = result.get("extra")
         extra = raw_extra if isinstance(raw_extra, dict) else {}
+        if extra.get(MISSING_RESULT_KEY) is True:
+            continue
         if field in extra or unflagged_succeeds:
             recorded += 1
         value = extra.get(field)

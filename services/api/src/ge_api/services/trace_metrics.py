@@ -43,7 +43,11 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
     trial_traces_visible_to,
 )
-from ge_core.harbor.trajectory_metrics import metric_number, metric_sum
+from ge_core.harbor.trajectory_metrics import (
+    WRITE_TOTAL_KEYS,
+    metric_number,
+    metric_sum,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
@@ -64,6 +68,12 @@ STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("cache_write_input_tokens",),
         ("cache_write_tokens",),
     ),
+}
+#: The same counts as sealed trajectory totals in `final_metrics.extra` (Grok Build,
+#: mini-swe-agent); a sealed total wins over the sum of turns.
+FINAL_TOKEN_EXTRAS: dict[str, tuple[str, ...]] = {
+    "reasoning_tokens": ("total_reasoning_tokens",),
+    "cache_write_tokens": WRITE_TOTAL_KEYS,
 }
 #: Trials re-read at once by the worker's start-up refresh: the backfill CLI's default,
 #: which took the full 3,280-trial backlog in one pass on 2026-10-17.
@@ -288,7 +298,21 @@ def compact_trajectory(
         result["metrics"]["tool_errors"] = measurement(
             errors[0], "ATIF observation result extra", errors[1], len(results)
         )
+    sealed = mapping(mapping(document.get("final_metrics")).get("extra"))
     for key in STEP_TOKEN_EXTRAS:
+        total = next(
+            (
+                n
+                for name in FINAL_TOKEN_EXTRAS[key]
+                if (n := metric_number(sealed.get(name), count=True)) is not None
+            ),
+            None,
+        )
+        if total is not None:
+            result["metrics"][key] = measurement(
+                total, "ATIF final_metrics.extra", eligible, eligible
+            )
+            continue
         counts = [n for s in agents if (n := step_token_extra(s, key)) is not None]
         if counts:
             result["metrics"][key] = measurement(

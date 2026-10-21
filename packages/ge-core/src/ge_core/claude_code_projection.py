@@ -16,6 +16,8 @@ from ge_core.codex_projection import (
 logger = logging.getLogger(__name__)
 
 _FALLBACK_RESULT = "[no output recorded]"
+#: Marks a placeholder result for a call whose tool_result never arrived.
+MISSING_RESULT_KEY = "tool_result_missing"
 _ERROR_NOTE = "[error] tool reported failure"
 #: `tool_use_result` keys Harbor folds into the result text; the rest is metadata.
 _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")
@@ -215,6 +217,13 @@ class IncrementalClaudeCodeProjector:
         if isinstance(block.get("is_error"), bool):
             self.pending_tool_errors[call_id] = block["is_error"]
 
+    def _result_extra(self, call_id: str) -> dict[str, Any]:
+        """Harbor's error flag for a received result; a placeholder is marked."""
+        if call_id not in self.pending_tool_results:
+            return {"extra": {MISSING_RESULT_KEY: True}}
+        flag = self.pending_tool_errors.get(call_id)
+        return {} if flag is None else {"extra": {"tool_result_is_error": flag}}
+
     def _consume_result(self, event: dict[str, Any]) -> None:
         usage = event.get("usage")
         if isinstance(usage, dict):
@@ -244,13 +253,7 @@ class IncrementalClaudeCodeProjector:
                     "content": self.pending_tool_results.get(
                         call["tool_call_id"], _FALLBACK_RESULT
                     ),
-                    # Harbor's converter field, so tool-error counts read it alike.
-                    **(
-                        {"extra": {"tool_result_is_error": flag}}
-                        if (flag := self.pending_tool_errors.get(call["tool_call_id"]))
-                        is not None
-                        else {}
-                    ),
+                    **self._result_extra(call["tool_call_id"]),
                 }
                 for call in self.pending_tool_calls
             ]

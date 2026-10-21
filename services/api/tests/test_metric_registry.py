@@ -941,3 +941,89 @@ def test_a_failed_tool_in_a_projected_claude_code_transcript_is_a_tool_error():
         },
     )
     assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("agent", "extra", "reasoning", "cache_write"),
+    [
+        (
+            "grok-build",
+            {
+                "total_cache_creation_input_tokens": 0,
+                "total_cache_read_input_tokens": 36032,
+                "total_reasoning_tokens": 136,
+            },
+            136,
+            0,
+        ),
+        ("mini-swe-agent", {"total_reasoning_tokens": 724}, 724, None),
+    ],
+)
+def test_sealed_final_totals_give_reasoning_and_cache_write_tokens(
+    agent, extra, reasoning, cache_write
+):
+    """Grok Build and mini-swe-agent seal these only in `final_metrics.extra`
+    (okf/research/harness-enablement-evidence)."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": agent},
+            "steps": [
+                {"step_id": 1, "source": "agent", "metrics": {"prompt_tokens": 1}}
+            ],
+            "final_metrics": {"total_prompt_tokens": 1, "extra": extra},
+        }
+    )
+    values = _values(agent_name=agent, trace=trace)
+    assert values["reasoning_tokens"] == (float(reasoning), True)
+    if cache_write is None:
+        assert "cache_write_tokens" not in values
+    else:
+        assert values["cache_write_tokens"] == (float(cache_write), True)
+
+
+def test_a_sealed_total_wins_over_the_sum_of_turns():
+    """The sealed total counts every call, including turns that recorded none."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": 1,
+                    "source": "agent",
+                    "metrics": {"extra": {"reasoning_output_tokens": 10}},
+                },
+                {"step_id": 2, "source": "agent"},
+            ],
+            "final_metrics": {"extra": {"total_reasoning_tokens": 25}},
+        }
+    )
+    assert _values(agent_name="codex", trace=trace)["reasoning_tokens"] == (25.0, True)
+
+
+def test_grok_use_tool_dispatches_name_their_mcp_server():
+    """Grok Build 1.0.13 dispatches MCP tools through `use_tool.tool_name`."""
+    trace = _steps_trace(
+        "grok-build",
+        _call(
+            "use_tool",
+            {"tool_name": "task-files__write_csv", "tool_input": {"filename": "s.csv"}},
+        ),
+        _call("use_tool", {"tool_name": "read_file", "tool_input": {}}),
+    )
+    assert trace["mcp_servers"] == {"task-files": 1}
+    assert "s.csv" not in str(trace)
+
+
+def test_a_call_whose_result_never_arrived_is_not_a_recorded_success():
+    """The preview marks a synthesized placeholder result, which is unrecorded."""
+    trace = _steps_trace(
+        "claude-code",
+        _call("Bash", {"command": "sleep 99"}, tool_result_missing=True),
+        _call("Bash", {"command": "true"}, tool_result_is_error=False),
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_error_rate"] == (
+        0.0,
+        False,
+    )

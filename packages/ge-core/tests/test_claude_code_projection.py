@@ -244,3 +244,21 @@ def test_a_tool_results_is_error_is_kept_as_harbors_error_flag() -> None:
         },
         {"source_call_id": "t2", "content": "y"},
     ]
+
+
+def test_a_call_with_no_result_is_marked_as_a_synthesized_placeholder() -> None:
+    """A stream that ends before a tool_result gets the placeholder and a marker."""
+    projector = IncrementalClaudeCodeProjector()
+    call = _envelope(
+        "assistant",
+        {
+            "id": "msg_1",
+            "role": "assistant",
+            "model": "m",
+            "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}],
+        },
+    )
+    projector.feed_line(call)
+    (step,) = projector.feed([], finalize=True).steps
+    (result,) = step["observation"]["results"]
+    assert result["extra"] == {"tool_result_missing": True}
