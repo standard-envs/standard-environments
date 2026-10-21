@@ -27,7 +27,10 @@ const plain = (status: number, body: string) => new Response(body, { status, hea
 /** Asks the API for a draft token as the caller: their WorkOS session, or the local development identity. */
 async function draftToken(request: NextRequest, returnTo: string): Promise<Response> {
   const configuration = authConfiguration();
-  const call = new Request(`${configuration.origin}/api/ge/blog/draft-access`, { method: "POST", signal: request.signal });
+  // Minted here, not forwarded from the browser, so it carries the app's own Origin for the bridge's check.
+  const call = new Request(`${configuration.origin}/api/ge/blog/draft-access`, {
+    method: "POST", headers: { Origin: configuration.origin }, signal: request.signal,
+  });
   if (workosEnabled()) {
     const session = await withAuth();
     if (!session.user || !session.accessToken) {

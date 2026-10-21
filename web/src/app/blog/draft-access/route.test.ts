@@ -49,6 +49,8 @@ it("hands a signed-in admin or dev back to the public site's access link with th
   expect(res.headers.get("cache-control")).toBe("no-store");
   const [call, path, , accessToken] = vi.mocked(forwardAuthenticatedRequest).mock.calls[0];
   expect([call.method, path, accessToken]).toEqual(["POST", ["blog", "draft-access"], "at"]);
+  // The bridge refuses a POST whose Origin is not the app's; this one is the server's own.
+  expect(call.headers.get("origin")).toBe("https://dev.general-environments.ai");
 });
 
 it("sends a signed-out visitor to sign in, coming back to this handoff", async () => {
@@ -87,6 +89,7 @@ it("asks the API as the selected development user on a loopback dev server", asy
   const res = await GET(at("?return=%2Fblog%2Fdrafts%2F", "http://localhost:3000"));
   expect(res.headers.get("location")).toBe("http://localhost:8788/blog/drafts/_access?t=header.claims.signature&return=%2Fblog%2Fdrafts%2F");
   expect(vi.mocked(forwardDevHeaderRequest).mock.calls[0][3]).toBe("dev-admin");
+  expect(vi.mocked(forwardDevHeaderRequest).mock.calls[0][0].headers.get("origin")).toBe("http://localhost:3000");
 });
 
 it("refuses a development identity to a caller that is not on loopback", async () => {
