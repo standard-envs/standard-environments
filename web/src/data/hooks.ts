@@ -642,6 +642,7 @@ export function useDatasetLeaderboard(
       return page ?? null;
     },
     enabled: enabled && allCompleted && !!completed.data,
+    refetchInterval: () => completed.data?.scoresUpdating ? SCORES_UPDATING_POLL_MS : false,
   });
   /** Refresh both sections, retaining the completed query result and caller refetch options. */
   const refetch: typeof completed.refetch = async (options) => {

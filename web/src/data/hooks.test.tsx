@@ -200,6 +200,50 @@ describe("useDatasetLeaderboard", () => {
     }
   });
 
+  // Code review, PR 1140: with every completed round inline, progress is its own
+  // query, so it must poll with the completed page or its round state goes stale.
+  it("rereads round progress while the completed page's scores are updating", async () => {
+    const page = {
+      items: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+      taskCount: 1,
+      nearestIncompleteRound: null,
+      incompleteRoundTotal: 0,
+      incompleteRoundOffset: 0,
+      scoresUpdating: true,
+      scoresStale: false,
+    };
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(page);
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(page);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
+      { wrapper: Wrapper },
+    );
+    try {
+      await waitFor(() => expect(mounted.result.current.data).toBeTruthy());
+      const query = client.getQueryCache().find({
+        queryKey: [
+          ...queryKeys.dataset("dataset-1", "dev-contributor"),
+          "leaderboard",
+          "progress",
+          0,
+          20,
+          0,
+        ],
+      });
+      const options = query?.options as unknown as {
+        refetchInterval?: (current: unknown) => number | false;
+      };
+      expect(options.refetchInterval?.(query) ?? false).toBe(10_000);
+    } finally {
+      mounted.unmount();
+      client.clear();
+    }
+  });
+
   it("can fetch every completed round as one inline result", async () => {
     const fetchOne = vi.spyOn(datasetApi, "fetchDatasetLeaderboard");
     const fetchAll = vi

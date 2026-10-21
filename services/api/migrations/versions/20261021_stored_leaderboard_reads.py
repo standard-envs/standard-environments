@@ -16,8 +16,8 @@ depends_on = None
 # Comparison pages read trial_outcomes, so its inserts and updates dirty them. A DELETE
 # trigger would blank them on every projector reinsert; trials erase removed trials.
 OUTCOME_SOURCE = ("trial_outcomes", ("trial_id", "task_id", "job_id"))
-# A lease inserts a family's state row, a failure updates it ("stale") and a success
-# deletes it, which also covers a family whose projection writes no outcome at all.
+# A lease upserts a family's state row and each failed attempt updates it, so both dirty
+# pages; a success deletes it, which covers a projection that writes no outcome at all.
 STATE_SOURCE = "score_refresh_state"
 TRIGGERS = ((OUTCOME_SOURCE[0], "INSERT"), (OUTCOME_SOURCE[0], "UPDATE"))
 TRIGGERS += ((STATE_SOURCE, "UPDATE"), (STATE_SOURCE, "DELETE"))

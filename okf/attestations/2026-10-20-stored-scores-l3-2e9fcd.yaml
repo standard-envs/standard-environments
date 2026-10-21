@@ -110,3 +110,10 @@
   status: pass
   method: "Wrote the sentences from score_projection._service_sources and PROJECTION_SOURCES; test_the_projection_version_covers_every_module_the_projector_reads failed before (no PROJECTION_SOURCES) and passes after. Read the projection-versions paragraph only."
   details: "The version hashes the projector's whole services import closure."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T12:54:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read project_once's lease (insert on_conflict_do_update) and failure branch (sa.update per attempt, failed_at on the last) against the sentence. Only the stored-outcomes sentences were re-read."
+  details: "Corrected: leases upsert and every failed attempt updates the state row."
