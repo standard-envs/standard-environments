@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 
@@ -20,7 +21,11 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services import score_projection
-from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
+from ge_api.services.retained_metrics import (
+    RETAINED_METRIC_FIELDS,
+    RETAINED_METRIC_LABELS,
+    retained_metric_columns,
+)
 from ge_api.services.score_projection import (
     MAX_ATTEMPTS,
     project_family,
@@ -28,7 +33,8 @@ from ge_api.services.score_projection import (
     projection_differences,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
-from ge_core.models.trial import RewardStatus
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.runner import RunStatus
 
 
@@ -352,7 +358,44 @@ def test_stored_retained_columns_are_the_aggregated_fields():
         for column in TrialOutcome.__table__.columns
         if column.name.startswith("retained_")
     ]
-    assert stored == list(RETAINED_METRIC_FIELDS)
+    assert stored == [*RETAINED_METRIC_FIELDS, *RETAINED_METRIC_LABELS]
+
+
+def test_every_aggregated_retained_column_is_stored():
+    """Each column a round aggregates from a lineage's retained metrics, labels
+    included, has a stored column, so the stored reader can rebuild that object."""
+    lineage = sa.table(
+        "lineage",
+        sa.column("retained_metrics", JSONB),
+        sa.column("cost_usd", sa.Float),
+    )
+    aggregated = {column.name for column in retained_metric_columns(lineage)}
+    stored = {c.name for c in TrialOutcome.__table__.columns}
+    assert aggregated <= stored
+
+
+async def test_retained_labels_survive_projection(session, users):
+    """Recorded job-cost authority and pricing provenance are stored with the totals."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=1.0)
+    trial.cost_usd = 1.5
+    trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        RETAINED_METRICS_KEY: {
+            "total_trajectories": 1,
+            "known_cost_usd": 1.5,
+            "cost_usd_covered_trajectories": 1,
+            "recorded_cost_scope": "job",
+            "pricing_basis": "catalog rates",
+        },
+    }
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    outcome = await _outcome(session, trial)
+    assert outcome.retained_recorded_cost_scope == "job"
+    assert outcome.retained_pricing_basis == "catalog rates"
+    assert outcome.retained_missing_trajectory_inventory is False
 
 
 async def test_purged_job_is_not_stored_eligible(session, users):

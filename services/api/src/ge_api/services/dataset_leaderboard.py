@@ -37,6 +37,7 @@ from ge_api.services.agent_receipts import agent_receipt_lineage
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
+    RETAINED_METRIC_LABELS,
     retained_metric_columns,
     retained_metrics_from_row,
 )
@@ -704,7 +705,7 @@ def eligible_round_trials(
     retained = sa.func.jsonb_build_object(
         *[
             item
-            for field in RETAINED_METRIC_FIELDS
+            for field in (*RETAINED_METRIC_FIELDS, *RETAINED_METRIC_LABELS)
             for item in (field, getattr(TrialOutcome, f"retained_{field}"))
         ],
         type_=JSONB,

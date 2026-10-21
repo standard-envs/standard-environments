@@ -83,6 +83,12 @@ class TrialOutcome(Base):
     retained_cost_usd_covered_trajectories: Mapped[int | None] = mapped_column(
         sa.BigInteger
     )
+    #: And one per RETAINED_METRIC_LABELS, saying how far those totals can be trusted.
+    retained_pricing_basis: Mapped[str | None] = mapped_column(sa.Text)
+    retained_recorded_cost_scope: Mapped[str | None] = mapped_column(sa.Text)
+    retained_missing_trajectory_inventory: Mapped[bool | None] = mapped_column(
+        sa.Boolean
+    )
     #: A terminal failure or ungraded attempt the run-scores page counts as an error.
     ungraded: Mapped[bool] = mapped_column(
         sa.Boolean, default=False, server_default=sa.false()

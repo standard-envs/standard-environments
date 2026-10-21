@@ -441,6 +441,12 @@ RETAINED_METRIC_FIELDS = (
     "known_cost_usd",
     "cost_usd_covered_trajectories",
 )
+#: The provenance and coverage labels a round carries beside those totals.
+RETAINED_METRIC_LABELS = (
+    "pricing_basis",
+    "recorded_cost_scope",
+    "missing_trajectory_inventory",
+)
 
 
 def retained_metric_columns(eligible: Any) -> list[Any]:

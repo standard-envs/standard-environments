@@ -43,7 +43,10 @@ from ge_api.services.metric_registry import (
     extract_metrics,
 )
 from ge_api.services.results import GATEWAY_USAGE_KEY
-from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
+from ge_api.services.retained_metrics import (
+    RETAINED_METRIC_FIELDS,
+    RETAINED_METRIC_LABELS,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import best_reward_summary
@@ -428,7 +431,7 @@ async def compute_family(
                 f"retained_{field}": (
                     (ranked.retained_metrics or {}).get(field) if ranked else None
                 )
-                for field in RETAINED_METRIC_FIELDS
+                for field in (*RETAINED_METRIC_FIELDS, *RETAINED_METRIC_LABELS)
             },
         }
         # A regrade's trial is a grade even without a reward: stored, not counted.

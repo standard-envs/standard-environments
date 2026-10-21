@@ -15,6 +15,12 @@ depends_on = None
 
 # Comparison pages read trial_outcomes, so its inserts and updates dirty them. A DELETE
 # trigger would blank them on every projector reinsert; trials erase removed trials.
+# The retained-usage labels stored beside the totals, as the projector writes them.
+LABEL_COLUMNS = (
+    ("retained_pricing_basis", sa.Text()),
+    ("retained_recorded_cost_scope", sa.Text()),
+    ("retained_missing_trajectory_inventory", sa.Boolean()),
+)
 OUTCOME_SOURCE = ("trial_outcomes", ("trial_id", "task_id", "job_id"))
 # A lease upserts a family's state row and each failed attempt updates it, so both dirty
 # pages; a success deletes it, which covers a projection that writes no outcome at all.
@@ -70,6 +76,8 @@ def upgrade() -> None:
         sa.Column("ungraded", sa.Boolean(), nullable=False, server_default="false"),
     )
     op.add_column("trial_outcomes", sa.Column("usage", JSONB(), nullable=True))
+    for name, kind in LABEL_COLUMNS:
+        op.add_column("trial_outcomes", sa.Column(name, kind, nullable=True))
     # Not queued here: an old worker could drain the queue before Deploy. The new
     # projector's code hash differs, so it re-queues every family when it starts.
     comparison = _comparison_reads()
@@ -97,5 +105,7 @@ def downgrade() -> None:
     for table, event in TRIGGERS:
         op.execute(f"DROP TRIGGER comparison_read_dirty_{event.lower()} ON {table}")
     op.execute(_invalidate(comparison, ERASE))
+    for name, _kind in LABEL_COLUMNS:
+        op.drop_column("trial_outcomes", name)
     op.drop_column("trial_outcomes", "usage")
     op.drop_column("trial_outcomes", "ungraded")

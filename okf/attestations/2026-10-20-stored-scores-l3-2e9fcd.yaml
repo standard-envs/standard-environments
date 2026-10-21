@@ -131,3 +131,10 @@
   status: pass
   method: "Wrote the sentence from run_score_projection (requeue, then await after, then drain) and ge_worker.main passing after=shield(trace_refresh); test_families_are_queued_before_the_start_up_refresh_finishes failed before and passes after. Only the start-up order paragraph was re-read."
   details: "Version re-queue now precedes the start-up refresh wait."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T13:46:48Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentence from RETAINED_METRIC_LABELS, the three TrialOutcome columns, the projector write and dataset_leaderboard's stored jsonb_build_object; test_retained_labels_survive_projection and test_every_aggregated_retained_column_is_stored failed before. Only the stored-columns sentence was re-read."
+  details: "Stored outcomes keep the retained-usage labels beside the totals."

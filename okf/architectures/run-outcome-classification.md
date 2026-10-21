@@ -1631,7 +1631,10 @@ on every request (`compute_round_trials`, which includes `completed_graded_run` 
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
 value the runs table shows. Each eligible row also stores its sample-order key and its
-agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS`. `ungraded` marks a
+agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per
+`RETAINED_METRIC_LABELS` (`pricing_basis`, `recorded_cost_scope`,
+`missing_trajectory_inventory`), so a dataset round read from stored rows keeps recorded
+job-cost authority and partial-inventory coverage as the live path did. `ungraded` marks a
 terminal failure or ungraded attempt that Run scores counts as an error. A run's root
 trial stores `usage`, its own measurements and agent receipts, which leaderboard usage sums.
 
