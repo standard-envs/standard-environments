@@ -1027,3 +1027,28 @@ def test_a_call_whose_result_never_arrived_is_not_a_recorded_success():
         0.0,
         False,
     )
+
+
+def test_a_short_label_with_an_unpaired_surrogate_keeps_the_projection():
+    """A malformed model name is normalized, not a refusal of every metric."""
+    trace = _steps_trace("codex", {"model_name": "gpt\ud800"})
+    assert trace["trace_status"] == "available"
+    assert trace["models"] == {"gpt?": 1}
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat skills/pdf/SKILL.md >/dev/null", "cat skills/pdf/SKILL.md &>/dev/null"],
+)
+def test_a_skill_file_read_whose_output_is_discarded_loads_no_skill(command):
+    """No skill text reaches the agent when stdout goes to /dev/null."""
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": command}))
+    assert trace["skills"] == {}
+
+
+def test_a_skill_file_read_discarding_only_errors_loads_the_skill():
+    """`2>/dev/null` drops only stderr; the contents still reach the agent."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": "cat skills/pdf/SKILL.md 2>/dev/null"})
+    )
+    assert trace["skills"] == {"pdf": 1}

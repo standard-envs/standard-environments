@@ -351,6 +351,8 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
 }
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"skills/([\w.:@-]+)/SKILL\.md")
+#: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
+_DISCARDED_STDOUT = re.compile(r"(?:^|[\s;&|])(?:1?>|&>)\s*/dev/null")
 #: Harnesses that load a skill by reading its SKILL.md through the shell.
 SHELL_SKILL_HARNESSES = frozenset({"codex"})
 #: Per harness, the observation-result field marking a failed tool call, the values
@@ -367,7 +369,7 @@ def label_key(value: str) -> str:
     # A character is at least one byte, so this prefix holds every byte kept.
     encoded = value[: MAX_TOOL_KEY_BYTES + 1].encode("utf-8", "replace")
     if len(encoded) <= MAX_TOOL_KEY_BYTES:
-        return value
+        return encoded.decode("utf-8")  # an unpaired surrogate becomes "?"
     return encoded[: MAX_TOOL_KEY_BYTES - 3].decode("utf-8", "ignore") + "…"
 
 
@@ -382,6 +384,8 @@ def reports_skills(harness: str | None) -> bool:
 def reads_skill_file(line: str) -> bool:
     """A shell line that only prints file contents (cat, head, a print-only `sed -n`),
     so a SKILL.md in it is loaded rather than listed, searched or written."""
+    if _DISCARDED_STDOUT.search(line):
+        return False
     if shell_class(line) == "read":
         return True
     words = line.split()
