@@ -512,6 +512,7 @@ async def _list_prompts(
             await load_base(session, principal, benchmark_id), github
         )
     await lock_source(session, benchmark_id)
+    await lock_source_import(session, benchmark_id)
     base = await load_base(
         session, principal, benchmark_id, refresh=prepared is not None
     )
@@ -927,7 +928,9 @@ async def read_prompt_file(
     task = await instruction_location(session, storage, principal, base, path)
     if task is not None:
         workspace = await synchronize_workspace(session, storage, principal, base)
-        text = await instruction_text(session, storage, principal, workspace, *task)
+        text = await instruction_text(
+            session, storage, principal, workspace, *task, missing_as_empty=True
+        )
         return _once(text.encode())
     repo = await open_repo(session, base, github)
     entry = repo.files().get(path)
@@ -1350,9 +1353,17 @@ async def clear_picks(
 ) -> None:
     """Forget the owner's picks, so the manifest's `[prompts]` applies again."""
     await lock_source(session, benchmark_id)
-    base = await load_base(session, principal, benchmark_id, writable=True)
+    await load_base(session, principal, benchmark_id, writable=True)
+    await lock_source_import(session, benchmark_id)
+    base = await load_base(
+        session, principal, benchmark_id, writable=True, refresh=True
+    )
     workspace = await _workspace(session, base, create=False)
     if workspace is not None:
+        if workspace.import_id != base.imported.import_id:
+            raise WorkspaceRefused(
+                "Repository import changed; reload before resetting picks"
+            )
         workspace.picked_skills = None
         workspace.picked_files = None
         _forget_committed_overlay(workspace)

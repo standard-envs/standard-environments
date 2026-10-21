@@ -59,7 +59,8 @@ async def test_added_legacy_instruction_can_be_recovered(
     benchmark, path, draft_id = await added_instruction(client, session, repo, relative)
     listing = await _listing(client, benchmark)
     assert listing.status_code == 200, listing.text
-    assert path in [file["path"] for file in listing.json()["unlisted"]]
+    [unlisted] = [file for file in listing.json()["unlisted"] if file["path"] == path]
+    assert unlisted["instruction_recovery"] is True
     opened = await client.get(_files(benchmark, path), headers=as_user(ADMIN))
     assert opened.status_code == 200, opened.text
     assert opened.text == "Added legacy instruction.\n"

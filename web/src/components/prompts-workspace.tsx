@@ -131,14 +131,13 @@ function BenchmarkPromptsWorkspace({
     data.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
   );
   const unlistedPaths = new Set(data.unlisted.map((file) => file.path));
-  const recoverableInstructions = new Set(data.tasks.flatMap((task) => task.otherChanges
-    .filter((path) => path === "instruction.md" || /^steps\/[^/]+\/instruction\.md$/.test(path))
-    .map((path) => `${task.folder}/${path}`)));
+  const recoverableInstructions = new Set(data.unlisted
+    .filter((file) => file.instructionRecovery === true).map((file) => file.path));
   const writablePaths = new Set([
     ...data.skills.flatMap((skill) => skill.files.map((file) => file.path)),
     ...data.files.map((file) => file.path),
     ...data.tasks.flatMap((task) => task.instructionPaths),
-    ...[...unlistedPaths].filter((path) => recoverableInstructions.has(path)),
+    ...recoverableInstructions,
   ]);
   const editorPaths = [...new Set([...open, ...unlistedOpen.filter((path) => unlistedPaths.has(path)), ...dirty])];
   /** Opens retained edits without persisting an executable prompt selection. */

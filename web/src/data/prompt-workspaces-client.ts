@@ -12,6 +12,7 @@ const fileWireSchema = z.object({
   edited: z.boolean(),
   changed_upstream: z.boolean(),
   digest: z.string().nullable(),
+  instruction_recovery: z.boolean().default(false),
 });
 
 const instructionRecoveryWireSchema = fileWireSchema.extend({
@@ -83,6 +84,8 @@ export interface PromptFile {
   readonly changedUpstream: boolean;
   /** The edit's content digest; null when unedited. */
   readonly digest: string | null;
+  /** Server permission to edit an unlisted instruction; absent cached values deny recovery. */
+  readonly instructionRecovery?: boolean;
 }
 
 /** One imported task's instruction, and the draft that holds its edit. */
@@ -208,6 +211,7 @@ function fileFromWire(wire: z.infer<typeof fileWireSchema>): PromptFile {
     edited: wire.edited,
     changedUpstream: wire.changed_upstream,
     digest: wire.digest,
+    instructionRecovery: wire.instruction_recovery,
   };
 }
 

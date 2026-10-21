@@ -147,16 +147,23 @@ async def instruction_text(
     folder: str,
     task_id: UUID,
     path: str = INSTRUCTION_FILE,
+    *,
+    missing_as_empty: bool = False,
 ) -> str:
-    """The task's instruction as the workspace has it: the draft's, else committed."""
+    """Read draft or committed text; public editors can open a current deletion."""
     row = None
     if workspace is not None:
         row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
     if row is not None:
         with _authoring_refusals():
-            file = await read_draft_file(
-                session, storage, principal, row.draft_id, path
-            )
+            draft = await get_draft(session, principal, row.draft_id)
+            revision = await session.get_one(DraftRevision, draft.current_revision_id)
+            try:
+                file = await read_draft_revision_file(storage, revision, path)
+            except AuthoringNotFound:
+                if not missing_as_empty or row.task_id != task_id:
+                    raise
+                return ""
         return file.content
     return await _base_text(storage, await session.get_one(Task, task_id), path)
 
@@ -194,8 +201,10 @@ async def _set_instruction(
         current_text, current_revision = current.content, current.revision_id
     except AuthoringNotFound:
         if retained_revision is None:
-            raise
-        current_text, current_revision = None, retained_revision
+            if row is None or row.task_id != task_id:
+                raise
+            await get_draft(session, principal, row.draft_id)
+        current_text, current_revision = None, draft.current_revision_id
     if text is None:
         await delete_draft_file(
             session,

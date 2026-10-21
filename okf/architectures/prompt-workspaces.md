@@ -192,10 +192,17 @@ benchmark-link row locks in the same order as picked-root updates, before worksp
 locks. Locked inputs are refreshed before use. Prompts GET retains one admission slot
 across remote fetch and database projection, so later arrivals cannot take its capacity
 between phases. Shared helpers never commit caller-owned writes.
+Prompts listing holds source-row then benchmark-link locks before refreshing its
+base and members through migration; resetting picks uses the same fence and refuses
+a stale workspace until listing synchronization and any retained recovery finish.
 An open ordinary editor whose path is no longer available keeps its text read-only
 and copyable, disables Save, and offers local Discard without a file mutation.
 Only retained instruction paths remain writable through unlisted recovery; ordinary
 skill and template edits offer the separate Unlisted Discard action.
+The API marks exact retained instruction rows with `instruction_recovery`; UI recovery
+eligibility uses that marker, defaulting false, independently of executable declarations.
+A deleted current declared instruction opens as empty and Save or Discard recreates it
+under the linked draft revision fence, preserving other edits and required-root rules.
 Fresh instruction edits reject paths absent from the imported task's declarations.
 Retained changed instructions have the recovery access described below.
 Rebasing preserves only instructions declared by the replacement

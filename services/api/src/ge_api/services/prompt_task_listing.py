@@ -362,6 +362,7 @@ async def retained_instruction_files(
                     size=(entry.size or 0) if entry else 0,
                     digest=entry.digest if entry else None,
                     edited=True,
+                    instruction_recovery=True,
                     folder=row.path,
                     task_id=row.task_id,
                     draft_id=row.draft_id,
@@ -465,6 +466,7 @@ async def list_prompt_tasks(
                     path=path,
                     size=(entry.size or 0) if entry else 0,
                     edited=True,
+                    instruction_recovery=True,
                     digest=entry.digest if entry else None,
                 )
             )

@@ -20,6 +20,8 @@ class PromptFileRead(BaseModel):
     edited: bool = False
     #: Edited from a blob the imported commit no longer has.
     changed_upstream: bool = False
+    #: An exact retained instruction edit can use the instruction recovery routes.
+    instruction_recovery: bool = False
     #: The edit's content digest, so a client can tell one edit from the next.
     digest: str | None = None
 

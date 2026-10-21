@@ -45,6 +45,7 @@ it("maps the listing, keeping each draft's revision and other changes", async ()
     edited: true,
     changedUpstream: false,
     digest: `sha256:${"c".repeat(64)}`,
+    instructionRecovery: false,
   });
   expect(listing.tasks[0]).toMatchObject({
     taskId: TASK,
@@ -54,17 +55,26 @@ it("maps the listing, keeping each draft's revision and other changes", async ()
   });
 });
 
+/** Recovery permission follows the API marker and stays false for older unmarked listings. */
+it.each([true, false, undefined])("maps authoritative instruction recovery marker %s", async (marker) => {
+  const wire = listingWire();
+  respond({ ...wire, unlisted: [{ ...wire.skills[0]!.files[0], path: "evals/tasks/ge-001/steps/legacy/instruction.md",
+    instruction_recovery: marker }] });
+  const listing = await fetchPromptListing(BENCHMARK);
+  expect(listing.unlisted[0]?.instructionRecovery).toBe(marker ?? false);
+});
+
 /** Retained old instructions are separate recovery metadata, never current task draft links. */
 it("maps an optional rebase conflict with retained instruction identities", async () => {
   const wire = listingWire();
   const instruction = { path: "evals/tasks/ge-001/steps/old/instruction.md", size: 22, edited: true,
-    changed_upstream: true, digest: `sha256:${"c".repeat(64)}`, folder: "evals/tasks/ge-001",
+    changed_upstream: true, digest: `sha256:${"c".repeat(64)}`, instruction_recovery: true, folder: "evals/tasks/ge-001",
     task_id: TASK, draft_id: DRAFT, revision_id: REVISION };
   respond({ ...wire, tasks: [{ ...wire.tasks[0], task_id: "f07f28e8-da90-4480-8e4e-f9d278a876f3", edited: false, draft_id: null, revision_id: null, other_changes: [] }],
     rebase_conflict: { message: "Retained instruction edits block this reimport", import_id: null, instructions: [instruction] } });
   const listing = await fetchPromptListing(BENCHMARK);
   expect(listing.rebaseConflict).toEqual({ message: "Retained instruction edits block this reimport", importId: null,
-    instructions: [{ path: instruction.path, size: 22, edited: true, changedUpstream: true, digest: instruction.digest,
+    instructions: [{ path: instruction.path, size: 22, edited: true, changedUpstream: true, digest: instruction.digest, instructionRecovery: true,
       folder: instruction.folder, taskId: TASK, draftId: DRAFT, revisionId: REVISION }] });
   expect(listing.tasks[0]).toMatchObject({ taskId: "f07f28e8-da90-4480-8e4e-f9d278a876f3", edited: false, draftId: null, revisionId: null });
   respond(wire);

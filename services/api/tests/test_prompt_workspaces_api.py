@@ -1113,6 +1113,7 @@ async def test_an_edit_the_listing_no_longer_shows_is_listed_for_discarding(
     assert picked.status_code == 200, picked.text
 
     body = (await _listing(client, benchmark_id)).json()
+    assert all(file["instruction_recovery"] is False for file in body["unlisted"])
     assert [(f["path"], f["changed_upstream"]) for f in body["unlisted"]] == [
         (ORCHESTRATOR, False),
         (REFERENCE, True),
