@@ -549,6 +549,31 @@ async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) ->
     assert sum(e.path.startswith("sections/a-") for e in entries) == 5_001
 
 
+async def test_a_report_whose_manifest_passes_the_reader_cap_uploads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 1139): filing refuses a manifest past what a reader opens, so
+    collection checks the encoded manifest before uploading any file."""
+    import ge_core.plugin_exec as plugin_exec
+
+    uploaded: list[Path] = []
+    put_file = LocalFileStorage.put_file
+
+    async def recording(self, path: Path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Note each upload, then store it as the adapter does."""
+        uploaded.append(Path(path))
+        return await put_file(self, path, **kwargs)
+
+    monkeypatch.setattr(LocalFileStorage, "put_file", recording)
+    monkeypatch.setattr(plugin_exec, "MAX_REPORT_MANIFEST_BYTES", 10)
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "the report's manifest is past the 16 MiB a reader opens"
+    assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
+
+
 async def test_a_reports_folders_count_toward_the_bundle_entry_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

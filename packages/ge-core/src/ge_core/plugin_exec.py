@@ -64,6 +64,8 @@ WORK_DIR = Path("/work/plugin-run")
 _KEY_FILE = ".plugin-api-key"
 #: A report's byte caps; filing applies the same, so nothing past them uploads.
 MAX_REPORT_BYTES = 64 * 1024 * 1024
+#: The encoded manifest a reader opens (the API's MAX_MANIFEST_BYTES).
+MAX_REPORT_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
 # Artifact limits also govern uploaded and retained reports without a plugin manifest;
 # keep their reader/publication contract independent of the currently installed plugin.
@@ -384,15 +386,16 @@ async def store_report(
     files = _report_files(found, out, material)
     if not files:
         return None
+    folders = report_folders(entry.path for entry in files)
+    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
+    body = encode_layer_manifest(sorted(entries, key=lambda entry: entry.path))
+    # Filing refuses the same manifest, so nothing is uploaded for one it would.
+    if len(body) > MAX_REPORT_MANIFEST_BYTES:
+        raise ReportTooLarge("the report's manifest is past the 16 MiB a reader opens")
     for entry in files:
         assert entry.digest is not None
         await storage.put_file(out / entry.path, expected_digest=entry.digest)
-    folders = report_folders(entry.path for entry in files)
-    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
-    manifest = await storage.put_bytes(
-        encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),
-        content_type=CONTENT_TYPE,
-    )
+    manifest = await storage.put_bytes(body, content_type=CONTENT_TYPE)
     return manifest.digest
 
 

@@ -48,6 +48,10 @@ def recorded(plugin: dict, source: Path) -> list[Path]:
 
 def too_large(source: Path, files: list[Path], limits: dict) -> str | None:
     """The app's refusal for a report past its caps (`plugin_exec._report_files`), else None."""
+    # Folders are manifest entries too (`plugin_exec.report_folders`).
+    folders = {parent for rel in files for parent in rel.parents if parent != Path(".")}
+    if len(files) + len(folders) > limits["max_entries"]:
+        return f"the report holds more than {limits['max_entries']} entries"
     total = 0
     for rel in files:
         size = (source / rel).stat().st_size

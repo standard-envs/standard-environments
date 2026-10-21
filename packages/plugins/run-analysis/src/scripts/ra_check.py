@@ -211,11 +211,12 @@ def check_summary(
     if not isinstance(named, list) or not _strings(named):
         problems.append("attempts must list the execution id of each attempt this summary compares")
     else:
-        problems += [f"attempts is missing {execution_id}" for execution_id in held if execution_id not in named]
+        listed, ran = set(named), set(held)
+        problems += [f"attempts is missing {execution_id}" for execution_id in held if execution_id not in listed]
         problems += [
             f"attempts names {execution_id}, which is not an attempt of this task and configuration"
             for execution_id in dict.fromkeys(named)
-            if execution_id not in held
+            if execution_id not in ran
         ]
         problems += [f"attempt {i} appears more than once" for i, n in Counter(named).items() if n > 1]
     for name in ("what_changed", "improvement"):

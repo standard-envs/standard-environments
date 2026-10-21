@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the report-limit sentence against plugin_exec report_folders and collection, plugin_results _report_entries and analyses check_report_readable on this branch."
   details: "Codex round 5: folders count toward the entry limit; the readable check uses bounded readers that stop at the first refusal."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T09:37:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-limit sentences against plugin_exec store_report, plugin_results _outcome and collect_report too_large on this branch."
+  details: "Codex round 6: manifest cap before upload shared with filing; eval collector counts entries with folders."

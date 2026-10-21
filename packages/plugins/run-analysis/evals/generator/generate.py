@@ -29,6 +29,7 @@ from functools import partial
 from pathlib import Path
 from typing import IO
 
+from ge_core.bundle import MAX_BUNDLE_ENTRIES
 from ge_core.plugin_exec import MAX_REPORT_BYTES, MAX_REPORT_FILE_BYTES, REPORT_FILE_LIMITS
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 
@@ -329,7 +330,7 @@ def order_facts(case: dict, folder: Path) -> dict:
 
 def report_limits() -> dict:
     """The app's report caps (`ge_core.plugin_exec`), for the collect hook to apply."""
-    return {"max_bytes": MAX_REPORT_BYTES, "file_bytes": MAX_REPORT_FILE_BYTES,
+    return {"max_entries": MAX_BUNDLE_ENTRIES, "max_bytes": MAX_REPORT_BYTES, "file_bytes": MAX_REPORT_FILE_BYTES,
             "file_limits": dict(REPORT_FILE_LIMITS)}  # fmt: skip
 
 

@@ -31,6 +31,8 @@ import collect_report  # noqa: E402
 import finish  # noqa: E402
 import generate  # noqa: E402
 
+from ge_core import plugin_exec  # noqa: E402
+
 TRIAL = "1b5d4bba-7e19-410a-a27a-0c5cf7526634"
 EXECUTION = "452c3fbe-120a-493b-8673-c74975977510"
 FAILED = "76922d5e-b953-40f4-a6bd-603dd76e7d35"
@@ -1287,3 +1289,15 @@ def test_the_input_bound_group_check_carries_its_skip_mark():
     """Review (PR 1139): a helper inserted under the mark took it, so the test ran without inputs."""
     marks = getattr(test_the_group_check_passes_a_group_whose_analyses_are_valid, "pytestmark", [])
     assert [m.name for m in marks] == ["skipif"]
+
+
+def test_the_eval_collector_refuses_a_report_past_the_apps_entry_limit(tmp_path: Path) -> None:
+    """Review (PR 1139): the app counts a report's files and folders against its entry limit, so
+    the eval hook does too and cannot score a report the app would refuse."""
+    files = [Path("sections/g/a.md"), Path("sections/g/b.md")]
+    for rel in files:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x")
+    limits = generate.report_limits() | {"max_entries": 3}
+    assert generate.report_limits()["max_entries"] == plugin_exec.MAX_BUNDLE_ENTRIES
+    assert collect_report.too_large(tmp_path, files, limits) == "the report holds more than 3 entries"

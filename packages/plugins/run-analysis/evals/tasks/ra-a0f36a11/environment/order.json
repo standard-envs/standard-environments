@@ -13,6 +13,7 @@
   "c5f5db17-e5e0-43a8-b9c8-738b31eab9b8"
  ],
  "report_limits": {
+  "max_entries": 100000,
   "max_bytes": 67108864,
   "file_bytes": 2097152,
   "file_limits": {

@@ -393,7 +393,9 @@ eval collect hook): a file per attempt can pass 5,000 files, and the 64 MiB tota
 caps still bound a report (owner, 2026-10-21). Collection and filing stop at the 100,000 entries every
 bundle upload allows (`MAX_BUNDLE_ENTRIES`), folders included (`plugin_exec.report_folders`), and
 the readable check runs 16 readers that each read a file through its own entry and stop at the
-first refusal. Cause: rounds were keyed by task, harness and model without the reasoning
+first refusal. Collection also encodes the manifest before any upload and refuses one past the 16 MiB
+a reader opens (`MAX_REPORT_MANIFEST_BYTES`, which filing imports), and the eval collect hook counts
+files plus folders against the same entry limit. Cause: rounds were keyed by task, harness and model without the reasoning
 setting, and every model's attempts of a task shared one file, so a leaderboard row's analysis
 (one model at one reasoning setting) could mix in another row's attempts.
 

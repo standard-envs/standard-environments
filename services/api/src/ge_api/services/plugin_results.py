@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -19,7 +18,6 @@ from ge_api.services.analyses import (
     check_report_readable,
 )
 from ge_api.services.analysis_usage import TOKEN_COLUMNS, retain_final_usage
-from ge_api.services.authoring import MAX_MANIFEST_BYTES
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.task_tree import TaskFileUnsupported
 from ge_api.services.upload_secrets import UploadRefused, check_written_files
@@ -34,7 +32,12 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
     read_layer_manifest,
 )
-from ge_core.plugin_exec import PluginResult, report_file_limit
+from ge_core.plugin_exec import (
+    MAX_REPORT_MANIFEST_BYTES,
+    PluginResult,
+    report_file_limit,
+    report_folders,
+)
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import LeakScan, platform_key
 
@@ -148,19 +151,14 @@ async def _record(storage: ObjectStorage, files: list[LayerEntry]) -> _Outcome:
     except TaskFileUnsupported as exc:
         raise ReportRefused(str(exc)) from exc
     unpacked = sum(entry.size or 0 for entry in files)
-    folders = {
-        str(parent)
-        for entry in files
-        for parent in PurePosixPath(entry.path).parents
-        if str(parent) != "."
-    }
+    folders = report_folders(entry.path for entry in files)
     body = encode_layer_manifest(
         sorted(
             [*files, *(LayerEntry(path, directory=True) for path in folders)],
             key=lambda entry: entry.path,
         )
     )
-    if len(body) > MAX_MANIFEST_BYTES:
+    if len(body) > MAX_REPORT_MANIFEST_BYTES:
         raise ReportRefused("the report's manifest is past the 16 MiB a reader opens")
     manifest = await storage.put_bytes(body, content_type=CONTENT_TYPE)
     return _Outcome(
