@@ -8,7 +8,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -664,11 +664,20 @@ async def requeue_on_new_projection(
 
 
 async def run_score_projection(
-    sessions: async_sessionmaker[AsyncSession], stop: asyncio.Event
+    sessions: async_sessionmaker[AsyncSession],
+    stop: asyncio.Event,
+    after: Awaitable[object] | None = None,
 ) -> None:
-    """Drain the refresh queue until stopped, polling each second when it is empty;
-    first re-queue every family when this code projects differently."""
+    """Re-queue every family when this code projects differently, wait for `after`
+    (the start-up trace refresh), then drain the queue until stopped."""
     versioned = False
+    with contextlib.suppress(Exception):
+        # Queued first, so pages say "updating" while `after` runs; drained once after.
+        await requeue_on_new_projection(sessions)
+        versioned = True
+    if after is not None:
+        with contextlib.suppress(Exception):
+            await after
     while not stop.is_set():
         try:
             if not versioned:

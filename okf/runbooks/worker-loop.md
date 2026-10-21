@@ -1171,7 +1171,8 @@ saved trace that is stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a
 that never saved is left to cold reads and the backfill CLI) through the same
 saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
 and the score projector starts draining only after that pass, so each family re-projects
-once. `trace_metrics.py`, whose freshness rules decide which traces count, is among
+once. The projector queues its version re-queue before it waits on that pass, so pages
+read "updating" through it instead of showing new columns' defaults as current (PR 1140). `trace_metrics.py`, whose freshness rules decide which traces count, is among
 those sources.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool

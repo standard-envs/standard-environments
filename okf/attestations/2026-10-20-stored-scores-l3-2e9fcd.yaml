@@ -124,3 +124,10 @@
   status: pass
   method: "Wrote the sentence from dataset_leaderboard's status query (public_task_clause join); test_dataset_leaderboard_status_ignores_hidden_member_tasks failed before and passes after. Only the leaderboard-status sentences were re-read."
   details: "Public page status counts only public member tasks."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T13:16:54Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentence from run_score_projection (requeue, then await after, then drain) and ge_worker.main passing after=shield(trace_refresh); test_families_are_queued_before_the_start_up_refresh_finishes failed before and passes after. Only the start-up order paragraph was re-read."
+  details: "Version re-queue now precedes the start-up refresh wait."

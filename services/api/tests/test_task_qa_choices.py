@@ -264,6 +264,36 @@ async def test_group_choices_keep_failures_and_fixed_versions(client, session, u
     assert benchmark.leaderboard_groups == before
 
 
+async def test_legacy_membership_past_the_bind_limit_still_lists_choices(
+    session, client, users, monkeypatch
+):
+    """A legacy selection with more members than asyncpg's 32,767 parameters is looked
+    up through one array bind, so Task QA lists choices instead of failing to bind."""
+    from uuid import uuid4
+
+    from ge_api.services import task_qa_choices as choices
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    read_settings = choices.read_settings
+
+    async def wide(*args):
+        """The real legacy settings, with a membership past the bind limit."""
+        legacy = await read_settings(*args)
+        template = legacy.tasks[0]
+        tasks = [
+            template.model_copy(update={"task_id": uuid4()}) for _ in range(32_768)
+        ]
+        return legacy.model_copy(
+            update={"tasks": tasks, "source_group_id": None, "task_ids": None}
+        )
+
+    monkeypatch.setattr(choices, "read_settings", wide)
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    assert any(group["id"] == "all" for group in result["groups"])
+
+
 async def test_group_choices_cannot_read_foreign_benchmark(session, client, users):
     """Another contributor cannot read a private comparison preset."""
     benchmark, _, _ = await seed_comparison_evidence(session)

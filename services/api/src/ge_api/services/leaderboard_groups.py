@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
@@ -152,7 +153,7 @@ async def _visible_tasks(
         sa.select(Task).where(
             visible_to(principal),
             sa.or_(
-                Task.task_id.in_({r[1].task_id for r in slots}),
+                Task.task_id == sa.any_(uuid_array({r[1].task_id for r in slots})),
                 Task.task_id.in_(
                     sa.select(CustomBenchmarkTask.task_id).where(
                         CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
@@ -267,7 +268,9 @@ async def read_groups(
     saved_rows = (
         await fetch_rows(
             session,
-            sa.select(Task, visible_to(principal)).where(Task.task_id.in_(saved_ids)),
+            sa.select(Task, visible_to(principal)).where(
+                Task.task_id == sa.any_(uuid_array(saved_ids))
+            ),
         )
         if saved_ids
         else []
@@ -485,7 +488,10 @@ async def _version_vectors(
         {
             str(r[0].task_id): r[0]
             for r in await fetch_rows(
-                session, sa.select(Task).where(Task.task_id.in_(snapshot_ids))
+                session,
+                sa.select(Task).where(
+                    Task.task_id == sa.any_(uuid_array(snapshot_ids))
+                ),
             )
         }
         if snapshot_ids
@@ -710,7 +716,9 @@ async def comparison_leaderboard(
     evidence, slots, runs = await _evidence(session, benchmark, principal)
     chosen = await fetch_rows(
         session,
-        sa.select(Task, visible_to(principal)).where(Task.task_id.in_(group.task_ids)),
+        sa.select(Task, visible_to(principal)).where(
+            Task.task_id == sa.any_(uuid_array(group.task_ids))
+        ),
     )
     selected_families = _selected_families(benchmark, group, chosen)
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots)

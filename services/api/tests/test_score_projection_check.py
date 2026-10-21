@@ -222,6 +222,34 @@ async def test_a_new_projection_version_requeues_every_family_once(session, user
     assert await score_projection.requeue_on_new_projection(sessions) is True
 
 
+async def test_families_are_queued_before_the_start_up_refresh_finishes(session, users):
+    """A new projector queues every family before it waits on the start-up trace
+    refresh, so pages say "updating" while that refresh runs instead of showing the
+    new columns' defaults as current."""
+    import asyncio
+
+    from ge_api.services import score_projection
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=0.5)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    stop = asyncio.Event()
+    queued_during_refresh: list[int] = []
+
+    async def refresh() -> None:
+        """Stand in for the trace refresh: record the queue, then stop the worker."""
+        queued_during_refresh.append(
+            await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
+        )
+        stop.set()
+
+    await score_projection.run_score_projection(
+        _sessions(session), stop, after=refresh()
+    )
+    assert queued_during_refresh and queued_during_refresh[0] >= 1
+
+
 async def test_a_drifted_metric_key_prints_with_control_characters_escaped(
     session, users, monkeypatch, capsys
 ):

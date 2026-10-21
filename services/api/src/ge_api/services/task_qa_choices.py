@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_budget
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
@@ -160,7 +161,7 @@ async def _group_choices(
             await budget.read(
                 db,
                 sa.select(Task.task_id, Task.org, Task.name).where(
-                    Task.task_id.in_([UUID(t) for t in members])
+                    Task.task_id == sa.any_(uuid_array(UUID(t) for t in members))
                 ),
             )
             if members

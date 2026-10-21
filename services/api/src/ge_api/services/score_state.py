@@ -16,6 +16,9 @@ async def family_states(
 ) -> dict[UUID, tuple[bool, bool]]:
     """Per task: queued for projection (updating), last projection failed (stale). Read
     before the scores it labels, so a projection landing mid-read shows as updating."""
+    # Review finding (PR 1140, a private run sets a public page's banner) is edge: the
+    # queue is per family because a projection rebuilds the whole family, so the banner
+    # says only that the family changed seconds ago, never whose run or its score.
     queued = sa.and_(
         ScoreRefreshQueue.task_org == Task.org,
         ScoreRefreshQueue.task_name == Task.name,
