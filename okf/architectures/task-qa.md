@@ -8,6 +8,7 @@ tags: [architecture, task-qa, plugins]
 sources:
   - "okf/architectures/prompt-workspaces.md"
   - "okf/architectures/run-submission.md"
+  - "okf/architectures/task-qa-comparisons.md"
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/skill_refinement_discussion.py"
@@ -678,22 +679,15 @@ cached-result lookup, through approved-byte checks, listing, overlay constructio
 difference reads and result creation. Nested helpers reuse that admission and retain
 file-worker cancellation draining. Authorized cached retries remain available when
 busy, and ordinary overlays keep their commit-before-stream behavior.
-Preparation delegates collection drafts and repository overlays/differences to separate
-helpers; shared authorization, digest checks, admission, locks and result storage stay in
-`prepare_experiment` within the caller's transaction.
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
-For My Tasks and ordinary collections, the task set comes from the proposing
-turn's saved scope, so later evidence changes cannot alter the comparison.
-The review shows all prompt differences in those arms, including existing workspace
-edits. Only instructions declared by the immutable task base appear as prompt
-differences. Every draft change remains in admission checks, including a manual
-root edit on a step task; undeclared root/step, code/grading and unlisted skill
-changes refuse preparation. The existing launcher accepts one target version for QA and submits committed and edited arms
-with the same model, effort, judge,
-repetitions and lane; the API verifies that equality and the frozen references.
-At least one selected task must be affected by the proposal. The proposal retains
-the comparison and run-group links. An approved edit is not evidence of improvement;
-inspect the completed evaluations before using the existing manual PR flow.
+The [comparison preparation protocol](task-qa-comparisons.md) describes proposing-turn
+scope, detached reads, per-task input lifetime, draft/source revalidation and retained
+concurrent retries. Both lanes admit only changes to instructions declared by the
+immutable task base; undeclared instruction, code/grading and unlisted skill changes
+refuse preparation. The launcher requires equal model, effort, judge, repetitions and
+lane across committed and edited arms and at least one task affected by the proposal.
+An approved edit is not evidence of improvement; inspect completed evaluations before
+the existing manual PR flow.
 
 ## Skill refinement
 

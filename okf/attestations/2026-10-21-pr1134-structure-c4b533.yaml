@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/pr1134"
+  at: "2026-10-21T14:20:17Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison note and service against efa9552e1; inlining the extracted repository-artifact helper reproduces the exact pre-extraction prepare_experiment AST. Existing source/draft/frozen-diff/winner races passed; unrelated notes not reread."
+  details: "Extract repository arm construction while keeping the commit, final conversation/source/draft revalidation and result storage together; preserve operation order and existing working-set/admission policy."

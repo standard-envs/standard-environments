@@ -20,6 +20,7 @@ export function PromptEditor({
   readOnly,
   recoveryUnavailable = false,
   recovery,
+  initiallyCollapsed = false,
   onClose,
   onDirtyChange,
 }: {
@@ -30,16 +31,19 @@ export function PromptEditor({
   readonly readOnly: boolean;
   readonly recoveryUnavailable?: boolean;
   readonly recovery?: PromptRecoveryVersion;
+  readonly initiallyCollapsed?: boolean;
   readonly onClose: () => void;
   /** Told whether this editor holds unsaved text, so the page can hold a GitHub push. */
   readonly onDirtyChange: (path: string, dirty: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(!initiallyCollapsed);
+  if (!initiallyCollapsed && !expanded) setExpanded(true);
   const [boundRecovery, setBoundRecovery] = useState(recovery);
   const versionChanged = Boolean(recovery && (recovery.draftId !== boundRecovery?.draftId || recovery.revisionId !== boundRecovery?.revisionId));
   if (draft === null && versionChanged) setBoundRecovery(recovery);
-  const file = usePromptFile(devUserId, benchmarkId, path, boundRecovery);
+  const file = usePromptFile(devUserId, benchmarkId, path, boundRecovery, expanded);
   // The text the draft started from, to tell when the file changed under it.
   const [draftBase, setDraftBase] = useState<string | null>(null);
   /** Refetches the listing and this file after a save or discard. */
@@ -73,7 +77,7 @@ export function PromptEditor({
   const text = draft ?? file.data ?? "";
   const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
   const busy = save.isPending || discard.isPending;
-  const error = file.error ?? save.error ?? discard.error;
+  const error = expanded ? file.error ?? save.error ?? discard.error : null;
   const parts = path.split("/");
   const fileName = parts.at(-1);
   // The folder holding the file names its skill or task, which tells two SKILL.md apart.
@@ -86,7 +90,8 @@ export function PromptEditor({
           <span className="min-w-0 truncate text-[12px] text-faint">{folderName}</span>
         </span>
         {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
-        {readOnly || notText ? null : (
+        {!expanded ? <button type="button" className={BUTTON} aria-label={`Open ${path}`} onClick={() => setExpanded(true)}>Open</button> : null}
+        {readOnly || notText || !expanded ? null : (
           <>
             <button
               type="button"
@@ -133,7 +138,7 @@ export function PromptEditor({
           overwrite it.
         </p>
       ) : null}
-      {notText ? null : (
+      {notText || !expanded ? null : (
         <textarea
           aria-label={`Edit ${path}`}
           className="min-h-64 resize-y bg-panel px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"

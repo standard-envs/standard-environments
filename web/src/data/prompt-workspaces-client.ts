@@ -276,7 +276,49 @@ export async function fetchPromptListing(
 }
 
 /** One file as the workspace has it: its edit, or the committed text. */
-export async function fetchPromptFile(
+export function fetchPromptFile(
+  benchmarkId: string,
+  path: string,
+  signal?: AbortSignal,
+  recovery?: PromptRecoveryVersion,
+): Promise<string> {
+  return queuePromptFileRead(() => readPromptFile(benchmarkId, path, signal, recovery), signal);
+}
+
+let pendingFileRead: Promise<unknown> = Promise.resolve();
+
+/** Queue explicit file opens across benchmarks, removing canceled readers before fetch. */
+function queuePromptFileRead<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const pending = pendingFileRead.then(() => {
+    signal?.throwIfAborted();
+    return read();
+  });
+  pendingFileRead = pending.catch(() => undefined);
+  if (!signal) return pending;
+  let cancel: () => void;
+  const canceled = new Promise<never>((_resolve, reject) => {
+    cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
+  });
+  return Promise.race([pending, canceled]).finally(() => signal.removeEventListener("abort", cancel));
+}
+
+/** The API's retry delay when another tab or caller occupies prompt admission. */
+export class PromptFileAdmissionError extends CustomBenchmarkRequestError {
+  readonly retryAfterMs: number;
+
+  /** Retain the server delay for the existing query retry policy. */
+  constructor(message: string, retryAfter: string | null) {
+    super(message, 429);
+    const seconds = retryAfter === null ? NaN : Number(retryAfter);
+    const delay = Number.isFinite(seconds) ? seconds * 1_000 : Date.parse(retryAfter ?? "") - Date.now();
+    this.retryAfterMs = Number.isFinite(delay) ? Math.max(0, delay) : 30_000;
+  }
+}
+
+/** Consume the response before releasing this tab's file reader. */
+async function readPromptFile(
   benchmarkId: string,
   path: string,
   signal?: AbortSignal,
@@ -285,6 +327,9 @@ export async function fetchPromptFile(
   const response = await fetch(`${API_BASE_URL}${filePath(benchmarkId, path)}`, { signal, ...(recovery ? { headers: recoveryHeaders(recovery) } : {}) });
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
+    if (response.status === 429) throw new PromptFileAdmissionError(
+      requestErrorDetail(payload, response.status, "Custom benchmark"), response.headers.get("Retry-After"),
+    );
     throw new CustomBenchmarkRequestError(
       requestErrorDetail(payload, response.status, "Custom benchmark"),
       response.status,

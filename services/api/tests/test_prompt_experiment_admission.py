@@ -12,7 +12,7 @@ from test_prompt_lock_order import session as session
 
 from ge_api import prompt_listing_limits as limits
 from ge_api.services import prompt_workspaces as workspace
-from ge_api.services import task_qa_proposals as proposals
+from ge_api.services import task_qa_comparisons as comparisons
 from ge_api.testing import as_user
 
 
@@ -53,10 +53,10 @@ async def test_comparison_keeps_admission_when_other_requests_arrive(
                 )
 
         original = (
-            proposals.prompt_bytes
+            comparisons._prepared_prompt_bytes
             if phase == "approved-read"
             else (
-                workspace.list_prompts
+                workspace.list_prepared_prompts
                 if phase == "listing"
                 else workspace.build_overlays
             )
@@ -70,10 +70,10 @@ async def test_comparison_keeps_admission_when_other_requests_arrive(
             return result
 
         monkeypatch.setattr(
-            proposals if phase == "approved-read" else workspace,
-            "prompt_bytes"
+            comparisons if phase == "approved-read" else workspace,
+            "_prepared_prompt_bytes"
             if phase == "approved-read"
-            else ("list_prompts" if phase == "listing" else "build_overlays"),
+            else ("list_prepared_prompts" if phase == "listing" else "build_overlays"),
             phase_finished,
         )
         result = await client.post(route + "/experiment", headers=as_user(ADMIN))

@@ -1261,6 +1261,7 @@ async def build_overlays(
     *,
     key_prefix: str,
     preserve_transaction: bool = False,
+    prepared: RepoRead | None = None,
     admitted: bool = False,
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
@@ -1276,7 +1277,9 @@ async def build_overlays(
         workspace = await synchronize_workspace(
             session, storage, principal, base, create=True
         )
-    repo = await open_repo(session, base, github, principal, admitted=admitted)
+    repo = await open_repo(
+        session, base, github, principal, prepared=prepared, admitted=admitted
+    )
     folders = skill_files(repo.tree, repo.prompts.skills)
     if not folders:
         return PromptOverlaysRead()

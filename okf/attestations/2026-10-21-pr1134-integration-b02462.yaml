@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1134"
+  at: "2026-10-21T13:59:00Z"
+  kind: reread
+  status: pass
+  method: "Read comparison and prompt-input sections against the current comparison service, route, main authoring and per-task working-set implementation; checked source/draft locks, frozen CAS iterators, retained retries and admission. Unrelated refinement/runner sections were preserved, not reverified."
+  details: "Integrate layer05 with current main: detached proposing-turn preparation, prepared overlays, final draft/source fences and winner preservation; release manifests/configurations per task without aggregate thresholds; retain canonical collection and digest readers."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/pr1134"
+  at: "2026-10-21T13:59:00Z"
+  kind: reread
+  status: pass
+  method: "Read comparison and prompt-input sections against the current comparison service, route, main authoring and per-task working-set implementation; checked source/draft locks, frozen CAS iterators, retained retries and admission. Unrelated refinement/runner sections were preserved, not reverified."
+  details: "Integrate layer05 with current main: detached proposing-turn preparation, prepared overlays, final draft/source fences and winner preservation; release manifests/configurations per task without aggregate thresholds; retain canonical collection and digest readers."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1134"
+  at: "2026-10-21T13:59:00Z"
+  kind: reread
+  status: pass
+  method: "Read comparison and prompt-input sections against the current comparison service, route, main authoring and per-task working-set implementation; checked source/draft locks, frozen CAS iterators, retained retries and admission. Unrelated refinement/runner sections were preserved, not reverified."
+  details: "Integrate layer05 with current main: detached proposing-turn preparation, prepared overlays, final draft/source fences and winner preservation; release manifests/configurations per task without aggregate thresholds; retain canonical collection and digest readers."

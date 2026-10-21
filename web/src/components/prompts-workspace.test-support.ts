@@ -1,4 +1,6 @@
 import { vi } from "vitest";
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { BENCHMARK, DRAFT, TASK, listingWire } from "@/data/prompt-workspaces.test-support";
 
@@ -157,4 +159,14 @@ export function createPromptWorkspaceTestFixture() {
   }
 
   return { state, remember, savedOpen, reset, stubListing };
+}
+
+/** Explicitly open a selected card before interacting with its file content. */
+export async function openPromptEditor(path: string) {
+  const open = screen.queryByRole("button", { name: `Open ${path}` });
+  if (open) await userEvent.setup().click(open);
+  else if (!screen.queryByRole("textbox", { name: `Edit ${path}` })) {
+    await userEvent.setup().click(await screen.findByRole("button", { name: `Open ${path}` }));
+  }
+  return screen.findByRole("textbox", { name: `Edit ${path}` });
 }
