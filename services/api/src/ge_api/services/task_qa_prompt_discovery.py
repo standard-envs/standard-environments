@@ -38,6 +38,7 @@ async def discover_prompt_files(
     context: dict[str, Any],
     *,
     prepared: workspace.RepoRead | None = None,
+    admitted: bool = False,
 ) -> PromptDiscovery:
     """Keep executable prompt files paired with their exact configured source."""
     benchmark_id = await repository_benchmark(db, row)
@@ -52,6 +53,7 @@ async def discover_prompt_files(
             benchmark_id,
             github,
             prepared=prepared,
+            admitted=admitted,
         )
         if listing.rebase_conflict is not None:
             raise HTTPException(
@@ -75,7 +77,15 @@ async def discover_prompt_files(
                     }
                 )
         return PromptDiscovery(
-            items, source, skill_roots=tuple(skill.path for skill in listing.skills)
+            items,
+            source,
+            skill_roots=tuple(skill.path for skill in listing.skills),
+            edited_paths=frozenset(
+                file.path
+                for skill in listing.skills
+                for file in skill.files
+                if file.edited
+            ),
         )
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
@@ -113,10 +123,12 @@ async def prepare_prompt_sources(
 async def fetch_prompt_sources(
     prepared: workspace.RepoReadInput | None,
     github: GithubApp | None,
+    *,
+    admitted: bool = False,
 ) -> workspace.RepoRead | None:
     """Fetch remote prompt sources without a database session or transaction."""
     if prepared is None:
         return None
     if github is None:
         raise HTTPException(503, "GitHub repositories are not configured")
-    return await workspace.fetch_repo_read(prepared, github)
+    return await workspace.fetch_repo_read(prepared, github, admitted=admitted)

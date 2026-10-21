@@ -15,6 +15,7 @@ from ge_api.db.tables import Analysis
 from ge_api.services.analyses import (
     ENTRY_FILE,
     check_report_readable,
+    record_analysis_files,
 )
 from ge_api.services.analysis_usage import TOKEN_COLUMNS, retain_final_usage
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
@@ -79,6 +80,7 @@ async def file_plugin_result(
     analysis.file_count = outcome.file_count
     analysis.unpacked_bytes = outcome.unpacked_bytes
     await session.flush()
+    await record_analysis_files(session, analysis.analysis_id, outcome.files)
     return analysis
 
 
@@ -91,6 +93,8 @@ class _Outcome:
     manifest_digest: str | None = None
     file_count: int | None = None
     unpacked_bytes: int | None = None
+    #: The report's files, recorded as the analysis's rows when it is filed ready.
+    files: tuple[LayerEntry, ...] = ()
 
 
 async def _outcome(
@@ -166,6 +170,7 @@ async def _record(storage: ObjectStorage, files: list[LayerEntry]) -> _Outcome:
         manifest_digest=manifest.digest,
         file_count=len(files),
         unpacked_bytes=unpacked,
+        files=tuple(files),
     )
 
 

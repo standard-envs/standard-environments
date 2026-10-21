@@ -1,7 +1,7 @@
 name: Deploy landing
 
-# The apex's coming-soon page (landing/, the ge-coming-soon Worker) ships on every
-# merge that touches it; the VM release chain never carries it.
+# The apex's site (landing/: the landing page and blog, built by Astro into dist/ for the
+# ge-coming-soon Worker) ships on every merge that touches it; the VM release chain never carries it.
 on:
   push:
     branches: [main]
@@ -25,8 +25,6 @@ jobs:
       run:
         working-directory: landing
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
     steps:
       - name: Step aside when main already has a newer landing/
@@ -59,9 +57,19 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
-      - name: Install the lockfile's wrangler
+      - name: Install the lockfile's Astro and wrangler
         if: steps.newest.outputs.deploy == 'true'
         run: pnpm install --frozen-lockfile
+      - name: Check types and content
+        if: steps.newest.outputs.deploy == 'true'
+        run: pnpm run check
+      - name: Build the site into dist
+        if: steps.newest.outputs.deploy == 'true'
+        run: pnpm run build
+      # The token reaches this step only, not the Astro toolchain's install, check and build.
       - name: Deploy the Worker and its apex custom domain
         if: steps.newest.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: pnpm exec wrangler deploy

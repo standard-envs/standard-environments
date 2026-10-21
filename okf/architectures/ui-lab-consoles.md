@@ -503,12 +503,23 @@ hidden with Expand workspace, and restored with Show details or Reset layout. On
 the numeric height is remembered per user and benchmark; inline Task QA fills the
 remaining height while its masthead and tab navigation remain visible. Public
 benchmarks have no corresponding repository-details panel or Task QA tab.
+Short Task QA panes retain outer vertical scrolling to reach the composer controls;
+normal panes keep the transcript's independent scrollbar.
 
 Admins open Task QA from a tab after Prompts on private benchmarks. The inline
 workspace stays mounted when switching tabs, and opening it loads member choices.
-My Tasks keeps the floating, resizable panel.
-Task evidence, terminal runs, saved analyses and editable prompts require explicit
-selection; closing the panel leaves an active turn running. Proposals show exact
+Conversations begin in a private benchmark or eval-set context; My Tasks has no launcher.
+New benchmark chats inherit the active group's evidence or an explicit Analyze
+handoff and the saved Prompts file scope; later evidence changes require Apply.
+Successful Prompts view saves refresh the mounted Task QA prompt permissions and
+refinement file defaults after the server accepts the selection.
+Refine skills uses the same chat for discussion, with separate Prepare proposal,
+Launch and reviewed draft application actions. Prepare asks for an objective of
+at most 16,000 characters without shortening the saved discussion. The latest saved
+refinement message can supply that objective; ordinary questions stay in the
+discussion without becoming the automatic objective. Each proposal
+has one revise control before and after draft application. Closing the panel leaves an active
+turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages
 have no entry point. History offers older conversation pages. Published task
 citations open the inspector; executed task-file citations open a read-only view

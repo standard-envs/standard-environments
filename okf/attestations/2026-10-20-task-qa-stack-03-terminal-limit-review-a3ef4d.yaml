@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-03-terminal-limit-review"
+  at: "2026-10-20T22:03:57Z"
+  kind: reread
+  status: pass
+  method: "Read the changed UI discussion, objective recovery and candidate action sections against refinement preparation, conversation controls and PromptsDraftReview. Focused regressions reproduced four failures before the fixes; 17 affected cases pass afterward, including unchanged retries, all terminal statuses, 16000/16001-character boundaries, Unicode code points and one revise control per target. Scoped ESLint and project web tsc pass. Other note sections were not re-verified."
+  details: "Terminal discussion changes invalidate preparation retry identity; overlong objectives display concise-objective recovery without changing saved discussion; Prompts candidates own one busy-aware revise control before and after application."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-03-terminal-limit-review"
+  at: "2026-10-20T22:03:57Z"
+  kind: reread
+  status: pass
+  method: "Read the changed UI discussion, objective recovery and candidate action sections against refinement preparation, conversation controls and PromptsDraftReview. Focused regressions reproduced four failures before the fixes; 17 affected cases pass afterward, including unchanged retries, all terminal statuses, 16000/16001-character boundaries, Unicode code points and one revise control per target. Scoped ESLint and project web tsc pass. Other note sections were not re-verified."
+  details: "Terminal discussion changes invalidate preparation retry identity; overlong objectives display concise-objective recovery without changing saved discussion; Prompts candidates own one busy-aware revise control before and after application."

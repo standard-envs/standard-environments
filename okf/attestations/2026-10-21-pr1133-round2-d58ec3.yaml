@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1133-round2"
+  at: "2026-10-21T13:04:20Z"
+  kind: reread
+  status: pass
+  method: "Read prompt discovery and approval paragraphs against private edited-path metadata from the authorized listing, detached committed-base selection, final edits-first CAS reads and missing-base refusal, current proposal/approval digest checks, removed unused wrapper and real edited-file/lock-order regressions. Read caller graph for prepare_prompt_inputs, prompt_tool and approve_proposal; other sections were not re-read."
+  details: "Skip unused committed bases for current workspace skill edits without changing public responses or final source/authorization fences; remove unused editable_prompts and prepare detached inputs in the direct approval lock-order test."

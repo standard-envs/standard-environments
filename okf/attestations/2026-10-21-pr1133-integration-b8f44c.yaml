@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1133-integration"
+  at: "2026-10-21T12:43:33Z"
+  kind: reread
+  status: pass
+  method: "Read runtime prompt and approval sections against detached prepare, parsed PromptCall passed to execution, saved replay lookup, final source/context/lease fences, CAS references, real GithubApp/httpx response closure tests, and current main file preparation admission/recovery wrappers. Other sections were not re-read."
+  details: "Integrate only layer04 onto main340cedffa, preserve current instruction/recovery/input lifetimes, share prompt argument parsing, close prompt-content iterators, document stream methods and assert exact runtime editable scope."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1133-integration"
+  at: "2026-10-21T12:43:33Z"
+  kind: reread
+  status: pass
+  method: "Read runtime prompt and approval sections against detached prepare, parsed PromptCall passed to execution, saved replay lookup, final source/context/lease fences, CAS references, real GithubApp/httpx response closure tests, and current main file preparation admission/recovery wrappers. Other sections were not re-read."
+  details: "Integrate only layer04 onto main340cedffa, preserve current instruction/recovery/input lifetimes, share prompt argument parsing, close prompt-content iterators, document stream methods and assert exact runtime editable scope."

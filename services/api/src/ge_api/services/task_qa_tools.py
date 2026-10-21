@@ -18,9 +18,10 @@ from ge_api.db.tables import Analysis, JobSubmission, Trial
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.plugin_inputs import RunReads
 from ge_api.services.analyses import (
+    analysis_file_page,
     may_read_analysis_file,
+    may_read_analysis_metrics,
     read_analysis_file,
-    read_analysis_tree,
 )
 from ge_api.services.task_qa import (
     authorize_context,
@@ -374,19 +375,32 @@ class QaTools:
     async def analysis_files(self, args: dict[str, Any]) -> Any:
         """List report artifacts separately from their underlying trial files."""
         row = await self._analysis(args)
-        entries = await read_analysis_tree(self.reads.services.storage, row)
-        return [
-            asdict(entry)
-            for entry in entries
-            if may_read_analysis_file(row, self.principal, entry.path)
-        ]
+        offset = max(0, int(args.get("offset", 0)))
+        page = await analysis_file_page(
+            self.db,
+            self.reads.services.storage,
+            row,
+            after=None,
+            limit=PAGE_SIZE + 1,
+            narrative_only=not may_read_analysis_metrics(row, self.principal),
+            offset=offset,
+        )
+        return {
+            "items": [
+                {"path": f.path, "digest": f.digest, "size_bytes": f.size_bytes}
+                for f in page[:PAGE_SIZE]
+            ],
+            "next_offset": offset + PAGE_SIZE if len(page) > PAGE_SIZE else None,
+        }
 
     async def analysis_file(self, args: dict[str, Any]) -> Any:
         """Read the exact report artifact and retain its content identity."""
         row = await self._analysis(args)
         if not may_read_analysis_file(row, self.principal, args["path"]):
             raise HTTPException(404, "Analysis file is unavailable")
-        value = await read_analysis_file(self.reads.services.storage, row, args["path"])
+        value = await read_analysis_file(
+            self.db, self.reads.services.storage, row, args["path"]
+        )
         source = await self.cite(
             {
                 "analysis_id": str(row.analysis_id),

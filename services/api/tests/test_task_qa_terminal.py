@@ -81,7 +81,7 @@ async def test_failed_reason_survives_history_export_and_feedback(
 
 
 async def test_approved_experiment_uses_proposing_turn_after_selection_changes(
-    client, session, qa, bundle_storage, tmp_path
+    client, session, qa, bundle_storage, tmp_path, monkeypatch
 ):
     """A proposal keeps its original task scope when later chat selection moves on."""
     from ge_api.services.authoring import _stored_harbor_digest
@@ -130,11 +130,21 @@ async def test_approved_experiment_uses_proposing_turn_after_selection_changes(
         },
     )
     assert changed.status_code == 200, changed.text
+    reads = []
+    original = bundle_storage.get_prefix
+
+    async def observed(key, max_bytes):
+        """Record actual comparison reads without imposing a transfer allowance."""
+        reads.append(key)
+        return await original(key, max_bytes)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", observed)
     prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
     assert prepared.status_code == 200, prepared.text
     assert prepared.json()["task_ids"] == context["task_ids"]
     assert set(prepared.json()["task_drafts"]) == set(context["task_ids"])
     assert prepared.json()["affected_task_ids"] == context["task_ids"]
+    assert other.archive_digest not in reads
 
 
 async def test_experiment_refuses_proposal_from_another_session(
@@ -144,7 +154,7 @@ async def test_experiment_refuses_proposal_from_another_session(
     from fastapi import HTTPException
 
     from ge_api.db.tables.task_qa import TaskQaSession
-    from ge_api.services.task_qa_proposals import prepare_experiment
+    from ge_api.services.task_qa_comparisons import prepare_experiment
     from ge_core.ports.identity import Principal, Role
 
     route = await candidate(client, session, qa)
@@ -166,5 +176,6 @@ async def test_experiment_refuses_proposal_from_another_session(
             other,
             proposal,
             "test",
+            None,
         )
     assert raised.value.status_code == 404

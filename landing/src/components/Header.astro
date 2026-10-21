@@ -1,0 +1,22 @@
+---
+/** Site header shared by every page; Blog appears once a post is public (R4). */
+import { visiblePosts } from "../lib/posts";
+import ThemeToggle from "./ThemeToggle.astro";
+
+const hasBlog = (await visiblePosts()).length > 0;
+const path = Astro.url.pathname;
+/** `aria-current="page"` for the link whose section holds this page. */
+const current = (prefix: string) => (path.startsWith(prefix) ? "page" : undefined);
+---
+<header class="header">
+  <a class="brand" href="/" aria-label="General Environments home">General Environments</a>
+  <span class="comingSoon">Coming soon</span>
+  <nav aria-label="Main navigation">
+    <a href="/#community">Community</a>
+    <a href="/#workflow">What we're building</a>
+    {hasBlog && <a href="/blog/" aria-current={current("/blog/")}>Blog</a>}
+    <a href="/contact/" aria-current={current("/contact/")}>Contact</a>
+    <a class="signIn" href="https://dev.general-environments.ai/auth/sign-in">Developer sign in</a>
+    <ThemeToggle />
+  </nav>
+</header>

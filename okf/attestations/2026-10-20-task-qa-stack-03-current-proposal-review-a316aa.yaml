@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-03-current-proposal-review"
+  at: "2026-10-20T20:59:07Z"
+  kind: reread
+  status: pass
+  method: "Read current-proposal note section and refinement query, optimistic state, preparation and history code; verified first-page server acknowledgement, lagging history retention, cross-tab revision replacement, and page/filter polling in focused component tests. Other note sections and browser rendering were not re-verified."
+  details: "Current proposal yields to newest server history after its locally prepared revision is acknowledged; synthetic query cache insertion does not clear optimistic state."

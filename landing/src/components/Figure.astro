@@ -1,0 +1,18 @@
+---
+/** A captioned figure holding one or more chart panels or an image (R6, R8). */
+interface Props {
+  caption: string;
+  source?: string;
+  sourceHref?: string;
+}
+
+const { caption, source, sourceHref } = Astro.props;
+const id = `fig-${caption.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48)}`;
+---
+<figure class="figure" aria-labelledby={id}>
+  <div class="panels"><slot /></div>
+  <figcaption id={id}>
+    {caption}
+    {source && <span class="source">Source: {sourceHref ? <a href={sourceHref}>{source}</a> : source}</span>}
+  </figcaption>
+</figure>

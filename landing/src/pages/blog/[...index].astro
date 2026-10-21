@@ -1,0 +1,71 @@
+---
+/** The blog index at /blog/, built only when at least one post is public (KTD11). */
+import BlogFooter from "../../components/BlogFooter.astro";
+import { getCollection } from "astro:content";
+import Header from "../../components/Header.astro";
+import NoteItem from "../../components/NoteItem.astro";
+import PostCard from "../../components/PostCard.astro";
+import PostMeta from "../../components/PostMeta.astro";
+import Base from "../../layouts/Base.astro";
+import { topicsWithPages, visiblePosts } from "../../lib/posts";
+import "../../styles/blog.css";
+
+/** Emits /blog/ when there is something to show, and nothing otherwise. */
+export async function getStaticPaths() {
+  return (await visiblePosts()).length > 0 ? [{ params: { index: undefined } }] : [];
+}
+
+const posts = await visiblePosts();
+const topicPages = topicsWithPages(posts);
+const topics = (await getCollection("topics")).filter((t) => topicPages.has(t.id));
+const articles = posts.filter((p) => p.kind === "article");
+const notes = posts.filter((p) => p.kind === "note");
+const lead = posts[0];
+const moreArticles = articles.filter((p) => p !== lead);
+const moreNotes = notes.filter((p) => p !== lead);
+---
+<Base title="Blog · General Environments" description="Experiments with agent workflows and the evaluations that keep them from regressing, written up with their data.">
+  <Header />
+  <main id="main" class="blogIndex">
+    <div class="blogHead">
+      <h1>Notes from the lab</h1>
+      <p>Experiments with agent workflows and the evaluations that keep them from regressing. Every result comes with its data and a way to rerun it.</p>
+      <p class="follow"><a href="/blog/rss.xml">Follow by RSS</a></p>
+    </div>
+
+    {topics.length > 0 && (
+      <nav class="topicNav" aria-label="Topics">
+        <ul role="list">
+          {topics.map((t) => <li><a href={`/blog/topics/${t.id}/`}>{t.data.name}</a></li>)}
+        </ul>
+      </nav>
+    )}
+
+    <article class="lead">
+      <img class="landscape" src="/assets/evaluation-landscape.webp" alt="" width="1672" height="941" />
+      <div class="leadBody">
+        <h2><a href={lead.href}>{lead.entry.data.title}</a></h2>
+        <p class="dek">{lead.entry.data.dek}</p>
+        <PostMeta post={lead} topicPages={topicPages} />
+      </div>
+    </article>
+
+    {(moreArticles.length > 0 || moreNotes.length > 0) && (
+      <div class="streams">
+        {moreArticles.length > 0 && (
+          <section class="articles" aria-labelledby="articles-heading">
+            <h2 id="articles-heading">Articles</h2>
+            {moreArticles.map((p) => <PostCard post={p} topicPages={topicPages} />)}
+          </section>
+        )}
+        {moreNotes.length > 0 && (
+          <section class="notes" aria-labelledby="notes-heading">
+            <h2 id="notes-heading">Lab notes</h2>
+            <ol role="list" class="noteList">{moreNotes.map((p) => <NoteItem post={p} />)}</ol>
+          </section>
+        )}
+      </div>
+    )}
+  </main>
+  <BlogFooter />
+</Base>

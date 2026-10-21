@@ -4538,14 +4538,28 @@ class PluginSettingsRead(PluginSettingsWrite):
 
 
 class AnalysisDetailRead(AnalysisRead):
-    """One analysis with its target's benchmark and every file in its tree."""
+    """One analysis with its target's benchmark; its files page at /files."""
 
     dataset_id: UUID | None = None
     custom_benchmark_id: UUID | None = None
     config_digest: str | None = None
     round_number: int | None = Field(default=None, ge=1)
     entry_file: str
-    files: list[TaskTreeEntryRead]
+
+
+class AnalysisFileRead(ORMModel):
+    """One file of an analysis's report, as its row records it."""
+
+    path: str
+    digest: str
+    size_bytes: int
+
+
+class AnalysisFilesPage(BaseModel):
+    """A page of an analysis's files by path; `next` is the `after` for the next."""
+
+    files: list[AnalysisFileRead]
+    next: str | None = None
 
 
 class DeletionConfirm(BaseModel):

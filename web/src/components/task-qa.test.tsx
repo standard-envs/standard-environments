@@ -6,6 +6,7 @@ import {
   analyzePreview,
   context,
   mount,
+  preparedRevision,
   queryClient,
   setupTaskQaTest,
 } from "./task-qa/test-setup";
@@ -468,7 +469,7 @@ it("uses one composer for questions and refinement objectives", async () => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], default_paths: ["review/SKILL.md"], label: "Prompts" }];
     if (path.includes("/refinements/refresh")) return [];
-    if (path.endsWith("/refinements")) return { refinement_id: "prepared" };
+    if (path.endsWith("/refinements")) return preparedRevision("Check evidence before proposing changes");
     return previous(path, ...args);
   });
   const user = userEvent.setup();
@@ -481,8 +482,8 @@ it("uses one composer for questions and refinement objectives", async () => {
   expect(screen.getByRole("complementary", { name: "Task QA controls" })).toBeVisible();
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
   expect(input).toHaveValue("Check evidence before proposing changes");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
     expect.objectContaining({ objective: "Check evidence before proposing changes", parent_id: null })));
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/messages"))).toBe(false);
@@ -506,9 +507,9 @@ it("restores the shared composer after a rejected refinement preparation", async
   await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
   const input = screen.getByRole("textbox", { name: "Message Task QA" });
   await user.type(input, "Review evidence first");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
-  await screen.findByText("Error: Current draft changed; retry");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
+  expect((await screen.findByText("Error: Current draft changed; retry")).closest("footer")).not.toBeNull();
   await waitFor(() => expect(input).toHaveValue("Review evidence first"));
   await user.selectOptions(screen.getByLabelText("Message action"), "question");
   expect(input).toHaveValue("Review evidence first");
@@ -525,7 +526,7 @@ it("locks the composer action while preparing a refinement", async () => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
     if (path.includes("/refinements/refresh")) return [];
-    if (path.endsWith("/refinements")) { await pending; return { refinement_id: "prepared" }; }
+    if (path.endsWith("/refinements")) { await pending; return preparedRevision("Review evidence first"); }
     return previous(path, ...args);
   });
   const user = userEvent.setup();
@@ -533,11 +534,11 @@ it("locks the composer action while preparing a refinement", async () => {
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
   await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Review evidence first");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Prepare proposal" }));
   await screen.findByText("Preparing refinement…");
   expect(screen.getByLabelText("Message action")).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Prepare refinement" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Prepare proposal" })).toBeDisabled();
   await act(async () => { finish(); });
   await waitFor(() => expect(screen.getByLabelText("Message action")).toBeEnabled());
 });

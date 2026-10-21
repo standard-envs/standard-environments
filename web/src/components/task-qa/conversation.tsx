@@ -5,6 +5,7 @@ import {
   ComposerPrimitive,
   MessageNotSentError,
   ThreadPrimitive,
+  useAuiState,
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,9 +24,10 @@ import { useIdentity } from "@/lib/identity";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { EvidencePicker } from "./evidence-picker";
-import { Refinement, type RefinementHandle } from "./refinement";
+import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
 import { Experiment } from "./experiment";
 import { AssistantMessage, UserMessage, messages } from "./transcript";
+import { SelectorDivider, useSelectorLayout } from "./selector-divider";
 import styles from "./conversation.module.css";
 import type { TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
@@ -35,6 +37,23 @@ type MessageMode = "question" | "refine";
 /** Keep compact evidence counts readable for single sources. */
 function count(value: number, noun: string) {
   return `${value} ${noun}${value === 1 ? "" : "s"}`;
+}
+
+/** Keep proposal preparation separate from Send while using the same composer text. */
+function PrepareProposal({ disabled, lastObjective, onPrepare }: {
+  disabled: boolean;
+  lastObjective: string;
+  onPrepare: (objective: string) => void;
+}) {
+  const text = useAuiState((state) => state.composer.text);
+  const objective = text.trim() || lastObjective;
+  const error = refinementObjectiveError(objective);
+  const errorId = useId();
+  return <div className="flex min-w-0 flex-col items-end gap-2">
+    {error ? <p id={errorId} role="alert" className="text-sm text-err">{error}</p> : null}
+    <button type="button" className="button-secondary" disabled={disabled || !objective || Boolean(error)}
+      aria-describedby={error ? errorId : undefined} onClick={() => onPrepare(objective)}>Prepare proposal</button>
+  </div>;
 }
 
 /** Keep server history authoritative while applying ordered stream deltas locally. */
@@ -78,19 +97,22 @@ export function Conversation({
   const [savingContext, setSavingContext] = useState(false);
   const layout = useRef<HTMLDivElement>(null);
   const selectors = useRef<HTMLElement>(null);
+  const selectorDivider = useRef<HTMLDivElement>(null);
   const editSelection = useRef<HTMLButtonElement>(null);
   const hideSelectors = useRef<HTMLButtonElement>(null);
   const focusSelectors = useRef(false);
   const selectorsId = useId();
-  const [compact, setCompact] = useState(false);
+  const { compact, width: selectorWidth, maximum: selectorMaximum, resize: resizeSelectors } = useSelectorLayout(layout);
   const [showSelectors, setShowSelectors] = useState<boolean | null>(null);
   const selectorsOpen = showSelectors ?? !compact;
   const [mode, setMode] = useState<MessageMode>("question");
   const [canRefine, setCanRefine] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const refinement = useRef<RefinementHandle>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
+  const [reviewContainer, setReviewContainer] = useState<HTMLDivElement | null>(null);
   const contextSavePending = useRef(false);
-  const pending = useRef<{ message: string; id: string } | null>(null);
+  const pending = useRef<{ message: string; intent: MessageMode; id: string } | null>(null);
   const [activity, setActivity] = useState("");
   const [experiment, setExperiment] = useState<{
     proposalId: string;
@@ -113,18 +135,11 @@ export function Conversation({
     if (selectorsOpen && focusSelectors.current) {
       hideSelectors.current?.focus();
       focusSelectors.current = false;
-    } else if (!selectorsOpen && selectors.current?.contains(document.activeElement)) {
+    } else if ((!selectorsOpen && selectors.current?.contains(document.activeElement)) ||
+      ((!selectorsOpen || compact) && selectorDivider.current === document.activeElement)) {
       editSelection.current?.focus();
     }
-  }, [selectorsOpen]);
-
-  /** Adapt to the actual panel width, including the resizable floating workspace. */
-  useEffect(() => {
-    if (!layout.current || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 760));
-    observer.observe(layout.current);
-    return () => observer.disconnect();
-  }, []);
+  }, [selectorsOpen, compact]);
 
   /** Connect once after history loads; reconnect resumes rather than re-sending questions. */
   useEffect(() => {
@@ -216,8 +231,8 @@ export function Conversation({
     }
     setError(null);
     setSending(true);
-    if (pending.current?.message !== text)
-      pending.current = { message: text, id: crypto.randomUUID() };
+    if (pending.current?.message !== text || pending.current?.intent !== mode)
+      pending.current = { message: text, intent: mode, id: crypto.randomUUID() };
     setSubmitted({
       turn_id: pending.current.id,
       request_id: pending.current.id,
@@ -225,6 +240,7 @@ export function Conversation({
       answer: "Sending your message…",
       status: "queued",
       context_revision: row.context_revision,
+      context: { ...row.context, intent: mode },
       usage: {},
       evidence: [],
       feedback: null,
@@ -234,6 +250,7 @@ export function Conversation({
         request_id: pending.current.id,
         message: text,
         context_revision: row.context_revision,
+        ...(mode === "refine" ? { intent: "refine" } : {}),
       });
       setSubmitted(accepted);
       client.setQueryData<QaSession>(queryKey, (current) =>
@@ -286,25 +303,32 @@ export function Conversation({
     }
   }
 
+  /** Freeze the saved discussion only after an explicit proposal request. */
+  async function prepareProposal(objective: string) {
+    if (preparing || active || sending || savingContext || contextSavePending.current) return;
+    setPreparing(true);
+    setError(null);
+    try {
+      if (!await refinement.current?.prepare(objective)) {
+        setError((current) => current || "Select editable skill files before preparing a proposal.");
+      }
+    } finally {
+      setPreparing(false);
+    }
+  }
+
   const runtime = useExternalStoreRuntime({
     messages: messages(turns),
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
-    isSendDisabled: savingContext || preparing || !row || Boolean(row.prompt_selection_error) || (mode === "refine" && (!canRefine || active || sending)),
+    isSendDisabled: savingContext || preparing || !row || Boolean(row.prompt_selection_error),
     onNew: async (message) => {
       const text = message.content
           .filter((part) => part.type === "text")
           .map((part) => part.text)
           .join("\n");
-      if (mode === "refine") {
-        setPreparing(true);
-        try {
-          if (!await refinement.current?.prepare(text)) throw new MessageNotSentError("Refinement was not prepared. Review the controls and try again.");
-        } finally {
-          setPreparing(false);
-        }
-      } else await send(text);
+      await send(text);
     },
     onCancel: async () => {
       await action("/interrupt");
@@ -320,7 +344,7 @@ export function Conversation({
     <AssistantRuntimeProvider runtime={runtime}>
       <div ref={layout} data-task-qa-layout className={styles.workspaceFrame}>
       <ThreadPrimitive.Root className={styles.workspace} data-compact={compact}>
-        <aside ref={selectors} id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} aria-label="Task QA controls">
+        <aside ref={selectors} id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} style={{ flexBasis: selectorWidth }} aria-label="Task QA controls">
           <div className={styles.selectorsHeader}>
             <h2>Selection</h2>
             <button ref={hideSelectors} type="button" className="button-secondary" onClick={() => {
@@ -343,8 +367,16 @@ export function Conversation({
           />
         ) : null}
         {row ? <Refinement ref={refinement} row={row} benchmarkId={benchmarkId} active={mode === "refine" ? true : undefined}
-          onAvailabilityChange={setCanRefine} onObjectiveChange={(objective) => runtime.thread.composer.setText(objective)} /> : null}
+          reviewContainer={reviewContainer} onPrepareError={setError}
+          onAvailabilityChange={setCanRefine} onObjectiveChange={(objective) => {
+            setMode("refine");
+            setShowSelectors(true);
+            runtime.thread.composer.setText(objective);
+            composerInput.current?.focus();
+          }} /> : null}
         </aside>
+        <SelectorDivider ref={selectorDivider} controlsId={selectorsId} hidden={!selectorsOpen || compact}
+          width={selectorWidth} maximum={selectorMaximum} resize={resizeSelectors} />
         <div className={styles.conversation}>
           {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
           <div className={styles.evidenceSummary} role="region" aria-label="Attached evidence">
@@ -369,7 +401,7 @@ export function Conversation({
             </button>
           </div>
         <ThreadPrimitive.Viewport
-          className={`paper ${styles.chatPaper} ${styles.transcript} min-h-20 flex-1 space-y-5 overflow-y-auto p-4`}
+          className={`paper ${styles.chatPaper} ${styles.transcript} min-h-0 flex-1 space-y-5 overflow-y-auto p-4`}
         >
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
@@ -530,6 +562,7 @@ export function Conversation({
               }}
             />
           ) : null}
+          <div ref={setReviewContainer} />
         </ThreadPrimitive.Viewport>
         <footer
           className={`${styles.composerFooter} shrink-0 space-y-2 p-3`}
@@ -565,17 +598,22 @@ export function Conversation({
                     : "Reconnecting to saved conversation…"}
             </div>
             </div>
+            {mode === "refine" ? <p className="pb-2 text-xs text-muted">Discuss changes with Task QA, then prepare a proposal from this draft or your latest refinement message and the saved discussion.</p> : null}
             <ComposerPrimitive.Input
+              ref={composerInput}
               aria-label="Message Task QA"
               placeholder={mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…"}
               className={`paper ${styles.chatPaper} min-h-12 max-h-40 w-full resize-none overflow-y-auto rounded p-2 text-sm caret-accent outline-none placeholder:text-faint`}
             />
             <div className="flex justify-end gap-2">
+              {mode === "refine" ? <PrepareProposal disabled={!canRefine || active || sending || savingContext || preparing || Boolean(row?.prompt_selection_error)}
+                lastObjective={turns.filter((turn) => turn.context?.intent === "refine" && ["completed", "failed", "interrupted"].includes(turn.status)).at(-1)?.message ?? ""}
+                onPrepare={(objective) => void prepareProposal(objective)} /> : null}
               <ComposerPrimitive.Cancel disabled={sending || preparing} className="button-secondary">
                 Stop
               </ComposerPrimitive.Cancel>
               <ComposerPrimitive.Send className="button-primary">
-                {mode === "refine" ? "Prepare refinement" : "Send"}
+                Send
               </ComposerPrimitive.Send>
             </div>
           </ComposerPrimitive.Root>

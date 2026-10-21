@@ -986,7 +986,7 @@
         "type": "object"
       },
       "AnalysisDetailRead": {
-        "description": "One analysis with its target's benchmark and every file in its tree.",
+        "description": "One analysis with its target's benchmark; its files page at /files.",
         "properties": {
           "agent": {
             "anyOf": [
@@ -1120,13 +1120,6 @@
               }
             ],
             "title": "File Count"
-          },
-          "files": {
-            "items": {
-              "$ref": "#/components/schemas/TaskTreeEntryRead"
-            },
-            "title": "Files",
-            "type": "array"
           },
           "group_id": {
             "anyOf": [
@@ -1292,10 +1285,61 @@
           "producer",
           "author",
           "created_at",
-          "entry_file",
-          "files"
+          "entry_file"
         ],
         "title": "AnalysisDetailRead",
+        "type": "object"
+      },
+      "AnalysisFileRead": {
+        "description": "One file of an analysis's report, as its row records it.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "digest",
+          "size_bytes"
+        ],
+        "title": "AnalysisFileRead",
+        "type": "object"
+      },
+      "AnalysisFilesPage": {
+        "description": "A page of an analysis's files by path; `next` is the `after` for the next.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "AnalysisFilesPage",
         "type": "object"
       },
       "AnalysisRead": {
@@ -23478,7 +23522,9 @@
               "task",
               "trial",
               "job",
-              "run_group"
+              "run_group",
+              "analysis",
+              "analysis_evidence"
             ],
             "title": "Kind",
             "type": "string"
@@ -28990,7 +29036,7 @@
     },
     "/analyses/{analysis_id}": {
       "get": {
-        "description": "The analysis, its target's benchmark and every file it holds.",
+        "description": "The analysis and its target's benchmark; its files page at /files.",
         "operationId": "readAnalysis",
         "parameters": [
           {
@@ -29169,6 +29215,78 @@
           }
         },
         "summary": "Preview deleting an analysis and the comparisons built on it",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/files": {
+      "get": {
+        "description": "Files after path *after*, read from rows; evidence only for its readers.",
+        "operationId": "listAnalysisFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisFilesPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A page of an analysis's files by path",
         "tags": [
           "datasets"
         ]
@@ -37311,7 +37429,7 @@
     },
     "/round-analyses/{analysis_id}": {
       "get": {
-        "description": "The analysis, its target's benchmark and every file it holds.",
+        "description": "The analysis and its target's benchmark; its files page at /files.",
         "operationId": "readRoundAnalysis",
         "parameters": [
           {
@@ -37348,6 +37466,78 @@
           }
         },
         "summary": "One analysis with its file tree (first name of /analyses/{id})",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/round-analyses/{analysis_id}/files": {
+      "get": {
+        "description": "Files after path *after*, read from rows; evidence only for its readers.",
+        "operationId": "listRoundAnalysisFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisFilesPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A page of an analysis's files (first name of /analyses/{id}/files)",
         "tags": [
           "datasets"
         ]

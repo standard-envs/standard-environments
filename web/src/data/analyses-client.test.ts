@@ -7,6 +7,7 @@ import {
   cancelAnalysis,
   deleteAnalysis,
   fetchAnalyses,
+  fetchAnalysis,
   fetchAnalysisLaunchOptions,
   launchAnalysis,
   previewAnalysisDeletion,
@@ -204,4 +205,43 @@ it("keeps the launch error export as the same action error constructor", () => {
   expect(error).toBeInstanceOf(AnalysisLaunchError);
   expect(AnalysisLaunchError).toBe(AnalysisActionError);
   expect(error.status).toBe(404);
+});
+
+/** The detail no longer lists files; fetchAnalysis walks /files a page at a time. */
+it("assembles an analysis's files by walking the paged files route", async () => {
+  const pages: Record<string, unknown> = {
+    "": { files: [{ path: "SUMMARY.md", digest: "sha256:a", size_bytes: 3 }], next: "SUMMARY.md" },
+    "SUMMARY.md": { files: [{ path: "sections/a.md", digest: "sha256:b", size_bytes: 4 }], next: null },
+  };
+  const fetch = vi.fn(async (url: string) => {
+    const parsed = new URL(url, "http://test");
+    if (parsed.pathname.endsWith("/files")) {
+      return new Response(JSON.stringify(pages[parsed.searchParams.get("after") ?? ""]), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ...wire({}), entry_file: "SUMMARY.md" }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  const detail = await fetchAnalysis("9dda597c-061c-47e5-8280-c8e062e111c1");
+
+  expect(detail.files.map((file) => [file.path, file.directory, file.sizeBytes])).toEqual([
+    ["SUMMARY.md", false, 3],
+    ["sections/a.md", false, 4],
+  ]);
+});
+
+/** Review (#1141): files read in parallel with the detail could miss a report filed between them. */
+it("reads files only after the detail says the analysis is ready", async () => {
+  const fetch = vi.fn(async (url: string) => {
+    if (new URL(url, "http://test").pathname.endsWith("/files")) {
+      return new Response(JSON.stringify({ files: [], next: null }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ...wire({ status: "queued" }), entry_file: "SUMMARY.md" }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  const detail = await fetchAnalysis("9dda597c-061c-47e5-8280-c8e062e111c1");
+
+  expect(detail.status).toBe("queued");
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("/files"))).toBe(false);
 });

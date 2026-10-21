@@ -1,12 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { useRef, useState } from "react";
-import { qaRequest, type QaSession } from "@/data/task-qa-client";
-import { Refinement, type RefinementHandle } from "./refinement";
+import { qaRequest } from "@/data/task-qa-client";
 import { forkedCopy } from "@/data/test-support";
 import { fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
+import { mount, preparedRevision, RefinementComposer, row } from "./refinement-test-helpers";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 vi.mock("@/data/plugin-settings-client", () => ({
@@ -25,34 +24,10 @@ vi.mock("@/data/custom-benchmarks-client", () => ({
 vi.mock("./experiment", () => ({
   Experiment: () => <p>Comparison launcher</p>,
 }));
-const row = { session_id: "session", context_revision: 4 } as QaSession;
-
-/** Supply the shared composer contract without the conversation runtime. */
-function RefinementComposer() {
-  const ref = useRef<RefinementHandle>(null);
-  const [objective, setObjective] = useState("");
-  const [available, setAvailable] = useState(false);
-  return <>
-    <Refinement ref={ref} row={row} benchmarkId="benchmark" onObjectiveChange={setObjective} onAvailabilityChange={setAvailable} />
-    <label>What should improve?<textarea value={objective} onChange={(event) => setObjective(event.target.value)} /></label>
-    <button disabled={!available || !objective.trim()} onClick={() => void ref.current?.prepare(objective)}>Prepare refinement</button>
-  </>;
-}
-
-/** Keep query ownership scoped to one rendered conversation. */
-function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(
-    <QueryClientProvider client={client}>
-      <RefinementComposer />
-    </QueryClientProvider>,
-  );
-  return { client, ...view };
-}
 
 it("prepares selected files without implicitly launching a paid job", async () => {
   const user = userEvent.setup();
-  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets"))
       return [
         {
@@ -66,7 +41,7 @@ it("prepares selected files without implicitly launching a paid job", async () =
         },
       ];
     if (path.split("?")[0].endsWith("/refresh")) return [];
-    if (method === "POST") return { refinement_id: "revision" };
+    if (method === "POST") return preparedRevision(body);
     return [];
   });
   mount();
@@ -141,9 +116,12 @@ it("blocks activation before evaluation and displays the retained diff", async (
 
 it.each([false, true])("applies reviewed Prompts drafts before evaluation, handling refusal=%s", async (refused) => {
   const user = userEvent.setup();
+  let finish!: () => void;
+  const applying = new Promise<void>((resolve) => { finish = resolve; });
   vi.mocked(qaRequest).mockImplementation(async (path) => {
     if (path.endsWith("refinement-targets")) return [];
     if (path.endsWith("/decision")) {
+      await applying;
       if (refused) throw new Error("Prompts changed; prepare a new refinement");
       return { saved: true };
     }
@@ -170,6 +148,10 @@ it.each([false, true])("applies reviewed Prompts drafts before evaluation, handl
   expect(screen.getByRole("button", { name: "Reject with feedback" })).toBeInTheDocument();
   expect(screen.getByLabelText("Evaluation benchmark")).toBeInTheDocument();
   await user.click(apply);
+  try {
+    expect(screen.queryByRole("button", { name: "Loading skills…" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revise proposal" })).toBeDisabled();
+  } finally { await act(async () => { finish(); }); }
   await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
     "/sessions/session/refinements/candidate/decision", "POST", {
       decision: "apply_draft", reason: "Reviewed evidence and diff",
@@ -225,7 +207,7 @@ it("reuses the prepare request after response loss", async () => {
     if (method === "POST") {
       requests.push(body as { request_id: string });
       if (requests.length === 1) throw new Error("Response lost");
-      return { refinement_id: "revision" };
+      return preparedRevision(body);
     }
     return [];
   });
@@ -245,6 +227,70 @@ it("reuses the prepare request after response loss", async () => {
   await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[0].request_id).toBe(requests[1].request_id);
+});
+
+/** A terminal user correction changes a lost-response retry's frozen discussion identity. */
+it.each(["completed", "failed", "interrupted"])("starts a new preparation after a %s correction", async (status) => {
+  const requests: { request_id: string }[] = [];
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
+    if (path.endsWith("refinement-targets")) return [{ key: "prompts", label: "Prompts", prompt_workspace: true, paths: ["review/SKILL.md"] }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (method === "POST" && path.endsWith("/refinements")) {
+      requests.push(body as { request_id: string });
+      if (requests.length === 1) throw new Error("Response lost");
+      return preparedRevision(body);
+    }
+    return [];
+  });
+  const user = userEvent.setup();
+  const { client, rerender } = mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.type(screen.getByLabelText("What should improve?"), "Check evidence");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await screen.findByText("Error: Response lost");
+  const changed = { ...row, turns: [{ turn_id: "correction", message: "Preserve the examples", answer: "",
+    status, context_revision: row.context_revision, usage: {}, evidence: [], feedback: null }] };
+  rerender(<QueryClientProvider client={client}><RefinementComposer session={changed} /></QueryClientProvider>);
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1].request_id).not.toBe(requests[0].request_id);
+});
+
+/** Each target has one revise action retaining its explicit parent and editable scope. */
+it.each(["unapplied", "applied", "plugin"])("offers one revise action retaining file scope for %s", async (state) => {
+  const promptWorkspace = state !== "plugin";
+  const path = promptWorkspace ? "review/SKILL.md" : "analyze-runs/SKILL.md";
+  const target = promptWorkspace
+    ? { key: "benchmark:benchmark", label: "Prompts", prompt_workspace: true, paths: [path], default_paths: [path] }
+    : { key: "plugin:run-analysis", label: "Analysis", plugin: "run-analysis", paths: [path] };
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
+    if (path.endsWith("refinement-targets")) return [target];
+    if (path.split("?")[0].endsWith("/refresh")) return [{
+      refinement_id: "candidate", objective: "Narrow the claims", status: "proposed", execution_status: "completed",
+      target: { ...target, benchmark_id: promptWorkspace ? "benchmark" : undefined, request: promptWorkspace ? { prompt_workspace: true } : { plugin: "run-analysis" } },
+      candidate: { rationale: "Review before applying" }, candidate_overlay_id: "overlay", diffs: [{ path, diff: "+candidate" }],
+      feedback: state === "applied" ? [{ decision: "apply_draft", refinement_id: "candidate" }] : [], proposal_id: null, experiment: null, evaluation: {},
+    }];
+    if (method === "POST" && path.endsWith("/refinements")) return preparedRevision(body);
+    return [];
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByRole("heading", { name: "Narrow the claims" });
+  if (!promptWorkspace) await user.selectOptions(screen.getByLabelText("Skill"), target.key);
+  const revise = screen.getAllByRole("button", { name: /Revise proposal|Refine these drafts with feedback/ });
+  expect(revise).toHaveLength(1);
+  await user.click(revise[0]);
+  const input = screen.getByRole("textbox", { name: "What should improve?" });
+  expect(input).toHaveValue("Narrow the claims");
+  await user.clear(input);
+  await user.type(input, "Keep the evidence check and only change the wording");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST", expect.objectContaining({
+    objective: "Keep the evidence check and only change the wording", parent_id: "candidate", editable_paths: [path],
+  })));
+  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/decision") || path.endsWith("/launch"))).toBe(false);
 });
 
 it.each(["failed", "cancelled"])("offers revision after a %s execution", async (status) => {
@@ -414,87 +460,14 @@ it("pages evaluation tasks and retains at most 200 selections across pages", asy
 });
 
 
-/** Browsing an older proposal is explicit and does not activate or prepare it. */
-it("defaults history to its latest revision and opens older revisions explicitly", async () => {
-  vi.mocked(qaRequest).mockImplementation(async (path) => {
-    if (path.endsWith("refinement-targets")) return [];
-    return ["Latest objective", "Older objective"].map((objective, index) => ({
-      refinement_id: `revision-${index}`, objective, status: "prepared", candidate: {},
-      feedback: [], experiment: null, evaluation: {}, target: {},
-    }));
-  });
-  mount();
-  await userEvent.click(screen.getByText("Refine a skill"));
-  await screen.findByText("Latest objective");
-  expect(screen.queryByText("Older objective")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByText("Refinement history · newest first"));
-  await userEvent.selectOptions(screen.getByLabelText("Saved revision"), "revision-1");
-  expect(screen.getByRole("heading", { name: "Older objective" })).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Latest objective" })).not.toBeInTheDocument();
-  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/decision") || path.endsWith("/refinements"))).toBe(false);
-});
-
-/** Keep a visible history card when a refresh removes the selected revision. */
-it("falls back to the first revision after the selected revision is rolled back", async () => {
-  let rolledBack = false;
-  vi.mocked(qaRequest).mockImplementation(async (path) => {
-    if (path.endsWith("refinement-targets")) return [];
-    if (path.endsWith("/decision")) { rolledBack = true; return { saved: true }; }
-    const selected = {
-      refinement_id: "selected-active", objective: "Selected active revision", status: "active",
-      active_refinement_id: "selected-active", candidate: {}, feedback: [], experiment: null,
-      evaluation: {}, target: {},
-    };
-    const latest = {
-      refinement_id: "latest", objective: "Latest remaining revision", status: "prepared",
-      active_refinement_id: null, candidate: {}, feedback: [], experiment: null,
-      evaluation: {}, target: {},
-    };
-    return rolledBack ? [latest] : [latest, selected];
-  });
-  mount();
-  await userEvent.click(screen.getByText("Refine a skill"));
-  await screen.findByText("Latest remaining revision");
-  await userEvent.selectOptions(screen.getByLabelText("Saved revision"), "selected-active");
-  await userEvent.type(screen.getByPlaceholderText("Explain your decision, including quality and regressions."), "Restore the default");
-  await userEvent.click(screen.getByRole("button", { name: "Roll back" }));
-  await screen.findByRole("heading", { name: "Latest remaining revision" });
-  expect(screen.getByLabelText("Saved revision")).toHaveValue("latest");
-  expect(screen.queryByRole("heading", { name: "Selected active revision" })).not.toBeInTheDocument();
-});
-
-it("pages saved revisions and explicitly opens active history", async () => {
-  vi.mocked(qaRequest).mockImplementation(async (path) => {
-    if (path.endsWith("refinement-targets")) return [];
-    const active = path.includes("active_only=true");
-    const older = path.includes("offset=20");
-    return Array.from({ length: active || older ? 1 : 20 }, (_, i) => ({
-      refinement_id: active ? "active" : older ? "old" : `recent-${i}`,
-      objective: active ? "Active historical revision" : older ? "Older revision" : `Recent ${i}`,
-      status: "prepared", candidate: {}, feedback: [], experiment: null, evaluation: {}, target: {},
-    }));
-  });
-  mount();
-  await userEvent.click(screen.getByText("Refine a skill"));
-  await screen.findByText("Recent 0");
-  await userEvent.click(screen.getByRole("button", { name: "Older revisions" }));
-  await screen.findByText("Older revision");
-  expect(screen.queryByText("Recent 0")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Older revisions" })).toBeDisabled();
-  await userEvent.click(screen.getByLabelText("Currently active only"));
-  await screen.findByText("Active historical revision");
-  expect(screen.getByRole("button", { name: "Newer revisions" })).toBeDisabled();
-});
-
-
 it("defaults to every enabled Prompts skill without saved file choices and permits narrowing", async () => {
   const user = userEvent.setup();
-  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return [{
       key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
       paths: ["review-orchestrator/SKILL.md", "review-security/SKILL.md"],
     }];
-    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    if (method === "POST" && path.endsWith("/refinements")) return preparedRevision(body);
     return [];
   });
   mount();
@@ -543,13 +516,13 @@ it("lists every file in a scrolling list that names files below their shared fol
 it.each(["SKILL.md", "references/checklist.md"])("uses the sticky Prompts selection for editable %s while retaining all enabled skills", async (file) => {
   const user = userEvent.setup();
   const selected = `review-orchestrator/${file}`;
-  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return [{
       key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
       paths: ["review-orchestrator/SKILL.md", "review-orchestrator/references/checklist.md", "review-security/SKILL.md"],
       default_paths: [selected],
     }];
-    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    if (method === "POST" && path.endsWith("/refinements")) return preparedRevision(body);
     return [];
   });
   mount();
@@ -599,10 +572,10 @@ it("reconciles a narrowed file selection when Prompt targets refresh", async () 
     key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
     paths: ["review-orchestrator/SKILL.md", "review-security/SKILL.md"],
   }];
-  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return currentTargets;
     if (path.split("?")[0].endsWith("/refresh")) return [];
-    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    if (method === "POST" && path.endsWith("/refinements")) return preparedRevision(body);
     return [];
   });
   const { client } = mount();
@@ -692,7 +665,7 @@ it("clears an ineligible revision parent after targets change while retaining th
     key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
     paths: ["review-orchestrator/SKILL.md", "review-security/SKILL.md"],
   }];
-  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return currentTargets;
     if (path.split("?")[0].endsWith("/refresh")) return [{
       refinement_id: "historical", objective: "Check the evidence", target: {
@@ -703,7 +676,7 @@ it("clears an ineligible revision parent after targets change while retaining th
       active_refinement_id: null, candidate: {}, feedback: [], proposal_id: null,
       experiment: null, evaluation: {},
     }];
-    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    if (method === "POST" && path.endsWith("/refinements")) return preparedRevision(body);
     return [];
   });
   const { client } = mount();

@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-comparison-review"
+  at: "2026-10-20T21:47:13Z"
+  kind: reread
+  status: pass
+  method: "Read moved comparison protocol against extracted preparation functions, collection identity/write lock ownership, shared budget/cache reads and the authoring reader protocol; checked exact moved-body parity and focused comparison API/concurrency outputs."
+  details: "Extract comparison preparation and its detailed note; remove redundant base_entries; accept a structural manifest reader; retain collection locking with production-shaped concurrency evidence rather than adding redundant revalidation."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/task-qa-comparison-review"
+  at: "2026-10-20T21:47:13Z"
+  kind: reread
+  status: pass
+  method: "Read moved comparison protocol against extracted preparation functions, collection identity/write lock ownership, shared budget/cache reads and the authoring reader protocol; checked exact moved-body parity and focused comparison API/concurrency outputs."
+  details: "Extract comparison preparation and its detailed note; remove redundant base_entries; accept a structural manifest reader; retain collection locking with production-shaped concurrency evidence rather than adding redundant revalidation."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-comparison-review"
+  at: "2026-10-20T21:47:13Z"
+  kind: reread
+  status: pass
+  method: "Read moved comparison protocol against extracted preparation functions, collection identity/write lock ownership, shared budget/cache reads and the authoring reader protocol; checked exact moved-body parity and focused comparison API/concurrency outputs."
+  details: "Extract comparison preparation and its detailed note; remove redundant base_entries; accept a structural manifest reader; retain collection locking with production-shaped concurrency evidence rather than adding redundant revalidation."

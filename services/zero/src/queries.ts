@@ -7,9 +7,26 @@ const taskId = z.object({taskId: z.uuid()});
 const trialId = z.object({trialId: z.uuid()});
 const taskIds = z.object({taskIds: z.array(z.uuid()).min(1).max(100)});
 const trialIds = z.object({trialIds: z.array(z.uuid()).min(1).max(100)});
+const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
+/** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
+export const ANALYSIS_FILE_PAGE = 1000;
 
 // Every root query joins grants to the current epoch; revocation removes rows via replication.
 export const queries = defineQueries({
+  analyses: {
+    // Narrative files for every reader of the analysis; evidence only with its evidence grant.
+    files: defineQuery(analysisPage, ({args, ctx}) => {
+      const page = zql.analysisFiles.where('analysisId', args.analysisId).where('analysisId', 'IN', ctx.allowedAnalyses ?? [args.analysisId])
+        .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'analysis')
+          .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true)))
+        // A client evaluates without the server's lists; the server always passes them.
+        .where(({or, and, cmp, exists}) => or(cmp('narrative', true), and(cmp('analysisId', 'IN', ctx.evidenceAnalyses ?? [args.analysisId]),
+          exists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'analysis_evidence')
+            .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))))))
+        .orderBy('path', 'asc').limit(ANALYSIS_FILE_PAGE);
+      return args.after === undefined ? page : page.start({analysisId: args.analysisId, path: args.after});
+    }),
+  },
   comparisons: {
     page: defineQuery(comparisonArgs, ({args, ctx}) => zql.comparisonReads
       .where('userId', ctx.userId).where('requestKey', comparisonRequestKey(args))

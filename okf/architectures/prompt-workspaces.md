@@ -73,6 +73,9 @@ covers:
   - "web/src/components/prompts-workspace.test.tsx"
   - "web/src/components/prompts-workspace-view.test.tsx"
   - "web/src/components/prompts-workspace-pagination.test.tsx"
+  - "web/src/components/prompts-workspace-lazy-files.test.tsx"
+  - "web/src/components/prompts-workspace.test-support.ts"
+  - "web/src/data/prompt-file-admission.test.ts"
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
@@ -100,7 +103,7 @@ application uses the revision saved in its receipt and does not advance it again
 The revision migration test seeds existing workspaces through tables reflected at
 the old revision, so later ORM defaults cannot prevent the backfill assertion.
 
-Without a saved view, Prompts opens enabled skill roots' `SKILL.md` entrypoints, or
+Without a saved view, Prompts selects enabled skill roots' `SKILL.md` entrypoints, or
 current task instructions when no eligible root entrypoint exists. Support files,
 including nested `SKILL.md` files, start unchecked and remain available to select.
 Refinement targets use these same actual skill roots for their default paths; saved
@@ -112,6 +115,19 @@ the same per-user benchmark transaction lock. Successful Prompts saves refresh
 open Task QA conversations, and QA Apply refreshes Prompts and refinement targets.
 Mounted editors reconcile refreshed saved ticks after local saves settle and keep
 unsaved text mounted independently of proposal permissions.
+Selected files initially show their names and edit status in collapsed cards; an
+explicit Open action fetches content. Selecting a new file opens its editor in the
+current visit. Restoring defaults or saved selections reads no file content and
+writes no selection changes. Recovery remains an explicit content-open action.
+The browser queues file reads across benchmarks, consuming each response before
+starting the next and skipping canceled queued readers. This keeps deliberate
+multiple opens within shared API admission while leaving capacity for discovery.
+If another tab or caller occupies admission, the existing query retry uses the
+server's Retry-After delay. The backend's admission limits remain unchanged.
+
+Task QA's [prompt preparation and approval contract](task-qa.md#prompt-changes-and-comparisons)
+owns detached source reads and revalidation. Applying a proposal reads current
+workspace CAS edits and saves all selected changes atomically.
 
 ## What is listed
 
@@ -377,7 +393,7 @@ prompts. An editor holding an unsaved draft says so when its file changes undern
 (a bulk edit, say), cannot be closed until it is saved or discarded, and holds the
 pull-request redirect. The tab stays mounted (hidden) once opened, so switching to Tasks,
 Runs or Run scores keeps unsaved text, and an open file rereads on window focus, so a
-save from another tab raises that warning before Save. Each user's ticks (the files open to edit and the tasks picked for a bulk edit) are kept per benchmark in `prompt_workspace_views`, keyed `(user_id, benchmark_id)`: the listing returns the caller's own `view`, and `PUT /custom-benchmarks/{id}/prompts/view` replaces it on every change, one save in flight at a time with only the latest state sent next, so the ticks come back in any browser or on any port. Ticks a browser kept in local storage before 2026-10-17 (`ge.prompts.open.<benchmark id>`) are not imported: that key names no user, so any identity on the same origin could have claimed them. Remembered files and tasks are checked against fresh listings, never the cache. A refreshed saved view replaces settled ticks, while any editor holding unsaved text remains mounted until saved or discarded. The workspace remounts per benchmark, so no open file or draft carries into another one. The arms' key includes the imported commit, so a newer import
+save from another tab raises that warning before Save. Each user's ticks (the files selected for prompts and the tasks picked for a bulk edit) are kept per benchmark in `prompt_workspace_views`, keyed `(user_id, benchmark_id)`: the listing returns the caller's own `view`, and `PUT /custom-benchmarks/{id}/prompts/view` replaces it on every change, one save in flight at a time with only the latest state sent next, so the ticks come back in any browser or on any port. Ticks a browser kept in local storage before 2026-10-17 (`ge.prompts.open.<benchmark id>`) are not imported: that key names no user, so any identity on the same origin could have claimed them. Remembered files and tasks are checked against fresh listings, never the cache. A refreshed saved view replaces settled ticks, while any editor holding unsaved text remains mounted until saved or discarded. The workspace remounts per benchmark, so no open file or draft carries into another one. The arms' key includes the imported commit, so a newer import
 drops them too. The Run section lists every task, all included; an excluded task leaves both arms (the
 launch becomes a subset selection, and its draft is not sent). The listing's
 `instruction_edited` flag identifies revisions that change a Harbor-declared instruction.
@@ -459,8 +475,12 @@ The listing's `other_changes` keeps its existing non-root file contract, so edit
 step instructions remain visible there until they are reset.
 Rebasing onto a newer import carries edits only to instruction paths still present;
 removed step instructions are dropped instead of blocking workspace synchronization.
-Approved QA comparisons freeze the exact draft revisions and show every prompt
-delta in the arms; code, grading and unlisted changes refuse that comparison.
+Approved QA comparisons freeze exact draft revisions and edited skill CAS references
+before overlay streaming releases locks. After revalidating conversation and source
+identity, preparation relocks referenced drafts and refuses changed revisions without
+caching a result. Competing preparations retain the first saved comparison and approved
+launch request. The [comparison protocol](task-qa-comparisons.md) describes this lifecycle
+and its per-task input lifetime; no aggregate transfer/cache allowance is introduced.
 Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
 and sanitized 502 transport errors; neither router imports the other.
 

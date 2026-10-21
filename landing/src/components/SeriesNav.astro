@@ -1,0 +1,25 @@
+---
+/** Previous and next parts of a post's series (R10). */
+import { getEntry } from "astro:content";
+import type { Post } from "../lib/posts";
+
+interface Props {
+  post: Post;
+  parts: Post[];
+}
+
+const { post, parts } = Astro.props;
+const index = parts.findIndex((p) => p.href === post.href);
+const previous = index > 0 ? parts[index - 1] : undefined;
+const next = index >= 0 && index < parts.length - 1 ? parts[index + 1] : undefined;
+const series = post.entry.data.series ? await getEntry(post.entry.data.series.id) : undefined;
+---
+{series && parts.length > 1 && (
+  <nav class="seriesNav" aria-label={`${series.data.title} series`}>
+    <p>Part {post.entry.data.series!.part} of {parts.length} in <strong>{series.data.title}</strong></p>
+    <ul role="list">
+      {previous && <li class="previous"><span>Previous</span><a href={previous.href} rel="prev">{previous.entry.data.title}</a></li>}
+      {next && <li class="next"><span>Next</span><a href={next.href} rel="next">{next.entry.data.title}</a></li>}
+    </ul>
+  </nav>
+)}

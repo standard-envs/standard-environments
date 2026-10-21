@@ -36,10 +36,10 @@ from ge_api.services.analyses import (
     AnalysisTargetMissing,
     AnalysisTargetSpec,
     analysis_facts,
+    find_analysis_file,
     may_cancel,
     place_round,
     read_analysis_file,
-    read_analysis_tree,
     read_recommendations,
     recommendation_followup_error,
     require_comparison_metrics,
@@ -68,7 +68,6 @@ from ge_core.models.credential import (
 )
 from ge_core.models.model_providers import provider_for_harness
 from ge_core.pinned_clis import plugin_harnesses
-from ge_core.plugin_exec import report_file_limit
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -302,20 +301,19 @@ async def save_settings(
 
 
 async def _validate_comparison(
-    storage: ObjectStorage, sources: list[Analysis], baseline_analysis_id: UUID
+    session: AsyncSession,
+    storage: ObjectStorage,
+    sources: list[Analysis],
+    baseline_analysis_id: UUID,
 ) -> None:
     """Check source byte budgets inside the route admission slot."""
     declared = 0
     for source in sources:
         if source.status != AnalysisStatus.READY:
             continue
-        for entry in await read_analysis_tree(storage, source):
-            if entry.path in COMPARISON_FILES:
-                declared += (
-                    entry.size_bytes
-                    if entry.size_bytes is not None
-                    else report_file_limit(entry.path)
-                )
+        for path in COMPARISON_FILES:
+            found = await find_analysis_file(session, storage, source, path)
+            declared += found.size_bytes if found else 0
         if declared > MAX_COMPARISON_INPUT_BYTES:
             raise AnalysisRefused(
                 "comparison inputs exceed 32 MiB; select fewer reports"
@@ -323,13 +321,15 @@ async def _validate_comparison(
     snapshots = []
     actual = 0
     for source in sources:
-        await require_comparison_metrics(storage, source)
+        await require_comparison_metrics(session, storage, source)
         if source.status != AnalysisStatus.READY:
             continue
         files = {}
         for path in COMPARISON_FILES:
             try:
-                content = (await read_analysis_file(storage, source, path)).content
+                content = (
+                    await read_analysis_file(session, storage, source, path)
+                ).content
             except TaskFileNotFound as exc:
                 raise AnalysisRefused(f"comparison source is missing {path}") from exc
             actual += len(content.encode("utf-8"))
@@ -449,13 +449,13 @@ async def launch_plugin_run(
         assert spec.baseline_analysis_id is not None
         try:
             await _validate_comparison(
-                services.storage, sources, spec.baseline_analysis_id
+                session, services.storage, sources, spec.baseline_analysis_id
             )
         except AnalysisRefused as exc:
             raise PluginRunRefused(str(exc), code="target_missing") from exc
     if previous is not None:
         try:
-            await read_recommendations(services.storage, previous)
+            await read_recommendations(session, services.storage, previous)
         except AnalysisRefused as exc:
             raise PluginRunRefused(str(exc), code="target_missing") from exc
     try:

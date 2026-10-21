@@ -1,9 +1,6 @@
 """Coordinate refinement through shared analysis, overlay and proposal services.
 The core packet schema and plugin runtime remain independent of this orchestration."""
 
-# CLAUDE.md sizes PRs, not files; this LOC-only review identifies no broken boundary.
-# Moving these helpers retains their shared authorization and transaction coupling.
-
 from __future__ import annotations
 
 import asyncio
@@ -19,12 +16,17 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, CustomBenchmark, RepoBenchmark, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.skill_refinement_discussion import discussion_answer_contexts
+from ge_api.services.skill_refinement_discussion import (
+    discussion_snapshot as discussion_snapshot,
+)
 from ge_api.services.skill_refinement_drafts import apply_prompt_draft
 from ge_api.services.skill_refinement_drafts import prompt_snapshot as snapshot
 from ge_api.services.skill_refinement_targets import (
@@ -33,7 +35,11 @@ from ge_api.services.skill_refinement_targets import (
     prompt_sources,
     prompt_workspace_baseline,
 )
-from ge_api.services.task_qa import authorize_context, validate_execution_capacity
+from ge_api.services.task_qa import (
+    ACTIVE_TURNS,
+    authorize_context,
+    validate_execution_capacity,
+)
 from ge_api.services.task_tree import (
     TaskTreeError,
     TaskTreeUnavailable,
@@ -150,6 +156,10 @@ async def authorized_refinement(
     conversation = await db.get(TaskQaSession, row.session_id)
     assert conversation
     await authorize_context(db, principal, conversation.benchmark_id, row.context)
+    for context in await discussion_answer_contexts(
+        db, conversation, row.context.get("refinement_discussion", {})
+    ):
+        await authorize_context(db, principal, conversation.benchmark_id, context)
     return row
 
 
@@ -345,6 +355,17 @@ async def create_refinement(
         raise HTTPException(
             409, "Evidence changed; refresh before preparing refinement"
         )
+    if await db.scalar(
+        sa.select(TaskQaTurn.turn_id)
+        .where(
+            TaskQaTurn.session_id == conversation.session_id,
+            TaskQaTurn.status.in_(ACTIVE_TURNS),
+        )
+        .limit(1)
+    ):
+        raise HTTPException(
+            409, "Wait for the active discussion before preparing a refinement"
+        )
     await validate_execution_capacity(db, conversation.context, principal)
     context = await authorize_context(
         db, principal, conversation.benchmark_id, conversation.context
@@ -502,7 +523,10 @@ async def create_refinement(
             if activation and activation.refinement_id
             else None,
         },
-        context=context,
+        context={
+            **context,
+            "refinement_discussion": await discussion_snapshot(db, conversation),
+        },
         objective=request.objective,
         base_overlay_id=baseline.overlay_id,
         feedback=feedback,
@@ -554,7 +578,11 @@ async def _collect_refinement_evidence(
     """Collect authorized executions, their identities and the complete baseline."""
     from ge_api.analysis_targets import AnalysisTarget
     from ge_api.plugin_inputs import record_inputs
-    from ge_api.services.analyses import AnalysisTargetSpec, may_read_analysis_file
+    from ge_api.services.analyses import (
+        AnalysisTargetSpec,
+        iter_analysis_files,
+        may_read_analysis_metrics,
+    )
 
     storage = reads.services.storage
     context = row.context
@@ -584,11 +612,20 @@ async def _collect_refinement_evidence(
     for analysis_id in context.get("analysis_ids", []):
         analysis = await db.get(Analysis, UUID(analysis_id))
         assert analysis and analysis.manifest_digest
-        entries.extend(
-            replace(e, path=f"reports/{analysis_id}/{e.path}")
-            for e in await read_manifest(storage, analysis.manifest_digest)
-            if not e.directory and may_read_analysis_file(analysis, principal, e.path)
-        )
+        async for found in iter_analysis_files(
+            db,
+            storage,
+            analysis,
+            narrative_only=not may_read_analysis_metrics(analysis, principal),
+        ):
+            entries.append(
+                LayerEntry(
+                    f"reports/{analysis_id}/{found.path}",
+                    found.digest,
+                    found.size_bytes,
+                    mode=found.mode,
+                )
+            )
         analyses.append(analysis)
         executed = (
             await load_skill_overlay(db, principal, analysis.skill_overlay_id)
@@ -743,6 +780,15 @@ def _packet_bytes(
     sources: list[Source],
 ) -> bytes:
     """Apply the same serialized packet limit before preparation and after evidence."""
+    sources = [
+        *sources,
+        *[
+            Source.model_validate(source)
+            for source in row.context.get("refinement_discussion", {}).get(
+                "sources", []
+            )
+        ],
+    ]
     objective_bytes = row.objective.encode()
     sources.append(
         Source(
@@ -784,7 +830,7 @@ async def collect_candidate(
     db: AsyncSession, storage: ObjectStorage, principal: Principal, row: SkillRefinement
 ) -> SkillRefinement:
     """Validate a proposal against retained inputs before exposing its revision."""
-    from ge_api.services.analyses import read_analysis_file
+    from ge_api.services.analyses import find_analysis_file, read_analysis_file
 
     if (
         row.candidate_overlay_id
@@ -803,9 +849,8 @@ async def collect_candidate(
     packet = await read_packet(storage, row.packet_digest)
     if not analysis.manifest_digest:
         raise TaskTreeUnavailable("Completed refinement has no retained report")
-    report = await read_manifest(storage, analysis.manifest_digest)
-    if not any(entry.path == "candidate.json" for entry in report):
-        summary = await read_analysis_file(storage, analysis, "SUMMARY.md")
+    if await find_analysis_file(db, storage, analysis, "candidate.json") is None:
+        summary = await read_analysis_file(db, storage, analysis, "SUMMARY.md")
         if not summary.content.strip():
             raise ValueError("A refinement needs a nonempty summary")
         row.status = "no_candidate"
@@ -819,7 +864,7 @@ async def collect_candidate(
             },
         ]
         return row
-    document = await read_analysis_file(storage, analysis, "candidate.json")
+    document = await read_analysis_file(db, storage, analysis, "candidate.json")
     candidate = Candidate.model_validate_json(document.content)
     validate_candidate(packet, candidate)
     baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
@@ -852,14 +897,27 @@ def refinement_record(
     row: SkillRefinement, analysis: Analysis | None = None
 ) -> dict[str, Any]:
     """Expose candidate state separately from execution and adoption."""
+    discussion = row.context.get("refinement_discussion", {})
+    execution_status: str | None = analysis.status if analysis else None
+    if (
+        analysis is not None
+        and analysis.status == AnalysisStatus.QUEUED
+        and analysis.execution
+        and analysis.started_at is not None
+    ):
+        execution_status = "launched"
     return {
+        "discussion": {
+            name: discussion.get(name, [] if name == "turn_ids" else 0)
+            for name in ("turn_ids", "omitted_turns", "omitted_bytes")
+        },
         "refinement_id": str(row.refinement_id),
         "target": row.target,
         "objective": row.objective,
         "status": row.status,
         "candidate": row.candidate,
         "analysis_id": str(row.analysis_id) if row.analysis_id else None,
-        "execution_status": analysis.status if analysis else None,
+        "execution_status": execution_status,
         "error": analysis.error if analysis else None,
         "proposal_id": str(row.proposal_id) if row.proposal_id else None,
         "base_overlay_id": str(row.base_overlay_id),

@@ -16,7 +16,7 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from ge_api.db.tables import Task, TaskDraft
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.services.authoring import _stored_harbor_digest, create_or_resume_draft
-from ge_api.services.task_qa_proposals import comparison_diffs
+from ge_api.services.task_qa_comparisons import comparison_diffs
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 

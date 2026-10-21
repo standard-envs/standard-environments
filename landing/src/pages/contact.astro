@@ -1,0 +1,19 @@
+---
+/** Contact page: inquiries, platform access requests and workflow build requests (R22). */
+import ContactForm from "../components/ContactForm.astro";
+import Header from "../components/Header.astro";
+import Base from "../layouts/Base.astro";
+import "../styles/blog.css";
+---
+<Base title="Contact · General Environments" description="Ask a question, request access to the General Environments platform, or ask for a workflow and its evaluations to be built.">
+  <Header />
+  <main id="main" class="contactPage">
+    <div class="contactIntro">
+      <h1>Get in touch</h1>
+      <p>General Environments is opening up gradually while compute capacity grows. Ask a question, request access, or describe a workflow you want built with evaluations that keep it from regressing.</p>
+      <p>Messages go straight to the team, and you will hear back by email. Nothing you send is stored on this site.</p>
+    </div>
+    <ContactForm />
+  </main>
+  <footer class="footer"><span>© 2026 General Environments</span><p>Coming soon · Open benchmarks. Custom workflows and harnesses. Expert-built evaluations.</p></footer>
+</Base>

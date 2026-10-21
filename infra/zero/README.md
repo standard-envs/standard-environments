@@ -39,6 +39,10 @@ Rollback disables web Zero configuration first, then stops the VM service. Run `
 
 The launcher sets `SQLITE_TMPDIR` and `TMPDIR` to its protected operator directory on the SSD. This also covers SQLite index-sort spills during an initial copy; `ZERO_STORAGE_DB_TMP_DIR` alone does not select SQLite's spill directory. Run `infra/zero/test_sqlite_scratch.sh <immutable-image>` for a network-disabled, read-only-container regression that indexes 200,000 synthetic rows on a disposable disk volume and checks SQLite integrity; the script removes only its own test volume.
 
+## Upgrade the existing pilot for analysis files
+
+After the release chain migrates `analysis_files`, review and run `uv run python infra/zero/bootstrap.py --runtime-user=<existing-IAM-database-user> --upgrade analysis-files` with the configured migrator connector. The repeatable transaction grants SELECT on the five published columns and adds the table to `ge_zero_display` when absent; it changes no IAM, replication role or authorization activation. The image and publication rollout below applies unchanged. `--upgrade <name>` runs any `upgrade-<name>.sql` beside the script.
+
 ## Upgrade the existing pilot for comparison reads
 
 The normal CI → Build images → Migrate database → Deploy chain creates the application table and starts its control-worker preparation. It does not update the separately pinned Zero VM image or its publication. Do not run an application migration manually for this feature.

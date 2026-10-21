@@ -2118,7 +2118,8 @@ async def test_a_round_analysis_is_published_listed_and_read(
     url = f"/round-analyses/{analysis['analysis_id']}"
     detail = (await client.get(url, headers=as_user(STRANGER))).json()
     assert detail["entry_file"] == "SUMMARY.md"
-    assert {f["path"] for f in detail["files"] if not f["directory"]} >= {
+    listed = (await client.get(f"{url}/files", headers=as_user(STRANGER))).json()
+    assert {f["path"] for f in listed["files"]} >= {
         "SUMMARY.md",
         "results.csv",
         "sections/tool_api_use/summary.md",

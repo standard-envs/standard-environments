@@ -1,0 +1,5 @@
+---
+/** Subsection heading with a self-link anchor (R6). */
+const { id, ...rest } = Astro.props;
+---
+<h3 id={id} {...rest}><slot />{id && <a class="anchor" href={`#${id}`} aria-hidden="true" tabindex="-1">#</a>}</h3>

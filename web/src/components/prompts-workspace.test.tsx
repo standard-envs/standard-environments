@@ -19,6 +19,7 @@ import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { PromptsWorkspace } from "./prompts-workspace";
 import {
   createPromptWorkspaceTestFixture,
+  openPromptEditor,
   OTHER_TASK,
   SKILL,
   twoTasks,
@@ -180,7 +181,7 @@ it("saves a pending prompt view while refinement targets are refreshing", async 
   }
 });
 
-it("reopens the files ticked on this benchmark at the last visit", async () => {
+it("restores the files ticked on this benchmark for explicit opening", async () => {
   const user = userEvent.setup();
   renderWorkspace();
   await user.click(await screen.findByRole("checkbox", { name: SKILL }));
@@ -190,10 +191,10 @@ it("reopens the files ticked on this benchmark at the last visit", async () => {
   renderWorkspace();
 
   expect(await screen.findByRole("checkbox", { name: SKILL })).toBeChecked();
-  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(await openPromptEditor(SKILL)).toBeInTheDocument();
 });
 
-it("reopens a task instruction opened at the last visit", async () => {
+it("restores a selected task instruction for explicit opening", async () => {
   const INSTRUCTION = "evals/tasks/ge-002/instruction.md";
   const user = userEvent.setup();
   fixture.state.listing = twoTasks();
@@ -205,7 +206,7 @@ it("reopens a task instruction opened at the last visit", async () => {
 
   renderWorkspace();
 
-  expect(await screen.findByRole("textbox", { name: `Edit ${INSTRUCTION}` })).toBeInTheDocument();
+  expect(await openPromptEditor(INSTRUCTION)).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "Open" })[1]).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -264,7 +265,7 @@ it("drops a remembered file the benchmark no longer lists", async () => {
   remember(["src/plugin/skills/removed/SKILL.md", SKILL]);
   renderWorkspace();
 
-  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(await openPromptEditor(SKILL)).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Edit src/plugin/skills/removed/SKILL.md" })).toBeNull();
   await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
 });
@@ -292,7 +293,7 @@ it.each([false, true])("retains a QA-selected step instruction and lets Prompts 
 
   const toggle = await screen.findByRole("button", { name: "Open steps/review/instruction.md" });
   expect(toggle).toHaveAttribute("aria-pressed", "true");
-  expect(await screen.findByRole("textbox", { name: `Edit ${step}` })).toBeInTheDocument();
+  expect(await openPromptEditor(step)).toBeInTheDocument();
   expect(savedOpen()).toEqual([step]);
   expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toHaveLength(0);
 
@@ -302,7 +303,7 @@ it.each([false, true])("retains a QA-selected step instruction and lets Prompts 
   await waitFor(() => expect(savedOpen()).toEqual([step]));
   cleanup();
   renderWorkspace();
-  expect(await screen.findByRole("textbox", { name: `Edit ${step}` })).toBeInTheDocument();
+  expect(await openPromptEditor(step)).toBeInTheDocument();
   expect(savedOpen()).toEqual([step]);
 });
 
@@ -473,7 +474,7 @@ it("starts afresh from the next user's ticks when the identity switches", async 
     </QueryClientProvider>
   );
   const { rerender } = render(view("dev-contributor"));
-  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(await openPromptEditor(SKILL)).toBeInTheDocument();
   views.clear();
 
   rerender(view("dev-admin-2"));
@@ -560,7 +561,8 @@ it("comes back to the saved ticks while this visit's listing is still loading", 
   render(view());
 
   expect(await screen.findByRole("checkbox", { name: SKILL })).toBeChecked();
-  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).toBeNull();
+  expect(screen.getByRole("button", { name: `Open ${SKILL}` })).toBeInTheDocument();
 });
 
 it("never prunes against the cached listing when a save lands before this visit's fetch", async () => {
@@ -591,7 +593,7 @@ it("never saves the ticks it only loaded", async () => {
   remember([SKILL]);
   renderWorkspace();
 
-  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(await openPromptEditor(SKILL)).toBeInTheDocument();
   expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
 });
 
@@ -659,6 +661,7 @@ it("never carries an unsaved draft into another benchmark", async () => {
   await user.type(editor, "draft");
 
   rerender(view(OTHER));
+  await openPromptEditor(SKILL);
 
   await waitFor(() =>
     expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toHaveValue("# Orchestrator\n"),
@@ -773,7 +776,7 @@ it("keeps a remembered editor typed in before this visit's listing arrives", asy
       <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
     </QueryClientProvider>,
   );
-  const editor = await screen.findByRole("textbox", { name: `Edit ${REMOVED}` });
+  const editor = await openPromptEditor(REMOVED);
   await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
   await user.type(editor, "draft");
   await act(async () => arrive(Response.json(twoTasks())));
@@ -798,7 +801,7 @@ it("keeps the cached workspace and its drafts when this visit's fetch fails", as
       <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
     </QueryClientProvider>,
   );
-  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  const editor = await openPromptEditor(SKILL);
   await waitFor(() => expect(editor).toHaveValue("# Orchestrator\n"));
   await user.type(editor, "draft");
   await act(async () => arrive(Response.json({ detail: "unavailable" }, { status: 503 })));

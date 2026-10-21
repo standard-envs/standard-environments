@@ -659,7 +659,7 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     analysis = await session.get(Analysis, UUID(first.json()["analysis_id"]))
     target = await staging_target(session, analysis)
     assert str(target.spec.refinement_id) == record["refinement_id"]
-    assert analysis.producer == "trace-to-skill@0.2.0"
+    assert analysis.producer == "trace-to-skill@0.2.1"
     assert not analysis.public_inputs
     analysis.status = terminal
     await session.commit()
@@ -843,7 +843,7 @@ async def test_summary_only_result_is_a_reviewable_no_candidate(
     from ge_api.services.analyses import read_analysis_file
 
     assert (
-        await read_analysis_file(bundle_storage, analysis, "SUMMARY.md")
+        await read_analysis_file(session, bundle_storage, analysis, "SUMMARY.md")
     ).content == text.decode()
     response = await client.post(base + "/refresh", headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
@@ -2406,7 +2406,10 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
         encode_layer_manifest(
             [
                 LayerEntry("report.md", report_blob.digest, 6),
-                LayerEntry("execution-identity.json", report_blob.digest, 6),
+                # Review (#1141): an executable report file stages with its mode.
+                LayerEntry(
+                    "execution-identity.json", report_blob.digest, 6, mode=0o755
+                ),
             ]
         )
     )
@@ -2443,6 +2446,7 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
         if e.path == f"reports/{analysis.analysis_id}/execution-identity.json"
     )
     assert await bundle_storage.get_bytes(uploaded.digest) == b"report"
+    assert uploaded.mode == 0o755
     assert len({e.path for e in entries}) == len(entries)
     instructions = (
         service.plugins_root()
