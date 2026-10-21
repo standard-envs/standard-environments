@@ -493,7 +493,11 @@ def check_impact(
         )
         removed_covering = tuple(sorted(set(base_covering) - set(covering)))
         added_covering = tuple(sorted(set(covering) - set(base_covering)))
-        coverage_rehomed = bool(
+        # A deleted file leaves `covers:` with its notes, which must change with it.
+        deleted_with_notes = not (workspace / source_path).exists() and set(
+            removed_covering
+        ) <= set(changed_concepts)
+        coverage_rehomed = deleted_with_notes or bool(
             removed_covering
             and added_covering
             and not changed_concepts.isdisjoint(added_covering)

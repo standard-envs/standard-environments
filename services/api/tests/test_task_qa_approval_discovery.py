@@ -10,6 +10,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from prompt_workspace_helpers import forget_kept_blobs
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from task_qa_prompt_concurrency_support import (
     saved_prompt_view as saved_prompt_view,
@@ -162,6 +163,8 @@ async def test_approval_refuses_github_blob_with_mismatched_git_sha(
                 tuple(events.all()),
             )
 
+    async with factory() as db:
+        await forget_kept_blobs(db)
     before = await snapshot()
     stored = AsyncMock(wraps=bundle_storage.put_bytes)
     monkeypatch.setattr(bundle_storage, "put_bytes", stored)
@@ -390,8 +393,8 @@ async def test_approval_revalidates_state_changed_during_github_fetch(
     started, release = asyncio.Event(), asyncio.Event()
 
     async def paused(request):
-        """Pause one real remote request before final approval admission."""
-        if "/git/blobs/" in request.url.path and not started.is_set():
+        """Pause the live access check, the remote read every approval makes."""
+        if "/collaborators/" in request.url.path and not started.is_set():
             started.set()
             await release.wait()
         return original(request)
@@ -594,7 +597,11 @@ async def test_approval_retains_cas_references_for_verified_bases(
     isolated_engine, bundle_storage, approval_candidate, monkeypatch, count, size
 ):
     """Keep allowed multi-file bases in CAS and fetch repeated Git SHAs only once."""
-    _, row, _, principal, proposal_id = approval_candidate
+    benchmark, row, _, principal, proposal_id = approval_candidate
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as db:
+        await forget_kept_blobs(db)
+        source_id = (await db.get_one(RepoBenchmark, benchmark)).source_id
     entries = []
     for index in range(count):
         data = bytes([index // 2]) * size
@@ -603,7 +610,10 @@ async def test_approval_retains_cas_references_for_verified_bases(
         ).hexdigest()
         entries.append(SimpleNamespace(path=f"skills/{index}.md", sha=sha))
     prepared = SimpleNamespace(
-        token="token", full_name="owner/repo", reports=[SimpleNamespace(tree=entries)]
+        prepared=SimpleNamespace(source=SimpleNamespace(source_id=source_id)),
+        token="token",
+        full_name="owner/repo",
+        reports=[SimpleNamespace(tree=entries)],
     )
     discovery = proposals.PromptDiscovery(
         [{"path": entry.path, "kind": "skill"} for entry in entries]
@@ -616,7 +626,6 @@ async def test_approval_retains_cas_references_for_verified_bases(
         discovery_service, "discover_prompt_files", AsyncMock(return_value=discovery)
     )
     fetched = []
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as db:
         chat = await db.get_one(TaskQaSession, UUID(row["session_id"]))
         proposal = await db.get_one(TaskQaProposal, proposal_id)
@@ -675,6 +684,7 @@ async def test_approval_refuses_oversized_blob_before_cas_storage(
     monkeypatch.setattr(api_app.state.github_app, "blob", blob)
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as db:
+        await forget_kept_blobs(db)
         chat = await db.get_one(TaskQaSession, UUID(row["session_id"]))
         proposal = await db.get_one(TaskQaProposal, proposal_id)
         with pytest.raises(HTTPException) as error:

@@ -3,6 +3,7 @@
 from uuid import UUID, uuid4
 
 import pytest
+from prompt_workspace_helpers import as_new_commit
 from test_analyses_api import _job
 from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import (
@@ -382,7 +383,7 @@ async def test_replay_uses_retained_scope_without_rebuilding_changed_prompts(
 
 
 async def test_a_single_skill_plugin_evaluation_uses_its_repository_prompts(
-    client, prompt_refinement, repo
+    client, session, prompt_refinement, repo
 ):
     """Analysis skills are eligible through Prompts, without registry inference."""
     from test_prompt_workspaces_api import committed
@@ -395,6 +396,7 @@ async def test_a_single_skill_plugin_evaluation_uses_its_repository_prompts(
             manifest=PROMPTS_MANIFEST,
         )
     )
+    await as_new_commit(session)
     response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
     assert len(response.json()) == 1
@@ -405,7 +407,7 @@ async def test_a_single_skill_plugin_evaluation_uses_its_repository_prompts(
 
 @pytest.mark.parametrize("invalid", ["utf8", "file_size", "packet_size"])
 async def test_preparation_refuses_unsupported_editable_prompt_text(
-    client, prompt_refinement, repo, invalid
+    client, session, prompt_refinement, repo, invalid
 ):
     """Invalid selected text is refused before a refinement can queue execution."""
     from test_prompt_workspaces_api import committed
@@ -423,6 +425,7 @@ async def test_preparation_refuses_unsupported_editable_prompt_text(
     files = {f"{SKILLS}/review-orchestrator/SKILL.md": b"Skill instructions\n"}
     files.update({f"{SKILLS}/{path}": content for path in paths})
     repo.install(committed(repo, files=files, manifest=PROMPTS_MANIFEST))
+    await as_new_commit(session)
     response = await client.post(
         base + "/refinements",
         headers=as_user(ADMIN),
@@ -593,7 +596,7 @@ async def test_activation_refuses_prompts_candidates_even_after_evaluation(
 
 
 async def test_same_named_skills_are_refused_before_presenting_ambiguous_paths(
-    client, prompt_refinement, repo
+    client, session, prompt_refinement, repo
 ):
     """Canonical overlay names must be unique across all enabled repository roots."""
     from test_prompt_workspaces_api import committed
@@ -612,6 +615,7 @@ async def test_same_named_skills_are_refused_before_presenting_ambiguous_paths(
             manifest=manifest,
         )
     )
+    await as_new_commit(session)
     response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
     assert response.status_code == 422, response.text
     assert "both named same" in response.text

@@ -105,8 +105,6 @@ covers:
   - "services/api/src/ge_api/routers/run_groups.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
-  - "services/api/tests/test_task_qa_prompt_admission_schema.py"
-  - "services/api/tests/test_prompt_experiment_admission.py"
   - "services/api/tests/test_task_qa_prompt_config_budget.py"
   - "services/api/tests/test_task_qa_deleted_collection_instruction.py"
   - "services/api/src/ge_api/schemas.py"
@@ -647,10 +645,8 @@ Stop and context checks. The final broker holds its session row lock through com
 serializing concurrent citation merges. Successful reads revalidate the prepared
 source/import and picked roots under that lock, then bind source metadata without
 repeating GitHub or prompt-content reads. Refused reads cannot commit those metadata changes.
-Repository listing admission applies only to repository-backed prompt inputs;
-My Tasks and ordinary collections retain local manifest budgets without taking a
-GitHub listing slot. Workspace conflicts keep their shared 409 response, while
-invalid tool arguments remain 422.
+No request limit refuses Task QA prompt reads. Workspace conflicts keep their
+shared 409 response, while invalid tool arguments remain 422.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
@@ -661,11 +657,9 @@ Reads capture one immutable revision; approval retains its digest checks and pas
 the read revision to the existing compare-and-swap write.
 Prompts may expose an existing changed legacy instruction for recovery, but that
 compatibility does not grant QA selection or proposal permission. Repository
-discovery shares the Prompts listing and its explicit 404/409/429 failures.
-Session creation/selection, prompt listing, proposal approval/comparison preparation
-and runtime prompt tools declare 429 in OpenAPI; busy replies retain `Retry-After: 30`.
-Benchmark refinement targets, preparation and reviewed draft application use that
-same repository admission and declare its retryable 429 response.
+discovery shares the Prompts listing and its explicit 404/409 failures. Committed
+skill bytes come from the repository blob copies in CAS (`services/repo_blobs.py`):
+a blob not yet copied is fetched once, checked against its git sha and kept.
 Repository discovery refuses with 409 while Prompts reports a retained rebase
 conflict; recover the old edits before selecting current QA prompts. Prompt discovery
 has no aggregate task-count, manifest/configuration-transfer or instruction-output
@@ -674,11 +668,10 @@ batches, while My Tasks and ordinary collections read and release one task's inp
 at a time. Existing per-object integrity, schema and size checks remain. Complete
 picker metadata still grows with the selected tasks and instructions.
 
-Repository comparison preparation retains one admission after authorization and
-cached-result lookup, through approved-byte checks, listing, overlay construction,
-difference reads and result creation. Nested helpers reuse that admission and retain
-file-worker cancellation draining. Authorized cached retries remain available when
-busy, and ordinary overlays keep their commit-before-stream behavior.
+Repository comparison preparation runs after authorization and cached-result lookup,
+through approved-byte checks, listing, overlay construction, difference reads and
+result creation, retaining file-worker cancellation draining; ordinary overlays keep
+their commit-before-stream behavior.
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 The [comparison preparation protocol](task-qa-comparisons.md) describes proposing-turn
 scope, detached reads, per-task input lifetime, draft/source revalidation and retained

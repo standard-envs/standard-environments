@@ -1,0 +1,34 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the editor-loading paragraph, the request-limit and read-path paragraphs and the PUT picks/listing paragraphs against routers/prompt_workspaces.py, services/prompt_workspaces.py (read_prompt_file, _skill_members, open_repo), services/prompt_discovery.py, services/repo_blobs.py, prompts-workspace-editor.tsx and prompt-workspaces-hooks.ts; task_tree manifest batching paragraph read and left as is; rest of note not re-read"
+  details: "Removed the listing/file admission (429) text and the collapsed-card read queue; added the kept tree/manifest and CAS blob copies and always-open editors"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the prompt-read, repository discovery and comparison-preparation paragraphs against task_qa_prompt_reads.py, task_qa_prompt_discovery.py, task_qa_comparisons.py and routers/task_qa*.py; rest of note not re-read"
+  details: "Removed listing-slot and 429 text; Task QA committed bytes now come from repo_blobs CAS copies"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sources, Tokens and the manifest and access paragraphs against db/tables/repo_sources.py, the 20261021 migration and services/prompt_discovery.py (stored_tree, keep_import_tree, _fetch_repo_read); harness import paragraph not re-read"
+  details: "Added the kept prompt_tree/prompt_manifest columns and repo_blob_objects"
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the preparation paragraphs (lines 20-45) against task_qa_comparisons.py after its admitted=/listing_slot removal; they name no request limit and stay accurate; rest of note not re-read"
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:39:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the impact paragraph against impact.check_impact (the removed_covering branch and the new deleted-source case); test_deleted_source_may_leave_covers_with_its_note_edit red then green and test_deleted_governed_source_still_requires_concept_change and test_removing_coverage_does_not_disable_enforcement still pass; rest of note not re-read"
+  details: "A deleted source may drop its covers entry when every note that covered it changes in the same diff"

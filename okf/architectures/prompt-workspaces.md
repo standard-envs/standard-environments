@@ -61,10 +61,7 @@ covers:
   - "services/api/tests/test_prompt_listing_current_revision.py"
   - "services/api/tests/test_prompt_legacy_revision_race.py"
   - "services/api/tests/test_prompt_instruction_run_eligibility.py"
-  - "services/api/tests/test_prompt_file_admission.py"
   - "services/api/tests/test_prompt_file_import_race.py"
-  - "services/api/tests/test_prompt_repo_admission.py"
-  - "services/api/tests/test_prompt_repo_admission_routes.py"
   - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
   - "web/src/components/prompts-workspace-recovery.tsx"
@@ -73,9 +70,12 @@ covers:
   - "web/src/components/prompts-workspace.test.tsx"
   - "web/src/components/prompts-workspace-view.test.tsx"
   - "web/src/components/prompts-workspace-pagination.test.tsx"
-  - "web/src/components/prompts-workspace-lazy-files.test.tsx"
+  - "web/src/components/prompts-workspace-open-files.test.tsx"
+  - "services/api/src/ge_api/services/repo_blobs.py"
+  - "services/api/tests/test_prompt_read_cache.py"
+  - "services/api/tests/test_prompt_file_route.py"
+  - "services/api/migrations/versions/20261021_repo_prompt_cache.py"
   - "web/src/components/prompts-workspace.test-support.ts"
-  - "web/src/data/prompt-file-admission.test.ts"
   - "web/src/data/prompt-workspaces-client.ts"
   - "web/src/data/prompt-workspaces-client.test.ts"
   - "web/src/data/prompt-workspaces-hooks.ts"
@@ -115,15 +115,10 @@ the same per-user benchmark transaction lock. Successful Prompts saves refresh
 open Task QA conversations, and QA Apply refreshes Prompts and refinement targets.
 Mounted editors reconcile refreshed saved ticks after local saves settle and keep
 unsaved text mounted independently of proposal permissions.
-Selected files initially show their names and edit status in collapsed cards; an
-explicit Open action fetches content. Selecting a new file opens its editor in the
-current visit. Restoring defaults or saved selections reads no file content and
-writes no selection changes. Recovery remains an explicit content-open action.
-The browser queues file reads across benchmarks, consuming each response before
-starting the next and skipping canceled queued readers. This keeps deliberate
-multiple opens within shared API admission while leaving capacity for discovery.
-If another tab or caller occupies admission, the existing query retry uses the
-server's Retry-After delay. The backend's admission limits remain unchanged.
+Every ticked file, restored defaults and saved selections included, opens its editor
+and loads its text at once; reads run in parallel through the query cache, and
+restoring a selection writes no selection change. Recovery remains an explicit
+content-open action.
 
 Task QA's [prompt preparation and approval contract](task-qa.md#prompt-changes-and-comparisons)
 owns detached source reads and revalidation. Applying a proposal reads current
@@ -145,33 +140,26 @@ Task QA uses the same declared instruction list. Without `[prompts]` only
 instructions are listed.
 Listing uses the authorized task-manifest reader; missing tasks return 404 and
 unavailable or invalid task manifests return 409 through shared error translation.
-Prompt listings and file preparation share admission of at most two requests per
-user and four per API process; excess concurrent work returns
-429 with `Retry-After: 30`. Admission is process-local; additional API processes
-would each enforce their own limits. Busy admission refuses before GitHub or manifest reads.
-Every repository discovery entrance uses this registry, including tree reads,
-refinement targets and snapshots, overlay construction and publication. Admission
-counts the authenticated caller; GitHub access still uses the source owner.
-Already admitted listing and file preparation pass their held slot explicitly.
-The internal reuse flag requires a caller-held listing slot; HTTP request inputs
-cannot set it. Ordinary service entrypoints acquire admission by default.
-Tree, overlay, publication, refinement-target, refinement-preparation and
-refinement-decision routes document the same retryable 429 outcome.
-Both routers reuse response metadata from `prompt_listing_limits.py`, preserving
-separate listing and file-preparation descriptions.
-Read, save and discard hold admission through declaration, recovery and file
-preparation, including draining owned work after cancellation. Canceled writes drain
-before the router rolls back; preparation never commits. The route commits before
-consuming returned CAS/GitHub iterators; outbound-stream lifetime is outside this
-preparation quota. This adds admission, not a declaration cache.
+No request limit refuses prompt reads, saves or listings: a user's parallel reads all
+run, and capacity is scaled in the infrastructure (principal, 2026-10-21). Read, save
+and discard prepare inside the request's transaction; the route commits before
+consuming the returned CAS or GitHub iterator.
+The first read of an import keeps its commit tree and parsed `ge.toml` on the
+`repo_imports` row (`prompt_tree`, `prompt_manifest`); later reads skip GitHub's head
+commit, manifest and tree calls, since a commit never changes. The first read of a
+committed file verifies the git blob sha1 and copies the bytes into CAS, recorded in
+`repo_blob_objects` (source, blob sha, digest); later reads, skill overlays and Task QA
+stream that copy (`services/repo_blobs.py`). A blob larger than the 2 MiB prompt cap
+is streamed from GitHub uncopied. The live access check (installation token,
+repository, collaborator permission) still runs on every read, so revoked access
+refuses cached files too.
 Listing, picked-root migration and instruction discovery impose no aggregate
 member-count, input-transfer or instruction-path output threshold. Responses retain
 complete ordered selections. Existing per-manifest, file and Harbor declaration
-validation still applies. Pick updates retain their listing slot through detached
-GitHub reads, locked migration and commit.
+validation still applies.
 The `prompt_instruction_recovery.py` service owns retained lookup, identity checks
 and old-draft read/save/discard, alongside shared instruction text and mutation
-helpers. The workspace service retains admission, base authorization, workspace
+helpers. The workspace service retains base authorization, workspace
 locks and synchronization; it passes an already-locked workspace to recovery.
 The recovery service exposes shared instruction reads, mutation, error translation,
 retained identity and lookup as public operations; workspace callers use that API.
@@ -217,19 +205,15 @@ benchmark-link row lock while refreshing and validating the source/import and sa
 A source or import changed during GitHub reads returns 409 without changing picks.
 An archive committed during detached GitHub reads also returns 409 without saving
 picks; detached inputs do not retain a benchmark ORM row across that boundary.
-`PUT picks` uses the same process and per-user admission as remote prompt discovery.
-It takes a slot before reading the GitHub tree or blobs. If no slot is available, it
-returns 429 with `Retry-After: 30` and leaves saved picks unchanged.
 The listing returns files with their imported commit and normalized configured roots.
-Ordinary callers use `list_prompts`; the router's dedicated prepared-listing entry
-retains admission across remote reads and projection.
+Callers use `discover_prompts`; the router's prepared-listing entry projects a
+repository read fetched outside its transaction.
 A benchmark source lock serializes picked-root changes before workspace
 locks. QA approval and comparison preparation acquire it before reading workspace
 prompt bytes. Refinement snapshots acquire that advisory lock, then source and
 benchmark-link row locks in the same order as picked-root updates, before workspace
-locks. Locked inputs are refreshed before use. Prompts GET retains one admission slot
-across remote fetch and database projection, so later arrivals cannot take its capacity
-between phases. Shared helpers never commit caller-owned writes.
+locks. Locked inputs are refreshed before use. Shared helpers never commit
+caller-owned writes.
 Prompts listing holds source-row then benchmark-link locks before unconditionally
 refreshing its base and members through migration; resetting picks uses the same
 fence and refuses a stale workspace until listing synchronization and any retained

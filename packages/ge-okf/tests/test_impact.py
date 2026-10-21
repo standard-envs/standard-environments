@@ -131,6 +131,23 @@ def test_deleted_governed_source_still_requires_concept_change(
     assert report.missing_updates[0].source_path == "services/api/src/service.py"
 
 
+def test_deleted_source_may_leave_covers_with_its_note_edit(repository: Path) -> None:
+    """Deleting a covered file and dropping its `covers:` entry passes together."""
+    _write_concept(repository, "covers:\n  - services/api/tests/test_old.py\n")
+    source = repository / "services/api/tests/test_old.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+    _write_concept(repository)
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
 def test_renamed_governed_source_preserves_deleted_path(repository: Path) -> None:
     _write_concept(repository, "resource: services/api/src/service.py\n")
     source = repository / "services/api/src/service.py"

@@ -155,3 +155,12 @@ async def as_new_commit(session) -> None:
         sa.update(RepoImport).values(prompt_tree=None, prompt_manifest=None)
     )
     await session.commit()
+
+
+async def forget_kept_blobs(session) -> None:
+    """Drop every kept repository blob copy, so the next read fetches and verifies
+    from GitHub as a blob read for the first time does."""
+    from ge_api.db.tables import RepoBlobObject
+
+    await session.execute(sa.delete(RepoBlobObject))
+    await session.commit()
