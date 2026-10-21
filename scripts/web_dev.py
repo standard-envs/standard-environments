@@ -137,13 +137,22 @@ def _end_group_at_eof(child: subprocess.Popen[bytes]) -> None:
     _end_group(child)
 
 
+def _end_group_after_exit(child: subprocess.Popen[bytes]) -> None:
+    """Once the server's leader exits, end what it left holding our relay pipe."""
+    child.wait()
+    os.killpg(0, signal.SIGTERM)
+    time.sleep(STOP_GRACE_SECONDS)
+    os.killpg(0, signal.SIGKILL)
+
+
 def guard(command: Sequence[str]) -> int:
     """Run *command* in this process group, relaying its output, and end the group once
     the wrapper (our stdin) or the log reader (our stdout) has gone."""
     child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     # Ignored only after the spawn: an ignored SIGTERM passes to the server via exec.
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    threading.Thread(target=_end_group_at_eof, args=(child,), daemon=True).start()
+    for watch in (_end_group_at_eof, _end_group_after_exit):
+        threading.Thread(target=watch, args=(child,), daemon=True).start()
     assert child.stdout is not None
     while chunk := os.read(child.stdout.fileno(), 65536):
         try:

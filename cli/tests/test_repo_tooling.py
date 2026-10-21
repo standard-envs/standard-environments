@@ -2951,11 +2951,41 @@ def test_a_closed_log_pipe_stops_the_web_dev_server(tmp_path: Path) -> None:
 
     try:
         assert _gone(pids)
-        assert wrapper.wait(timeout=15) is not None
+        wrapper.wait(timeout=15)
     finally:
         for pid in [*pids, wrapper.pid]:
             if _alive(pid):
                 os.kill(pid, signal.SIGKILL)
+
+
+def test_a_server_whose_leader_exits_is_ended_with_its_group(tmp_path: Path) -> None:
+    """Review of the guard: when pnpm exits while next-server still holds the log pipe,
+    the wrapper still sees the exit, as it did before the guard."""
+    tmp_path.mkdir(exist_ok=True)
+    log = tmp_path / "orphan.pid"
+    script = tmp_path / "leader.py"
+    script.write_text(
+        "import subprocess, sys\n"
+        "child = subprocess.Popen(['sleep', '60'])\n"
+        f"open({str(log)!r}, 'w').write(str(child.pid))\n"
+        "sys.exit(3)\n"
+    )
+    web_dev = _load_web_dev()
+
+    code = web_dev.serve(
+        [sys.executable, str(script)],
+        tmp_path,
+        head=lambda _cwd: "aaa",
+        sleep=lambda _s: time.sleep(0.05),
+    )
+
+    orphan = int(log.read_text())
+    try:
+        assert code == 3
+        assert _gone([orphan])
+    finally:
+        if _alive(orphan):
+            os.kill(orphan, signal.SIGKILL)
 
 
 def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> None:
