@@ -63,6 +63,12 @@ describe("a blog with only a draft", () => {
     assert.doesNotMatch(readBuilt(site.out, "sitemap-0.xml"), /\/blog\//);
     assert.ok(readBuilt(site.out, "blog/drafts/draft-post/index.html"));
   });
+
+  test("its draft pages link to no feed, since none is built", () => {
+    for (const page of ["blog/drafts/draft-post/index.html", "blog/drafts/index.html"]) {
+      assert.doesNotMatch(readBuilt(site.out, page), /rss\.xml/, page);
+    }
+  });
 });
 
 describe("a post naming a topic that is not registered", () => {

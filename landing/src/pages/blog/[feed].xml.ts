@@ -1,11 +1,11 @@
 // The RSS feed at /blog/rss.xml, built only when at least one post is public (KTD11, R13).
 import rss from "@astrojs/rss";
 import type { APIContext } from "astro";
-import { visiblePosts } from "../../lib/posts";
+import { hasPublicBlog, visiblePosts } from "../../lib/posts";
 
 /** Emits rss.xml when there is something to list, and nothing otherwise. */
 export async function getStaticPaths() {
-  return (await visiblePosts()).length > 0 ? [{ params: { feed: "rss" } }] : [];
+  return (await hasPublicBlog()) ? [{ params: { feed: "rss" } }] : [];
 }
 
 /** Lists every public post with its canonical link. */

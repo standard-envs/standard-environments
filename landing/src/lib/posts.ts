@@ -60,6 +60,11 @@ export async function visiblePosts(): Promise<Post[]> {
   return (await allPosts()).filter((p) => p.entry.data.status === "published");
 }
 
+/** Whether anything is published: the public blog, its feed and every link to them exist only then. */
+export async function hasPublicBlog(): Promise<boolean> {
+  return (await visiblePosts()).length > 0;
+}
+
 /** Drafts, newest first, built only under /blog/drafts/, which the Worker serves to admins and devs. */
 export async function draftPosts(): Promise<Post[]> {
   return (await allPosts()).filter((p) => p.entry.data.status === "draft");
