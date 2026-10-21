@@ -1009,26 +1009,42 @@ async def read_prompt_file(
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
+
+    async def committed_bytes() -> AsyncGenerator[bytes]:
+        """The committed file, copied into CAS on its first read."""
+        return await committed_blob(
+            session,
+            storage,
+            github,
+            repo.token,
+            base.source.full_name,
+            base.source.source_id,
+            entry,
+        )
+
+    # A first read of an unedited file copies its blob before the workspace row lock,
+    # so it holds up no other read of this benchmark.
+    edited = await session.scalar(
+        sa.select(PromptWorkspaceFile.path)
+        .join(PromptWorkspace)
+        .where(
+            PromptWorkspace.benchmark_id == base.benchmark.benchmark_id,
+            PromptWorkspaceFile.path == path,
+        )
+    )
+    early = None if committed_blobs is not None or edited else await committed_bytes()
     workspace = await synchronize_workspace(session, storage, principal, base)
     edit = (await _edited_files(session, workspace)).get(path)
     if edit is not None:
+        if early is not None:
+            await early.aclose()
         return stored_chunks(storage, edit.digest, edit.size_bytes)
-    if committed_blobs is not None:
-        if entry.sha not in committed_blobs:
-            raise WorkspaceRefused(
-                "Prepared prompt base is unavailable; retry the request"
-            )
-        stored = committed_blobs[entry.sha]
-        return stored_chunks(storage, stored.digest, stored.size_bytes)
-    return await committed_blob(
-        session,
-        storage,
-        github,
-        repo.token,
-        base.source.full_name,
-        base.source.source_id,
-        entry,
-    )
+    if committed_blobs is None:
+        return early if early is not None else await committed_bytes()
+    if entry.sha not in committed_blobs:
+        raise WorkspaceRefused("Prepared prompt base is unavailable; retry the request")
+    stored = committed_blobs[entry.sha]
+    return stored_chunks(storage, stored.digest, stored.size_bytes)
 
 
 @dataclass(frozen=True, slots=True)

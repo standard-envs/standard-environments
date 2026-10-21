@@ -100,7 +100,7 @@ async def committed_blob(
     if entry.size > MAX_FILE_BYTES:
         return github.blob(token, full_name, entry.sha)
     # Review note: a first read copies under the read's shared locks, as the access
-    # check does: reads never wait on each other and a writer waits one fetch per blob.
+    # check does: reads never wait on each other; a writer waits for fetches in flight.
     # Two cold reads of one blob may both fetch it; ON CONFLICT keeps one row, which
     # costs less than a per-blob lock (fetching first would need the tree entry first).
     data = await fetch_verified_blob(github, token, full_name, entry.sha)

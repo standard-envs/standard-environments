@@ -10,7 +10,9 @@ from prompt_workspace_helpers import (
     _files,
     _linked,
     _listing,
+    _put,
     committed,
+    forget_kept_blobs,
 )
 from prompt_workspace_helpers import (
     repo as repo,
@@ -23,7 +25,10 @@ from test_repo_sources_api import OWNER, PERMISSION, recorded
 from ge_api.db.tables import RepoBlobObject, RepoImportTree
 from ge_api.deps import get_session
 from ge_api.services import prompt_workspaces as workspace
+from ge_api.services import repo_blobs
 from ge_api.testing import as_user
+
+SECURITY = "src/plugin/skills/review-security/SKILL.md"
 
 
 async def _read(client, benchmark_id: str, path: str = ORCHESTRATOR):
@@ -199,3 +204,39 @@ async def test_loading_a_base_leaves_the_kept_tree_unread(
         sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
 
     assert tables == []
+
+
+async def test_a_cold_blob_fetch_does_not_hold_the_workspace_row(
+    client, session, users, repo, isolated_engine, api_app, monkeypatch
+) -> None:
+    """A first read copies its blob before locking the workspace row others need."""
+    benchmark, _ = await _linked(client, repo)
+    saved = await _put(client, benchmark, ORCHESTRATOR, b"# Edited.\n")
+    assert saved.status_code == 200, saved.text
+    await forget_kept_blobs(session)
+    await session.commit()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    original, paused = repo_blobs.fetch_verified_blob, asyncio.Event()
+    release = asyncio.Event()
+
+    async def first_waits(*args, **kwargs):
+        """Hold the first cold fetch inside GitHub until released."""
+        if not paused.is_set():
+            paused.set()
+            await release.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(repo_blobs, "fetch_verified_blob", first_waits)
+    first = asyncio.create_task(_read(client, benchmark, SECURITY))
+    try:
+        await asyncio.wait_for(paused.wait(), timeout=5)
+        second = await asyncio.wait_for(_read(client, benchmark), timeout=5)
+    finally:
+        release.set()
+    assert second.status_code == 200, second.text
+    assert second.content == b"# Edited.\n"
+    assert (await first).status_code == 200

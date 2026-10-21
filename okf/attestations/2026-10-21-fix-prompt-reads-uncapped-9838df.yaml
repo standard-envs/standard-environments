@@ -124,3 +124,10 @@
   status: pass
   method: "PR 1148 review round 6: re-read the kept-tree and blob-copy sentence against repo_blobs.committed_blob (entries over MAX_FILE_BYTES stream from GitHub uncopied) and prompt_discovery._repo_read_input; rest of note not re-read"
   details: "Blob copies are limited to files of at most 2 MiB; larger tree entries stream uncopied"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:57:01Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 7: re-read the blob-copy sentence against read_prompt_file (committed_blob now runs before synchronize_workspace's FOR UPDATE on the workspace row) and repo_blobs.committed_blob; test_a_cold_blob_fetch_does_not_hold_the_workspace_row red (5 s timeout) then green; rest of note not re-read"
+  details: "First-read blob copy runs before the workspace row lock; writer waits for fetches in flight"

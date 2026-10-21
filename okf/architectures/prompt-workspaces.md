@@ -155,8 +155,9 @@ committed file verifies the git blob sha1 and copies the bytes into CAS, recorde
 stream that copy (`services/repo_blobs.py`). A blob whose tree entry is larger than the
 2 MiB prompt cap is streamed from GitHub uncopied; one whose entry fits but whose bytes
 from GitHub pass the cap is refused (413, `BlobTooLarge`) and never served. The first
-read's copy runs under the read's shared locks, so a writer waits one blob fetch once
-per blob; two cold reads of one blob may both fetch it, and one row is kept. The live access check (installation token,
+read's copy runs under the read's shared source locks but before the workspace row lock,
+so other reads never wait on it and a writer waits for the cold fetches in flight; two
+cold reads of one blob may both fetch it, and one row is kept. The live access check (installation token,
 repository, collaborator permission) still runs on every read, so revoked access
 refuses cached files too.
 Listing, picked-root migration and instruction discovery impose no aggregate
