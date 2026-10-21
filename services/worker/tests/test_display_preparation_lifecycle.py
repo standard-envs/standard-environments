@@ -126,6 +126,7 @@ async def lifecycle(monkeypatch, tmp_path):
         await stop.wait()
 
     state.score_consumer = AsyncMock(side_effect=project_scores)
+    state.trace_refresh = AsyncMock(return_value={})
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
@@ -178,6 +179,9 @@ async def lifecycle(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         "ge_api.services.score_projection.run_score_projection", state.score_consumer
+    )
+    monkeypatch.setattr(
+        "ge_api.services.trace_metrics.refresh_stale_metrics", state.trace_refresh
     )
     monkeypatch.setattr(
         "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
@@ -447,3 +451,28 @@ async def test_shutdown_drains_consumer_before_closing_worker_resources(lifecycl
         "lease released",
         "locks released",
     ]
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_the_control_worker_refreshes_stale_traces_once_at_start(
+    lifecycle, scope, starts
+):
+    """An extractor bump re-reads old traces on the next control-worker start."""
+    lifecycle.settings.serves = [scope]
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+        if starts:
+            lifecycle.trace_refresh.assert_awaited_once()
+            assert (
+                lifecycle.trace_refresh.await_args.kwargs["original_storage"]
+                is lifecycle.private_storage
+            )
+        else:
+            lifecycle.trace_refresh.assert_not_called()
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)

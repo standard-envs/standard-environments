@@ -5,18 +5,22 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
+    ProjectionVersion,
     ScoreRefreshQueue,
     ScoreRefreshState,
     Task,
@@ -28,6 +32,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
+from ge_api.services import metric_registry, trace_tool_metrics
 from ge_api.services.dataset_leaderboard import RoundScope, eligible_round_trials
 from ge_api.services.metric_registry import (
     CriterionInput,
@@ -53,6 +58,14 @@ logger = logging.getLogger(__name__)
 
 #: A leased family returns to the queue after this long if its worker died mid-run.
 LEASE_SECONDS = 300
+#: This projector's own source and the registry and tool tables it reads, hashed: a
+#: deploy that changes any of them re-projects every family once.
+PROJECTION_VERSION = hashlib.sha256(
+    b"".join(
+        Path(path).read_bytes()
+        for path in (__file__, metric_registry.__file__, trace_tool_metrics.__file__)
+    )
+).hexdigest()[:16]
 #: Failures before a family stops retrying and waits for its next source change.
 MAX_ATTEMPTS = 5
 
@@ -569,12 +582,43 @@ RETURNING s.task_org, s.task_name, s.attempts
     return True
 
 
+async def requeue_on_new_projection(
+    sessions: async_sessionmaker[AsyncSession],
+) -> bool:
+    """Queue every family once when the stored rows came from other projector code,
+    then record this code's version; True when it queued."""
+    async with sessions() as session, session.begin():
+        stored = await session.scalar(
+            sa.select(ProjectionVersion.version)
+            .where(ProjectionVersion.name == "score")
+            .with_for_update()
+        )
+        if stored == PROJECTION_VERSION:
+            return False
+        queued = await requeue_families(session)
+        await session.execute(
+            insert(ProjectionVersion)
+            .values(name="score", version=PROJECTION_VERSION)
+            .on_conflict_do_update(
+                index_elements=[ProjectionVersion.name],
+                set_={"version": PROJECTION_VERSION},
+            )
+        )
+    logger.info("score projection version changed; requeued_families=%s", queued)
+    return True
+
+
 async def run_score_projection(
     sessions: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Drain the refresh queue until stopped, polling each second when it is empty."""
+    """Drain the refresh queue until stopped, polling each second when it is empty;
+    first re-queue every family when this code projects differently."""
+    versioned = False
     while not stop.is_set():
         try:
+            if not versioned:
+                await requeue_on_new_projection(sessions)
+                versioned = True
             worked = await project_once(sessions)
         except Exception as exc:
             logger.warning("score projection queue failed type=%s", type(exc).__name__)

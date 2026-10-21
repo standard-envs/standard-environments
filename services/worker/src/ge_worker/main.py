@@ -213,6 +213,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.comparison_reads import run_comparison_preparation
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.score_projection import run_score_projection
+    from ge_api.services.trace_metrics import refresh_stale_metrics
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -256,6 +257,21 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start: a deploy that bumps the extractor re-reads old traces.
+            trace_refresh = (
+                asyncio.create_task(
+                    refresh_stale_metrics(
+                        sessionmaker,
+                        storage=services.storage,
+                        lane_output_storage=service._lane_output_storage,
+                        original_storage=build_private_evidence_storage(
+                            get_settings(), get_api_settings(), services.storage
+                        ),
+                    )
+                )
+                if "control" in queues
+                else None
+            )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
             consumers = {
@@ -285,6 +301,16 @@ async def serve(settings: WorkerSettings) -> None:
                         )
             finally:
                 stop.set()
+                if trace_refresh is not None:
+                    trace_refresh.cancel()
+                    refreshed = await asyncio.gather(
+                        trace_refresh, return_exceptions=True
+                    )
+                    if isinstance(refreshed[0], Exception):
+                        logger.warning(
+                            "trace metrics refresh failed type=%s",
+                            type(refreshed[0]).__name__,
+                        )
                 outcomes = await asyncio.gather(
                     *consumers.values(), return_exceptions=True
                 )

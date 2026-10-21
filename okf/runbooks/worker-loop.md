@@ -1142,17 +1142,25 @@ ran re-queues its family. A trace counts only while its `source_revision` and
 record has no row, never a 0. `score-projection-check` compares these rows too, and
 prints `unknown_tool harness=… name=… trials=N` for every tool name in a stored trace that
 `TOOL_CLASSES` (`trace_tool_metrics.py`) has no row for. Such a tool counts as `other`;
-the listing is a data gap and does not change the exit code. Migration
-`20261020_trial_metric_values.py` re-queues every family, so the first worker after the
-deploy fills the table. The same migration widens the `trials` UPDATE trigger to watch
-`agent_name` and `artifacts_digest`, and the `job_submissions` one to watch `output_dir`,
-since tool classes and a trace's revision read them. Every `trials` trigger now also queues each family
+the listing is a data gap and does not change the exit code. The migration does not
+seed the queue: it runs before the deploy replaces the worker, so the old worker would
+drain the seed without writing values. Instead `projection_versions` records
+`PROJECTION_VERSION`, a hash of `score_projection.py`, `metric_registry.py` and
+`trace_tool_metrics.py`; when the control worker's projector starts with a different
+hash it re-queues every run family once (`requeue_on_new_projection`) and records its
+own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
+after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
+control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
+trace whose projection is missing or from an older `EXTRACTOR_VERSION` through the same
+saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family.
+The migration widens the `trials` UPDATE trigger to watch `agent_name` and
+`artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
+classes and a trace's revision read them. Every `trials` trigger also queues each family
 sharing the changed trial's job, since a job's trial count decides whether its job-wide
-gateway usage counts as one trial's own. An agent with no `TOOL_CLASSES` rows
-stores no tool-class shares, and shell calls whose program only reads or searches
-(`COMMAND_CLASSES`) count as reads or searches. A `TOOL_CLASSES`, `COMMAND_CLASSES` or
-registry edit changes no source row, so after it ships run `score-projection-check
---requeue` (all families, or `--family ORG/NAME`) and the worker re-projects them.
+gateway usage counts as one trial's own. An agent with no `TOOL_CLASSES` rows stores no
+tool-class shares, and a shell call counts as a read or search only when every program
+in it only reads or searches and nothing redirects into a file (`shell_classes` in the
+trace projection).
 
 
 ## Stall watchdog (2026-10-18)

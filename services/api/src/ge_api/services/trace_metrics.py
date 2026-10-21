@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -15,7 +17,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
 from ge_api.schemas import TraceProjectionRead
@@ -43,7 +45,12 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
+logger = logging.getLogger(__name__)
+
 EXTRACTOR_VERSION = 5
+#: Trials re-read at once by the worker's start-up refresh: the backfill CLI's default,
+#: which took the full 3,280-trial backlog in one pass on 2026-10-17.
+REFRESH_CONCURRENCY = 8
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 _PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
@@ -466,6 +473,81 @@ async def save_trial_metrics(
             lambda lock: finished_trial(session, trial_id, lock=lock),
             locate,
         )
+
+
+async def refresh_metrics(
+    scope: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+    trial_ids: Sequence[UUID],
+    *,
+    storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    original_storage: ObjectStorage | None = None,
+    concurrency: int,
+    report: Callable[[UUID, Exception], None],
+) -> Counter[str]:
+    """Save each trial's metrics in its own session, `concurrency` at a time; a
+    failure is rolled back, reported and counted, and the rest still save."""
+    slots = asyncio.Semaphore(concurrency)
+    outcomes: Counter[str] = Counter()
+
+    async def save(trial_id: UUID) -> None:
+        """Save one trial; its scope commits what the save wrote."""
+        async with slots, scope() as session:
+            try:
+                result = await save_trial_metrics(
+                    session,
+                    trial_id,
+                    storage=storage,
+                    original_storage=original_storage,
+                    lane_output_storage=lane_output_storage,
+                )
+                outcomes[result["state"] if result else "gone"] += 1
+            except Exception as exc:  # noqa: BLE001 -- report and continue the refresh
+                await session.rollback()
+                report(trial_id, exc)
+                outcomes["failed"] += 1
+
+    await asyncio.gather(*(save(trial_id) for trial_id in trial_ids))
+    return outcomes
+
+
+async def refresh_stale_metrics(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    original_storage: ObjectStorage | None = None,
+) -> Counter[str]:
+    """The worker's start-up pass: re-read every trace whose saved projection is
+    missing, stale or from an older extractor, so an extractor bump fills itself."""
+    try:
+        async with sessions() as session:
+            trial_ids = await trials_missing_metrics(session)
+    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
+        logger.warning("trace metrics refresh unavailable type=%s", type(exc).__name__)
+        return Counter()
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[AsyncSession]:
+        """One committed session per trial."""
+        async with sessions() as session, session.begin():
+            yield session
+
+    outcomes = await refresh_metrics(
+        scope,
+        trial_ids,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
+        original_storage=original_storage,
+        concurrency=REFRESH_CONCURRENCY,
+        report=lambda trial_id, exc: logger.warning(
+            "trace metrics refresh failed trial=%s type=%s",
+            trial_id,
+            type(exc).__name__,
+        ),
+    )
+    logger.info("trace metrics refresh %s", dict(outcomes))
+    return outcomes
 
 
 async def trials_missing_metrics(

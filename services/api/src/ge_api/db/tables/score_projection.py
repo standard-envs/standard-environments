@@ -97,6 +97,15 @@ class TrialMetricValue(Base):
     complete: Mapped[bool] = mapped_column(sa.Boolean)
 
 
+class ProjectionVersion(Base):
+    """The projector code that wrote the stored rows; a worker running different code
+    re-queues every family once and records its own version."""
+
+    __tablename__ = "projection_versions"
+    name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    version: Mapped[str] = mapped_column(sa.Text)
+
+
 class TrialGrade(Base):
     """One grade of one run. A regrade adds a row and keeps the earlier ones, failed
     ones included; `counted` marks the grade the run is scored by."""

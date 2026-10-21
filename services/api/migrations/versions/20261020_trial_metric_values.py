@@ -72,7 +72,7 @@ def _replace_trigger(table: str, event: str, families: str, watched: str) -> Non
 
 
 def upgrade() -> None:
-    """Create the values, watch the two sources they read, and queue every family."""
+    """Create the values and the version table, and watch what the values read."""
     op.create_table(
         "trial_metric_values",
         sa.Column("trial_id", sa.Uuid(), nullable=False),
@@ -108,19 +108,20 @@ def upgrade() -> None:
         _replace_trigger(table, "UPDATE", families, watched + added)
     for event in ("INSERT", "DELETE"):
         _replace_trigger("trials", event, TRIAL_FAMILIES, WIDENED["trials"][1])
-    # After the triggers, so a family first written mid-migration is queued either way.
-    op.execute(
-        "INSERT INTO score_refresh_queue(task_org, task_name) "
-        "SELECT t.org, t.name FROM tasks t JOIN job_submissions j "
-        "ON j.task_id = t.task_id WHERE j.kind = 'harbor_run' "
-        "UNION SELECT t.org, t.name FROM tasks t "
-        "JOIN trials r ON r.task_id = t.task_id "
-        "JOIN job_submissions j ON j.job_id = r.job_id WHERE j.kind = 'harbor_run'"
+    # No queue seed here: the old worker would drain it before the deploy replaces it.
+    # The new worker sees no recorded version and re-queues every family itself.
+    op.create_table(
+        "projection_versions",
+        sa.Column("name", sa.Text(), nullable=False),
+        sa.Column("version", sa.Text(), nullable=False),
+        sa.PrimaryKeyConstraint("name", name=op.f("pk_projection_versions")),
     )
+
 
 
 def downgrade() -> None:
     """Drop only the derived values and the two triggers that fed them."""
+    op.drop_table("projection_versions")
     for table, (families, watched, _added) in WIDENED.items():
         old = OLD_TRIAL_FAMILIES if table == "trials" else families
         _replace_trigger(table, "UPDATE", old, watched)

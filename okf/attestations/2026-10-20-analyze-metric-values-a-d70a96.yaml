@@ -33,3 +33,17 @@
   status: pass
   method: "Read the changed sentence against db/schema_revision.py ALEMBIC_HEAD (c4e81d27a9f5) and the run-submission note it points to. The rest of the note was not re-read."
   details: "Schema-head sentence now says the constant tracks the single Alembic head instead of naming a past revision."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-21T02:46:23Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten paragraph against score_projection.requeue_on_new_projection/PROJECTION_VERSION/run_score_projection, trace_metrics.refresh_stale_metrics/refresh_metrics, worker main.py trace_refresh wiring, the migration's projection_versions table and removed seed; covered by test_a_new_projection_version_requeues_every_family_once, test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures and test_the_control_worker_refreshes_stale_traces_once_at_start. The rest of the note was not re-read."
+  details: "Worker-owned fill: projection-version re-queue replaces the migration seed, and a start-up trace refresh replaces the manual backfill after an extractor bump."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-21T02:46:23Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten paragraph against score_projection.requeue_on_new_projection/PROJECTION_VERSION/run_score_projection, trace_metrics.refresh_stale_metrics/refresh_metrics, worker main.py trace_refresh wiring, the migration's projection_versions table and removed seed; covered by test_a_new_projection_version_requeues_every_family_once, test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures and test_the_control_worker_refreshes_stale_traces_once_at_start. The rest of the note was not re-read."
+  details: "Worker-owned fill: projection-version re-queue replaces the migration seed, and a start-up trace refresh replaces the manual backfill after an extractor bump."

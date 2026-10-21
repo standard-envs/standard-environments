@@ -238,7 +238,7 @@ from ge_api.services.temporal_control import (
     StartedImages,
     TemporalDatasetWorkflowClient,
 )
-from ge_api.services.trace_metrics import save_trial_metrics, trials_missing_metrics
+from ge_api.services.trace_metrics import refresh_metrics, trials_missing_metrics
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
@@ -3887,33 +3887,16 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
     if args.dry_run:
         return 0
     storage = build_object_storage(get_settings())
-    lane_outputs = lane_output_storage_for(get_settings(), storage)
-    slots = asyncio.Semaphore(args.concurrency)
-    outcomes: Counter[str] = Counter()
-
-    async def save(trial_id: UUID) -> None:
-        """Save one trial in its own session; a failure is counted, not fatal."""
-        async with slots, session_scope() as session:
-            try:
-                result = await save_trial_metrics(
-                    session,
-                    trial_id,
-                    storage=storage,
-                    lane_output_storage=lane_outputs,
-                )
-                outcomes[result["state"] if result else "gone"] += 1
-            except Exception as exc:  # noqa: BLE001 -- report and continue the backfill
-                # As the worker's saver does, so the scope's commit starts clean.
-                await session.rollback()
-                print(
-                    f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
-                )
-                outcomes["failed"] += 1
-
-    # One task per trial, as the other backfills do: the backlog is historical (the
-    # worker saves each new trial at finish), and the full 3,280-trial run on
-    # 2026-10-17 finished in one pass; the semaphore bounds the work in flight.
-    await asyncio.gather(*(save(trial_id) for trial_id in trial_ids))
+    outcomes = await refresh_metrics(
+        session_scope,
+        trial_ids,
+        storage=storage,
+        lane_output_storage=lane_output_storage_for(get_settings(), storage),
+        concurrency=args.concurrency,
+        report=lambda trial_id, exc: print(
+            f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
+        ),
+    )
     for state, count in sorted(outcomes.items()):
         print(f"{state:20s} {count}")
     return 1 if outcomes["failed"] else 0

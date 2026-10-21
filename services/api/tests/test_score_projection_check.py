@@ -3,6 +3,7 @@
 import sqlalchemy as sa
 from harbor_dataset_test_support import session_scope_for
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+from test_score_projection import _sessions
 
 from ge_api import cli as api_cli
 from ge_api.cli import build_parser
@@ -182,3 +183,31 @@ async def test_requeue_queues_each_named_family_without_checking(
         sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
     )
     assert set(queued.all()) == {(task.org, task.name)}
+
+
+async def test_a_new_projection_version_requeues_every_family_once(session, users):
+    """A worker running other projector code re-queues every run family, once."""
+    from ge_api.db.tables import ProjectionVersion
+    from ge_api.services import score_projection
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    for task in tasks:
+        await _trial(session, group, task, reward=0.5)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    sessions = _sessions(session)
+
+    assert await score_projection.requeue_on_new_projection(sessions) is True
+    queued = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    assert {tuple(r) for r in queued} >= {(t.org, t.name) for t in tasks}
+    stored = await session.scalar(sa.select(ProjectionVersion.version))
+    assert stored == score_projection.PROJECTION_VERSION
+
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    assert await score_projection.requeue_on_new_projection(sessions) is False
+    assert not (await session.execute(sa.select(ScoreRefreshQueue.queue_id))).all()
+
+    await session.execute(sa.update(ProjectionVersion).values(version="older"))
+    assert await score_projection.requeue_on_new_projection(sessions) is True

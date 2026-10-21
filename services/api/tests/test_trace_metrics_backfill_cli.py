@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from ge_api import cli
+from ge_api.services import trace_metrics
 
 
 async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, capsys):
@@ -23,7 +24,7 @@ async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, 
     save = AsyncMock(side_effect=[RuntimeError("storage down"), {"state": "available"}])
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "trials_missing_metrics", AsyncMock(return_value=ids))
-    monkeypatch.setattr(cli, "save_trial_metrics", save)
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
     monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
     monkeypatch.setattr(cli, "lane_output_storage_for", lambda settings, storage: None)
     args = argparse.Namespace(limit=None, concurrency=1, dry_run=False)
@@ -36,3 +37,39 @@ async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, 
     out = capsys.readouterr()
     assert "available            1" in out.out and "failed               1" in out.out
     assert str(ids[0]) in out.err
+
+
+async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
+    monkeypatch, caplog
+):
+    """The start-up refresh saves each stale trial and keeps going past a failure."""
+    from ge_api.services.trace_metrics import refresh_stale_metrics
+
+    ids = [uuid4(), uuid4()]
+    save = AsyncMock(side_effect=[RuntimeError("storage down"), {"state": "available"}])
+    monkeypatch.setattr(
+        trace_metrics, "trials_missing_metrics", AsyncMock(return_value=ids)
+    )
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+
+    class _Session:
+        """A session and its `begin()` as plain async contexts."""
+
+        def __init__(self) -> None:
+            self.rollback = AsyncMock()
+
+        def begin(self) -> "_Session":
+            return self
+
+        async def __aenter__(self) -> "_Session":
+            return self
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+    outcomes = await refresh_stale_metrics(
+        _Session, storage=None, lane_output_storage=None
+    )
+    assert save.await_count == 2
+    assert outcomes == {"failed": 1, "available": 1}
+    assert str(ids[0]) in caplog.text
