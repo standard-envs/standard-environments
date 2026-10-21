@@ -98,9 +98,9 @@ leader, and `setsid()` refuses a leader; Perl returns -1 then, which `or die` wo
 not catch, so the check is `> 0`.
 
 `scripts/web_dev.py` starts the Next server in a process group of its own under a
-`--guard` process that relays the server's output. When `web_dev.py` dies (its pipe
-to the guard closes) or the log `tee` exits (the relay's write fails), the guard
-ends the whole group. Before the guard, killing the shell that ran a plain
+`--guard` process that relays the server's output. The guard ends the whole group
+as soon as `web_dev.py` dies (its pipe to the guard closes), and at the server's next
+log line after the log `tee` exits (the relay's write fails). Before the guard, killing the shell that ran a plain
 `mise run web` left the server writing into a dead pipe at 100% CPU, timing out
 every request (2026-10-21). A killed launcher now stops the server, so the
 own-session launch above is still how a server outlives its shell.
