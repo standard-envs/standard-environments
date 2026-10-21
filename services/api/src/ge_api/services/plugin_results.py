@@ -15,7 +15,6 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis
 from ge_api.services.analyses import (
     ENTRY_FILE,
-    MAX_ANALYSIS_ENTRIES,
     MAX_ANALYSIS_UNPACKED_BYTES,
     check_report_readable,
 )
@@ -124,8 +123,6 @@ async def _report_entries(storage: ObjectStorage, digest: str) -> list[LayerEntr
     except (LayerManifestError, ValueError, FileNotFoundError) as exc:
         raise ReportRefused(f"the run's report layer is unreadable: {exc}") from exc
     files = [entry for entry in entries if not entry.directory]
-    if len(files) > MAX_ANALYSIS_ENTRIES:
-        raise ReportRefused(f"the report holds more than {MAX_ANALYSIS_ENTRIES} files")
     if sum(entry.size or 0 for entry in files) > MAX_ANALYSIS_UNPACKED_BYTES:
         raise ReportRefused("the report is past the 64 MiB an analysis holds")
     for entry in files:

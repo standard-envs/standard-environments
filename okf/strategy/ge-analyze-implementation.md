@@ -388,7 +388,9 @@ own summary, and names the configuration only for a task that ran on several; it
 list names each suggestion's and verdict's configuration. A suggestion id and record name the configuration; an earlier suggestion without one is judged by every configuration
 of its task, and the verdict line counts it once with its verdict count. `run.json`'s task `report` points at the
 summary when the task ran on one configuration and is left out otherwise, so the job page falls
-back to `SUMMARY.md`. Cause: rounds were keyed by task, harness and model without the reasoning
+back to `SUMMARY.md`. Reports have no file-count cap any more (`plugin_exec`, filing, upload and the
+eval collect hook): a file per attempt can pass 5,000 files, and the 64 MiB total and per-file byte
+caps still bound a report (owner, 2026-10-21). Cause: rounds were keyed by task, harness and model without the reasoning
 setting, and every model's attempts of a task shared one file, so a leaderboard row's analysis
 (one model at one reasoning setting) could mix in another row's attempts.
 

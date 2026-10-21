@@ -26,3 +26,17 @@
   status: pass
   method: "Re-read the folder-naming sentence against ra_common configuration_folder and units and ra_fetch file_tasks on this branch."
   details: "Review round 3: configuration folders digest the raw harness, model and reasoning values."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T08:50:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-cap sentences against plugin_exec collect loop, plugin_results _report_entries, analyses upload (store_streamed_bundle default MAX_BUNDLE_ENTRIES) and collect_report on this branch."
+  details: "Removed the 5,000 report file-count cap everywhere; byte caps and the 100,000-entry bundle limit remain."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T08:50:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-cap sentences against plugin_exec collect loop, plugin_results _report_entries, analyses upload (store_streamed_bundle default MAX_BUNDLE_ENTRIES) and collect_report on this branch."
+  details: "Removed the 5,000 report file-count cap everywhere; byte caps and the 100,000-entry bundle limit remain."

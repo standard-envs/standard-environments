@@ -4,7 +4,6 @@
   "6d7db5e0-3754-4812-89b2-0ecae5c16d59"
  ],
  "report_limits": {
-  "max_files": 5000,
   "max_bytes": 67108864,
   "file_bytes": 2097152,
   "file_limits": {

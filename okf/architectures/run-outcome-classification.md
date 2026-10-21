@@ -1121,8 +1121,9 @@ registered, and the sweep then reports the failure. Responses carry
 A completed round can carry published analyses (2026-10-08): reports a plugin such as
 run-analysis wrote about the round's member trials. `POST /rounds/{round_id}/analyses` takes
 the report packed as `.tar.gz` with `SUMMARY.md` at its root. It refuses, recording nothing: a
-body past the upload cap (413); a report past 64 MB unpacked or 5,000 members, counting a
-repeated path and the archive root each time; tar extended headers past 1 MiB (global ones summed over the
+body past the upload cap (413); a report past 64 MB unpacked or past the 100,000 members every
+bundle upload allows, counting a repeated path and the archive root each time (no report-specific
+file count since run-analysis 0.9.0 writes a file per attempt, owner 2026-10-21); tar extended headers past 1 MiB (global ones summed over the
 upload, a member's own summed and at most 8, checked before tarfile reads them, as for every
 `store_streamed_bundle` upload); a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, or a tree past the
 reader's 100,000 entries with its folders, counted as members arrive; a file past the 2 MiB a reader can open; a

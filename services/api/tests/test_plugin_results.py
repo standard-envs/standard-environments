@@ -501,3 +501,21 @@ async def test_shared_result_reader_enforces_cap_and_validation(tmp_path, body, 
     assert await read_plugin_result(store, analysis_id) is None
     await store.write(result_name(analysis_id), body)
     assert (await read_plugin_result(store, analysis_id) is not None) is valid
+
+
+async def test_filing_takes_a_report_past_five_thousand_files(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): one analysis file per attempt can pass 5,000
+    files; a report is bounded by its bytes, so filing no longer counts files."""
+    from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    files = [
+        LayerEntry(f"sections/a-{n}.md", blob.digest, 1, mode=REGULAR_MODE)
+        for n in range(5_001)
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
+
+    assert len(await plugin_results._report_entries(storage, digest)) == 5_001

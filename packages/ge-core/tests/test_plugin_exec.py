@@ -519,28 +519,17 @@ async def test_an_oversized_report_file_is_refused_before_any_upload(
     assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
 
 
-async def test_a_report_with_too_many_files_is_refused_before_any_upload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The file-count cap holds before hashing or uploading, as the size caps do."""
-    import ge_core.plugin_exec as plugin_exec
+async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): one analysis file per attempt can pass 5,000
+    files; a report is bounded by its bytes, so the file-count cap is gone."""
+    many = (
+        "for n in range(5_001):\n    (out / 'sections' / f'a-{n}.md').write_text('x')\n"
+    )
 
-    uploaded: list[Path] = []
-    put_file = LocalFileStorage.put_file
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, then=many)
 
-    async def recording(self, path: Path, **kwargs):  # noqa: ANN001, ANN003, ANN202
-        """Note each upload, then store it as the adapter does."""
-        uploaded.append(Path(path))
-        return await put_file(self, path, **kwargs)
-
-    monkeypatch.setattr(LocalFileStorage, "put_file", recording)
-    monkeypatch.setattr(plugin_exec, "MAX_REPORT_FILES", 1)
-
-    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
-
-    assert (result.exit_code, result.report) == (0, None)
-    assert result.error == "the report holds more than 1 files"
-    assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
 
 
 def test_an_order_staged_by_another_version_is_refused() -> None:

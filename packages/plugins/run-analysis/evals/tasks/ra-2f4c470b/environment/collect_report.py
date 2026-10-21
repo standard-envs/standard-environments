@@ -48,8 +48,6 @@ def recorded(plugin: dict, source: Path) -> list[Path]:
 
 def too_large(source: Path, files: list[Path], limits: dict) -> str | None:
     """The app's refusal for a report past its caps (`plugin_exec._report_files`), else None."""
-    if len(files) > limits["max_files"]:
-        return f"the report holds more than {limits['max_files']} files"
     total = 0
     for rel in files:
         size = (source / rel).stat().st_size

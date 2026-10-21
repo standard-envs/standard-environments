@@ -62,8 +62,7 @@ SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 WORK_DIR = Path("/work/plugin-run")
 #: An API key is read from this 0600 file inside the sandbox, never passed in argv.
 _KEY_FILE = ".plugin-api-key"
-#: What one report may hold; filing applies the same caps, so nothing past them uploads.
-MAX_REPORT_FILES = 5_000
+#: A report's byte caps; filing applies the same, so nothing past them uploads.
 MAX_REPORT_BYTES = 64 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
 # Artifact limits also govern uploaded and retained reports without a plugin manifest;
@@ -343,8 +342,6 @@ def _report_files(
                 f"{report_file_limit(relative) // (1024 * 1024)} MiB "
                 "a reader can open"
             )
-        if len(files) == MAX_REPORT_FILES:
-            raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
         if total > MAX_REPORT_BYTES:
             raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
         # A file's name is shown to readers as well as its bytes.
