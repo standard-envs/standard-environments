@@ -1,3 +1,9 @@
+This analysis measures how the agent performed so the people running it can make it better
+at tasks of this kind. It is never here to help the agent pass this task: a benchmark is only
+worth anything while the agent is not told an answer, so advice that hands it one makes the
+score measure the leak instead of the agent. Read these rules before you write anything, and
+check every suggestion and improvement against them before it goes in a file.
+
 The grader's breakdown (each criterion in a `reward-details.json`, `grading_details.json`, a
 test's output, or a report that quotes them) says what the hidden grading expects. Use it to
 explain what the agent missed. It never reaches a suggestion, its expected result, an improvement

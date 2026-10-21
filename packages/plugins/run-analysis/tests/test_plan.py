@@ -71,7 +71,7 @@ def test_task_whose_only_job_was_cancelled_never_ran_and_gets_no_brief(api, out,
     assert ra_common.rounds(index)[TASK_NEVER_PASSED] == []
     assert (printed["tasks_never_ran"], printed["tasks_to_analyze"], printed["executions"]) == (1, 1, 1)
     assert not (out / "facts" / f"{index['tasks'][TASK_NEVER_PASSED]['slug']}.json").exists()
-    assert TASK_NEVER_PASSED not in "".join(brief.read_text() for brief in (out / "briefs").glob("tasks-*.md"))
+    assert TASK_NEVER_PASSED not in "".join(brief.read_text() for brief in (out / "briefs").glob("helper-*.md"))
 
 
 def test_two_executions_in_one_run_group_order_by_attempt_number(api, out, capsys):
@@ -124,21 +124,91 @@ def test_capability_group_sizes_match_the_recorded_task_labels(api, out, capsys)
     assert {c: len(ids) for c, ids in ra_report.Run(out).capabilities().items()} == expected
 
 
-def test_each_capability_group_gets_one_brief_holding_all_its_tasks_in_name_order(api, out, capsys):
-    """Each capability group gets one brief holding all its tasks in name order."""
+def written(brief):
+    """The analysis paths a helper brief names, in order."""
+    return [line.split("`")[1] for line in Path(brief).read_text().splitlines() if line.startswith("- write: `")]
+
+
+def test_a_groups_tasks_stay_together_in_name_order_in_one_helpers_brief(api, out, capsys):
+    """A capability group's tasks sit next to each other in name order, in one helper's brief."""
     shared = WORLD[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"]
     api.world[f"/tasks/{TASK_THREE_FAILURES}"]["capabilities"] = shared
     index = fetch(out, EARLY, RERUN)
     printed = plan(out, capsys)
     capability = index["tasks"][TASK_PASSED_ONCE]["capability_key"]
-    groups = ra_report.Run(out).capabilities()
-    assert len(groups[capability]) == 2
-    assert len(printed["briefs"]) == len(groups) == printed["capability_group_agents"]
-    (brief,) = [b for b in printed["briefs"] if b.endswith(f"tasks-{capability}.md")]
-    text = Path(brief).read_text()
-    names = sorted(index["tasks"][t]["name"] for t in groups[capability])
-    assert text.index(f"### {names[0]}") < text.index(f"### {names[1]}")
-    assert "one at a time" in text
+    names = sorted(index["tasks"][t]["name"] for t in ra_report.Run(out).capabilities()[capability])
+    (text,) = [Path(b).read_text() for b in printed["briefs"] if f"### {names[0]}" in Path(b).read_text()]
+    assert f"### {names[1]}" in text and text.index(f"### {names[0]}") < text.index(f"### {names[1]}")
+    assert "one at a time" in text and "never stop to save context" in text
+
+
+def test_pending_tasks_are_shared_evenly_by_attempts_among_at_most_max_helpers(api, out, capsys, monkeypatch):
+    """At most MAX_HELPERS helpers per analysis, each a fair share of the attempts; a larger run
+    gives each helper more tasks, never more helpers."""
+    index = fetch(out, EARLY, RERUN)
+    monkeypatch.setattr(ra_plan, "MAX_HELPERS", 2)
+    monkeypatch.setattr(ra_plan, "MIN_TASKS_PER_HELPER", 1)
+    printed = plan(out, capsys)
+    assert printed["helper_agents"] == len(printed["helpers"]) == len(printed["briefs"]) == 2
+    assert [h["brief"] for h in printed["helpers"]] == ["helper-1.md", "helper-2.md"]
+    rounds = ra_common.rounds(index)
+    pending = [t for t, executions in rounds.items() if executions]
+    paths = [path for brief in printed["briefs"] for path in written(brief)]
+    expected = [str(ra_common.draft(out / ra_common.analysis_path(index, t))) for t in pending]
+    assert sorted(paths) == sorted(expected) and len(paths) == len(set(paths))
+    attempts = [h["attempts"] for h in printed["helpers"]]
+    assert sum(attempts) == sum(len(rounds[t]) for t in pending)
+    assert max(attempts) - min(attempts) <= max(len(rounds[t]) for t in pending)
+
+
+def test_share_cuts_tasks_in_order_into_even_runs_and_never_an_empty_one():
+    """12 tasks of 7 attempts each make 6 helpers of 2 tasks; one heavy task keeps its run whole."""
+    tasks = [f"t{n:02d}" for n in range(12)]
+    assert ra_plan.share(tasks, dict.fromkeys(tasks, 7), 6) == [tasks[i : i + 2] for i in range(0, 12, 2)]
+    heavy = {"a": 10, "b": 1, "c": 1}
+    assert ra_plan.share(list(heavy), heavy, 3) == [["a"], ["b"], ["c"]]
+
+
+def test_share_cuts_nearest_each_helpers_target_and_spreads_a_tail_after_a_heavy_task():
+    """Review (Codex and Actions, PR 1129): cutting before each task's weight gave [16, 4] for
+    [8, 8, 1, 1, 1, 1], and one heavy first task left the rest in one helper; each cut now lands
+    nearest the remaining weight's even share."""
+    uneven = dict(zip("abcdef", (8, 8, 1, 1, 1, 1), strict=True))
+    assert ra_plan.share(list(uneven), uneven, 2) == [["a"], ["b", "c", "d", "e", "f"]]
+    tail = {f"t{n:02d}": 100 if n == 0 else 1 for n in range(12)}
+    runs = ra_plan.share(list(tail), tail, 4)
+    assert len(runs) == 4 and runs[0] == ["t00"] and max(len(r) for r in runs[1:]) <= 4
+
+
+def test_share_cuts_at_a_tie_so_later_helpers_keep_their_share():
+    """Review (Codex, PR 1129): [1, 1, 1, 1, 1, 4, 4, 4, 4] over 3 gave [9, 8, 4] by taking the
+    task at an equal-distance tie; cutting there gives [5, 8, 8]."""
+    weights = dict(zip("abcdefghi", (1, 1, 1, 1, 1, 4, 4, 4, 4), strict=True))
+    runs = ra_plan.share(list(weights), weights, 3)
+    assert [sum(weights[t] for t in run) for run in runs] == [5, 8, 8]
+
+
+def test_a_small_run_gets_few_helpers_and_a_large_one_at_most_six():
+    """One helper per MIN_TASKS_PER_HELPER pending tasks, at least one and at most MAX_HELPERS."""
+    assert [ra_plan.helper_count(n) for n in (1, 2, 6, 10, 18, 240)] == [1, 1, 2, 3, 6, 6]
+
+
+def test_the_helper_holding_a_groups_last_task_writes_its_reports(api, out, capsys, monkeypatch):
+    """Each group's reports go to exactly one helper: the one whose brief ends that group's tasks."""
+    index = fetch(out, EARLY, RERUN)
+    monkeypatch.setattr(ra_plan, "MAX_HELPERS", 2)
+    monkeypatch.setattr(ra_plan, "MIN_TASKS_PER_HELPER", 1)
+    printed = plan(out, capsys)
+    reports = [c for h in printed["helpers"] for c in h["reports"]]
+    assert sorted(reports) == sorted(printed["groups"]) and len(reports) == len(set(reports))
+    for helper in printed["helpers"]:
+        text = (out / "briefs" / helper["brief"]).read_text()
+        for capability in helper["reports"]:
+            last = max(
+                (t for t in ra_report.Run(out).capabilities()[capability] if ra_common.rounds(index)[t]),
+                key=lambda t: index["tasks"][t]["name"],
+            )
+            assert f"`{last}`" in text
 
 
 def test_rerun_plans_only_tasks_without_a_valid_analysis_and_one_that_gained_an_execution(api, out, capsys):
@@ -154,33 +224,12 @@ def test_rerun_plans_only_tasks_without_a_valid_analysis_and_one_that_gained_an_
     fetch(out, LATE)
     printed = plan(out, capsys)
     assert (printed["tasks_to_analyze"], printed["tasks_reused"]) == (1, 3)
-    # Only one group has task work; all four still owe their (never written) group reports.
-    assert printed["capability_group_agents"] == len(ra_report.Run(out).capabilities())
+    # One task to analyze makes one helper, and it owes all four groups' (never written) reports.
+    (helper,) = printed["helpers"]
+    assert sorted(helper["reports"]) == sorted(ra_report.Run(out).capabilities())
     (brief,) = printed["briefs"]
     text = Path(brief).read_text()
     assert TASK_THREE_FAILURES in text and TASK_PASSED_ONCE not in text and text.count("round 3") == 1
-
-
-def test_a_capability_replan_briefs_only_that_groups_unfinished_tasks(api, out, capsys):
-    """An app job's fresh agent for one group gets only that group's unfinished tasks;
-    the whole run's plan.json and every other group's brief stay as they were."""
-    shared = WORLD[f"/tasks/{TASK_PASSED_ONCE}"]["capabilities"]
-    api.world[f"/tasks/{TASK_THREE_FAILURES}"]["capabilities"] = shared
-    index = fetch(out, EARLY, RERUN)
-    whole = plan(out, capsys)
-    capability = index["tasks"][TASK_PASSED_ONCE]["capability_key"]
-    others = sorted(b for b in whole["briefs"] if not b.endswith(f"tasks-{capability}.md"))
-    write_analysis(out, index, TASK_PASSED_ONCE)
-
-    printed = plan(out, capsys, "--capability", capability)
-
-    (brief,) = printed["briefs"]
-    text = Path(brief).read_text()
-    assert TASK_THREE_FAILURES in text and TASK_PASSED_ONCE not in text
-    assert printed["tasks_to_analyze"] == 1 and printed["groups"] == [capability]
-    assert json.loads((out / "briefs" / f"plan-{capability}.json").read_text()) == printed
-    assert json.loads((out / "briefs" / "plan.json").read_text()) == whole
-    assert sorted(str(p) for p in (out / "briefs").glob("tasks-*.md") if p.name != Path(brief).name) == others
 
 
 def test_a_refused_task_is_rebriefed_with_the_checks_reason(api, out, capsys):
@@ -216,17 +265,14 @@ def test_a_refused_tasks_reasons_reach_the_next_brief_on_one_line(api, out, caps
     assert "made_up" in line and "New orders" in line
 
 
-def test_agent_total_is_one_per_capability_group_plus_the_master(api, out, capsys):
-    """Agent total is one per capability group plus the master."""
+def test_agent_total_is_the_helpers_plus_the_master(api, out, capsys):
+    """Agent total is the helpers, one brief each, plus the master."""
     fetch(out, EARLY, RERUN)
     printed = plan(out, capsys)
-    groups = len(ra_report.Run(out).capabilities())
-    assert len(printed["briefs"]) == len(list((out / "briefs").glob("tasks-*.md"))) == groups
-    assert (printed["capability_group_agents"], printed["master_agents"], printed["total_agents"]) == (
-        groups,
-        1,
-        groups + 1,
-    )
+    helpers = printed["helper_agents"]
+    assert len(printed["briefs"]) == len(list((out / "briefs").glob("helper-*.md"))) == helpers
+    assert 1 <= helpers <= ra_plan.MAX_HELPERS
+    assert (printed["master_agents"], printed["total_agents"]) == (1, helpers + 1)
     assert "task_agents" not in printed
     assert json.loads((out / "briefs" / "plan.json").read_text()) == printed
 
@@ -237,7 +283,7 @@ def test_single_job_needs_only_its_task_agent(api, out, capsys):
     printed = plan(out, capsys)
     assert (
         len(printed["briefs"]),
-        printed["capability_group_agents"],
+        printed["helper_agents"],
         printed["master_agents"],
         printed["total_agents"],
     ) == (1, 1, 0, 1)
@@ -354,7 +400,8 @@ def test_the_plan_names_every_group_that_gets_an_agent_including_report_only_gro
     printed = plan(out, capsys)
     ran = {index["tasks"][t]["capability_key"] for t, executions in ra_common.rounds(index).items() if executions}
     assert printed["briefs"] == [] and sorted(printed["groups"]) == sorted(ran) == sorted(set(printed["groups"]))
-    assert printed["capability_group_agents"] == len(printed["groups"])
+    (helper,) = printed["helpers"]
+    assert helper["brief"] is None and sorted(helper["reports"]) == sorted(printed["groups"])
 
 
 def test_the_skill_passes_the_chosen_pass_bar_to_every_fetch_command():
@@ -362,6 +409,27 @@ def test_the_skill_passes_the_chosen_pass_bar_to_every_fetch_command():
     skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
     fetches = [line for line in skill.splitlines() if line.strip().startswith("python3 S/ra_fetch.py")]
     assert len(fetches) == 3 and all("[--pass-at <reward>]" in line for line in fetches)
+
+
+def test_a_host_without_resume_replaces_a_helper_at_most_once():
+    """Review (Codex, PR 1129): a host that cannot resume turned every resume pass into a fresh
+    agent; the skill now allows one replacement per helper, then names what is left."""
+    skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
+    fallback = next(line for line in skill.splitlines() if "cannot resume" in line)
+    assert "at most once per helper" in fallback and "name" in fallback
+    # Review (Codex, PR 1129): the reports still need a session after the replacement is used.
+    assert "one more fresh agent for its reports, with all of its report briefs" in fallback
+    # Review (Codex, PR 1129): each group brief limits writes to its own files, so the one prompt
+    # takes the briefs in turn and each limit binds only its own step.
+    assert "in turn" in fallback and "only its own step" in fallback
+
+
+def test_a_helper_stopped_with_tasks_left_does_not_hold_back_the_group_reports():
+    """Review (Codex, PR 1129): a helper stopped with tasks left never 'finished' them, so the
+    barrier waited forever; a stopped helper now counts as settled."""
+    skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
+    barrier = next(line for line in skill.splitlines() if "Once every helper" in line)
+    assert "or been stopped with tasks left" in barrier
 
 
 def test_a_trajectory_that_is_not_an_object_is_read_as_no_outline(api, out, capsys):
@@ -430,5 +498,5 @@ def test_a_run_of_a_draft_names_its_revision_in_the_index_and_the_brief(api, out
     ran = next(e for e in index["executions"] if e["trial_id"] == TRIAL_PASSED_ONCE)
     assert ran["draft_revision_id"] == revision
     assert index["tasks"][ran["task_id"]]["draft_revisions"] == [revision]
-    briefs = "".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md"))
+    briefs = "".join(p.read_text() for p in (out / "briefs").glob("helper-*.md"))
     assert f"`{ran['execution_id']}`" in briefs and "(ran draft revision 5d1e0c8a)" in briefs

@@ -249,15 +249,21 @@ def load_plan(folder: Path) -> dict:
 
 
 def steps(plan: dict) -> list[dict]:
-    """One step per agent the plan names, in the skill's order: each capability group's agent,
-    then the master (none for one job). A comparison is one agent writing its summary."""
+    """One step per helper the plan names, in order, each also writing the reports of the groups
+    whose last task it holds, then the master (none for one job)."""
     if plan["mode"] == "comparison":
         return [{"name": "comparison", "kind": "comparison"}]
     found = []
-    for capability in plan["groups"]:
-        if not _CAPABILITY.fullmatch(capability):
-            raise GenerationError(f"capability group {capability!r} cannot name a step folder")
-        found.append({"name": f"group-{capability}", "kind": "group", "capability": capability})
+    for number, helper in enumerate(plan["helpers"], 1):
+        # Review note (PR 1129): a helper with only stale reports has no brief, but cannot reach here,
+        # since snapshot.plan_facts plans every case in a fresh folder that holds no reports.
+        if helper["brief"] != f"helper-{number}.md":
+            raise GenerationError(f"helper {number}'s brief {helper['brief']!r} is not helper-{number}.md")
+        for capability in helper["reports"]:
+            if not _CAPABILITY.fullmatch(capability):
+                raise GenerationError(f"capability group {capability!r} cannot name a report command")
+        found.append({"name": f"helper-{number}", "kind": "helper", "brief": helper["brief"],
+                      "reports": helper["reports"]})  # fmt: skip
     if plan["master_agents"]:
         found.append({"name": "master", "kind": "master"})
     if not found:
@@ -446,28 +452,28 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
                  f"2. Run `{finish}`. If any of its `problems` start with `SUMMARY.md:`, fix the",
                  "   summary as they say and run it again, once."]  # fmt: skip
     else:
-        c = step["capability"]
-        lines = [f"Analyze the `{c}` capability group of a benchmark run {where}. The run is fetched",
-                 f"and planned in `{out}`.", "",
-                 f"1. Read `{out}/briefs/tasks-{c}.md` and do exactly what it says.",
-                 f"2. Run `python3 {s}/ra_plan.py --out {out} --capability {c} --json`. If its `tasks_to_analyze`",
-                 "   is above 0, read the brief it returns and do exactly what it says, once."]  # fmt: skip
+        lines = [f"Analyze your share of a benchmark run's tasks {where}. The run is fetched and",
+                 f"planned in `{out}`.", "",
+                 f"1. Read `{out}/briefs/{step['brief']}` and do exactly what it says.",
+                 f"2. Run `python3 {s}/ra_check.py --out {out} --json`. If a task in your brief still",
+                 "   lacks a valid analysis, write or fix it as the brief says and run the check again;",
+                 "   stop when a pass writes nothing new."]  # fmt: skip
         if last:
             lines.append(f"3. Run `{finish}`, which writes `results.csv`.")
-        else:
-            lines += [f"3. Run `python3 {s}/ra_report.py groups --out {out} --capability {c} --json`. If it",
+        for number, c in enumerate(step["reports"], 3):
+            lines += [f"{number}. Run `python3 {s}/ra_report.py groups --out {out} --capability {c} --json`. If it",
                       "   returns a brief, read it and do exactly what it says."]  # fmt: skip
     return "\n".join([*lines, "", RULES.format(out=out)]) + "\n"
 
 
-def group_check_sh(b: dict, found: Plugin, capability: str) -> str:
-    """A group step's diagnostic check: 1.0 when the skill's re-plan of the group, run on a copy of
-    the report folder, finds no task left."""
+def helper_check_sh(b: dict, found: Plugin, brief: str) -> str:
+    """A helper step's diagnostic check: 1.0 when the skill's re-plan, run on a copy of the report
+    folder, leaves none of this step's brief's tasks pending."""
     s, out, py, a = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"], b["agent"]
     # Review note (security, PR 1125): GE gives every verifier the judge credential, so this runs as root,
     # out of the analyst's reach; the copy and re-plan run as the analyst with an empty environment,
     # so no analyst process sees the credential and root never writes into the agent's folders.
-    copy = f"{a['home']}/.group-check"
+    copy = f"{a['home']}/.helper-check"
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
 set -uo pipefail
@@ -497,11 +503,21 @@ for entry in {out}/* {out}/.[!.]*; do
   if [ "$(basename "$entry")" = raw ]; then cp -al "$entry" "$copy/raw"; else cp -a "$entry" "$copy/"; fi
 done
 # -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
-{py} -E -s {s}/ra_plan.py --out "$copy" --capability {capability} --json
+plan=$({py} -E -s {s}/ra_plan.py --out "$copy" --json)
+# The re-plan's briefs list what is still pending; count the ones this step's brief gave its agent,
+# and -1 (a fail) when no task of that brief could be read, so a format drift never passes.
+{py} -I -c '
+import json, pathlib, re, sys
+write = re.compile(r"- write: `[^`]*/(draft-[^`/]+)`")
+mine = set(write.findall(pathlib.Path(sys.argv[2]).read_text()))
+left = set()
+for brief in pathlib.Path(sys.argv[1]).glob("helper-*.md"):
+    left.update(write.findall(brief.read_text()))
+print(json.dumps(json.loads(sys.argv[3]) | {{"brief_tasks_left": len(mine & left) if mine else -1}}))' "$copy/briefs" {out}/briefs/{brief} "$plan"
 PLAN
 )
 printf '%s\n' "$plan" | put plan.json
-left=$(printf '%s' "$plan" | {py} -I -c 'import json, sys; print(json.load(sys.stdin)["tasks_to_analyze"])' 2>/dev/null)
+left=$(printf '%s' "$plan" | {py} -I -c 'import json, sys; print(json.load(sys.stdin)["brief_tasks_left"])' 2>/dev/null)
 if [ "$left" = 0 ]; then echo '{{"reward": 1.0}}'; else echo '{{"reward": 0.0}}'; fi | put reward.json
 """
 
@@ -763,7 +779,7 @@ allowed_hosts = {_list(build_hosts)}
 timeout_sec = {found.manifest.agent_timeout_sec}.0
 user = "{a["user"]}"
 
-# A group step's check runs in the agent's container and reads no key; there is no task-level
+# A helper step's check runs in the agent's container and reads no key; there is no task-level
 # tests/ folder. Its reward is a diagnostic, since the trial reward is the last step's.
 [verifier]
 timeout_sec = 600.0
@@ -836,9 +852,10 @@ def readme(b: dict, case: dict, keyed: bool, layout: list[dict], own: list[str],
     else:
         solution = "none yet; snapshot a recorded analysis of this target with `snapshot.py --analysis`."
     last = layout[-1]["name"]
-    groups = [step["name"] for step in layout if step["kind"] == "group"]
-    agents = (f"one agent per capability group ({', '.join(f'`{g}`' for g in groups)}), each writing its tasks'"
-              f" analyses and its group report{', then `master`, the master summary' if last == 'master' else ''}")  # fmt: skip
+    helpers = [step["name"] for step in layout if step["kind"] == "helper"]
+    agents = (f"one agent per helper the plan named ({', '.join(f'`{h}`' for h in helpers)}), each analyzing"
+              " its share of the tasks and writing the reports of the groups whose last task it holds"
+              f"{', then `master`, the master summary' if last == 'master' else ''}")  # fmt: skip
     if layout[0]["kind"] == "comparison":
         agents = "one agent writing the comparison summary"
     rows = f" plus this case's own rows ({', '.join(own)}, in `cases/{case['slug']}/{CASE_CRITERIA}`)" if own else ""
@@ -853,8 +870,9 @@ from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
 
 - **Steps**: {len(layout)}, one per agent the skill's plan names (`cases/{case["slug"]}/{PLAN}`):
   {agents}. The first step's `setup.sh` runs the app's fetch from the staged inputs and the
-  skill's plan; each agent gets the brief the skill's orchestrator would send it. A group step's
-  check reruns the skill's plan for its group on a copy of the report folder: a diagnostic only.
+  skill's plan; each agent gets the brief the skill's orchestrator would send it. A helper step's
+  check reruns the skill's whole plan on a copy of the report folder and passes when none of its
+  own brief's tasks is still pending: a diagnostic only.
 - **Collect** (`{last}`): the report files the plugin records, then its own `prepare_check` and
   `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
 - **Grader** (`steps/{last}/tests/`, separate): a weighted sum of {weights}, from
@@ -935,8 +953,8 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
     for number, step in enumerate(layout):
         here = f"steps/{step['name']}"
         files[f"{here}/instruction.md"] = step_instruction(bundle, found, case, step, last=number == len(layout) - 1)
-        if step["kind"] == "group" and number < len(layout) - 1:
-            files[f"{here}/tests/test.sh"] = group_check_sh(bundle, found, step["capability"])
+        if step["kind"] == "helper" and number < len(layout) - 1:
+            files[f"{here}/tests/test.sh"] = helper_check_sh(bundle, found, step["brief"])
         if step["kind"] == "master" and number:
             files[f"{here}/workdir/setup.sh"] = master_setup_sh(bundle, found)
     if replayed:

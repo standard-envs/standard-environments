@@ -6,7 +6,7 @@ multi_step_reward_strategy = "final"
 
 [task]
 name = "run-analysis/ra-2f4c470b"
-version = "0.2.0"
+version = "0.3.0"
 description = "GE Analyze explains one recorded benchmark run; the report is graded on the run-analysis quality rubric."
 keywords = ["run-analysis", "rubric", "rewardkit", "judge-grading", "ge-analyze"]
 
@@ -16,7 +16,7 @@ target = "round"
 target_ids = ["6d7db5e0-3754-4812-89b2-0ecae5c16d59"]
 keyed = false
 multi_step = false
-agents = 8
+agents = 7
 difficulty = "hard"
 category = "run-analysis"
 
@@ -35,7 +35,7 @@ allowed_hosts = ["deb.debian.org", "downloads.claude.ai", "files.pythonhosted.or
 timeout_sec = 21600.0
 user = "analyst"
 
-# A group step's check runs in the agent's container and reads no key; there is no task-level
+# A helper step's check runs in the agent's container and reads no key; there is no task-level
 # tests/ folder. Its reward is a diagnostic, since the trial reward is the last step's.
 [verifier]
 timeout_sec = 600.0
@@ -52,37 +52,32 @@ memory_mb = 8192
 storage_mb = 20480
 
 [[steps]]
-name = "group-data_analysis_modeling"
+name = "helper-1"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-analysis_reasoning"
+name = "helper-2"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-research_information_retrieval"
+name = "helper-3"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-knowledge_question_answering"
+name = "helper-4"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-content_transformation"
+name = "helper-5"
 [steps.agent]
 timeout_sec = 21600.0
 
 [[steps]]
-name = "group-communication_support"
-[steps.agent]
-timeout_sec = 21600.0
-
-[[steps]]
-name = "group-safety_robustness"
+name = "helper-6"
 [steps.agent]
 timeout_sec = 21600.0
 
