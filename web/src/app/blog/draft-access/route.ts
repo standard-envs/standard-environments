@@ -1,10 +1,9 @@
 import { withAuth } from "@workos-inc/authkit-nextjs";
-import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
 import { authConfiguration, workosEnabled } from "@/lib/auth-config";
-import { devUserCookieName } from "@/lib/identity-store";
+import { devUserFor, loopbackCaller } from "@/lib/dev-bridge";
 
 const DRAFTS = "/blog/drafts/";
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -40,12 +39,8 @@ async function draftToken(request: NextRequest, returnTo: string): Promise<Respo
     // A 401 here is a session the API no longer accepts, so sign in again rather than retry.
     return answer.status === 401 ? signIn() : answer;
   }
-  // TM-01, as in the API bridge: development identities answer loopback callers only.
-  const host = (request.headers.get("host") ?? request.nextUrl.host).replace(/:\d+$/, "");
-  if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) return plain(403, "The development identity bridge serves loopback callers only.");
-  const port = request.nextUrl.port;
-  const devUserId = (await cookies()).get(devUserCookieName(port))?.value ?? "dev-contributor";
-  return forwardDevHeaderRequest(call, ["blog", "draft-access"], configuration, devUserId);
+  if (!loopbackCaller(request)) return plain(403, "The development identity bridge serves loopback callers only.");
+  return forwardDevHeaderRequest(call, ["blog", "draft-access"], configuration, await devUserFor(request));
 }
 
 /** Hands a signed-in admin or dev to the public site's drafts with a token the API signed. */
@@ -56,6 +51,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   if (answer.status === 403) return plain(403, "Drafts are visible to admins and devs only.");
   if (!answer.ok) return plain(answer.status === 503 ? 503 : 502, "Drafts are unavailable right now. Try again in a minute.");
   const { token } = (await answer.json()) as { token: string };
-  const access = `${publicSiteOrigin()}${DRAFTS}_access?t=${encodeURIComponent(token)}&return=${encodeURIComponent(returnTo)}`;
+  // After the #, the token never reaches a server or its logs; the public site's page posts it.
+  const access = `${publicSiteOrigin()}${DRAFTS}_access?return=${encodeURIComponent(returnTo)}#t=${encodeURIComponent(token)}`;
   return NextResponse.redirect(access, { headers: NO_STORE });
 }

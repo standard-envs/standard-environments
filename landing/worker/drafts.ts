@@ -54,6 +54,19 @@ function draftPath(value: string | null): string {
 const plain = (status: number, body: string, headers: Record<string, string> = {}) =>
   new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...headers } });
 
+/** The access page: moves the token from the URL fragment into a form POST to this same URL. */
+function accessPage(): Response {
+  const page = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Opening draft</title>
+<form method="post"><input type="hidden" name="t"></form><p id="m">Opening the draft…</p>
+<script>
+const t = new URLSearchParams(location.hash.slice(1)).get("t");
+history.replaceState(null, "", location.pathname + location.search);
+if (t) { document.forms[0].t.value = t; document.forms[0].submit(); }
+else document.getElementById("m").textContent = "This draft link is not valid. Open the draft again to sign in.";
+</script>`;
+  return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
 /** Serves /blog/drafts/* to a valid token holder, turns an access link into a cookie, and sends everyone else to sign in. */
 export async function handleDrafts(request: Request, env: DraftsEnv, now: () => number = Date.now): Promise<Response> {
   const secret = env.BLOG_DRAFT_SECRET ?? "";
@@ -62,10 +75,12 @@ export async function handleDrafts(request: Request, env: DraftsEnv, now: () => 
   const nowSeconds = Math.floor(now() / 1000);
 
   if (url.pathname === `${DRAFTS_PREFIX}/_access`) {
-    const token = url.searchParams.get("t") ?? "";
+    // The token arrives after the #, which no server, log or Referer sees; the page posts it here.
+    if (request.method !== "POST") return accessPage();
+    const token = String((await request.formData().catch(() => null))?.get("t") ?? "");
     const expires = await verifiedExpiry(token, secret, nowSeconds);
     if (expires === null) return plain(403, "This draft link has expired or is not valid. Open the draft again to sign in.");
-    return plain(302, "", {
+    return plain(303, "", {
       location: draftPath(url.searchParams.get("return")),
       "set-cookie": `${COOKIE}=${token}; Path=${DRAFTS_PREFIX}; Max-Age=${expires - nowSeconds}; HttpOnly; Secure; SameSite=Lax`,
     });

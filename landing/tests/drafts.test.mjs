@@ -30,6 +30,8 @@ function envWith(overrides = {}) {
 const at = (seconds) => () => seconds * 1000;
 /** A GET to `path` on the public site, with `cookie` as its Cookie header when given. */
 const get = (path, cookie) => new Request(`${SITE}${path}`, { headers: cookie ? { cookie } : {} });
+/** The access page's form POST of `token` to `path`, as the browser sends it. */
+const post = (path, token) => new Request(`${SITE}${path}`, { method: "POST", body: new URLSearchParams({ t: token }) });
 
 test("a draft request with no cookie is sent to the app to sign in, and nothing is served", async () => {
   const { env, served } = envWith();
@@ -39,14 +41,33 @@ test("a draft request with no cookie is sent to the app to sign in, and nothing 
   assert.deepEqual(served, []);
 });
 
-test("the access link sets a scoped, HttpOnly cookie that lasts until the token expires, then returns to the draft", async () => {
+test("the access page holds no token: the app puts it after the #, which never reaches the server", async () => {
   const { env } = envWith();
-  const res = await handleDrafts(get(`/blog/drafts/_access?t=${TOKEN}&return=%2Fblog%2Fdrafts%2Fnotes%2Fa%2F`), env, at(ISSUED + 60));
-  assert.equal(res.status, 302);
+  const res = await handleDrafts(get("/blog/drafts/_access?return=%2Fblog%2Fdrafts%2F"), env, at(ISSUED + 60));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("set-cookie"), null);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+  const page = await res.text();
+  assert.match(page, /<form method="post"/);
+  assert.match(page, /location\.hash/);
+  assert.match(page, /history\.replaceState/);
+});
+
+test("posting the token sets a scoped, HttpOnly cookie that lasts until the token expires, then returns to the draft", async () => {
+  const { env } = envWith();
+  const res = await handleDrafts(post("/blog/drafts/_access?return=%2Fblog%2Fdrafts%2Fnotes%2Fa%2F", TOKEN), env, at(ISSUED + 60));
+  assert.equal(res.status, 303);
   assert.equal(res.headers.get("location"), "/blog/drafts/notes/a/");
   const cookie = res.headers.get("set-cookie");
   assert.match(cookie, new RegExp(`^ge_drafts=${TOKEN.replace(/\./g, "\\.")};`));
   for (const part of ["Path=/blog/drafts", "HttpOnly", "Secure", "SameSite=Lax", `Max-Age=${EXPIRES - ISSUED - 60}`]) assert.ok(cookie.includes(part), part);
+});
+
+test("a token in the query string is ignored, so it is never a working link to log", async () => {
+  const { env } = envWith();
+  const res = await handleDrafts(get(`/blog/drafts/_access?t=${TOKEN}&return=%2Fblog%2Fdrafts%2F`), env, at(ISSUED + 60));
+  assert.equal(res.headers.get("set-cookie"), null);
 });
 
 test("a valid cookie serves the draft privately", async () => {
@@ -66,7 +87,7 @@ test("an expired, tampered or wrong-key token opens nothing", async () => {
   ]) {
     const res = await handleDrafts(get("/blog/drafts/x/", `ge_drafts=${token}`), env, at(now));
     assert.equal(res.status, 302, token);
-    const access = await handleDrafts(get(`/blog/drafts/_access?t=${token}&return=%2Fblog%2Fdrafts%2F`), env, at(now));
+    const access = await handleDrafts(post("/blog/drafts/_access?return=%2Fblog%2Fdrafts%2F", token), env, at(now));
     assert.equal(access.status, 403);
     assert.equal(access.headers.get("set-cookie"), null);
   }
@@ -75,7 +96,7 @@ test("an expired, tampered or wrong-key token opens nothing", async () => {
 test("the access link only returns to a draft path", async () => {
   const { env } = envWith();
   for (const target of ["https://evil.example/", "//evil.example/", "/contact/", "/blog/drafts/../../x"]) {
-    const res = await handleDrafts(get(`/blog/drafts/_access?t=${TOKEN}&return=${encodeURIComponent(target)}`), env, at(ISSUED + 60));
+    const res = await handleDrafts(post(`/blog/drafts/_access?return=${encodeURIComponent(target)}`, TOKEN), env, at(ISSUED + 60));
     assert.equal(res.headers.get("location"), "/blog/drafts/", target);
   }
 });

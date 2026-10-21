@@ -100,8 +100,10 @@ Worker first (`worker/drafts.ts`): with a valid `ge_drafts` cookie it serves the
 privately; otherwise it redirects to `APP_ORIGIN/blog/draft-access`. That app route,
 behind WorkOS sign-in, asks the API's `POST /blog/draft-access` for a twelve-hour
 token, which the API signs only for the admin and dev roles. The route then sends the
-browser to `/blog/drafts/_access?t=<token>`. The Worker checks the token and sets the
-cookie, scoped to `/blog/drafts`, for the token's remaining life. Other roles see "Drafts are visible to
+browser to `/blog/drafts/_access?return=<path>#t=<token>`. The token sits after the `#`,
+so no server, edge log or Referer header records it; that page posts it to the Worker,
+which checks it and sets the cookie, scoped to `/blog/drafts`, for the token's remaining
+life. Other roles see "Drafts are visible to
 admins and devs only."
 
 One-time setup: generate one random value of at least 32 bytes

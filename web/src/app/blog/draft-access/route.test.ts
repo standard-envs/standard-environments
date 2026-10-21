@@ -46,7 +46,7 @@ it("hands a signed-in admin or dev back to the public site's access link with th
   const res = await GET(at("?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F"));
   expect(res.status).toBe(307);
   expect(res.headers.get("location")).toBe(
-    "https://general-environments.ai/blog/drafts/_access?t=header.claims.signature&return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F",
+    "https://general-environments.ai/blog/drafts/_access?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F#t=header.claims.signature",
   );
   expect(res.headers.get("cache-control")).toBe("no-store");
   const [call, path, , accessToken] = vi.mocked(forwardAuthenticatedRequest).mock.calls[0];
@@ -90,7 +90,7 @@ it("only ever returns to a /blog/drafts/ path", async () => {
   for (const target of ["https://evil.example/", "//evil.example", "/benchmarks", "/blog/drafts/../../x"]) {
     vi.mocked(forwardAuthenticatedRequest).mockResolvedValue(Response.json(token));
     const res = await GET(at(`?return=${encodeURIComponent(target)}`));
-    expect(res.headers.get("location"), target).toMatch(/&return=%2Fblog%2Fdrafts%2F$/);
+    expect(res.headers.get("location"), target).toMatch(/\?return=%2Fblog%2Fdrafts%2F#t=/);
   }
 });
 
@@ -99,7 +99,7 @@ it("asks the API as the selected development user on a loopback dev server", asy
   cookieStore.set("ge-dev-user-3000", "dev-admin");
   vi.mocked(forwardDevHeaderRequest).mockResolvedValue(Response.json(token));
   const res = await GET(at("?return=%2Fblog%2Fdrafts%2F", "http://localhost:3000"));
-  expect(res.headers.get("location")).toBe("http://localhost:8788/blog/drafts/_access?t=header.claims.signature&return=%2Fblog%2Fdrafts%2F");
+  expect(res.headers.get("location")).toBe("http://localhost:8788/blog/drafts/_access?return=%2Fblog%2Fdrafts%2F#t=header.claims.signature");
   expect(vi.mocked(forwardDevHeaderRequest).mock.calls[0][3]).toBe("dev-admin");
   expect(vi.mocked(forwardDevHeaderRequest).mock.calls[0][0].headers.get("origin")).toBe("http://localhost:3000");
 });
