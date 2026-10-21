@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api import prompt_listing_limits
 from ge_api.db.tables import DraftRevision, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.prompt_workspace_schemas import PromptListingRead, PromptOverlaysRead
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     AuthoringNotFound,
@@ -158,6 +159,99 @@ async def _collection_experiment(
     }
 
 
+async def _repository_artifacts(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    github: GithubApp,
+    benchmark_id: UUID,
+    key_prefix: str,
+    prepared: workspace.RepoRead | None,
+    repo: workspace.RepoPrompts | None,
+    budget: ManifestReadBudget,
+) -> tuple[PromptListingRead, dict[str, Any], PromptOverlaysRead, list[dict[str, str]]]:
+    """Build frozen repository arms and their diffs under the caller's admission."""
+    assert prepared is not None
+    listing = await workspace.list_prepared_prompts(
+        db, storage, principal, benchmark_id, github, prepared=prepared
+    )
+    if (
+        any(
+            file.edited and not file.path.endswith(PROMPT_SUFFIXES)
+            for skill in listing.skills
+            for file in skill.files
+        )
+        or listing.unlisted
+    ):
+        raise HTTPException(
+            409,
+            "Remove unrelated skill or unlisted edits before this prompt comparison",
+        )
+    drafts = {}
+    for task in listing.tasks:
+        if task.draft_id and task.revision_id:
+            revision = await _prompt_draft_revision(
+                db, storage, task.task_id, task.draft_id, budget=budget
+            )
+            drafts[str(task.task_id)] = {
+                "draft_id": str(task.draft_id),
+                "expected_revision_id": str(revision),
+            }
+    # Bind edited CAS digests before overlay streaming releases the workspace lock.
+    edited_skill_reads = {
+        file.path: await workspace.read_prompt_file(
+            db,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            file.path,
+            prepared=repo,
+            admitted=True,
+        )
+        for skill in listing.skills
+        for file in skill.files
+        if file.edited
+    }
+    overlays = await workspace.build_overlays(
+        db,
+        storage,
+        principal,
+        github,
+        benchmark_id,
+        key_prefix=key_prefix,
+        prepared=prepared,
+        admitted=True,
+    )
+    diffs = await comparison_diffs(db, storage, drafts, budget=budget)
+    base = await workspace.load_base(db, principal, benchmark_id)
+    assert repo is not None
+    entries = {entry.path: entry for entry in repo.tree}
+    for skill in listing.skills:
+        for file in skill.files:
+            if not file.edited:
+                continue
+            previous = await _prompt_content(
+                github.blob(repo.token, base.source.full_name, entries[file.path].sha)
+            )
+            current = await _prompt_content(edited_skill_reads.pop(file.path))
+            diffs.append(
+                {
+                    "path": file.path,
+                    "diff": "".join(
+                        unified_diff(
+                            previous.decode().splitlines(keepends=True),
+                            current.decode().splitlines(keepends=True),
+                            fromfile=f"committed/{file.path}",
+                            tofile=f"edited/{file.path}",
+                        )
+                    ),
+                }
+            )
+            del previous, current
+    return listing, drafts, overlays, diffs
+
+
 async def prepare_experiment(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -250,87 +344,17 @@ async def prepare_experiment(
             return proposal.experiment
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
-        assert prepared is not None
-        listing = await workspace.list_prepared_prompts(
-            db, storage, principal, benchmark_id, github, prepared=prepared
-        )
-        if (
-            any(
-                file.edited and not file.path.endswith(PROMPT_SUFFIXES)
-                for skill in listing.skills
-                for file in skill.files
-            )
-            or listing.unlisted
-        ):
-            raise HTTPException(
-                409,
-                "Remove unrelated skill or unlisted edits "
-                "before this prompt comparison",
-            )
-        drafts = {}
-        for task in listing.tasks:
-            if task.draft_id and task.revision_id:
-                revision = await _prompt_draft_revision(
-                    db, storage, task.task_id, task.draft_id, budget=budget
-                )
-                drafts[str(task.task_id)] = {
-                    "draft_id": str(task.draft_id),
-                    "expected_revision_id": str(revision),
-                }
-        # Bind edited CAS digests before overlay streaming releases the workspace lock.
-        edited_skill_reads = {
-            file.path: await workspace.read_prompt_file(
-                db,
-                storage,
-                principal,
-                github,
-                benchmark_id,
-                file.path,
-                prepared=repo,
-                admitted=True,
-            )
-            for skill in listing.skills
-            for file in skill.files
-            if file.edited
-        }
-        overlays = await workspace.build_overlays(
+        listing, drafts, overlays, diffs = await _repository_artifacts(
             db,
             storage,
             principal,
             github,
             benchmark_id,
-            key_prefix=key_prefix,
-            prepared=prepared,
-            admitted=True,
+            key_prefix,
+            prepared,
+            repo,
+            budget,
         )
-        diffs = await comparison_diffs(db, storage, drafts, budget=budget)
-        base = await workspace.load_base(db, principal, benchmark_id)
-        assert repo is not None
-        entries = {entry.path: entry for entry in repo.tree}
-        for skill in listing.skills:
-            for file in skill.files:
-                if not file.edited:
-                    continue
-                previous = await _prompt_content(
-                    github.blob(
-                        repo.token, base.source.full_name, entries[file.path].sha
-                    )
-                )
-                current = await _prompt_content(edited_skill_reads.pop(file.path))
-                diffs.append(
-                    {
-                        "path": file.path,
-                        "diff": "".join(
-                            unified_diff(
-                                previous.decode().splitlines(keepends=True),
-                                current.decode().splitlines(keepends=True),
-                                fromfile=f"committed/{file.path}",
-                                tofile=f"edited/{file.path}",
-                            )
-                        ),
-                    }
-                )
-                del previous, current
         # Finish overlay cache writes before reacquiring conversation and source locks.
         await db.commit()
         await db.refresh(row, with_for_update=True)

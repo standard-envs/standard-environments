@@ -20,6 +20,8 @@ Configure comparison freezes exact draft revisions, skill overlays and task IDs.
 For My Tasks and ordinary collections, the task set and detached discovery come from
 the proposing turn's saved scope, so later evidence changes cannot alter the comparison
 or discover unrelated tasks.
+Repository arm construction lives in a helper; the caller keeps its commit, final
+authorization/source/draft checks and result storage together.
 Comparison preparation reuses detached verified bases, then revalidates conversation,
 proposal and repository identity before saving its frozen arms. Repository preparation
 also locks the referenced task drafts and checks their current revisions after overlay
