@@ -1,0 +1,18 @@
+---
+/** Dated list of what changed in a post since it went up (R9). */
+import { formatDate, isoDay } from "../lib/posts";
+
+interface Props {
+  revisions: { date: Date; note: string }[];
+}
+
+const revisions = [...Astro.props.revisions].sort((a, b) => b.date.getTime() - a.date.getTime());
+---
+{revisions.length > 0 && (
+  <section class="revisions" aria-labelledby="revisions-heading">
+    <h2 id="revisions-heading">Revisions</h2>
+    <ol role="list">
+      {revisions.map((r) => <li><time datetime={isoDay(r.date)}>{formatDate(r.date)}</time><span>{r.note}</span></li>)}
+    </ol>
+  </section>
+)}

@@ -373,6 +373,34 @@ def _shared_guard_readers(path: str) -> list[str]:
     ]
 
 
+# Self-contained JavaScript packages outside web/: a path prefix and the commands, run
+# from the repository root, that check everything under it. The next one is a row.
+NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "landing/": (
+        ("pnpm", "--dir", "landing", "run", "check"),
+        ("pnpm", "--dir", "landing", "test"),
+    ),
+}
+
+
+def node_packages(paths: list[str]) -> list[str]:
+    """The NODE_PACKAGES prefixes that own at least one of the changed paths."""
+    return [
+        prefix for prefix in NODE_PACKAGES if any(p.startswith(prefix) for p in paths)
+    ]
+
+
+def run_node_packages(paths: list[str]) -> None:
+    """Install each touched package's lockfile, then run its checks.
+
+    Always installs: an existing node_modules may predate the lockfile being checked."""
+    for prefix in node_packages(paths):
+        directory = prefix.rstrip("/")
+        run(["pnpm", "--dir", directory, "install", "--frozen-lockfile"])
+        for command in NODE_PACKAGES[prefix]:
+            run(list(command))
+
+
 def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     """Select owning application suites and individual shared-file readers."""
     python_roots: list[str] = []
@@ -414,6 +442,8 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
                 python_roots.append("packages/ge-okf/tests")
             readers = _suites_naming(path)
             python_roots.extend(readers or ["cli/tests"])
+        elif path.startswith(tuple(NODE_PACKAGES)):
+            continue
         elif path.startswith("infra/"):
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.
@@ -609,6 +639,7 @@ def execute_gate(paths: list[str]) -> None:
         lint_python=not {"lint", "lint-py"}.intersection(static_targets),
         lint_web=not {"lint", "lint-web"}.intersection(static_targets),
     )
+    run_node_packages(paths)
 
 
 def execute_groups(

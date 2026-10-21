@@ -1,0 +1,15 @@
+---
+title: Wrong column
+dek: A chart naming a column its CSV does not have.
+published: 2026-10-02
+status: published
+authors:
+  - david
+topics:
+  - evaluations
+---
+
+import Chart from "../../../../../src/components/Chart.astro";
+import scores from "./scores.csv?raw";
+
+<Chart kind="bars" data={scores} title="Scores" value="scores" max={1} />

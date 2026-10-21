@@ -1,0 +1,19 @@
+---
+/** One article page per visible article. */
+import { render } from "astro:content";
+import H2 from "../../components/prose/H2.astro";
+import H3 from "../../components/prose/H3.astro";
+import Pre from "../../components/prose/Pre.astro";
+import Table from "../../components/prose/Table.astro";
+import Post from "../../layouts/Post.astro";
+import { visiblePosts } from "../../lib/posts";
+
+/** One path per visible article. */
+export async function getStaticPaths() {
+  return (await visiblePosts()).filter((p) => p.kind === "article").map((post) => ({ params: { slug: post.id }, props: { post } }));
+}
+
+const { post } = Astro.props;
+const { Content, headings } = await render(post.entry);
+---
+<Post post={post} headings={headings}><Content components={{ h2: H2, h3: H3, pre: Pre, table: Table }} /></Post>

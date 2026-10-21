@@ -1,8 +1,21 @@
 {
   "name": "ge-coming-soon",
   "compatibility_date": "2026-09-01",
+  // Only /api/* reaches the Worker script; every other path is served straight from dist/.
+  "main": "worker/index.ts",
   "assets": {
-    "directory": "./public"
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+  // Sends from CONTACT_FROM to CONTACT_TO; both domains are set up once in the dashboard (landing/README.md).
+  "send_email": [{ "name": "CONTACT_EMAIL" }],
+  "vars": {
+    // Turnstile's public site key; the page reads it at build time. TURNSTILE_SECRET is a Worker secret.
+    "TURNSTILE_SITE_KEY": "",
+    "CONTACT_FROM": "contact@general-environments.ai",
+    "CONTACT_TO": "info@general-environments.ai"
   },
   // The apex is this Worker's custom domain; dev.general-environments.ai stays on the tunnel.
   "routes": [{ "pattern": "general-environments.ai", "custom_domain": true }]

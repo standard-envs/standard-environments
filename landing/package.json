@@ -3,14 +3,25 @@
   "private": true,
   "packageManager": "pnpm@10.32.1",
   "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "check": "astro check",
+    "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
+    "@astrojs/check": "0.9.10",
+    "@astrojs/mdx": "8.0.3",
+    "@astrojs/rss": "4.0.19",
+    "@astrojs/sitemap": "3.7.4",
+    "astro": "7.3.6",
+    "typescript": "6.0.3",
     "wrangler": "4.147.0"
   },
   "pnpm": {
     "overrides": {
       "sharp": "0.35.5"
     }
-  }
+  },
+  "type": "module"
 }

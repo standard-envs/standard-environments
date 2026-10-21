@@ -35,7 +35,18 @@ def test_only_the_owner_on_main_deploys_with_the_landing_token() -> None:
         job["if"] == "github.ref == 'refs/heads/main' && github.actor_id == '130847618'"
     )
     assert job["environment"] == "landing"
-    assert job["env"]["CLOUDFLARE_API_TOKEN"] == "${{ secrets.CLOUDFLARE_API_TOKEN }}"
+    # The token reaches wrangler deploy only, never install, check or build.
+    holders = [
+        s.get("name")
+        for s in job["steps"]
+        if "CLOUDFLARE_API_TOKEN" in s.get("env", {})
+    ]
+    assert holders == ["Deploy the Worker and its apex custom domain"]
+    assert "CLOUDFLARE_API_TOKEN" not in job.get("env", {})
+    deploy = next(s for s in job["steps"] if s.get("name") == holders[0])
+    assert (
+        deploy["env"]["CLOUDFLARE_API_TOKEN"] == "${{ secrets.CLOUDFLARE_API_TOKEN }}"
+    )
     assert _workflow()["permissions"] == {"contents": "read"}
 
 

@@ -1,0 +1,48 @@
+---
+/** Header button cycling System, Light and Dark; System clears the stored choice (R15). */
+---
+<button class="themeToggle" type="button" data-theme-toggle hidden>
+  <svg class="themeIcon" data-icon="system" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="11.5" rx="1.5" /><path d="M9 20h6M12 16v4" /></svg>
+  <svg class="themeIcon" data-icon="light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /></svg>
+  <svg class="themeIcon" data-icon="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z" /></svg>
+</button>
+<script>
+  const order = ["system", "light", "dark"] as const;
+  type Choice = (typeof order)[number];
+
+  /** Reads the stored choice; storage can be blocked, which means System. */
+  function stored(): Choice {
+    try {
+      const value = localStorage.getItem("ge-theme");
+      return value === "light" || value === "dark" ? value : "system";
+    } catch {
+      return "system";
+    }
+  }
+
+  /** Applies a choice to the document and the button, persisting Light or Dark only. */
+  function apply(button: HTMLButtonElement, choice: Choice) {
+    const root = document.documentElement;
+    if (choice === "system") root.removeAttribute("data-theme");
+    else root.dataset.theme = choice;
+    try {
+      if (choice === "system") localStorage.removeItem("ge-theme");
+      else localStorage.setItem("ge-theme", choice);
+    } catch {}
+    const next = order[(order.indexOf(choice) + 1) % order.length];
+    /** A choice's display name, e.g. "system" to "System". */
+    const name = (c: Choice) => c[0].toUpperCase() + c.slice(1);
+    button.setAttribute("aria-label", `Theme: ${name(choice)}. Switch to ${name(next)}`);
+    button.title = `Theme: ${name(choice)}`;
+    button.dataset.choice = choice;
+  }
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-toggle]")) {
+    button.hidden = false;
+    apply(button, stored());
+    button.addEventListener("click", () => {
+      const current = (button.dataset.choice as Choice) ?? "system";
+      apply(button, order[(order.indexOf(current) + 1) % order.length]);
+    });
+  }
+</script>

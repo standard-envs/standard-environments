@@ -1,0 +1,26 @@
+---
+/** Date, reading time, Updated mark, Draft badge and topics for a post (R5, R14). */
+import { getEntries } from "astro:content";
+import { formatDate, isoDay, type Post } from "../lib/posts";
+
+interface Props {
+  post: Post;
+  topicPages: Set<string>;
+  showTopics?: boolean;
+}
+
+const { post, topicPages, showTopics = true } = Astro.props;
+const { data } = post.entry;
+const topics = await getEntries(data.topics);
+---
+<p class="postMeta">
+  {data.status === "draft" && <span class="badge">Draft</span>}
+  <time datetime={isoDay(data.published)}>{formatDate(data.published)}</time>
+  <span>{post.minutes} min read</span>
+  {post.updated && <span class="updated">Updated <time datetime={isoDay(post.updated)}>{formatDate(post.updated)}</time></span>}
+</p>
+{showTopics && topics.length > 0 && (
+  <ul class="topics" role="list" aria-label="Topics">
+    {topics.map((t) => <li>{topicPages.has(t.id) ? <a href={`/blog/topics/${t.id}/`}>{t.data.name}</a> : <span>{t.data.name}</span>}</li>)}
+  </ul>
+)}

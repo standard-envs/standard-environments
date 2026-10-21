@@ -1,0 +1,7 @@
+---
+/** Wraps a Markdown table in a keyboard-scrollable region so wide tables never widen the page. */
+const props = Astro.props;
+---
+<div class="tableWrap" role="region" aria-label="Scrollable table" tabindex="0">
+  <table {...props}><slot /></table>
+</div>
