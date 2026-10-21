@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the report-cap sentences against plugin_exec collect loop, plugin_results _report_entries, analyses upload (store_streamed_bundle default MAX_BUNDLE_ENTRIES) and collect_report on this branch."
   details: "Removed the 5,000 report file-count cap everywhere; byte caps and the 100,000-entry bundle limit remain."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T08:55:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the report-cap sentences against plugin_exec collection, plugin_results _report_entries and analyses check_report_readable on this branch."
+  details: "Security review: collection and filing keep the 100,000-entry bundle limit; the readable check reads each file through its own entry."

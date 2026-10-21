@@ -295,18 +295,18 @@ async def check_report_readable(
     files = tuple(entries)
     pool = asyncio.Semaphore(16)
 
-    async def opens(path: str) -> None:
-        """One file read as a reader reads it."""
+    async def opens(entry: LayerEntry) -> None:
+        """One file read as a reader reads it; its own entry, so no read scans all."""
         async with pool:
             await read_manifest_file(
                 storage,
-                files,
-                path,
+                (entry,),
+                entry.path,
                 subject="analysis",
-                max_bytes=report_file_limit(path),
+                max_bytes=report_file_limit(entry.path),
             )
 
-    await asyncio.gather(*(opens(entry.path) for entry in files if not entry.directory))
+    await asyncio.gather(*(opens(entry) for entry in files if not entry.directory))
 
 
 async def store_analysis(

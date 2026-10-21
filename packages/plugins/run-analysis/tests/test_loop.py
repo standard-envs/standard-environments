@@ -223,3 +223,7 @@ def test_an_earlier_suggestion_judged_by_two_configurations_is_counted_once(api,
     table = ra_report.Run(out).verdict_table()
 
     assert table.startswith("1 earlier suggestions (2 verdicts, one per configuration that judged it): ")
+    # Review (Codex, PR 1139): each row says which configuration gave the verdict.
+    assert "| Suggestion | Task | Configuration | Verdict | Evidence |" in table
+    for unit in task_units(index, TASK_FAILED_THEN_PASSED):
+        assert f"| {unit['configuration']} | no change |" in table

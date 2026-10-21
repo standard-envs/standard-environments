@@ -519,3 +519,48 @@ async def test_filing_takes_a_report_past_five_thousand_files(tmp_path: Path) ->
     digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
 
     assert len(await plugin_results._report_entries(storage, digest)) == 5_001
+
+
+async def test_filing_refuses_a_report_past_the_bundle_entry_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (PR 1139): filing keeps every bundle upload's entry limit."""
+    from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+
+    monkeypatch.setattr(plugin_results, "MAX_BUNDLE_ENTRIES", 2)
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    files = [
+        LayerEntry(f"a-{n}.md", blob.digest, 1, mode=REGULAR_MODE) for n in range(3)
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
+
+    with pytest.raises(plugin_results.ReportRefused, match="more than 2 files"):
+        await plugin_results._report_entries(storage, digest)
+
+
+async def test_the_readable_check_looks_each_report_file_up_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security review (PR 1139): each file was found by scanning every entry, quadratic
+    once a report holds many files; each read now gets its own entry."""
+    from ge_api.services import analyses
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
+
+    seen: list[int] = []
+
+    async def reading(storage, entries, path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Record how many entries each read searches."""
+        seen.append(len(entries))
+
+    monkeypatch.setattr(analyses, "read_manifest_file", reading)
+    files = [
+        LayerEntry(f"a-{n}.md", "sha256:" + "0" * 64, 1, mode=REGULAR_MODE)
+        for n in range(3)
+    ]
+
+    await analyses.check_report_readable(None, files)  # type: ignore[arg-type]
+
+    assert seen == [1, 1, 1]

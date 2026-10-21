@@ -519,6 +519,21 @@ async def test_an_oversized_report_file_is_refused_before_any_upload(
     assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
 
 
+async def test_a_report_past_the_bundle_entry_limit_is_refused_before_any_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (PR 1139): collection stops at every bundle's entry limit, so a
+    report a reader could not open is never hashed or uploaded."""
+    import ge_core.plugin_exec as plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "MAX_BUNDLE_ENTRIES", 1)
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "the report holds more than 1 files"
+
+
 async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) -> None:
     """Owner, 2026-10-21 (PR 1139): one analysis file per attempt can pass 5,000
     files; a report is bounded by its bytes, so the file-count cap is gone."""

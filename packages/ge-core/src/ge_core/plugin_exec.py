@@ -25,7 +25,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.agy_usage import agy_counters, agy_usage
-from ge_core.bundle import skill_reference_parts
+from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
@@ -341,6 +341,11 @@ def _report_files(
                 "a report file is past the "
                 f"{report_file_limit(relative) // (1024 * 1024)} MiB "
                 "a reader can open"
+            )
+        # No report-specific count: the entry limit every bundle upload has.
+        if len(files) == MAX_BUNDLE_ENTRIES:
+            raise ReportTooLarge(
+                f"the report holds more than {MAX_BUNDLE_ENTRIES} files"
             )
         if total > MAX_REPORT_BYTES:
             raise ReportTooLarge("the report is past the 64 MiB an analysis holds")

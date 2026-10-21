@@ -192,6 +192,7 @@ it("keeps one task's configurations as separate rows, each opening its own summa
 
 /** Review (Codex, PR 1139): each configuration's verdict on one earlier suggestion is its own row. */
 it("labels recommendations and verdicts with their configuration and keeps one verdict per configuration", async () => {
+  /** One configuration's no-change verdict on the same earlier suggestion. */
   const verdict = (configuration: string) => ({ id: "task-b:1", task: "task-b", configuration, verdict: "no_change", evidence: `Seen on ${configuration}` });
   const recommendations = { suggestions: [{ id: "task-b@v1/low:1", task: "task-b", configuration: "cc · m · low", where: "grader", change: "Accept it.", expect: "Passes." }], verdicts: [verdict("cc · m · low"), verdict("cc · m · max")] };
   await citingReport({ "SUMMARY.md": "# Master", "results.csv": "task_id,task_name,passed\nt1,task-b,True\n", "recommendations.json": JSON.stringify(recommendations) });

@@ -506,11 +506,11 @@ class Run:
         lines = [
             f"{judged} earlier suggestions{many}: {counts}.",
             "",
-            "| Suggestion | Task | Verdict | Evidence |",
-            "|---|---|---|---|",
+            "| Suggestion | Task | Configuration | Verdict | Evidence |",
+            "|---|---|---|---|---|",
         ]
         for v in verdicts:
-            cells = (v["id"], v["task"], v["verdict"].replace("_", " "), v["evidence"])
+            cells = (v["id"], v["task"], v.get("configuration", ""), v["verdict"].replace("_", " "), v["evidence"])
             lines.append("| " + " | ".join(ra_common.one_line(c).replace("|", "/") for c in cells) + " |")
         return "\n".join(lines)
 

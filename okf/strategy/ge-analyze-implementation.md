@@ -390,7 +390,9 @@ of its task, and the verdict line counts it once with its verdict count. `run.js
 summary when the task ran on one configuration and is left out otherwise, so the job page falls
 back to `SUMMARY.md`. Reports have no file-count cap any more (`plugin_exec`, filing, upload and the
 eval collect hook): a file per attempt can pass 5,000 files, and the 64 MiB total and per-file byte
-caps still bound a report (owner, 2026-10-21). Cause: rounds were keyed by task, harness and model without the reasoning
+caps still bound a report (owner, 2026-10-21). Collection and filing stop at the 100,000 entries every
+bundle upload allows (`MAX_BUNDLE_ENTRIES`), and the readable check hands each file read its own
+entry instead of scanning them all. Cause: rounds were keyed by task, harness and model without the reasoning
 setting, and every model's attempts of a task shared one file, so a leaderboard row's analysis
 (one model at one reasoning setting) could mix in another row's attempts.
 
