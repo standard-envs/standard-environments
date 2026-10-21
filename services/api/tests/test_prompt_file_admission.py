@@ -15,7 +15,7 @@ from test_repo_sources_api import OWNER
 from ge_api import prompt_listing_limits as limits
 from ge_api.db.tables import DraftRevision, TaskDraft
 from ge_api.deps import get_session
-from ge_api.services import prompt_task_listing
+from ge_api.services import prompt_instruction_recovery, prompt_task_listing
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.testing import as_user
 
@@ -176,7 +176,7 @@ async def test_cancelled_file_write_rolls_back_completed_child_mutation(
     revisions = set(await session.scalars(sa.select(DraftRevision.revision_id)))
     await session.commit()
     entered, release = asyncio.Event(), asyncio.Event()
-    original = workspace.write_draft_file
+    original = prompt_instruction_recovery.write_draft_file
 
     async def blocked(*args, **kwargs):
         """Perform a real revision write before holding the canceled operation."""
@@ -185,7 +185,7 @@ async def test_cancelled_file_write_rolls_back_completed_child_mutation(
         await release.wait()
         return result
 
-    monkeypatch.setattr(workspace, "write_draft_file", blocked)
+    monkeypatch.setattr(prompt_instruction_recovery, "write_draft_file", blocked)
     request = asyncio.create_task(file_request(operation))
     try:
         await asyncio.wait_for(entered.wait(), 10)

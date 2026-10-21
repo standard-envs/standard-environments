@@ -7,6 +7,7 @@ tags: [repo-sources, custom-benchmark, authoring, skill-overlay]
 sources:
   - resource: "services/api/src/ge_api/services/prompt_discovery.py"
   - resource: "services/api/src/ge_api/services/prompt_workspaces.py"
+  - resource: "services/api/src/ge_api/services/prompt_instruction_recovery.py"
   - resource: "services/api/src/ge_api/services/prompt_task_listing.py"
   - resource: "services/api/src/ge_api/routers/prompt_workspaces.py"
   - resource: "web/src/components/prompts-workspace.tsx"
@@ -29,6 +30,7 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/prompt_discovery.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/services/prompt_instruction_recovery.py"
   - "services/api/src/ge_api/services/prompt_task_listing.py"
   - "services/api/src/ge_api/prompt_listing_limits.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
@@ -119,6 +121,11 @@ This component allowance does not cap other response fields or process memory,
 and does not change the independent manifest/config transfer budget. The earlier
 65 MiB instruction-array case remains allowed. QA My Tasks and ordinary collection
 pickers reuse the same counter without adopting the repository task-count limit.
+The `prompt_instruction_recovery.py` service owns retained lookup, identity checks
+and old-draft read/save/discard, alongside the shared instruction text and mutation
+helpers. The workspace service retains admission, base authorization, workspace
+locks and synchronization; it passes an already-locked workspace to recovery.
+Instruction helpers never commit. Existing public file routes and responses are unchanged.
 The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader

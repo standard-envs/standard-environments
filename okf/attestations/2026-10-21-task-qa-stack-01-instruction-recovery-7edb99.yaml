@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-instruction-recovery"
+  at: "2026-10-21T00:49:30Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of extracted retained lookup/identity guard and read/save/discard, unchanged shared instruction helpers, locked-workspace delegate, unchanged admission decorator and actual-writer cancellation test patch against the added ownership paragraph. Seven moved helpers/DTO have identical AST; lookup receives the same locked workspace from the orchestrator. Same45focused recovery/admission cases pass before and after. Routes, schemas, unrelated workspace/QA flows and browser/provider execution were not reverified; no behavioral bug or artificial red claimed."
+  details: "Separate instruction recovery from workspace orchestration without callbacks, reverse imports, new transaction ownership or changed file contracts."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-instruction-recovery"
+  at: "2026-10-21T00:50:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names Task QA through the edited workspace ownership note. Searched its retained recovery, workspace synchronization/draft-inspection and source/import lock references. Public workspace operations and call signatures remain; extraction changes private ownership only. Unrelated QA runtime, approvals, comparisons and browser/provider flows were not reread or rerun."
