@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -115,7 +114,7 @@ class RepoReadInput:
     manifest_path: str | None
     #: The import's stored tree and parsed manifest, when an earlier read kept them.
     tree: tuple[TreeEntry, ...] | None = None
-    manifest: dict[str, Any] | None = None
+    manifest: RepoManifest | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,32 +165,37 @@ async def _repo_read_input(
         base.imported.commit_sha,
         base.imported.manifest_path,
         tuple(TreeEntry(*row) for row in kept.tree) if kept else None,
-        kept.manifest if kept else None,
+        RepoManifest.model_validate(kept.manifest) if kept else None,
     )
 
 
 async def keep_import_tree(
-    session: AsyncSession, base: WorkspaceBase, read: RepoRead, report: ManifestReport
+    session: AsyncSession, read: RepoRead, manifest_path: str | None
 ) -> None:
-    """Keep a found report's tree and manifest for its import; its commit never moves,
-    and a concurrent first read's row wins."""
-    imported = base.imported
+    """Keep the tree and manifest a GitHub read found at *manifest_path* for its import;
+    its commit never moves, and a concurrent first read's row wins."""
+    prepared = read.prepared
     # Review note: a kept row cannot go stale. An import's commit is set only when
     # its row is created and its manifest_path only while unnamed (name_import), and
     # a row is kept only once both match the report, so readers need no recheck.
-    if (
-        read.prepared.tree is not None
-        or report.status != "found"
-        or report.commit != imported.commit_sha
-        or report.path != imported.manifest_path
-        or report.tree is None
-        or report.manifest is None
-    ):
+    if manifest_path is None or prepared.tree is not None:
+        return
+    report = next(
+        (
+            report
+            for report in read.reports
+            if report.status == "found"
+            and report.commit == prepared.commit
+            and report.path == manifest_path
+        ),
+        None,
+    )
+    if report is None or report.tree is None or report.manifest is None:
         return
     await session.execute(
         pg_insert(RepoImportTree)
         .values(
-            import_id=imported.import_id,
+            import_id=prepared.import_id,
             tree=[[e.path, e.mode, e.kind, e.sha, e.size] for e in report.tree],
             manifest=report.manifest.model_dump(mode="json", by_alias=True),
         )
@@ -245,7 +249,7 @@ async def fetch_repo_read(prepared: RepoReadInput, github: GithubApp) -> RepoRea
         kept = ManifestReport(
             "found",
             prepared.commit,
-            manifest=RepoManifest.model_validate(prepared.manifest),
+            manifest=prepared.manifest,
             path=prepared.manifest_path,
             tree=list(prepared.tree),
         )

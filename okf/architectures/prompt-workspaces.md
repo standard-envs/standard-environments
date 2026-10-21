@@ -148,14 +148,15 @@ The first read of an import keeps its commit tree and parsed `ge.toml` as that
 import's `repo_import_trees` row; later reads skip GitHub's head
 commit, manifest and tree calls, since a commit never changes. Only a repository read
 loads that row (`prepare_repo_read`, `read_repo`); `load_base` leaves it, so saves, view
-writes and instruction reads never decode the tree. The first read of a
+writes and instruction reads never decode the tree. Task QA discards its discovery
+writes but keeps the tree its read fetched, in its own transaction. The first read of a
 committed file verifies the git blob sha1 and copies the bytes into CAS, recorded in
 `repo_blob_objects` (source, blob sha, digest); later reads, skill overlays and Task QA
 stream that copy (`services/repo_blobs.py`). A blob whose tree entry is larger than the
 2 MiB prompt cap is streamed from GitHub uncopied; one whose entry fits but whose bytes
 from GitHub pass the cap is refused (413, `BlobTooLarge`) and never served. The first
 read's copy runs under the read's shared locks, so a writer waits one blob fetch once
-per blob. The live access check (installation token,
+per blob; two cold reads of one blob may both fetch it, and one row is kept. The live access check (installation token,
 repository, collaborator permission) still runs on every read, so revoked access
 refuses cached files too.
 Listing, picked-root migration and instruction discovery impose no aggregate

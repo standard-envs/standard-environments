@@ -499,7 +499,7 @@ def check_impact(
         if (
             removed_covering
             and not os.path.lexists(workspace / source_path)
-            and set(removed_covering) <= set(changed_concepts)
+            and set(base_covering) <= set(changed_concepts)
         ):
             continue
         coverage_rehomed = bool(

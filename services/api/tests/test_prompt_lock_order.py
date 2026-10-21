@@ -12,7 +12,7 @@ from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import message, runtime
 from test_task_qa_api import qa as qa  # noqa: F401
 
-from ge_api.db.tables import PromptWorkspace, RepoBenchmark, RepoSource
+from ge_api.db.tables import PromptWorkspace, RepoBenchmark, RepoImportTree, RepoSource
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptPicks
 from ge_api.routers import prompt_workspaces as routes
@@ -312,3 +312,33 @@ async def test_concurrent_listings_both_complete(
                 assert done.skills and done.tasks
             else:
                 assert done == PromptPicks(skills=[], files=[])
+
+
+async def test_task_qa_keeps_the_import_tree_it_reads(
+    session, isolated_engine, api_app, repository_proposal
+):
+    """Task QA discards its discovery writes but keeps the tree it fetched."""
+    from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
+
+    _, _, session_id, proposal_id = repository_proposal
+    await session.execute(sa.delete(RepoImportTree))
+    await session.commit()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as preparing:
+        row = await preparing.get_one(TaskQaSession, session_id)
+        proposal = await preparing.get_one(TaskQaProposal, proposal_id)
+        turn = await preparing.get_one(TaskQaTurn, proposal.turn_id)
+        await prepare_prompt_inputs(
+            preparing,
+            api_app.state.services.storage,
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            api_app.state.github_app,
+            row,
+            turn.context,
+            {change["path"] for change in proposal.changes},
+        )
+
+    kept = await session.scalar(sa.select(sa.func.count()).select_from(RepoImportTree))
+    assert kept == 1

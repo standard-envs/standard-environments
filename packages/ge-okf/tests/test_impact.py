@@ -170,6 +170,30 @@ def test_deleted_required_source_may_leave_covers_with_its_note_edit(
     assert report.required_unmapped_paths == ()
 
 
+def test_deleted_source_still_needs_every_covering_note_changed(
+    repository: Path,
+) -> None:
+    """A second note still covering a deleted file must change with it too."""
+    _write_concept(repository, "covers:\n  - services/api/tests/test_old.py\n")
+    other = repository / "okf" / "architectures" / "other.md"
+    other.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Governs tests.\n"
+        "covers:\n  - services/api/tests/**/*.py\n---\n# Other\n",
+        encoding="utf-8",
+    )
+    source = repository / "services/api/tests/test_old.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+    _write_concept(repository)
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+
+
 def test_retargeted_dangling_symlink_keeps_its_coverage(repository: Path) -> None:
     """A symlink with a missing target still exists, so its covers cannot be dropped."""
     _write_concept(repository, "covers:\n  - services/api/link.py\n")

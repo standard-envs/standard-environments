@@ -103,3 +103,17 @@
   status: pass
   method: "PR 1148 review round 3: re-read the deleted-source sentence against impact.check_impact (the deleted-with-notes branch now continues past the missing and unmapped checks, and tests deletion with os.path.lexists); test_deleted_required_source_may_leave_covers_with_its_note_edit and test_retargeted_dangling_symlink_keeps_its_coverage red then green, 54 impact tests pass; rest of note not re-read"
   details: "Deleted source with its notes changed is not required-unmapped; a dangling symlink is not a deletion"
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:12:58Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 4: re-read the deleted-source sentence against impact.check_impact (the exemption now requires every merge-base covering note to change); test_deleted_source_still_needs_every_covering_note_changed red then green, 55 impact tests pass; rest of note not re-read"
+  details: "A note still covering a deleted source must change too"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:12:58Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 4: re-read the kept-tree and blob-copy sentences against prompt_discovery.keep_import_tree (keyed on the read and a manifest path, used by open_repo and task_qa_prompt_reads.prepare_prompt_inputs after its rollback) and repo_blobs.committed_blob; test_task_qa_keeps_the_import_tree_it_reads red then green; rest of note not re-read"
+  details: "Task QA keeps the tree it fetched; concurrent cold reads may both fetch one blob"

@@ -199,7 +199,7 @@ async def open_repo(
             "this import's eval set cannot be told from its folders; import again"
         )
     report = named[0]
-    await keep_import_tree(session, base, read, report)
+    await keep_import_tree(session, read, path)
     if report.status == "invalid":
         raise WorkspaceRefused(
             f"ge.toml at {base.imported.commit_sha[:7]}: {report.reason}"

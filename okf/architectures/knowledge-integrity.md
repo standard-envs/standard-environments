@@ -80,7 +80,8 @@ silently erase the merge-base requirement, except for a source the diff deletes:
 mapping may go when every note that covered it changes in the same diff, and it is then
 neither a missing update nor an unmapped required path (`check_impact`,
 `test_deleted_source_may_leave_covers_with_its_note_edit`,
-`test_deleted_required_source_may_leave_covers_with_its_note_edit`). A symlink whose target
+`test_deleted_required_source_may_leave_covers_with_its_note_edit`); a note that still covers
+it must change too (`test_deleted_source_still_needs_every_covering_note_changed`). A symlink whose target
 is missing still exists, so it keeps its mapping
 (`test_retargeted_dangling_symlink_keeps_its_coverage`). Each revision applies its own exclusions;
 a new or broader exclusion cannot waive a merge-base requirement in the same diff.

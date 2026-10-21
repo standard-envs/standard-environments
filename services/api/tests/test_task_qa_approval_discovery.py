@@ -610,7 +610,9 @@ async def test_approval_retains_cas_references_for_verified_bases(
         ).hexdigest()
         entries.append(SimpleNamespace(path=f"skills/{index}.md", sha=sha))
     prepared = SimpleNamespace(
-        prepared=SimpleNamespace(source=SimpleNamespace(source_id=source_id)),
+        prepared=SimpleNamespace(
+            source=SimpleNamespace(source_id=source_id), tree=None, manifest_path=None
+        ),
         token="token",
         full_name="owner/repo",
         reports=[SimpleNamespace(tree=entries)],

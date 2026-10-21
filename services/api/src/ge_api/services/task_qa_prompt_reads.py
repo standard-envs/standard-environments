@@ -62,6 +62,10 @@ async def prepare_prompt_inputs(
             ]
     finally:
         await db.rollback()
+    if prepared is not None:
+        # Discovery's writes are discarded; the tree it fetched is kept on its own.
+        await workspace.keep_import_tree(db, prepared, prepared.prepared.manifest_path)
+        await db.commit()
     blobs: dict[str, StoredObject] = {}
     if prepared is not None:
         assert github is not None
