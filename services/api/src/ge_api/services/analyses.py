@@ -923,8 +923,8 @@ async def read_recommendations(
     return value
 
 
-#: Rows per INSERT: Postgres binds at most 32,767 parameters a statement, five a row.
-_FILE_ROWS_PER_INSERT = 6_000
+#: Rows per INSERT: Postgres binds at most 32,767 parameters a statement, one a column.
+_FILE_ROWS_PER_INSERT = 32_767 // len(AnalysisFile.__table__.columns)
 #: Rows a full walk holds at once (`iter_analysis_files`).
 _FILE_PAGE = 1_000
 

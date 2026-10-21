@@ -314,6 +314,23 @@ async def test_an_unreadable_legacy_manifest_drops_only_its_own_grant(
     assert {r["id"] for r in response.json()["allowed"]} == {str(kept.analysis_id)}
 
 
+async def test_a_report_of_many_files_records_every_row(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Review (#1141): 6,000 rows of six columns overran Postgres's 32,767 binds."""
+    from ge_api.services.analyses import record_analysis_files
+    from ge_core.layer_manifest import LayerEntry
+
+    analysis_id = await _upload(client, session, tmp_path)
+    many = [
+        LayerEntry(f"bulk/{n:05}.md", "sha256:" + "0" * 64, 1) for n in range(6_000)
+    ]
+
+    await record_analysis_files(session, analysis_id, many)
+
+    assert len(await _rows(session, analysis_id)) == 5 + 6_000
+
+
 async def test_a_file_reads_back_with_the_mode_its_manifest_recorded(
     client, session, users, tmp_path: Path
 ) -> None:

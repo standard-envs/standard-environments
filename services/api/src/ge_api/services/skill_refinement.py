@@ -44,7 +44,7 @@ from ge_api.services.upload_secrets import check_written_files
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.bundle import skill_reference_parts
 from ge_core.github_app import GithubApp
-from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -599,7 +599,7 @@ async def _collect_refinement_evidence(
                     f"reports/{analysis_id}/{found.path}",
                     found.digest,
                     found.size_bytes,
-                    mode=REGULAR_MODE,
+                    mode=found.mode,
                 )
             )
         analyses.append(analysis)

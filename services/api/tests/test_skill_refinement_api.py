@@ -2406,7 +2406,10 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
         encode_layer_manifest(
             [
                 LayerEntry("report.md", report_blob.digest, 6),
-                LayerEntry("execution-identity.json", report_blob.digest, 6),
+                # Review (#1141): an executable report file stages with its mode.
+                LayerEntry(
+                    "execution-identity.json", report_blob.digest, 6, mode=0o755
+                ),
             ]
         )
     )
@@ -2443,6 +2446,7 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
         if e.path == f"reports/{analysis.analysis_id}/execution-identity.json"
     )
     assert await bundle_storage.get_bytes(uploaded.digest) == b"report"
+    assert uploaded.mode == 0o755
     assert len({e.path for e in entries}) == len(entries)
     instructions = (
         service.plugins_root()
