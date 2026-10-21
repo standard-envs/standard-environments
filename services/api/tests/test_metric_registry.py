@@ -864,3 +864,13 @@ def test_truncated_turns_is_incomplete_when_some_turns_record_no_stop_reason():
         1.0,
         False,
     )
+
+
+def test_an_over_long_shell_read_skill_name_keeps_the_projection():
+    """A skill name from a shell read is cut to the key limit like a dispatcher's."""
+    trace = _steps_trace(
+        "codex", _call("exec_command", {"cmd": f"cat skills/{'s' * 400}/SKILL.md"})
+    )
+    assert trace["trace_status"] == "available"
+    (label,) = trace["skills"]
+    assert len(label.encode()) <= 256

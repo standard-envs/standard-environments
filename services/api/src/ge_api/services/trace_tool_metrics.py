@@ -415,12 +415,12 @@ def invocations(
             if isinstance(value, str) and value:
                 count_key(found[row[0]], label_key(value))
         elif pattern is not None and (match := pattern.match(name)):
-            count_key(found["mcp_servers"], match[1])
+            count_key(found["mcp_servers"], label_key(match[1]))
     for _tool, line in _entries(calls):
         if line is None or not reads_skill_file(line):
             continue
         for skill in dict.fromkeys(SKILL_FILE.findall(line)):
-            count_key(found["skills"], skill)
+            count_key(found["skills"], label_key(skill))
     return {kind: dict(counts) for kind, counts in found.items()}
 
 
