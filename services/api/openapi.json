@@ -16029,6 +16029,11 @@
             "title": "Edited",
             "type": "boolean"
           },
+          "instruction_recovery": {
+            "default": false,
+            "title": "Instruction Recovery",
+            "type": "boolean"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -16077,6 +16082,11 @@
           "folder": {
             "title": "Folder",
             "type": "string"
+          },
+          "instruction_recovery": {
+            "default": false,
+            "title": "Instruction Recovery",
+            "type": "boolean"
           },
           "path": {
             "title": "Path",
