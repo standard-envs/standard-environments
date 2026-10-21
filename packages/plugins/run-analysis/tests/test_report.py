@@ -22,6 +22,7 @@ from ra_test_support import (
     block_for,
     fetch,
     summary_of,
+    task_units,
     write_analysis,
 )
 
@@ -93,6 +94,7 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "task_name",
         "harness",
         "model",
+        "configuration",
         "round",
         "run_group_id",
         "attempt_number",
@@ -115,6 +117,8 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "observations",
     )
     rerun = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "2")
+    # Review (run-analysis 0.9.0): the results page tells a task's configurations apart by this.
+    assert rerun["configuration"] == task_units(analyzed, TASK_FAILED_THEN_PASSED)[0]["configuration"]
     assert (rerun["outcome"], rerun["reward"], rerun["passed"], rerun["task_status"]) == (
         "scored",
         "0.78",

@@ -178,6 +178,18 @@ it("keeps two task versions with one name as separate rows", async () => {
   expect(within(tasks).getAllByRole("button", { name: /task-b/ })).toHaveLength(2);
 });
 
+/** Review (run-analysis 0.9.0): one task on two configurations has two summaries, so it is two rows. */
+it("keeps one task's configurations as separate rows, each opening its own summary", async () => {
+  const user = userEvent.setup();
+  const base = "sections/unclassified/tasks/task-b";
+  const csv = `task_id,task_name,configuration,passed,reward,analysis_path\nt1,task-b,cc · m · low,True,1,${base}/cc-m-low/summary.md\nt1,task-b,cc · m · max,False,0,${base}/cc-m-max/summary.md\n`;
+  const fetchFile = await citingReport({ "SUMMARY.md": "# Master", "results.csv": csv, [`${base}/cc-m-low/summary.md`]: "# Low", [`${base}/cc-m-max/summary.md`]: "# Max" });
+  const tasks = await screen.findByRole("region", { name: /Task analyses/ });
+  expect(within(tasks).getAllByRole("button", { name: /task-b/ })).toHaveLength(2);
+  await user.click(within(tasks).getByRole("button", { name: /cc · m · max/ }));
+  await waitFor(() => expect(fetchFile).toHaveBeenCalledWith("saved-report", `${base}/cc-m-max/summary.md`, expect.anything()));
+});
+
 /** PR 1102 review: every execution shows its outcome, and an unrecorded one is not counted as a miss. */
 it("labels every execution of a task and leaves unrecorded outcomes out of its pass count", async () => {
   const user = userEvent.setup();

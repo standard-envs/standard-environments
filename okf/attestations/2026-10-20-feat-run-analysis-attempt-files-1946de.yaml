@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the new 0.9.0 paragraph against ra_common.units/attempt_path/summary_path, ra_check.check_attempt/check_summary, ra_plan.unit_section, ra_report.csv_text/task_recommendations and ra_fetch.file_tasks on this branch; did not re-read paragraphs about other releases."
   details: "0.9.0: one file per attempt and one summary per task and configuration (reasoning setting included); attempts list in the summary; CSV attempt_path; configuration in suggestion ids; run.json report only for one configuration."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T00:07:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited 0.9.0 sentences against ra_report CSV_COLUMNS, csv_text and verdict_table and web ge-analysis-results.tsx byTask and TaskAnalysis on this branch."
+  details: "Review fixes: CSV configuration column; results page groups by task and configuration; verdict line counts a suggestion judged by several configurations once."

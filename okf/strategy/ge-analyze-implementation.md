@@ -378,9 +378,11 @@ failure mode, strengths, weaknesses and observations) and each task and configur
 misses, suggestions and verdicts. Facts are written per configuration
 (`facts/<task>/<configuration>.json`), the ledger has one row per task and configuration, helpers
 share task-and-configuration entries by attempt count, and the group brief reads the summaries.
-`results.csv` keeps `analysis_path` on the summary (the file the analysis page opens per task) and
-adds `attempt_path`; a suggestion id and record name the configuration, and an earlier suggestion
-without one is judged by every configuration of its task. `run.json`'s task `report` points at the
+`results.csv` keeps `analysis_path` on the summary and adds `configuration` and `attempt_path`. The
+analysis page (`ge-analysis-results.tsx`) shows one row per task and configuration, each opening its
+own summary, and names the configuration only for a task that ran on several. A suggestion id and
+record name the configuration; an earlier suggestion without one is judged by every configuration
+of its task, and the verdict line counts it once with its verdict count. `run.json`'s task `report` points at the
 summary when the task ran on one configuration and is left out otherwise, so the job page falls
 back to `SUMMARY.md`. Cause: rounds were keyed by task, harness and model without the reasoning
 setting, and every model's attempts of a task shared one file, so a leaderboard row's analysis

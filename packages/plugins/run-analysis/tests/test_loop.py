@@ -13,6 +13,7 @@ import ra_report
 from ra_test_support import (
     EARLY,
     RERUN,
+    TASK_FAILED_THEN_PASSED,
     TASK_PASSED_ONCE,
     WORLD,
     block_for,
@@ -200,3 +201,25 @@ def test_two_versions_of_one_task_get_distinct_suggestion_ids(api, out):
     ids = sorted(item["id"] for item in found if item["task"] == "acme/shared")
     slugs = [task_units(index, t)[0]["slug"] for t in (first, second)]
     assert ids == [f"acme/shared@v1/{slugs[0]}:1", f"acme/shared@v2/{slugs[1]}:1"]
+
+
+def test_an_earlier_suggestion_judged_by_two_configurations_is_counted_once(api, out, tmp_path, capsys):
+    """Review (run-analysis 0.9.0): a suggestion naming no configuration is judged once per configuration,
+    so the summary line counts the suggestion once and says how many verdicts it got."""
+    index = fetch(out, EARLY, RERUN)
+    attempts = (e for e in index["executions"] if e["task_id"] == TASK_FAILED_THEN_PASSED)
+    for execution, effort in zip(attempts, ("low", "max"), strict=True):
+        execution["configuration"]["reasoning_effort"] = effort
+    (out / "run.json").write_text(json.dumps(index))
+    name = index["tasks"][TASK_FAILED_THEN_PASSED][TASK_NAME_KEY]
+    earlier = {"id": f"{name}:1", "task": name, "task_version": 1, "where": "task_prompt", "change": "x", "expect": "y"}
+    source = tmp_path / "earlier.json"
+    source.write_text(json.dumps({"schema": 1, "suggestions": [earlier], "verdicts": []}))
+    assert ra_previous.main(["--file", str(source), "--out", str(out), "--json"]) == 0
+    block = block_for(index, TASK_FAILED_THEN_PASSED)
+    block["verdicts"] = [{"id": earlier["id"], "verdict": "no_change", "evidence": "Same file name as before."}]
+    write_analysis(out, index, TASK_FAILED_THEN_PASSED, block)
+
+    table = ra_report.Run(out).verdict_table()
+
+    assert table.startswith("1 earlier suggestions (2 verdicts, one per configuration that judged it): ")

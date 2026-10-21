@@ -56,11 +56,14 @@ function TaskReport({ report, path, paths, onOpen, what = "task report" }: { rep
   return <div className="max-h-[min(28rem,55vh)] max-w-[75ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false} components={citations}>{withoutComments(report.data)}</Markdown></div>;
 }
 
-/** The results rows grouped by task id (name in older reports) in first-seen order, one entry per task. */
+/** The id a row's task goes by: its task id, or its name in older reports. */
+const taskKey = (row: Record<string, string>) => row.task_id?.trim() || row.task_name;
+
+/** The results rows grouped by task and configuration (each its own analysis) in first-seen order. */
 function byTask(rows: Record<string, string>[]) {
   const tasks = new Map<string, Record<string, string>[]>();
   for (const row of rows) {
-    const key = row.task_id?.trim() || row.task_name, executions = tasks.get(key);
+    const key = `${taskKey(row)}\n${row.configuration?.trim() ?? ""}`, executions = tasks.get(key);
     if (executions) executions.push(row);
     else tasks.set(key, [row]);
   }
@@ -75,7 +78,7 @@ function outcome(row: Record<string, string>) {
 }
 
 /** One task's row: its executions' outcomes and commonest cause at a glance, its task report on demand. */
-function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen }: { analysisId: string; executions: Record<string, string>[]; reportHref: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void }) {
+function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen, showConfiguration }: { analysisId: string; executions: Record<string, string>[]; reportHref: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void; showConfiguration: boolean }) {
   const { identity } = useIdentity();
   const [open, setOpen] = useState(false);
   const path = executions.find((row) => row.analysis_path?.trim())?.analysis_path.trim();
@@ -94,7 +97,7 @@ function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen }: { a
   return <li>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 px-4 py-2.5 text-left text-sm hover:bg-elev2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
       <span className={`inline-block h-2 w-2 rounded-full ${dot}`} aria-hidden />
-      <span className="min-w-0"><span className="font-medium text-text">{executions[0].task_name}</span>{cause ? <span className="ml-2 text-muted">{cause.replaceAll("_", " ")}</span> : null}</span>
+      <span className="min-w-0"><span className="font-medium text-text">{executions[0].task_name}</span>{showConfiguration ? <span className="ml-2 text-faint">{executions[0].configuration}</span> : null}{cause ? <span className="ml-2 text-muted">{cause.replaceAll("_", " ")}</span> : null}</span>
       <span className="tabular-nums text-muted">{summary}</span>
     </button>
     {open ? <div className="space-y-3 border-t border-border bg-panel px-4 py-4 text-sm">
@@ -169,6 +172,9 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const reportHref = `/benchmarks/analyses/${analysisId}`;
   const prose = summary ? withoutComments(summary) : undefined;
   const tasks = byTask(rows);
+  // A task run on several configurations has a row, and an analysis, for each one.
+  const perTask = new Map<string, number>();
+  for (const [first] of tasks) perTask.set(taskKey(first), (perTask.get(taskKey(first)) ?? 0) + 1);
   // The sheet already shows the master summary, so the files panel opens on the results table.
   const panelStart = detail.files.some((f) => f.path === "results.csv") ? { path: "results.csv" } : null;
   const groups = detail.files.map((f) => f.path).filter((path) => /^sections\/[^/]+\/analysis\.md$/.test(path));
@@ -199,8 +205,8 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           </li>)}</ul>
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>
-        <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {tasks.length} tasks · {rows.length} executions</span></>}>
-          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={`${analysisId}-${executions[0].task_id?.trim() || executions[0].task_name}`} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} />)}</ul>
+        <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {perTask.size} tasks · {rows.length} executions</span></>}>
+          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={`${analysisId}-${taskKey(executions[0])}-${executions[0].configuration ?? ""}`} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} showConfiguration={(perTask.get(taskKey(executions[0])) ?? 0) > 1} />)}</ul>
         </ReportSection>
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
       {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>

@@ -31,6 +31,7 @@ CSV_COLUMNS = (
     "task_name",
     "harness",
     "model",
+    "configuration",
     "round",
     "run_group_id",
     "attempt_number",
@@ -501,8 +502,11 @@ class Run:
         counts = ", ".join(
             f"{name.replace('_', ' ')} {sum(v['verdict'] == name for v in verdicts)}" for name in ra_common.VERDICTS
         )
+        # A suggestion naming no configuration gets a verdict from each configuration of its task.
+        judged = len({v["id"] for v in verdicts})
+        many = f" ({len(verdicts)} verdicts, one per configuration that judged it)" if judged != len(verdicts) else ""
         lines = [
-            f"{len(verdicts)} earlier suggestions: {counts}.",
+            f"{judged} earlier suggestions{many}: {counts}.",
             "",
             "| Suggestion | Task | Verdict | Evidence |",
             "|---|---|---|---|",
@@ -687,6 +691,7 @@ def csv_text(run: Run) -> str:
                             "capability_label": task["capability_label"],
                             "task_id": task_id,
                             "task_name": task["name"],
+                            "configuration": unit["configuration"],
                             # A failed execution of a task with no valid analysis reads "(not analyzed)".
                             "error_type": run.error_type(e),
                             "failure_mode": judged.get("failure_mode", ""),
