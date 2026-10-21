@@ -5061,3 +5061,32 @@ async def test_dataset_leaderboard_status_ignores_hidden_member_tasks(
     )
     assert response.status_code == 200, response.text
     assert response.json()["scores_updating"] is False
+
+
+async def test_a_purged_member_leaves_the_stored_leaderboard_at_once(
+    client, session, two_publications
+) -> None:
+    """A purge takes the run off the page when it commits, not when its family next
+    projects, so a failed projection cannot keep a deleted score on show."""
+    dataset = two_publications["alpha"]
+    trials = await _complete_round(
+        session,
+        dataset,
+        seed="purge-now",
+        finished_at=datetime(2026, 9, 20, tzinfo=UTC),
+    )
+    await drain_score_queue(session)
+    url = f"/datasets/{dataset}/leaderboard"
+    ranked = await client.get(url, headers=as_user(READER))
+    assert ranked.status_code == 200, ranked.text
+    assert len(ranked.json()["items"]) == 1
+    session.info["score_projector"] = False
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == trials[0].job_id)
+        .values(purged_at=datetime(2026, 10, 1, tzinfo=UTC))
+    )
+    await session.commit()
+    after = await client.get(url, headers=as_user(READER))
+    assert after.status_code == 200, after.text
+    assert after.json()["items"] == []

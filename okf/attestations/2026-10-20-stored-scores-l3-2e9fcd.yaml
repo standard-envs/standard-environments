@@ -145,3 +145,10 @@
   status: pass
   method: "Wrote the sentences from score_projection._projection_sources/_module_path, projection_sources() and projection_version() (functools.cache); test_the_projection_version_covers_ge_core_modules_the_projector_reads failed before and passes after; measured the traversal at about 0.55 s over 302 files. Read the two projection-version sentences only."
   details: "Version hash follows ge_api and ge_core imports and is computed on first use."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T14:28:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read task_qa_choices.evidence_choices: ReadBudget covers _load_executions, the eligible trials and the legacy projection; read_settings and read_groups take none. Only the budget sentences were re-read."
+  details: "Opening budget sentence names only the bounded reads."

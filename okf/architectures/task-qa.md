@@ -341,8 +341,9 @@ with an unknown identity, unless trial privacy excludes it.
 Job and trial privacy predicates apply even for admins. Visible sibling trials remain
 selectable, but any hidden indexed trial disables inferred job-agent choices for that
 job so its identity cannot return as a trial-less fallback.
-Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
-limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
+Choices read their eligible trials, execution inventory and legacy projection through
+one `ReadBudget`, with a 10,000-choice expansion limit, a 250,000-cell projection limit
+and an 8 MiB serialized response limit.
 Configured-agent matching shares its 250,000-cell allowance across all run/job
 batches in one inventory request; small individual jobs cannot reset that allowance.
 Saved-group matching runs the leaderboard's own SQL rule (`classify_executions`), where

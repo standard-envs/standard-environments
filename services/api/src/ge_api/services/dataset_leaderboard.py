@@ -673,6 +673,8 @@ def eligible_round_trials(
             )
             .where(
                 TrialOutcome.ungraded if ungraded else TrialOutcome.eligible,
+                # A purge hides the run when it commits, not at its next projection.
+                JobSubmission.purged_at.is_(None),
                 TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
                 TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
             ),
