@@ -350,7 +350,7 @@ def test_landing_code_is_owned_by_its_node_package() -> None:
 def test_execute_gate_runs_the_landing_check_and_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A landing change installs if needed, then runs the package's check and tests."""
+    """A landing change installs its lockfile, then runs its check and tests."""
     monkeypatch.chdir(tmp_path)
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
@@ -362,3 +362,15 @@ def test_execute_gate_runs_the_landing_check_and_tests(
         ["pnpm", "--dir", "landing", "run", "check"],
         ["pnpm", "--dir", "landing", "test"],
     ]
+
+
+def test_landing_installs_even_when_node_modules_already_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale install from an older lockfile is refreshed before the landing checks."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "landing" / "node_modules").mkdir(parents=True)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.run_node_packages(["landing/worker/contact.ts"])
+    assert commands[0] == ["pnpm", "--dir", "landing", "install", "--frozen-lockfile"]

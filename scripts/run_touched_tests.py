@@ -391,11 +391,12 @@ def node_packages(paths: list[str]) -> list[str]:
 
 
 def run_node_packages(paths: list[str]) -> None:
-    """Install each touched package's lockfile when needed, then run its checks."""
+    """Install each touched package's lockfile, then run its checks.
+
+    Always installs: an existing node_modules may predate the lockfile being checked."""
     for prefix in node_packages(paths):
         directory = prefix.rstrip("/")
-        if not Path(directory, "node_modules").is_dir():
-            run(["pnpm", "--dir", directory, "install", "--frozen-lockfile"])
+        run(["pnpm", "--dir", directory, "install", "--frozen-lockfile"])
         for command in NODE_PACKAGES[prefix]:
             run(list(command))
 
