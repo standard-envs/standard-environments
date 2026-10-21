@@ -374,6 +374,25 @@ def test_every_aggregated_retained_column_is_stored():
     assert aggregated <= stored
 
 
+def test_stored_pricing_basis_lists_each_basis_in_a_fixed_order():
+    """A lineage with several pricing bases stores them sorted, so re-projecting an
+    unchanged family writes the same label and the projection check stays clean."""
+    from sqlalchemy.dialects import postgresql
+
+    lineage = sa.table(
+        "lineage",
+        sa.column("retained_metrics", JSONB),
+        sa.column("cost_usd", sa.Float),
+    )
+    basis = next(
+        column
+        for column in retained_metric_columns(lineage)
+        if column.name == "retained_pricing_basis"
+    )
+    sql = str(basis.compile(dialect=postgresql.dialect()))
+    assert "string_agg(DISTINCT" in sql and " ORDER BY " in sql
+
+
 async def test_retained_labels_survive_projection(session, users):
     """Recorded job-cost authority and pricing provenance are stored with the totals."""
     _benchmark_row, task, group = await _family(session)

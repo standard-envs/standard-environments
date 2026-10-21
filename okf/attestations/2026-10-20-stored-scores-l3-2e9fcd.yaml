@@ -138,3 +138,10 @@
   status: pass
   method: "Wrote the sentence from RETAINED_METRIC_LABELS, the three TrialOutcome columns, the projector write and dataset_leaderboard's stored jsonb_build_object; test_retained_labels_survive_projection and test_every_aggregated_retained_column_is_stored failed before. Only the stored-columns sentence was re-read."
   details: "Stored outcomes keep the retained-usage labels beside the totals."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T14:12:04Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentences from score_projection._projection_sources/_module_path, projection_sources() and projection_version() (functools.cache); test_the_projection_version_covers_ge_core_modules_the_projector_reads failed before and passes after; measured the traversal at about 0.55 s over 302 files. Read the two projection-version sentences only."
+  details: "Version hash follows ge_api and ge_core imports and is computed on first use."

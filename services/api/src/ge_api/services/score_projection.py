@@ -6,7 +6,9 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import functools
 import hashlib
+import importlib.util
 import logging
 from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
@@ -66,41 +68,59 @@ logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
 
 
-def _service_sources(root: Path) -> tuple[Path, ...]:
-    """This module's source and every `ge_api.services` module it imports, followed
-    through their imports, so a helper reached only indirectly still counts."""
-    found: dict[str, Path] = {}
+def _module_path(name: str) -> Path | None:
+    """The source file of module `name`, or None when it is not a module (a name
+    imported from one) or has no Python source."""
+    try:
+        spec = importlib.util.find_spec(name)
+    except (ImportError, ValueError):
+        return None
+    origin = spec.origin if spec else None
+    return Path(origin) if origin and origin.endswith(".py") else None
+
+
+def _projection_sources(root: Path) -> tuple[Path, ...]:
+    """This module's source and every `ge_api` or `ge_core` module it imports,
+    followed through their imports, so a helper reached only indirectly still counts."""
+    found: set[Path] = set()
     pending = [root]
     while pending:
         path = pending.pop()
-        if path.name in found:
+        if path in found:
             continue
-        found[path.name] = path
+        found.add(path)
         for node in ast.walk(ast.parse(path.read_text())):
-            if not isinstance(node, ast.ImportFrom) or node.module is None:
-                continue
-            if node.module == "ge_api.services":
-                stems = [alias.name for alias in node.names]
-            elif node.module.startswith("ge_api.services."):
-                stems = [node.module.split(".")[2]]
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
             else:
                 continue
             pending.extend(
-                candidate
-                for stem in stems
-                if (candidate := root.parent / f"{stem}.py").is_file()
+                module
+                for name in names
+                if name.split(".")[0] in ("ge_api", "ge_core")
+                and (module := _module_path(name)) is not None
             )
-    return tuple(sorted(found.values()))
+    return tuple(sorted(found))
 
 
-#: Every service source the projection reads, found from the imports rather than
-#: listed, so a deploy that changes any of them re-projects every family.
-PROJECTION_SOURCES = _service_sources(Path(__file__))
-#: Those sources plus the gateway payload key, hashed.
-PROJECTION_VERSION = hashlib.sha256(
-    b"".join(path.read_bytes() for path in PROJECTION_SOURCES)
-    + GATEWAY_USAGE_KEY.encode()
-).hexdigest()[:16]
+@functools.cache
+def projection_sources() -> tuple[Path, ...]:
+    """Every app source the projection reads, found from its imports, so a deploy that
+    changes any of them re-projects every family; parsed once, on first use."""
+    return _projection_sources(Path(__file__))
+
+
+@functools.cache
+def projection_version() -> str:
+    """Those sources plus the gateway payload key, hashed: the stored version."""
+    return hashlib.sha256(
+        b"".join(path.read_bytes() for path in projection_sources())
+        + GATEWAY_USAGE_KEY.encode()
+    ).hexdigest()[:16]
+
+
 #: Failures before a family stops retrying and waits for its next source change.
 MAX_ATTEMPTS = 5
 
@@ -651,15 +671,15 @@ async def requeue_on_new_projection(
             .where(ProjectionVersion.name == "score")
             .with_for_update()
         )
-        if stored == PROJECTION_VERSION:
+        if stored == projection_version():
             return False
         queued = await requeue_families(session)
         await session.execute(
             insert(ProjectionVersion)
-            .values(name="score", version=PROJECTION_VERSION)
+            .values(name="score", version=projection_version())
             .on_conflict_do_update(
                 index_elements=[ProjectionVersion.name],
-                set_={"version": PROJECTION_VERSION},
+                set_={"version": projection_version()},
             )
         )
     logger.info("score projection version changed; requeued_families=%s", queued)

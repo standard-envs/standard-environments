@@ -212,7 +212,7 @@ async def test_a_new_projection_version_requeues_every_family_once(session, user
     )
     assert {tuple(r) for r in queued} >= {(t.org, t.name) for t in tasks}
     stored = await session.scalar(sa.select(ProjectionVersion.version))
-    assert stored == score_projection.PROJECTION_VERSION
+    assert stored == score_projection.projection_version()
 
     await session.execute(sa.delete(ScoreRefreshQueue))
     assert await score_projection.requeue_on_new_projection(sessions) is False

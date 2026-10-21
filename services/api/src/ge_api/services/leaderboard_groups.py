@@ -819,6 +819,9 @@ async def comparison_leaderboard(
             task_keys,
             include_pass_at_1=True,
         )
+        # Review finding (PR 1140, a vanished provenance key indexes an empty list) is
+        # invalid: with no rows both lists are empty, so neither `[0]` is evaluated and
+        # the row keeps its own configuration; the status read first marks it updating.
         _merged_configuration(row, merged[key])
         aggregated.append(row)
     ranked = rank_rows(aggregated)

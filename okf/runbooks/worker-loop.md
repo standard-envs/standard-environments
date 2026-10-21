@@ -1136,7 +1136,7 @@ because round membership also turns on visibility inputs (task publicity, `owner
 drafts, skill2env approval) that queue no family. The 2026-10-21 migration added
 `ungraded` and `usage`, and queues nothing itself: an old worker still running between
 Migrate and Deploy would drain such a queue with its old projection. The new projector's
-`PROJECTION_VERSION` hash differs (next paragraph), so `requeue_on_new_projection`
+`projection_version()` hash differs (next paragraph), so `requeue_on_new_projection`
 re-queues every family when it starts and the columns fill then. The same change reads each
 retry root job's first finish once per job instead of once per trial. A 5,000-trial job's
 projection test went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600
@@ -1159,10 +1159,12 @@ prints `unknown_tool harness=… name=… trials=N` for every tool name in a sto
 the listing is a data gap and does not change the exit code. The migration does not
 seed the queue: it runs before the deploy replaces the worker, so the old worker would
 drain the seed without writing values. Instead `projection_versions` records
-`PROJECTION_VERSION`, a hash of `PROJECTION_SOURCES`: `score_projection.py` and every
-`ge_api.services` module it imports, followed through their imports (PR 1140; it was a
-fixed list that missed `leaderboard_usage.py` and `agent_receipts.py`, which shape stored
-usage). Over-including only costs one extra re-projection. When the control worker's
+`projection_version()`, a hash of `projection_sources()`: `score_projection.py` and every
+`ge_api` or `ge_core` module it imports, followed through their imports (PR 1140; it was a
+fixed list that missed `leaderboard_usage.py`, `agent_receipts.py` and ge_core's
+`trajectory_metrics.py`, which shape stored usage). Parsing those ~300 files takes about
+half a second, so both are cached functions the projector and the check call, not
+import-time constants. Over-including only costs one extra re-projection. When the control worker's
 projector starts with a different hash it re-queues every run family once (`requeue_on_new_projection`) and records its
 own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
 after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The

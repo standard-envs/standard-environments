@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, JobModelTarget
@@ -549,6 +550,8 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
         sa.func.bool_and(sa.func.coalesce(row_has_recorded_cost_authority, False)),
         _cost_sum(fallback_cost).is_not(None),
     )
+    # Sorted, so an unchanged lineage aggregates the same label on every projection.
+    basis = eligible.c.retained_metrics["pricing_basis"].astext
     return [
         *[
             (
@@ -559,7 +562,8 @@ def retained_metric_columns(eligible: Any) -> list[Any]:
             for field in fields
         ],
         sa.func.string_agg(
-            sa.distinct(eligible.c.retained_metrics["pricing_basis"].astext), "; "
+            sa.distinct(basis),
+            aggregate_order_by(sa.literal_column("'; '"), basis),
         ).label("retained_pricing_basis"),
         sa.case((aggregate_has_recorded_cost_authority, "job")).label(
             "retained_recorded_cost_scope"

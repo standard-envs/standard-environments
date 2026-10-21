@@ -244,6 +244,40 @@ describe("useDatasetLeaderboard", () => {
     }
   });
 
+  it("keeps polling round progress until progress itself reads the finished projection", async () => {
+    const page = {
+      items: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+      taskCount: 1,
+      nearestIncompleteRound: null,
+      incompleteRoundTotal: 0,
+      incompleteRoundOffset: 0,
+      scoresUpdating: false,
+      scoresStale: false,
+    };
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(page);
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue({ ...page, scoresUpdating: true });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true),
+      { wrapper: Wrapper },
+    );
+    try {
+      const key = [...queryKeys.dataset("dataset-1", "dev-contributor"), "leaderboard", "progress", 0, 20, 0];
+      await waitFor(() => expect(client.getQueryCache().find({ queryKey: key })?.state.data).toBeTruthy());
+      const query = client.getQueryCache().find({ queryKey: key });
+      const options = query?.options as unknown as {
+        refetchInterval?: (current: unknown) => number | false;
+      };
+      expect(options.refetchInterval?.(query) ?? false).toBe(10_000);
+    } finally {
+      mounted.unmount();
+      client.clear();
+    }
+  });
+
   it("can fetch every completed round as one inline result", async () => {
     const fetchOne = vi.spyOn(datasetApi, "fetchDatasetLeaderboard");
     const fetchAll = vi
