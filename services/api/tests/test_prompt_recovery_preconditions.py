@@ -197,3 +197,59 @@ async def test_headerless_retained_request_refuses_newer_revision(
     async with factory() as check:
         draft = await check.get_one(TaskDraft, draft_id)
         assert str(draft.current_revision_id) == saved.json()["revision_id"]
+
+
+@pytest.mark.parametrize("retained_reimport", ["committed-step"], indirect=True)
+@pytest.mark.parametrize("operation", ["read", "save", "discard"])
+async def test_stale_complete_pair_refuses_advanced_retained_revision(
+    client, retained_reimport, operation
+):
+    """An old tab cannot read, replace or discard another tab's retained revision."""
+    benchmark, path, _, draft_id, _, before, factory = retained_reimport
+    listing = await _listing(client, benchmark)
+    assert listing.status_code == 200, listing.text
+    [instruction] = listing.json()["rebase_conflict"]["instructions"]
+    stale_headers = {
+        **as_user(OWNER),
+        "X-Prompt-Draft-Id": instruction["draft_id"],
+        "X-Prompt-Revision-Id": instruction["revision_id"],
+    }
+    saved = await client.put(
+        _files(benchmark, path),
+        headers={**stale_headers, "Content-Type": "text/plain"},
+        content=b"Newer other-tab retained text.\n",
+    )
+    assert saved.status_code == 200, saved.text
+    advanced = await _listing(client, benchmark)
+    assert advanced.status_code == 200, advanced.text
+    [current_instruction] = advanced.json()["rebase_conflict"]["instructions"]
+    assert current_instruction["draft_id"] == instruction["draft_id"] == str(draft_id)
+    assert current_instruction["revision_id"] == saved.json()["revision_id"]
+    assert current_instruction["revision_id"] != instruction["revision_id"]
+    if operation == "save":
+        response = await client.put(
+            _files(benchmark, path),
+            headers={**stale_headers, "Content-Type": "text/plain"},
+            content=b"Stale tab text must not win.\n",
+        )
+    elif operation == "discard":
+        response = await client.delete(_files(benchmark, path), headers=stale_headers)
+    else:
+        response = await client.get(_files(benchmark, path), headers=stale_headers)
+    assert response.status_code == 409, response.text
+    current = await client.get(
+        _files(benchmark, path),
+        headers={
+            **stale_headers,
+            "X-Prompt-Revision-Id": current_instruction["revision_id"],
+        },
+    )
+    assert (
+        current.status_code == 200
+        and current.text == "Newer other-tab retained text.\n"
+    )
+    async with factory() as check:
+        draft = await check.get_one(TaskDraft, draft_id)
+        assert str(draft.current_revision_id) == current_instruction["revision_id"]
+        retained = await check.get_one(PromptWorkspaceDraft, (before[0], FOLDER))
+        assert retained.draft_id == draft_id and retained.task_id == before[2]
