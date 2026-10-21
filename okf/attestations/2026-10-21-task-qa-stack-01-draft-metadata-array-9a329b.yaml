@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read listing and input-lifetime sections against prompt_task_listing and task_tree, including the existing authorized UUID-array lookup. Actual asyncpg query with 32,768 UUIDs failed before with InterfaceError and passed after; returned exact selected persisted revision and omitted misses. Other workspace and QA flows were not fully reread."
+  details: "Bind complete draft revision selections through one UUID array without a new aggregate cap or changes to batch input lifetime."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:08:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names Task QA through prompt-workspaces. Searched declaration, repository-discovery and aggregate-threshold paragraphs; its declared-only selections and admission remain unchanged. Full QA implementation and unrelated note sections were not reread."

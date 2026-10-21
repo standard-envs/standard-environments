@@ -13,7 +13,10 @@ from ra_test_support import (
     TASK_PASSED_ONCE,
     TASK_THREE_FAILURES,
     block_for,
+    fenced,
     fetch,
+    summary_of,
+    task_units,
     write_analysis,
 )
 
@@ -43,14 +46,12 @@ def test_valid_analyses_pass_and_the_ledger_says_so(analyzed, out, capsys):
     assert code == 0 and printed["problems"] == []
     assert len([e for e in analyzed["executions"] if e["task_id"] == TASK_FAILED_THEN_PASSED]) == 2
     assert {row["state"] for row in ledger.values()} == {"valid"}
-    assert ledger[TASK_FAILED_THEN_PASSED]["analysis_path"] == ra_common.analysis_path(
-        analyzed, TASK_FAILED_THEN_PASSED
-    )
+    assert ledger[TASK_FAILED_THEN_PASSED]["analysis_path"] == summary_of(analyzed, TASK_FAILED_THEN_PASSED)
 
 
 def test_task_without_a_file_is_pending(analyzed, out, capsys):
     """Task without a file is pending."""
-    (out / ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)).unlink()
+    (out / summary_of(analyzed, TASK_PASSED_ONCE)).unlink()
     code, printed, ledger = check(out, capsys)
     assert code == 1 and ledger[TASK_PASSED_ONCE]["state"] == "pending"
     assert [p["task_id"] for p in printed["problems"]] == [TASK_PASSED_ONCE]
@@ -97,25 +98,40 @@ def test_unknown_needs_a_written_reason(analyzed, out, capsys):
     assert check(out, capsys)[0] == 0
 
 
-def test_missing_and_unheld_executions_fail(analyzed, out, capsys):
-    """Missing and unheld executions fail."""
+def test_an_attempt_file_naming_another_execution_and_a_summary_missing_one_both_fail(analyzed, out, capsys):
+    """Each attempt file names its own execution, and the summary lists every attempt it compares."""
+    unit = task_units(analyzed, TASK_FAILED_THEN_PASSED)[0]
+    first, second = unit["executions"]
+    attempt = out / ra_common.attempt_path(analyzed, unit, second)
+    attempt.write_text(attempt.read_text().replace(second["execution_id"], first["execution_id"]))
+    summary = out / summary_of(analyzed, TASK_FAILED_THEN_PASSED)
+    unheld = '"00000000-0000-0000-0000-000000000000"'
+    summary.write_text(summary.read_text().replace(f'"{second["execution_id"]}"', unheld))
+    code, printed, ledger = check(out, capsys)
+    message = " | ".join(p["message"] for p in printed["problems"] if p["task_id"] == TASK_FAILED_THEN_PASSED)
+    assert code == 1 and ledger[TASK_FAILED_THEN_PASSED]["state"] == "invalid"
+    assert f"execution_id must be {second['execution_id']}" in message
+    assert f"attempts is missing {second['execution_id']}" in message and "not an attempt of this task" in message
 
-    def drop_one_add_one(block):
-        """Drop one held execution and name one the index does not hold."""
-        block["executions"][1]["execution_id"] = "00000000-0000-0000-0000-000000000000"
 
-    message = problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, drop_one_add_one)
-    assert "missing execution" in message and "the index does not hold" in message
-
-
-def test_analysis_goes_invalid_when_the_index_gains_an_execution(analyzed, out, capsys):
-    """Analysis goes invalid when the index gains an execution."""
+def test_a_new_attempt_leaves_its_task_pending_until_it_has_a_file_and_the_summary_names_it(analyzed, out, capsys):
+    """A new execution needs its own attempt file, and the summary must then compare it too."""
     assert check(out, capsys)[0] == 0
     fetch(out, LATE)
     code, printed, ledger = check(out, capsys)
     assert code == 1
-    assert {task_id for task_id, row in ledger.items() if row["state"] == "invalid"} == {TASK_THREE_FAILURES}
-    assert "missing execution" in printed["problems"][0]["message"]
+    assert {task_id for task_id, row in ledger.items() if row["state"] == "pending"} == {TASK_THREE_FAILURES}
+    assert "no analysis file yet" in printed["problems"][0]["message"]
+    index = ra_common.load_index(out)
+    unit = task_units(index, TASK_THREE_FAILURES)[0]
+    newest = unit["executions"][-1]
+    entry = next(
+        e for e in block_for(index, TASK_THREE_FAILURES)["executions"] if e["execution_id"] == newest["execution_id"]
+    )
+    (out / ra_common.attempt_path(index, unit, newest)).write_text(fenced(entry))
+    code, printed, ledger = check(out, capsys)
+    assert ledger[TASK_THREE_FAILURES]["state"] == "invalid"
+    assert f"attempts is missing {newest['execution_id']}" in printed["problems"][0]["message"]
 
 
 @pytest.mark.parametrize(
@@ -128,7 +144,7 @@ def test_analysis_goes_invalid_when_the_index_gains_an_execution(analyzed, out, 
 )
 def test_unreadable_block_says_what_to_fix(analyzed, out, capsys, text, expected):
     """Unreadable block says what to fix."""
-    path = out / ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)
+    path = out / summary_of(analyzed, TASK_PASSED_ONCE)
     path.write_text("# Analysis\n\n" + text)
     code, printed, _ = check(out, capsys)
     assert code == 1 and expected in printed["problems"][0]["message"]
@@ -173,30 +189,34 @@ def test_a_new_registry_row_is_valid_without_a_code_change(analyzed, out, capsys
 
 def test_text_output_numbers_each_problem(analyzed, out, capsys):
     """Text output numbers each problem."""
-    (out / ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)).write_text("nothing\n")
+    (out / summary_of(analyzed, TASK_PASSED_ONCE)).write_text("nothing\n")
     assert ra_check.main(["--out", str(out)]) == 1
-    assert capsys.readouterr().out.startswith(f"1. {ra_common.analysis_path(analyzed, TASK_PASSED_ONCE)}: ")
+    assert capsys.readouterr().out.startswith(f"1. {summary_of(analyzed, TASK_PASSED_ONCE)}: ")
 
 
 def test_a_list_where_a_string_belongs_is_named_instead_of_crashing(analyzed, out, capsys):
     """A list where a string belongs is named instead of crashing."""
+    unit = task_units(analyzed, TASK_FAILED_THEN_PASSED)[0]
+    failed = next(e for e in unit["executions"] if not e["passed"])
+    attempt = out / ra_common.attempt_path(analyzed, unit, failed)
+    entry = {"execution_id": ["not", "a", "string"], "error_type": ["agent_timeout", "infra_error"],
+             "strengths": [], "weaknesses": []}  # fmt: skip
+    attempt.write_text(fenced(entry))
+    code, printed, _ = check(out, capsys)
+    message = " | ".join(p["message"] for p in printed["problems"])
+    assert code == 1 and "error_type must be a string" in message and "execution_id must be" in message
 
-    def listify(block):
-        """Put a list where a string field belongs."""
-        failed = next(entry for entry in block["executions"] if entry["error_type"])
-        failed["error_type"] = ["agent_timeout", "infra_error"]
-        block["executions"].append({**block["executions"][0], "execution_id": ["not", "a", "string"]})
 
-    message = problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, listify)
-    assert "error_type must be a string" in message and "execution_id must be a string" in message
+def test_an_attempt_listed_twice_in_the_summary_is_named(analyzed, out, capsys):
+    """An attempt listed twice in the summary is named."""
 
+    def twice(block):
+        """List the first attempt a second time."""
+        unit = task_units(analyzed, TASK_FAILED_THEN_PASSED)[0]
+        ids = [e["execution_id"] for e in unit["executions"]]
+        block["attempts"] = [*ids, ids[0]]
 
-def test_an_execution_listed_twice_is_named(analyzed, out, capsys):
-    """An execution listed twice is named."""
-    message = problems_for(
-        out, capsys, analyzed, TASK_FAILED_THEN_PASSED, lambda b: b["executions"].append(dict(b["executions"][0]))
-    )
-    assert "appears more than once" in message
+    assert "appears more than once" in problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, twice)
 
 
 def test_a_verdict_given_twice_for_one_earlier_suggestion_is_named():

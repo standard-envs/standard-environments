@@ -25,7 +25,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.agy_usage import agy_counters, agy_usage
-from ge_core.bundle import skill_reference_parts
+from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
@@ -62,9 +62,10 @@ SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 WORK_DIR = Path("/work/plugin-run")
 #: An API key is read from this 0600 file inside the sandbox, never passed in argv.
 _KEY_FILE = ".plugin-api-key"
-#: What one report may hold; filing applies the same caps, so nothing past them uploads.
-MAX_REPORT_FILES = 5_000
-MAX_REPORT_BYTES = 64 * 1024 * 1024
+#: A report has no byte total (owner, 2026-10-21): files move one at a time, never
+#: whole. The per-file caps below bound what a reader opens; filing applies the same.
+#: The encoded manifest a reader opens (the API's MAX_MANIFEST_BYTES).
+MAX_REPORT_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
 # Artifact limits also govern uploaded and retained reports without a plugin manifest;
 # keep their reader/publication contract independent of the currently installed plugin.
@@ -318,6 +319,16 @@ def _holds_material(path: Path, material: Sequence[str]) -> bool:
     return False
 
 
+def report_folders(paths: Iterable[str]) -> set[str]:
+    """Every folder above *paths*; each is its own entry in a report's manifest."""
+    return {
+        str(parent)
+        for path in paths
+        for parent in PurePosixPath(path).parents
+        if str(parent) != "."
+    }
+
+
 def report_file_limit(path: str) -> int:
     """The shared publishing and read limit for a report artifact."""
     return REPORT_FILE_LIMITS.get(path, MAX_REPORT_FILE_BYTES)
@@ -329,13 +340,12 @@ def _report_files(
     """The files *found* records from *out*, refused past the report caps or holding a
     *material* value before any file is hashed or uploaded."""
     files: list[LayerEntry] = []
-    total = 0
+    folders: set[str] = set()
     for path in sorted(out.rglob("*")):  # never descends a linked folder
         relative = path.relative_to(out).as_posix()
         if not (found.records(relative) and plain_file(out, path)):
             continue
         size = path.stat().st_size
-        total += size
         if size > report_file_limit(relative):
             # No path in the message: an agent-chosen name can be key-shaped.
             raise ReportTooLarge(
@@ -343,10 +353,12 @@ def _report_files(
                 f"{report_file_limit(relative) // (1024 * 1024)} MiB "
                 "a reader can open"
             )
-        if len(files) == MAX_REPORT_FILES:
-            raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
-        if total > MAX_REPORT_BYTES:
-            raise ReportTooLarge("the report is past the 64 MiB an analysis holds")
+        # No report-specific count: every bundle's entry limit, folders included.
+        folders |= report_folders([relative])
+        if len(files) + 1 + len(folders) > MAX_BUNDLE_ENTRIES:
+            raise ReportTooLarge(
+                f"the report holds more than {MAX_BUNDLE_ENTRIES} entries"
+            )
         # A file's name is shown to readers as well as its bytes.
         held = any(value in relative for value in material)
         if material and (held or _holds_material(path, material)):
@@ -370,20 +382,16 @@ async def store_report(
     files = _report_files(found, out, material)
     if not files:
         return None
+    folders = report_folders(entry.path for entry in files)
+    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
+    body = encode_layer_manifest(sorted(entries, key=lambda entry: entry.path))
+    # Filing refuses the same manifest, so nothing is uploaded for one it would.
+    if len(body) > MAX_REPORT_MANIFEST_BYTES:
+        raise ReportTooLarge("the report's manifest is past the 16 MiB a reader opens")
     for entry in files:
         assert entry.digest is not None
         await storage.put_file(out / entry.path, expected_digest=entry.digest)
-    folders = {
-        str(parent)
-        for entry in files
-        for parent in PurePosixPath(entry.path).parents
-        if str(parent) != "."
-    }
-    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
-    manifest = await storage.put_bytes(
-        encode_layer_manifest(sorted(entries, key=lambda entry: entry.path)),
-        content_type=CONTENT_TYPE,
-    )
+    manifest = await storage.put_bytes(body, content_type=CONTENT_TYPE)
     return manifest.digest
 
 

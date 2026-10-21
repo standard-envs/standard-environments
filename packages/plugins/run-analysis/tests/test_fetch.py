@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-import ra_common
 import ra_fetch
 from ra_test_support import (
     DATASET,
@@ -19,6 +18,7 @@ from ra_test_support import (
     TRIAL_PASSED_ONCE,
     WORLD,
     request_key,
+    summary_of,
 )
 
 ARCHIVE_SUFFIXES = (".tar", ".gz", ".tgz", ".zip", ".bz2", ".xz", ".zst", ".7z", ".rar")
@@ -577,7 +577,7 @@ def test_run_json_names_each_tasks_report_file(api, out, capsys):
     stay the plugin's own."""
     _, _, index = fetch(out, capsys, EARLY)
     for task_id, task in index["tasks"].items():
-        assert task["report"] == ra_common.analysis_path(index, task_id)
+        assert task["report"] == summary_of(index, task_id)
         assert task["report"].startswith(f"sections/{task['capability_key']}/tasks/")
 
 

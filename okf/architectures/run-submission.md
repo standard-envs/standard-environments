@@ -424,7 +424,7 @@ covers:
 
 # Run Submission and Durable Run Groups
 
-Worker schema readiness now expects stored-outcome migration `a7c3e9b14d20` (previously comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
+Worker schema readiness now expects trial-metric-values migration `c4e81d27a9f5` (previously stored-outcome `a7c3e9b14d20`, before that comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
 
 ## Inline launch presentation
 
@@ -1585,7 +1585,22 @@ on that page. Expanding all visible tasks therefore creates no
 jobs, changes no frozen selections, and has no effect on retry or regrade
 lineage. The response includes each run's persisted evaluation configuration so
 reasoning effort and judge identity come from retained evidence rather than a
-new launch default. When that strict identity is unresolved, the table still shows
+new launch default.
+
+Beside each task's page the response carries per-viewer totals for the configurations of
+that page's runs (2026-10-20, `services/run_totals.py`):
+- **Counts:** trials, graded trials and full-mark successes.
+- **Best grade:** the best grade and its trial.
+- **pass@k:** `binary_pass_at_k` (Harbor's estimator and ladder, as the leaderboards use).
+
+They are summed from stored `trial_outcomes` over every eligible run the viewer may see
+(`job_visible_to` and `trial_visible_to`), not just the page. A total is keyed by task
+version and the public configuration digest the run rows carry, adding up stored digests
+that share one public digest. The response also returns `grade_counts` (trials whose run
+has more than one grade the viewer may see) and `scores_updating` / `scores_stale` (the
+family's projection is queued, or its last attempt failed).
+
+When that strict identity is unresolved, the table still shows
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.
 
@@ -2112,8 +2127,10 @@ Analysis-only projections continue to exclude agent evidence. Analyze charts and
 exports consume compact numeric projections in `trial_metric_projections`. The worker
 populates them for each finished harbor-run trial at the end of `finish`, the job
 workflow's last step, reading the trial's trajectory from its shipped output as the API does
-(`save_trial_metrics`); `ge-ingest trace-metrics-backfill` fills older trials, and a
-cold authorized read still fills any it missed. Cache entries bind to the retained
+(`save_trial_metrics`); the control worker re-reads every saved stale one once per
+start (`refresh_stale_metrics`, so an `EXTRACTOR_VERSION` bump fills itself after deploy),
+`ge-ingest trace-metrics-backfill` does the same by hand, and a cold authorized read
+still fills any it missed. Cache entries bind to the retained
 source revision and extractor version; changed, unreadable and purged sources do not
 reuse them. Private and public reads apply the existing trace-visibility predicate
 before every cache lookup. The final write check locks the job against purge after
@@ -2683,8 +2700,8 @@ the named target, and each response identifies its sources and baseline. A follo
 only accepts a run-group source and a distinct run-group target. Round, jobs and
 comparison targets cannot supply or evaluate prior recommendations; launch and staging
 enforce this boundary so alternate target aliases cannot reuse the original evidence. Structured `metrics.json`
-uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB and the
-whole report at 64 MiB. Comparison admission and staging share a 32 MiB aggregate
+uses a shared 16 MiB publication/read cap; other report files remain at 2 MiB, and a
+report has no byte total (2026-10-21): its upload follows every bundle's limits. Comparison admission and staging share a 32 MiB aggregate
 source-file budget, checked from verified manifests before decoding metrics. API
 admission takes one of two request slots per process/event loop before authentication
 or request-session SQL and holds it through session cleanup. Metrics decode on a

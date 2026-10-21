@@ -42,6 +42,7 @@ it("refreshes enabled prompt defaults from the current listing", async () => {
   client.clear();
 });
 
+/** Removes a retained bulk tick when its task no longer executes a root instruction. */
 it("drops a saved bulk tick when the refreshed listing no longer declares its root", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
@@ -153,4 +154,31 @@ it.each([false, true])("keeps local ticks during a refetch and reconciles the ne
   expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" })).not.toBeChecked();
   expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toHaveLength(savesBeforeRefresh);
+});
+
+/** Repeating an old acknowledged selection must save after a different fetched view. */
+it("saves an earlier acknowledged choice again after adopting another tab's view", async () => {
+  remember([SKILL]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+  await waitFor(() => expect(views.get(BENCHMARK)).toEqual({
+    open_paths: [SKILL], selected_task_ids: [TASK], saved: true,
+  }));
+  remember([], BENCHMARK, [TASK]);
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).not.toBeChecked());
+  const before = calls.filter((call) => call.url.endsWith("/prompts/view")).length;
+  await user.click(screen.getByRole("checkbox", { name: SKILL }));
+  await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toHaveLength(before + 1));
+  expect(views.get(BENCHMARK)).toEqual({ open_paths: [SKILL], selected_task_ids: [TASK], saved: true });
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked();
 });

@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-03-intent-history-review"
+  at: "2026-10-20T22:22:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed objective fallback, shared-history refresh and short-pane check sections against turn-context projection and UI controls. Eight focused regressions fail before correction; 17 affected cases pass after correction, including pending-row scheduling and terminal refinement recovery. Scoped ESLint, project web tsc, browser-script syntax and full Ruff format pass. Geometry assertions use retained actual browser dimensions in a controlled script test; no new live-browser flow was run. Other note sections were not re-verified."
+  details: "Only explicit refinement turns supply automatic objectives while all ordinary QA remains saved background; opening default history requests the shared first page; the short-pane check requires real overflow and bottom scrolling."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-03-intent-history-review"
+  at: "2026-10-20T22:22:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed objective fallback, shared-history refresh and short-pane check sections against turn-context projection and UI controls. Eight focused regressions fail before correction; 17 affected cases pass after correction, including pending-row scheduling and terminal refinement recovery. Scoped ESLint, project web tsc, browser-script syntax and full Ruff format pass. Geometry assertions use retained actual browser dimensions in a controlled script test; no new live-browser flow was run. Other note sections were not re-verified."
+  details: "Only explicit refinement turns supply automatic objectives while all ordinary QA remains saved background; opening default history requests the shared first page; the short-pane check requires real overflow and bottom scrolling."

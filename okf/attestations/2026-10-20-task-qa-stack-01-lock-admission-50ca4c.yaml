@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-lock-admission"
+  at: "2026-10-20T22:29:47Z"
+  kind: reread
+  status: pass
+  method: "Read source advisory and source/import row lock helpers, QA approval/comparison first workspace reads, refinement provenance locks, the GET listing fetch/projection admission boundary and independent-connection concurrency regressions. Other workspace lifecycle and unrelated QA execution paths were not reread."
+  details: "Acquire source and import locks before dependent workspace/link rows with refreshed inputs, and retain a single GET listing admission slot across both phases."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-lock-admission"
+  at: "2026-10-20T22:29:47Z"
+  kind: reread
+  status: pass
+  method: "Read source advisory and source/import row lock helpers, QA approval/comparison first workspace reads, refinement provenance locks, the GET listing fetch/projection admission boundary and independent-connection concurrency regressions. Other workspace lifecycle and unrelated QA execution paths were not reread."
+  details: "Acquire source and import locks before dependent workspace/link rows with refreshed inputs, and retain a single GET listing admission slot across both phases."

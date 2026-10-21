@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException
+
+from ge_api.task_qa_schemas import QaPropose
+
 if TYPE_CHECKING:
     from ge_api.services.prompt_discovery import PromptSourceIdentity, RepoRead
     from ge_core.ports.storage import StoredObject
@@ -33,3 +37,36 @@ class ApprovalInputs(PromptInputs):
     """Remote bases and the conversation/candidate state authorizing their fetch."""
 
     state: str
+
+
+@dataclass(frozen=True)
+class PromptCall:
+    """One validated prompt request shared by detached preparation and execution."""
+
+    name: str
+    path: str | None = None
+    proposal: QaPropose | None = None
+
+    @property
+    def paths(self) -> set[str]:
+        """Return the immutable bases this parsed request may consume."""
+        if self.proposal is not None:
+            return {change.path for change in self.proposal.changes}
+        return {self.path} if self.path is not None else set()
+
+
+def parse_prompt_call(name: str, arguments: dict[str, Any]) -> PromptCall:
+    """Validate each prompt tool's arguments once before detached source reads."""
+    try:
+        if name == "prompts":
+            return PromptCall(name)
+        if name == "read_prompt":
+            path = arguments["path"]
+            if not isinstance(path, str):
+                raise ValueError("Prompt path must be text")
+            return PromptCall(name, path=path)
+        if name == "prepare_proposal":
+            return PromptCall(name, proposal=QaPropose.model_validate(arguments))
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid evidence tool arguments") from exc
+    raise HTTPException(422, "Unknown prompt tool")

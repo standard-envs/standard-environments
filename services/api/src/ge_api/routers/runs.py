@@ -47,6 +47,7 @@ from ge_api.schemas import (
     TaskRunPage,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.run_totals import task_run_totals
 from ge_api.services.runs import (
     RunSort,
     SortOrder,
@@ -234,6 +235,11 @@ async def list_graded_runs_by_tasks_route(
                     limit=body.limit,
                     offset=body.offset,
                 )
+                totals = await task_run_totals(
+                    session,
+                    principal,
+                    {task_id: pages[task_id][0] for task_id in body.task_ids},
+                )
     except TimeoutError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -248,6 +254,10 @@ async def list_graded_runs_by_tasks_route(
                 has_more=pages[task_id][1],
                 limit=body.limit,
                 offset=body.offset,
+                configurations=totals[task_id].configurations,
+                grade_counts=totals[task_id].grade_counts,
+                scores_updating=totals[task_id].scores_updating,
+                scores_stale=totals[task_id].scores_stale,
             )
             for task_id in body.task_ids
         ]

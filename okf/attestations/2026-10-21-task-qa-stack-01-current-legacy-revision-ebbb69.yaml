@@ -1,0 +1,13 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read current legacy recovery eligibility and save/discard paths against instruction_location, _set_instruction, authoring row locking and exact-revision CAS. Four real generic draft restores interleaved after eligibility fail before and pass after; 17 focused race/legacy/addition recovery cases pass. Full unrelated workspace flows were not reread."
+  details: "Carry the inspected revision for current legacy paths into the locked authoring save/discard check; reject a changed revision with 409 while preserving declared edits and unchanged recovery."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T10:09:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact names Task QA through prompt-workspaces. Searched retained legacy recovery, declaration permissions and draft compare-and-swap wording. QA still excludes undeclared files; unrelated runtime and proposal code was not reread."

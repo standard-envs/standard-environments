@@ -5,7 +5,10 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import sqlalchemy as sa
+
 from ge_api import cli
+from ge_api.services import trace_metrics
 
 
 async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, capsys):
@@ -23,7 +26,7 @@ async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, 
     save = AsyncMock(side_effect=[RuntimeError("storage down"), {"state": "available"}])
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "trials_missing_metrics", AsyncMock(return_value=ids))
-    monkeypatch.setattr(cli, "save_trial_metrics", save)
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
     monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
     monkeypatch.setattr(cli, "lane_output_storage_for", lambda settings, storage: None)
     args = argparse.Namespace(limit=None, concurrency=1, dry_run=False)
@@ -36,3 +39,139 @@ async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, 
     out = capsys.readouterr()
     assert "available            1" in out.out and "failed               1" in out.out
     assert str(ids[0]) in out.err
+
+
+async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
+    monkeypatch, caplog
+):
+    """The start-up refresh saves each stale trial and keeps going past a failure."""
+    from ge_api.services.trace_metrics import refresh_stale_metrics
+
+    ids = [uuid4(), uuid4()]
+    save = AsyncMock(side_effect=[RuntimeError("storage down"), {"state": "available"}])
+    monkeypatch.setattr(
+        trace_metrics, "trials_missing_metrics", AsyncMock(return_value=ids)
+    )
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+
+    class _Session:
+        """A session and its `begin()` as plain async contexts."""
+
+        def __init__(self) -> None:
+            """A session whose rollback and commit are recorded."""
+            self.rollback = AsyncMock()
+            self.commit = AsyncMock()
+
+        def begin(self) -> "_Session":
+            """Itself, as a transaction context."""
+            return self
+
+        async def __aenter__(self) -> "_Session":
+            """Enter as itself."""
+            return self
+
+        async def __aexit__(self, *exc: object) -> bool:
+            """Let any exception propagate."""
+            return False
+
+    outcomes = await refresh_stale_metrics(
+        _Session, storage=None, lane_output_storage=None
+    )
+    trace_metrics.trials_missing_metrics.assert_awaited_once()
+    assert trace_metrics.trials_missing_metrics.await_args.kwargs == {
+        "stored_only": True
+    }
+    assert save.await_count == 2
+    assert outcomes == {"failed": 1, "available": 1}
+    assert str(ids[0]) in caplog.text
+
+
+async def test_the_worker_refresh_survives_a_save_that_closes_its_session(
+    session, monkeypatch
+):
+    """`save_trial_metrics` closes its session for artifact I/O; the refresh's own
+    per-trial scope must still finish on a real sessionmaker."""
+    from test_score_projection import _sessions
+
+    from ge_api.services.trace_metrics import refresh_stale_metrics
+
+    async def save(trial_session, trial_id, **_kwargs):
+        """Close for artifact I/O, then read and commit, as `_project_metrics` does."""
+        await trial_session.close()
+        await trial_session.execute(sa.text("SELECT 1"))
+        await trial_session.commit()
+        return {"state": "available"}
+
+    monkeypatch.setattr(
+        trace_metrics, "trials_missing_metrics", AsyncMock(return_value=[uuid4()])
+    )
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+    outcomes = await refresh_stale_metrics(
+        _sessions(session), storage=None, lane_output_storage=None
+    )
+    assert outcomes == {"available": 1}
+
+
+async def test_a_failed_commit_is_counted_and_the_other_trials_still_save(monkeypatch):
+    """A scope whose commit fails reports and counts that trial; no error escapes."""
+    from ge_api.services.trace_metrics import refresh_metrics
+
+    ids = [uuid4(), uuid4()]
+    commits = iter([RuntimeError("commit lost"), None])
+
+    @asynccontextmanager
+    async def scope():
+        """A session whose first commit-on-exit fails."""
+        session = AsyncMock()
+        yield session
+        if (error := next(commits)) is not None:
+            raise error
+
+    monkeypatch.setattr(
+        trace_metrics,
+        "save_trial_metrics",
+        AsyncMock(return_value={"state": "available"}),
+    )
+    reported: list = []
+    outcomes = await refresh_metrics(
+        scope,
+        ids,
+        storage=None,
+        lane_output_storage=None,
+        concurrency=1,
+        report=lambda trial_id, exc: reported.append(trial_id),
+    )
+    assert outcomes == {"failed": 1, "available": 1}
+    assert reported == [ids[0]]
+
+
+async def test_the_refresh_runs_a_fixed_pool_not_a_task_per_trial(monkeypatch):
+    """A large backlog keeps `concurrency` tasks alive, not one per stale trial."""
+    import asyncio
+
+    from ge_api.services.trace_metrics import refresh_metrics
+
+    live: list[int] = []
+
+    async def save(*_args, **_kwargs):
+        """Record how many tasks exist while a save runs."""
+        live.append(len(asyncio.all_tasks()))
+        await asyncio.sleep(0)
+        return {"state": "available"}
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session per trial."""
+        yield AsyncMock()
+
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+    outcomes = await refresh_metrics(
+        scope,
+        [uuid4() for _ in range(200)],
+        storage=None,
+        lane_output_storage=None,
+        concurrency=4,
+        report=lambda *_: None,
+    )
+    assert outcomes == {"available": 200}
+    assert max(live) <= 4 + 1

@@ -651,7 +651,8 @@ async def test_approval_rename_and_finishing_import_share_source_first_lock_orde
 
     async def admission(db, benchmark_id):
         """Observe the final locked phase, beyond detached discovery."""
-        admitting.set()
+        if moving is not None:
+            admitting.set()
         await original_import_lock(db, benchmark_id)
 
     def source_query_started(connection, cursor, statement, parameters, context, many):

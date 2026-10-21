@@ -20,17 +20,20 @@ from test_task_qa_runtime_prompt_discovery import (
 )
 
 from ge_api import prompt_listing_limits
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.routers import task_qa as routes
+from ge_api.services import task_qa_proposals
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.settings import get_api_settings
 
 
+@pytest.mark.parametrize("consumer", ["runtime", "prompt_bytes"])
 @pytest.mark.parametrize("outcome", ["oversize", "cancelled", "normal"])
 async def test_runtime_prompt_closes_github_response_stream(
-    isolated_engine, api_app, active_prompt_turn, monkeypatch, outcome
+    isolated_engine, api_app, active_prompt_turn, monkeypatch, outcome, consumer
 ):
     """Size refusal, cancellation and success release the streamed HTTP response."""
-    _, session_id, turn_id, _ = active_prompt_turn
+    _, session_id, turn_id, principal = active_prompt_turn
     content = PLUGIN_FILES[ORCHESTRATOR]
     sha = hashlib.sha1(
         b"blob %d\0" % len(content) + content, usedforsecurity=False
@@ -43,6 +46,7 @@ async def test_runtime_prompt_closes_github_response_stream(
         closed = False
 
         async def __aiter__(self):
+            """Yield a complete, oversized or cancellable HTTP response body."""
             if outcome == "oversize":
                 yield b"x" * MAX_FILE_BYTES
                 yield b"x"
@@ -54,6 +58,7 @@ async def test_runtime_prompt_closes_github_response_stream(
                 yield content[1:]
 
         async def aclose(self):
+            """Record deterministic response resource cleanup."""
             self.closed = True
 
     response_stream = BlobStream()
@@ -79,8 +84,21 @@ async def test_runtime_prompt_closes_github_response_stream(
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     try:
         async with factory() as db:
-            pending = asyncio.create_task(
-                routes.runtime_tool(
+
+            async def read_prompt():
+                """Exercise either prompt consumer with the same HTTP response."""
+                if consumer == "prompt_bytes":
+                    row = await db.get_one(TaskQaSession, session_id)
+                    data = await task_qa_proposals.prompt_bytes(
+                        db,
+                        api_app.state.services.storage,
+                        principal,
+                        github,
+                        row,
+                        {"path": ORCHESTRATOR},
+                    )
+                    return {"content": data.decode()}
+                return await routes.runtime_tool(
                     session_id,
                     1,
                     tool_call(turn_id, "read_prompt"),
@@ -90,7 +108,8 @@ async def test_runtime_prompt_closes_github_response_stream(
                     github,
                     "private-capability",
                 )
-            )
+
+            pending = asyncio.create_task(read_prompt())
             try:
                 if outcome == "cancelled":
                     await asyncio.wait_for(waiting.wait(), timeout=5)

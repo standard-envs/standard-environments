@@ -435,6 +435,67 @@ async def test_qa_reads_view_after_concurrent_prompts_transaction_commits(
             await asyncio.gather(pending, return_exceptions=True)
 
 
+async def _completed_projection_proposal(client, session, row):
+    """Create the real approval candidate and finish its turn before racing locks."""
+    turn, route, headers, value = await read_selected(
+        client, session, row, ORCHESTRATOR
+    )
+    prepared = await client.post(
+        route + "/tools",
+        headers=headers,
+        json={
+            "turn_id": turn["turn_id"],
+            "name": "prepare_proposal",
+            "arguments": {
+                "request_id": str(uuid4()),
+                "rationale": "Clarify prompt",
+                "changes": [
+                    {
+                        "path": ORCHESTRATOR,
+                        "base_digest": value["digest"],
+                        "content": "# Review the current diff carefully.\n",
+                    }
+                ],
+            },
+        },
+    )
+    assert prepared.status_code == 200, prepared.text
+    proposal_id = UUID(prepared.json()["proposal_id"])
+    stored_turn = await session.get_one(TaskQaTurn, UUID(turn["turn_id"]))
+    stored_turn.status = "completed"
+    await session.commit()
+    return proposal_id
+
+
+async def _project_prompt_context(
+    operation, session_id, row, principal, db, github, bundle_storage
+):
+    """Run one reader route and commit the request independently of its writer."""
+    if operation == "restore":
+        result = await routes.read_session(
+            session_id,
+            principal,
+            db,
+            github,
+            bundle_storage,
+        )
+    else:
+        result = await routes.send_message(
+            session_id,
+            QaMessage(
+                request_id=uuid4(),
+                message="Discuss current prompts",
+                context_revision=row["context_revision"],
+            ),
+            principal,
+            db,
+            github,
+            bundle_storage,
+        )
+    await db.commit()
+    return result
+
+
 @pytest.mark.parametrize("operation", ["send", "restore"])
 @pytest.mark.parametrize("writer", ["update", "approval"])
 async def test_prompt_projection_releases_workspace_before_session_lock(
@@ -458,33 +519,7 @@ async def test_prompt_projection_releases_workspace_before_session_lock(
     session_id = UUID(row["session_id"])
     proposal_id = None
     if writer == "approval":
-        turn, route, headers, value = await read_selected(
-            client, session, row, ORCHESTRATOR
-        )
-        prepared = await client.post(
-            route + "/tools",
-            headers=headers,
-            json={
-                "turn_id": turn["turn_id"],
-                "name": "prepare_proposal",
-                "arguments": {
-                    "request_id": str(uuid4()),
-                    "rationale": "Clarify prompt",
-                    "changes": [
-                        {
-                            "path": ORCHESTRATOR,
-                            "base_digest": value["digest"],
-                            "content": "# Review the current diff carefully.\n",
-                        }
-                    ],
-                },
-            },
-        )
-        assert prepared.status_code == 200, prepared.text
-        proposal_id = UUID(prepared.json()["proposal_id"])
-        stored_turn = await session.get_one(TaskQaTurn, UUID(turn["turn_id"]))
-        stored_turn.status = "completed"
-        await session.commit()
+        proposal_id = await _completed_projection_proposal(client, session, row)
 
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
@@ -519,30 +554,16 @@ async def test_prompt_projection_releases_workspace_before_session_lock(
             return context
 
         async def project():
-            """Run the production router in an independently committed request."""
-            if operation == "restore":
-                result = await routes.read_session(
-                    session_id,
-                    principal,
-                    projection_db,
-                    api_app.state.github_app,
-                    bundle_storage,
-                )
-            else:
-                result = await routes.send_message(
-                    session_id,
-                    QaMessage(
-                        request_id=uuid4(),
-                        message="Discuss current prompts",
-                        context_revision=row["context_revision"],
-                    ),
-                    principal,
-                    projection_db,
-                    api_app.state.github_app,
-                    bundle_storage,
-                )
-            await projection_db.commit()
-            return result
+            """Project through the selected production route in its own request."""
+            return await _project_prompt_context(
+                operation,
+                session_id,
+                row,
+                principal,
+                projection_db,
+                api_app.state.github_app,
+                bundle_storage,
+            )
 
         async def write():
             """Race a real context update or approval against source projection."""

@@ -519,10 +519,61 @@ async def test_an_oversized_report_file_is_refused_before_any_upload(
     assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
 
 
-async def test_a_report_with_too_many_files_is_refused_before_any_upload(
+async def test_a_report_past_the_bundle_entry_limit_is_refused_before_any_upload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The file-count cap holds before hashing or uploading, as the size caps do."""
+    """Security review (PR 1139): collection stops at every bundle's entry limit, so a
+    report a reader could not open is never hashed or uploaded."""
+    import ge_core.plugin_exec as plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "MAX_BUNDLE_ENTRIES", 1)
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == "the report holds more than 1 entries"
+
+
+async def test_a_report_past_64_mib_is_collected(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): a report's total is capped at 10 TiB, not 64 MiB;
+    files are hashed and uploaded one at a time, so nothing is held whole."""
+    big = (
+        "for n in range(40):\n"
+        "    with open(out / 'sections' / f'big-{n}.md', 'wb') as f:\n"
+        "        f.truncate(2 * 1024 * 1024)\n"
+    )
+
+    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN, then=big)
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert (
+        sum(e.size or 0 for e in entries if e.path.startswith("sections/big-"))
+        == 80 * 1024 * 1024
+    )
+
+
+async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): one analysis file per attempt can pass 5,000
+    files; a report is bounded by its bytes, so the file-count cap is gone."""
+    many = (
+        "for n in range(5_001):\n    (out / 'sections' / f'a-{n}.md').write_text('x')\n"
+    )
+
+    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN, then=many)
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert result.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(result.report))
+    assert sum(e.path.startswith("sections/a-") for e in entries) == 5_001
+
+
+async def test_a_report_whose_manifest_passes_the_reader_cap_uploads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 1139): filing refuses a manifest past what a reader opens, so
+    collection checks the encoded manifest before uploading any file."""
     import ge_core.plugin_exec as plugin_exec
 
     uploaded: list[Path] = []
@@ -534,13 +585,39 @@ async def test_a_report_with_too_many_files_is_refused_before_any_upload(
         return await put_file(self, path, **kwargs)
 
     monkeypatch.setattr(LocalFileStorage, "put_file", recording)
-    monkeypatch.setattr(plugin_exec, "MAX_REPORT_FILES", 1)
+    monkeypatch.setattr(plugin_exec, "MAX_REPORT_MANIFEST_BYTES", 10)
 
     result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN)
 
     assert (result.exit_code, result.report) == (0, None)
-    assert result.error == "the report holds more than 1 files"
+    assert result.error == "the report's manifest is past the 16 MiB a reader opens"
     assert [path for path in uploaded if (tmp_path / "work") in path.parents] == []
+
+
+async def test_a_reports_folders_count_toward_the_bundle_entry_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 1139): a report's folders become manifest entries too, so files alone
+    could pass collection and leave a tree the reader refuses."""
+    import ge_core.plugin_exec as plugin_exec
+
+    nested = (
+        "(out / 'sections' / 'deep').mkdir()\n"
+        "(out / 'sections' / 'deep' / 'a.md').write_text('x')\n"
+    )
+    first, _, storage = await _run(
+        tmp_path / "first", CredentialKind.SIGNIN, then=nested
+    )
+    assert first.report is not None
+    entries = decode_layer_manifest(await storage.get_bytes(first.report))
+    files = sum(not e.directory for e in entries)
+    assert files < len(entries)
+    monkeypatch.setattr(plugin_exec, "MAX_BUNDLE_ENTRIES", files)
+
+    result, _, _ = await _run(tmp_path / "second", CredentialKind.SIGNIN, then=nested)
+
+    assert (result.exit_code, result.report) == (0, None)
+    assert result.error == f"the report holds more than {files} entries"
 
 
 def test_an_order_staged_by_another_version_is_refused() -> None:

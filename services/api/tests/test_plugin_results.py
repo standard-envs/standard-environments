@@ -293,25 +293,24 @@ async def test_a_scan_that_runs_out_of_time_fails_the_analysis(
     )
 
 
-async def test_a_report_past_the_total_limit_is_refused_before_it_is_read(
-    session, users, tmp_path: Path, api_app, monkeypatch
-) -> None:
-    """The 64 MiB total is checked on the layer's sizes before any byte is scanned."""
+async def test_filing_takes_a_report_past_64_mib(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): filing sets no byte total on a report; only the
+    per-file caps a reader opens under apply."""
     from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
 
-    scanned: list[object] = []
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    size = 2 * 1024 * 1024
+    files = [
+        LayerEntry(f"a-{n}.md", blob.digest, size, mode=REGULAR_MODE) for n in range(40)
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
 
-    async def scan(storage, entries):  # noqa: ANN001, ANN202
-        """Record that the scan ran."""
-        scanned.append(entries)
+    entries = await plugin_results._report_entries(storage, digest)
 
-    monkeypatch.setattr(plugin_results, "check_written_files", scan)
-    monkeypatch.setattr(plugin_results, "MAX_ANALYSIS_UNPACKED_BYTES", 10)
-    analysis = await _filed(session, api_app, tmp_path, REPORT)
-
-    assert analysis.status == AnalysisStatus.FAILED
-    assert analysis.error is not None and "64 MiB" in analysis.error
-    assert scanned == []
+    assert sum(entry.size or 0 for entry in entries) == 40 * size
 
 
 async def test_a_summary_that_cannot_be_read_fails_the_analysis(
@@ -501,3 +500,152 @@ async def test_shared_result_reader_enforces_cap_and_validation(tmp_path, body, 
     assert await read_plugin_result(store, analysis_id) is None
     await store.write(result_name(analysis_id), body)
     assert (await read_plugin_result(store, analysis_id) is not None) is valid
+
+
+async def test_filing_takes_a_report_past_five_thousand_files(tmp_path: Path) -> None:
+    """Owner, 2026-10-21 (PR 1139): one analysis file per attempt can pass 5,000
+    files; a report is bounded by its bytes, so filing no longer counts files."""
+    from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    files = [
+        LayerEntry(f"sections/a-{n}.md", blob.digest, 1, mode=REGULAR_MODE)
+        for n in range(5_001)
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
+
+    assert len(await plugin_results._report_entries(storage, digest)) == 5_001
+
+
+async def test_filing_refuses_a_report_past_the_bundle_entry_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (PR 1139): filing keeps every bundle upload's entry limit."""
+    from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+
+    monkeypatch.setattr(plugin_results, "MAX_BUNDLE_ENTRIES", 2)
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    files = [
+        LayerEntry(f"a-{n}.md", blob.digest, 1, mode=REGULAR_MODE) for n in range(3)
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(files))).digest
+
+    with pytest.raises(plugin_results.ReportRefused, match="more than 2 entries"):
+        await plugin_results._report_entries(storage, digest)
+
+
+async def test_the_readable_check_looks_each_report_file_up_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Security review (PR 1139): each file was found by scanning every entry, quadratic
+    once a report holds many files; each read now gets its own entry."""
+    from ge_api.services import analyses
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
+
+    seen: list[int] = []
+
+    async def reading(storage, entries, path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Record how many entries each read searches."""
+        seen.append(len(entries))
+
+    monkeypatch.setattr(analyses, "read_manifest_file", reading)
+    files = [
+        LayerEntry(f"a-{n}.md", "sha256:" + "0" * 64, 1, mode=REGULAR_MODE)
+        for n in range(3)
+    ]
+
+    await analyses.check_report_readable(None, files)  # type: ignore[arg-type]
+
+    assert seen == [1, 1, 1]
+
+
+async def test_filing_counts_a_reports_folders_toward_the_entry_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 1139): the reader counts folders as entries, so filing does too."""
+    from ge_api.services import plugin_results
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, encode_layer_manifest
+
+    monkeypatch.setattr(plugin_results, "MAX_BUNDLE_ENTRIES", 2)
+    storage = LocalFileStorage(tmp_path / "cas")
+    blob = await storage.put_bytes(b"x")
+    entries = [
+        LayerEntry("deep", directory=True),
+        LayerEntry("deep/a.md", blob.digest, 1, mode=REGULAR_MODE),
+        LayerEntry("deep/b.md", blob.digest, 1, mode=REGULAR_MODE),
+    ]
+    digest = (await storage.put_bytes(encode_layer_manifest(entries))).digest
+
+    with pytest.raises(plugin_results.ReportRefused, match="more than 2 entries"):
+        await plugin_results._report_entries(storage, digest)
+
+
+async def test_the_readable_check_stops_reading_after_the_first_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex (PR 1139): every file was scheduled up front and kept reading after a
+    refusal; a few workers now take files in turn and stop at the first refusal."""
+    from ge_api.services import analyses
+    from ge_api.services.task_tree import TaskFileUnsupported
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
+
+    reads: list[str] = []
+
+    async def refusing(storage, entries, path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Refuse the first file; note every read that starts."""
+        reads.append(path)
+        if path == "a-0.md":
+            raise TaskFileUnsupported("a-0.md is not text")
+
+    monkeypatch.setattr(analyses, "read_manifest_file", refusing)
+    digest = "sha256:" + "0" * 64
+    files = [LayerEntry(f"a-{n}.md", digest, 1, mode=REGULAR_MODE) for n in range(200)]
+
+    with pytest.raises(TaskFileUnsupported):
+        await analyses.check_report_readable(None, files)  # type: ignore[arg-type]
+
+    assert len(reads) <= 32
+
+
+async def test_the_readable_check_cancels_reads_in_flight_when_one_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (PR 1139): a refusal returned while peer readers were still reading;
+    they are cancelled before the check returns, so no read outlives the refusal."""
+    import asyncio
+
+    from ge_api.services import analyses
+    from ge_api.services.task_tree import TaskFileUnsupported
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
+
+    started: list[str] = []
+    cancelled: list[str] = []
+
+    async def slow(storage, entries, path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Refuse the first file once its peers are reading; the rest read slowly."""
+        if path == "a-0.md":
+            await asyncio.sleep(0)
+            raise TaskFileUnsupported("a-0.md is not text")
+        started.append(path)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.append(path)
+            raise
+
+    monkeypatch.setattr(analyses, "read_manifest_file", slow)
+    digest = "sha256:" + "0" * 64
+    files = [LayerEntry(f"a-{n}.md", digest, 1, mode=REGULAR_MODE) for n in range(6)]
+
+    with pytest.raises(TaskFileUnsupported):
+        await asyncio.wait_for(analyses.check_report_readable(None, files), 5)  # type: ignore[arg-type]
+
+    assert started
+    assert sorted(cancelled) == sorted(started)

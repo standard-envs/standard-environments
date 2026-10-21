@@ -10,12 +10,15 @@
   const pane = column.getBoundingClientRect();
   const control = action.getBoundingClientRect();
   const transcript = footer.previousElementSibling;
+  const maxScroll = column.scrollHeight - column.clientHeight;
   const checks = {
+    overflowingColumn: maxScroll > 0,
+    scrolledToBottom: column.scrollTop > 0 && Math.abs(column.scrollTop - maxScroll) <= 1,
     outerVerticalFallback: ['auto', 'scroll'].includes(getComputedStyle(column).overflowY),
     actionReachable: control.top >= pane.top && control.bottom <= Math.min(pane.bottom, innerHeight),
     independentTranscriptScroll: transcript && ['auto', 'scroll'].includes(getComputedStyle(transcript).overflowY),
   };
   const failed = Object.entries(checks).filter(([, passed]) => !passed).map(([name]) => name);
   if (failed.length) throw new Error(`Task QA short-pane geometry failed: ${failed.join(', ')}`);
-  return { checks, pane: pane.toJSON(), action: control.toJSON(), clientHeight: column.clientHeight, contentHeight: column.scrollHeight };
+  return { checks, pane: pane.toJSON(), action: control.toJSON(), clientHeight: column.clientHeight, contentHeight: column.scrollHeight, scrollTop: column.scrollTop, maxScroll };
 })();
