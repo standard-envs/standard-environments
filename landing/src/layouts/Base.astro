@@ -5,7 +5,8 @@ import "../styles/landing.css";
 
 interface Props {
   title: string;
-  canonical?: string;
+  /** Site path this page is the canonical copy of; `false` for pages served at many paths, which also get noindex. */
+  canonical?: string | false;
   description: string;
   ogTitle?: string;
   ogDescription?: string;
@@ -26,7 +27,7 @@ const {
   canonical = Astro.url.pathname,
 } = Astro.props;
 const image = new URL(ogImage, site).href;
-const canonicalUrl = new URL(canonical, site).href;
+const canonicalUrl = canonical === false ? undefined : new URL(canonical, site).href;
 const hasBlog = (await visiblePosts()).length > 0;
 ---
 <!doctype html>
@@ -37,11 +38,11 @@ const hasBlog = (await visiblePosts()).length > 0;
     <script is:inline>try{var t=localStorage.getItem("ge-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
     <meta name="theme-color" content="#061121" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f5f8f7" media="(prefers-color-scheme: light)" />
-    <link rel="canonical" href={canonicalUrl} />
+    {canonicalUrl ? <link rel="canonical" href={canonicalUrl} /> : <meta name="robots" content="noindex" />}
     {hasBlog && <link rel="alternate" type="application/rss+xml" title="General Environments" href="/blog/rss.xml" />}
     <meta name="description" content={description} />
     <meta property="og:type" content={ogType} />
-    <meta property="og:url" content={canonicalUrl} />
+    {canonicalUrl && <meta property="og:url" content={canonicalUrl} />}
     <meta property="og:title" content={ogTitle} />
     <meta property="og:description" content={ogDescription} />
     <meta property="og:image" content={image} />

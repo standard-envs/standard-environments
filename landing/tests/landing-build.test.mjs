@@ -26,6 +26,12 @@ test("the 404 page exists and links home", () => {
   assert.match(html, /href="\/"/);
 });
 
+test("the 404 page names no canonical URL and asks not to be indexed", () => {
+  const html = readBuilt(site.out, "404.html");
+  assert.doesNotMatch(html, /rel="canonical"/);
+  assert.match(html, /<meta name="robots" content="noindex"/);
+});
+
 test("the share image, favicon and landscape ship with the site", () => {
   for (const path of ["assets/og-image.png", "favicon.svg", "assets/evaluation-landscape.webp"]) {
     assert.ok(readBuilt(site.out, path) !== null, `${path} missing`);
