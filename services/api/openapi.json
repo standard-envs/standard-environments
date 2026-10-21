@@ -29513,7 +29513,7 @@
     },
     "/blog/draft-access": {
       "post": {
-        "description": "Exchange a signed-in admin or dev session for a twelve-hour draft token.",
+        "description": "Give an admin or dev, by session or API key, a twelve-hour draft token.",
         "operationId": "draftAccess",
         "responses": {
           "200": {

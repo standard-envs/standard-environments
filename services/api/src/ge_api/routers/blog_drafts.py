@@ -14,6 +14,6 @@ router = APIRouter(prefix="/blog", tags=["blog"])
 async def draft_access(
     principal: CurrentUser, settings: ApiConfig, response: Response
 ) -> dict[str, str | int]:
-    """Exchange a signed-in admin or dev session for a twelve-hour draft token."""
+    """Give an admin or dev, by session or API key, a twelve-hour draft token."""
     response.headers["Cache-Control"] = "no-store"
     return issue_token(principal, settings)

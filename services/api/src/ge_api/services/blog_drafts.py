@@ -9,7 +9,6 @@ from ge_core.ports.identity import Principal, Role
 TOKEN_AUDIENCE = "ge-blog-drafts"
 TOKEN_ISSUER = signed_tokens.ISSUER
 TOKEN_SECONDS = 12 * 60 * 60
-#: Roles that may read drafts; another role is one more member here.
 DRAFT_ROLES = frozenset({Role.ADMIN, Role.DEV})
 
 
