@@ -262,6 +262,8 @@ Other refusals, including capacity failures, retain their existing errors.
 Read, save and discard resolve exact changed legacy paths from the stored old link
 before synchronization, preserving ownership and draft permissions. Writes retain
 the checked revision fence; current declared instructions still synchronize normally.
+The internal instruction-location record names the folder, task id and relative path;
+workspace and retained recovery use those fields for reads, saves and discards.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.

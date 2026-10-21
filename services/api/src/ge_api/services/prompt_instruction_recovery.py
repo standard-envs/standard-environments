@@ -29,6 +29,7 @@ from ge_api.services.prompt_discovery import (
 )
 from ge_api.services.prompt_task_listing import (
     INSTRUCTION_FILE,
+    InstructionLocation,
     retained_instruction_changes,
     task_draft_changes,
 )
@@ -54,7 +55,7 @@ class _RetainedInstruction:
     """A locked workspace location bound to one immutable old draft revision."""
 
     workspace: PromptWorkspace
-    location: tuple[str, UUID, str]
+    location: InstructionLocation
     draft_id: UUID
     revision_id: UUID
 
@@ -111,7 +112,12 @@ async def _retained_instruction(
             )
         if relative in paths:
             return _RetainedInstruction(
-                workspace, (row.path, row.task_id, relative), row.draft_id, revision
+                workspace,
+                InstructionLocation(
+                    folder=row.path, task_id=row.task_id, path=relative
+                ),
+                row.draft_id,
+                revision,
             )
     return None
 
@@ -272,7 +278,9 @@ async def save_retained_instruction(
             storage,
             principal,
             retained.workspace,
-            *retained.location,
+            retained.location.folder,
+            retained.location.task_id,
+            retained.location.path,
             text,
             retained_revision=retained.revision_id,
         )
@@ -295,9 +303,9 @@ async def discard_retained_instruction(
     retained: _RetainedInstruction,
 ) -> None:
     """Restore committed old bytes while preserving other edits and identity checks."""
-    folder, task_id, path = retained.location
+    location = retained.location
     text = await _committed_instruction_text(
-        storage, await session.get_one(Task, task_id), path
+        storage, await session.get_one(Task, location.task_id), location.path
     )
     with _authoring_refusals():
         await _set_instruction(
@@ -305,9 +313,9 @@ async def discard_retained_instruction(
             storage,
             principal,
             retained.workspace,
-            folder,
-            task_id,
-            path,
+            location.folder,
+            location.task_id,
+            location.path,
             text,
             retained_revision=retained.revision_id,
         )
@@ -323,7 +331,7 @@ async def read_retained_instruction(
         revision = await session.get_one(DraftRevision, retained.revision_id)
         try:
             file = await read_draft_revision_file(
-                storage, revision, retained.location[2]
+                storage, revision, retained.location.path
             )
             return file.content
         except AuthoringNotFound:

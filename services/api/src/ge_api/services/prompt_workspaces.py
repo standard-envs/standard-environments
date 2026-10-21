@@ -806,7 +806,9 @@ async def save_prompt_file(
                 storage,
                 principal,
                 workspace,
-                *task,
+                task.folder,
+                task.task_id,
+                task.path,
                 text,
             )
         saved_draft_id = row.draft_id if row else None
@@ -942,9 +944,8 @@ async def discard_prompt_file(
         await _forget_file(session, workspace, path)
         return
     if workspace is not None:
-        folder, task_id, path = task
         text = await _committed_instruction_text(
-            storage, await session.get_one(Task, task_id), path
+            storage, await session.get_one(Task, task.task_id), task.path
         )
         with _authoring_refusals():
             await _set_instruction(
@@ -952,9 +953,9 @@ async def discard_prompt_file(
                 storage,
                 principal,
                 workspace,
-                folder,
-                task_id,
-                path,
+                task.folder,
+                task.task_id,
+                task.path,
                 text,
             )
 
@@ -1017,7 +1018,14 @@ async def _read_prompt_file(
     if task is not None:
         workspace = await synchronize_workspace(session, storage, principal, base)
         text = await instruction_text(
-            session, storage, principal, workspace, *task, missing_as_empty=True
+            session,
+            storage,
+            principal,
+            workspace,
+            task.folder,
+            task.task_id,
+            task.path,
+            missing_as_empty=True,
         )
         return _once(text.encode())
     repo = await open_repo(session, base, github, principal, admitted=True)

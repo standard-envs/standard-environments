@@ -55,6 +55,15 @@ INSTRUCTION_FILE = "instruction.md"
 _PATH_JSON = TypeAdapter(str)
 
 
+@dataclass(frozen=True, slots=True)
+class InstructionLocation:
+    """An imported instruction's folder, task identity and relative path."""
+
+    folder: str
+    task_id: UUID
+    path: str
+
+
 @dataclass
 class InstructionPathBudget:
     """Bound instruction-path JSON arrays separately from manifest input bytes."""
@@ -269,7 +278,7 @@ async def instruction_location(
     path: str,
     *,
     budget: ManifestReadBudget | None = None,
-) -> tuple[str, UUID, str] | None:
+) -> InstructionLocation | None:
     """The folder and task id when *path* is an imported task's instruction file."""
     folder, _, name = path.rpartition("/")
     if name != INSTRUCTION_FILE:
@@ -300,11 +309,13 @@ async def instruction_location(
                         session, storage, task_id, retained.draft_id, budget=budget
                     )
                     if relative in changed:
-                        return found, task_id, relative
+                        return InstructionLocation(
+                            folder=found, task_id=task_id, path=relative
+                        )
                 raise WorkspaceInvalid(
                     f"{path} is not an instruction this task declares"
                 )
-            return found, task_id, relative
+            return InstructionLocation(folder=found, task_id=task_id, path=relative)
     return None
 
 
