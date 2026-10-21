@@ -20,6 +20,7 @@ from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url, test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import get_settings
+from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 
 GCS_BUCKET = "ticket-119-cas"
 
@@ -38,7 +39,7 @@ GCS_KWARGS: dict[str, object] = {
     # rather than defaulted so that the API process and the CLI are pinned to
     # building storage the *same* way -- which is the whole point of the two
     # tests below.
-    "http_pool_size": 100,
+    "http_pool_size": DEFAULT_HTTP_POOL_SIZE,
     "upload_concurrency": 32,
     "upload_chunk_bytes": 8 * 1024 * 1024,
 }
