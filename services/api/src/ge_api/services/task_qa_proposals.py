@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from datetime import UTC, datetime
 from difflib import unified_diff
 from typing import Any, Literal
@@ -13,14 +14,16 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import RepoBenchmark
+from ge_api.db.tables import DraftRevision, RepoBenchmark
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
+    AuthoringFile,
+    AuthoringNotFound,
     create_or_resume_draft,
-    read_draft_file,
+    read_draft_revision_file,
     write_draft_file,
 )
 from ge_api.services.task_qa import (
@@ -39,11 +42,13 @@ from ge_api.services.task_qa_prompt_discovery import (
 from ge_api.services.task_qa_prompt_discovery import (
     prepare_prompt_sources as prepare_prompt_sources,
 )
-from ge_api.services.task_qa_prompt_types import ApprovalInputs, PromptInputs
-from ge_api.services.task_qa_prompt_types import PromptDiscovery as PromptDiscovery
-from ge_api.services.task_tree import ManifestReadBudget
-from ge_api.task_qa_schemas import MAX_EDITABLE_PROMPT_PATHS, QaPropose
-from ge_core.conversation_tools import PROMPT_TOOLS
+from ge_api.services.task_qa_prompt_types import (
+    ApprovalInputs,
+    PromptCall,
+    PromptDiscovery,
+    PromptInputs,
+)
+from ge_api.task_qa_schemas import MAX_EDITABLE_PROMPT_PATHS
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -126,13 +131,25 @@ async def prompt_context(
         discovery = await discover_prompt_files(
             db, storage, principal, github, row, context
         )
-    available = discovery.files
-    eligible = {item["path"] for item in available}
+    eligible = {item["path"] for item in discovery.files}
     if benchmark_id is not None and mode != "read":
         await workspace.lock_source(db, benchmark_id)
         # The row lock blocks finish_import and make_current until admission commits.
         await workspace.lock_source_import(db, benchmark_id)
         await workspace.lock_view(db, principal, benchmark_id)
+    await _validate_prompt_source(db, row, discovery)
+    if benchmark_id is None:
+        _require_prompt_paths(paths, eligible)
+        return context
+    return await _reconcile_prompt_selection(
+        db, principal, benchmark_id, row, context, discovery, mode
+    )
+
+
+async def _validate_prompt_source(
+    db: AsyncSession, row: TaskQaSession, discovery: PromptDiscovery
+) -> None:
+    """Reject discovery whose locked import or normalized picked roots changed."""
     if discovery.source is not None:
         current = (
             await workspace.read_prompt_source_identity(db, row.benchmark_id)
@@ -146,9 +163,21 @@ async def prompt_context(
                 else "Repository picked prompts changed; reload before continuing"
             )
             raise HTTPException(409, detail)
-    if benchmark_id is None:
-        _require_prompt_paths(paths, eligible)
-        return context
+
+
+async def _reconcile_prompt_selection(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    row: TaskQaSession,
+    context: dict[str, Any],
+    discovery: PromptDiscovery,
+    mode: PromptContextMode,
+) -> dict[str, Any]:
+    """Project the view and persist prompt changes only with a current baseline."""
+    paths = context.get("editable_paths", [])
+    available = discovery.files
+    eligible = {item["path"] for item in available}
     view = await workspace.read_view(db, principal, benchmark_id)
     selected = [
         path
@@ -198,6 +227,24 @@ def _require_prompt_capacity(paths: list[str]) -> None:
         )
 
 
+async def _collection_prompt_file(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    item: dict[str, Any],
+) -> tuple[UUID, AuthoringFile]:
+    """Read one authorized revision; a missing declared instruction is empty."""
+    draft = await create_or_resume_draft(db, storage, principal, UUID(item["task_id"]))
+    revision = await db.get_one(DraftRevision, draft.current_revision_id)
+    try:
+        value = await read_draft_revision_file(storage, revision, item["relative_path"])
+    except AuthoringNotFound:
+        value = AuthoringFile(
+            revision_id=revision.revision_id, path=item["relative_path"], content=""
+        )
+    return draft.draft_id, value
+
+
 async def prompt_bytes(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -205,6 +252,8 @@ async def prompt_bytes(
     github: GithubApp | None,
     row: TaskQaSession,
     item: dict[str, Any],
+    *,
+    admitted: bool = False,
 ) -> bytes:
     """Read current workspace bytes for prompt tools and comparisons."""
     benchmark_id = await repository_benchmark(db, row)
@@ -218,23 +267,21 @@ async def prompt_bytes(
             github,
             benchmark_id,
             item["path"],
+            admitted=admitted,
         )
         return await _prompt_content(chunks)
-    task_id = UUID(item["task_id"])
-    draft = await create_or_resume_draft(db, storage, principal, task_id)
-    value = await read_draft_file(
-        db, storage, principal, draft.draft_id, item["relative_path"]
-    )
+    _, value = await _collection_prompt_file(db, storage, principal, item)
     return value.content.encode()
 
 
-async def _prompt_content(chunks: AsyncIterator[bytes]) -> bytes:
+async def _prompt_content(chunks: AsyncGenerator[bytes]) -> bytes:
     """Accumulate one prompt within the existing per-file byte limit."""
     data = bytearray()
-    async for chunk in chunks:
-        if len(data) + len(chunk) > MAX_FILE_BYTES:
-            raise HTTPException(413, "Prompt exceeds 2 MiB")
-        data.extend(chunk)
+    async with aclosing(chunks) as source:
+        async for chunk in source:
+            if len(data) + len(chunk) > MAX_FILE_BYTES:
+                raise HTTPException(413, "Prompt exceeds 2 MiB")
+            data.extend(chunk)
     return bytes(data)
 
 
@@ -248,20 +295,14 @@ async def _prepared_prompt_bytes(
     inputs: PromptInputs,
     repo: workspace.RepoPrompts | None,
     *,
-    budget: ManifestReadBudget | None = None,
+    admitted: bool = False,
 ) -> bytes:
     """Read current edits under caller locks using verified detached bases."""
     benchmark_id = await repository_benchmark(db, row)
     if benchmark_id is None:
-        if budget is None:
-            return await prompt_bytes(db, storage, principal, github, row, item)
-        draft = await create_or_resume_draft(
-            db, storage, principal, UUID(item["task_id"]), budget=budget
+        return await prompt_bytes(
+            db, storage, principal, github, row, item, admitted=admitted
         )
-        current = await read_draft_file(
-            db, storage, principal, draft.draft_id, item["relative_path"], budget=budget
-        )
-        return current.content.encode()
     assert github is not None and repo is not None
     chunks = await workspace.read_prompt_file(
         db,
@@ -272,7 +313,7 @@ async def _prepared_prompt_bytes(
         item["path"],
         prepared=repo,
         committed_blobs=inputs.committed_blobs,
-        budget=budget,
+        admitted=admitted,
     )
     return await _prompt_content(chunks)
 
@@ -284,13 +325,10 @@ async def prompt_tool(
     github: GithubApp | None,
     row: TaskQaSession,
     turn: TaskQaTurn,
-    name: str,
-    args: dict[str, Any],
+    call: PromptCall,
     inputs: PromptInputs,
 ) -> Any:
     """Reading is scoped; a candidate remains separate until a user approves it."""
-    if name not in PROMPT_TOOLS:
-        raise HTTPException(422, "Unknown prompt tool")
     benchmark_id = await repository_benchmark(db, row)
     await authorize_context(db, principal, row.benchmark_id, turn.context)
     repo = None
@@ -301,7 +339,9 @@ async def prompt_tool(
         if inputs.prepared is None:
             raise HTTPException(409, "Repository source changed; retry the prompt tool")
         assert github is not None
-        repo = await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+        repo = await workspace.open_repo(
+            db, base, github, principal, prepared=inputs.prepared
+        )
     if (
         benchmark_id is not None
         and await workspace.read_prompt_source_identity(db, benchmark_id)
@@ -316,10 +356,10 @@ async def prompt_tool(
         for item in available
         if item["path"] in turn.context.get("editable_paths", [])
     }
-    if name == "prompts":
+    if call.name == "prompts":
         return list(allowed.values())
-    if name == "read_prompt":
-        item = allowed.get(args["path"])
+    if call.path is not None:
+        item = allowed.get(call.path)
         if item is None:
             raise HTTPException(422, "This prompt was not selected for editing")
         data = await _prepared_prompt_bytes(
@@ -350,7 +390,8 @@ async def prompt_tool(
             "digest": digest(data),
             "source": source,
         }
-    request = QaPropose.model_validate(args)
+    request = call.proposal
+    assert request is not None
     existing = await db.scalar(
         sa.select(TaskQaProposal).where(
             TaskQaProposal.turn_id == turn.turn_id,
@@ -443,6 +484,7 @@ async def approve_proposal(
         return
     if proposal.status != "proposed":
         raise HTTPException(409, "This proposal is no longer awaiting approval")
+    # Source/import and view locks cover byte checks and atomic writes.
     repo = None
     if benchmark_id is not None:
         await workspace.lock_source(db, benchmark_id)
@@ -454,10 +496,12 @@ async def approve_proposal(
             raise HTTPException(
                 409, "Repository source changed; reload before approval"
             )
-        workspace.revalidate_repo_read(base, inputs.prepared)
         if github is None:
+            workspace.revalidate_repo_read(base, inputs.prepared)
             raise HTTPException(503, "GitHub repositories are not configured")
-        repo = await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+        repo = await workspace.open_repo(
+            db, base, github, principal, prepared=inputs.prepared
+        )
         await workspace.synchronize_workspace(db, storage, principal, base, create=True)
     context = await prompt_context(
         db,
@@ -509,17 +553,14 @@ async def approve_proposal(
             )
             receipts.append(saved.model_dump(mode="json"))
         else:
-            draft = await create_or_resume_draft(
-                db, storage, principal, UUID(item["task_id"])
-            )
-            draft_file = await read_draft_file(
-                db, storage, principal, draft.draft_id, item["relative_path"]
+            draft_id, draft_file = await _collection_prompt_file(
+                db, storage, principal, item
             )
             saved_draft = await write_draft_file(
                 db,
                 storage,
                 principal,
-                draft.draft_id,
+                draft_id,
                 item["relative_path"],
                 change["content"],
                 expected_revision=draft_file.revision_id,

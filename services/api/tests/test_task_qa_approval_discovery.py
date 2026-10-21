@@ -23,6 +23,7 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_sources import read_selected
 
 from ge_api.db.tables import (
+    DraftRevision,
     PromptWorkspace,
     PromptWorkspaceFile,
     RepoBenchmark,
@@ -31,6 +32,7 @@ from ge_api.db.tables import (
     RepoSource,
 )
 from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaProposal, TaskQaSession
+from ge_api.deps import get_session
 from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.routers import task_qa_sessions as routes
 from ge_api.services import prompt_workspaces as workspace
@@ -38,7 +40,12 @@ from ge_api.services import repo_imports
 from ge_api.services import task_qa_approval as approval
 from ge_api.services import task_qa_prompt_discovery as discovery_service
 from ge_api.services import task_qa_proposals as proposals
-from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.authoring import (
+    MAX_FILE_BYTES,
+    create_or_resume_draft,
+    read_draft_file,
+)
+from ge_api.testing import as_user
 from ge_core.ports.storage import StoredObject
 from ge_core.storage_stream import stored_chunks
 
@@ -255,6 +262,104 @@ async def test_approval_github_transport_has_no_open_transaction(
             )
             == 1
         )
+
+
+@pytest.mark.parametrize(
+    "approval_candidate", ["evals/tasks/alpha/instruction.md"], indirect=True
+)
+async def test_concurrent_approvals_replay_after_both_detached_preflights(
+    client, isolated_engine, api_app, approval_candidate, monkeypatch
+):
+    """Concurrent HTTP approvals return one applied draft and one approved event."""
+    _, row, task_id, principal, proposal_id = approval_candidate
+    session_id = UUID(row["session_id"])
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as db:
+        draft = await create_or_resume_draft(
+            db, api_app.state.services.storage, principal, task_id
+        )
+        draft_id = draft.draft_id
+        before = await db.scalar(
+            sa.select(sa.func.count())
+            .select_from(DraftRevision)
+            .where(DraftRevision.draft_id == draft_id)
+        )
+        await db.commit()
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    both_prepared, release = asyncio.Event(), asyncio.Event()
+    prepared_sessions = []
+    original_prepare = approval.prepare_approval_inputs
+
+    async def prepared(db, *args, **kwargs):
+        """Hold both real completed preflights before either final row lock."""
+        inputs = await original_prepare(db, *args, **kwargs)
+        assert not db.in_transaction()
+        prepared_sessions.append(db)
+        if len(prepared_sessions) == 2:
+            both_prepared.set()
+        await release.wait()
+        return inputs
+
+    monkeypatch.setattr(approval, "prepare_approval_inputs", prepared)
+    path = f"/task-qa/sessions/{session_id}/proposals/{proposal_id}/approve"
+    pending = [
+        asyncio.create_task(client.post(path, headers=as_user(principal.user_id)))
+        for _ in range(2)
+    ]
+    try:
+        await asyncio.wait_for(both_prepared.wait(), timeout=5)
+        assert prepared_sessions[0] is not prepared_sessions[1]
+        async with factory() as db:
+            proposal = await db.get_one(TaskQaProposal, proposal_id)
+            assert proposal.status == "proposed"
+            assert not await db.scalar(
+                sa.select(TaskQaEvent.sequence).where(
+                    TaskQaEvent.session_id == session_id,
+                    TaskQaEvent.kind == "approved",
+                )
+            )
+        release.set()
+        responses = await asyncio.wait_for(asyncio.gather(*pending), timeout=10)
+    finally:
+        release.set()
+        for request in pending:
+            if not request.done():
+                request.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+    assert [response.status_code for response in responses] == [200, 200], [
+        response.text for response in responses
+    ]
+    assert responses[0].json() == responses[1].json()
+    assert responses[0].json()["status"] == "approved"
+    async with factory() as db:
+        proposal = await db.get_one(TaskQaProposal, proposal_id)
+        assert proposal.status == "approved"
+        assert (
+            await db.scalar(
+                sa.select(sa.func.count())
+                .select_from(DraftRevision)
+                .where(DraftRevision.draft_id == draft_id)
+            )
+            == before + 1
+        )
+        assert (
+            await db.scalar(
+                sa.select(sa.func.count())
+                .select_from(TaskQaEvent)
+                .where(
+                    TaskQaEvent.session_id == session_id,
+                    TaskQaEvent.kind == "approved",
+                )
+            )
+            == 1
+        )
+        saved = await read_draft_file(
+            db, api_app.state.services.storage, principal, draft_id, "instruction.md"
+        )
+        assert saved.content == proposal.changes[0]["content"]
 
 
 @pytest.mark.parametrize(
@@ -651,7 +756,8 @@ async def test_approval_rename_and_finishing_import_share_source_first_lock_orde
 
     async def admission(db, benchmark_id):
         """Observe the final locked phase, beyond detached discovery."""
-        admitting.set()
+        if moving is not None:
+            admitting.set()
         await original_import_lock(db, benchmark_id)
 
     def source_query_started(connection, cursor, statement, parameters, context, many):

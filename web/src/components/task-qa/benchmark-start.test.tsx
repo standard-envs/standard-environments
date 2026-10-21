@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { mount, setupTaskQaTest } from "./test-setup";
 import * as qa from "@/data/task-qa-client";
 import * as leaderboard from "@/data/custom-benchmark-leaderboard";
@@ -9,12 +9,22 @@ let row: qa.QaSession;
 
 setupTaskQaTest(() => row, (value) => { row = value; });
 
+/** Build a saved-group summary with the fields returned by the catalog API. */
+function savedGroup(id: string) {
+  return { group_id: id, name: `${id} group`, legacy: false, unavailable: false,
+    task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {},
+    task_versions: "combine" as const, harnesses: "combine" as const, harness_version_mode: "combine" as const };
+}
+
+beforeEach(() => vi.mocked(leaderboard.fetchLeaderboardGroupsSummary).mockResolvedValue({ archived: false, groups: [savedGroup("comparison")] }));
+
 /** New benchmark chats inherit the shared active group's exact evidence instead of every run. */
-it("starts benchmark conversations from the active group without an Analyze handoff", async () => {
-  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
+it.each([true, false])("starts benchmark conversations from the active group without an Analyze handoff (saved group: %s)", async (saved) => {
+  if (saved) localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
+  vi.mocked(leaderboard.fetchLeaderboardGroupsSummary).mockResolvedValue({ archived: false, groups: [savedGroup("active"), savedGroup("other")] });
   const inventory = { groups: [
-    { id: "active", name: "Current group", unavailable: false, choices: [0] },
     { id: "other", name: "Other group", unavailable: false, choices: [1] },
+    { id: "active", name: "Current group", unavailable: false, choices: [0] },
   ], executions: ["active", "other"].map((id) => ({ run_id: `${id}-run`, job_id: `${id}-job`, task_id: `${id}-task`,
     task_name: `${id} task`, trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-19" })) };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
@@ -34,6 +44,50 @@ it("starts benchmark conversations from the active group without an Analyze hand
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
     context: expect.objectContaining({ group_ids: ["active-run"], task_ids: ["active-task"], selected_jobs: { "active-run": ["active-job"] },
       trial_ids: ["active-trial"], evidence_filter: expect.objectContaining({ comparison_id: "active" }) }),
+  })));
+});
+
+/** Run evidence supplies task scope even when the benchmark-member fallback cannot load. */
+it.each(["pending", "failed", "changed", "removed", "refresh failed"])("rechecks run evidence before starting without benchmark members (%s)", async (state) => {
+  let inventory = { groups: [
+    { id: "comparison", name: "Available group", unavailable: false, choices: [0] },
+  ], executions: [{ run_id: "run", job_id: "job", trial_id: "trial", task_id: "run-task",
+    task_name: "Run task", model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-19" }] };
+  let refreshFailed = false;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-choices")) {
+      if (refreshFailed) throw new Error("Evidence refresh failed");
+      return inventory;
+    }
+    if (path === "/sessions" && method === "POST") {
+      row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark", [], { availableTasksPending: state === "pending", availableTasksError: state !== "pending" ? "Member read failed" : undefined });
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const start = screen.getByRole("button", { name: "Start conversation" });
+  await waitFor(() => expect(start).toBeEnabled());
+  if (state === "changed") inventory = { ...inventory, executions: inventory.executions.map((execution) => ({ ...execution, trial_id: "fresh-trial" })) };
+  if (state === "removed") inventory = { groups: [{ ...inventory.groups[0], choices: [] }], executions: [] };
+  if (state === "refresh failed") refreshFailed = true;
+  await user.click(start);
+  if (state === "refresh failed") {
+    expect(await screen.findByRole("alert")).toHaveTextContent("Evidence refresh failed");
+    expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+    return;
+  }
+  if (state === "removed") {
+    await waitFor(() => expect(start).toBeDisabled());
+    expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+    return;
+  }
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ task_ids: ["run-task"], group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: [state === "changed" ? "fresh-trial" : "trial"] }),
   })));
 });
 

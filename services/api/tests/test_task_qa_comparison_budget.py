@@ -1,49 +1,27 @@
-"""Comparison discovery and follow-up reads share one immutable manifest cache."""
+"""Comparison working sets release full task inputs after deriving frozen metadata."""
 
-from collections import Counter
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 import pytest
-import sqlalchemy as sa
 from prompt_workspace_helpers import _linked, _listing, _put
 from test_plugin_runs_api import ADMIN
-from test_prompt_discovery import _task_configs
 from test_prompt_workspaces_api import _view
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_sources import read_selected
 
-from ge_api import prompt_listing_limits as limits
-from ge_api.db.tables import DraftRevision, Task, TaskDraft
-from ge_api.db.tables.task_qa import TaskQaProposal
 from ge_api.services.authoring import create_or_resume_draft, write_draft_file
-from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 
 
-@pytest.mark.parametrize(
-    ("lane", "exceeds_budget", "edit_other_tasks"),
-    [
-        ("repository", False, True),
-        ("repository", True, True),
-        ("collection", False, True),
-        ("collection", True, True),
-        ("collection", False, False),
-    ],
-)
-async def test_comparison_reuses_discovery_and_bounds_new_revision_reads(
-    client,
-    session,
-    bundle_storage,
-    qa,
-    repo,
-    monkeypatch,
-    lane,
-    exceeds_budget,
-    edit_other_tasks,
+@pytest.mark.parametrize("lane", ["repository", "collection"])
+@pytest.mark.parametrize("edit_other_tasks", [False, True])
+async def test_comparison_releases_full_inputs_between_tasks(
+    client, session, bundle_storage, qa, repo, monkeypatch, lane, edit_other_tasks
 ):
-    """Cache repeated reads and charge fresh revisions to the original allowance."""
+    """Freeze all selected arms while releasing each task's manifest/config inputs."""
     benchmark, _ = await _linked(client, repo)
     listing = await _listing(client, benchmark, ADMIN)
     assert listing.status_code == 200, listing.text
@@ -118,85 +96,48 @@ async def test_comparison_reuses_discovery_and_bounds_new_revision_reads(
                 expected_revision=draft.current_revision_id,
             )
     await session.commit()
-    task_ids = [UUID(task["task_id"]) for task in tasks]
-    base_digests = list(
-        await session.scalars(
-            sa.select(Task.archive_digest).where(Task.task_id.in_(task_ids))
-        )
-    )
-    revisions = list(
-        await session.execute(
-            sa.select(TaskDraft.draft_id, DraftRevision.manifest_digest)
-            .join(
-                DraftRevision,
-                DraftRevision.revision_id == TaskDraft.current_revision_id,
-            )
-            .where(TaskDraft.base_task_id.in_(task_ids))
-        )
-    )
-    manifests = set(base_digests) | {digest for _, digest in revisions}
-    configs = await _task_configs(bundle_storage, base_digests)
-    original = bundle_storage.get_prefix
-    manifest_sizes = {
-        key: len(await original(key, 16 * 1024 * 1024 + 1)) for key in manifests
-    }
-    allowance = sum(manifest_sizes.values()) + sum(configs.values()) + 1
-    if exceeds_budget and lane == "collection":
-        allowance -= 2
-    monkeypatch.setattr(limits, "MAX_MANIFEST_READ_BYTES", allowance)
-    reads = []
+    from ge_api.services import task_qa_comparisons as comparisons
+    from ge_api.services.task_tree import ManifestReadBudget
+    from ge_core.layer_manifest import LayerEntry
 
-    async def observe(key, max_bytes):
-        """Record only manifests and configurations, including their probe bytes."""
-        raw = await original(key, max_bytes)
-        if key in manifests or key in configs:
-            reads.append((key, len(raw)))
-        return raw
+    class TrackedEntry(LayerEntry):
+        """Observe one actual returned manifest entry until callers release it."""
 
-    async def prepare(*args, **kwargs):
-        """Move one real draft pointer after immutable discovery has completed."""
-        inputs = await prepare_prompt_inputs(*args, **kwargs)
-        if exceeds_budget and lane == "repository":
-            preflight_reads = list(reads)
-            db = args[0]
-            draft = await create_or_resume_draft(
-                db, bundle_storage, principal, task_ids[-1]
-            )
-            saved = await write_draft_file(
-                db,
-                bundle_storage,
-                principal,
-                draft.draft_id,
-                "instruction.md",
-                "Concurrent prompt revision.\n",
-                expected_revision=draft.current_revision_id,
-            )
-            revision = await db.get_one(DraftRevision, saved.current_revision_id)
-            manifests.add(revision.manifest_digest)
-            await db.commit()
-            # Exclude the concurrent writer, preserving measured comparison reads.
-            reads[:] = preflight_reads
-        return inputs
+    live = WeakValueDictionary()
+    peak_live = 0
+    budget = ManifestReadBudget()
+    peak_manifests = 0
+    original = budget.read
 
-    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
-    monkeypatch.setattr(
-        "ge_api.services.task_qa_prompt_reads.prepare_prompt_inputs", prepare
-    )
+    async def observe(storage, digests):
+        """Measure only the comparison working set after each real manifest read."""
+        nonlocal peak_manifests, peak_live
+        result = await original(storage, digests)
+        for digest, entries in result.items():
+            if not isinstance(entries[0], TrackedEntry):
+                first = entries[0]
+                observed = TrackedEntry(
+                    first.path, first.digest, first.size, first.directory, first.mode
+                )
+                live[id(observed)] = observed
+                budget.manifests[digest] = result[digest] = (observed, *entries[1:])
+        peak_live = max(peak_live, len(live))
+        peak_manifests = max(peak_manifests, len(budget.manifests))
+        return result
+
+    monkeypatch.setattr(budget, "read", observe)
+    monkeypatch.setattr(comparisons, "ManifestReadBudget", lambda: budget)
     response = await client.post(route + "/experiment", headers=as_user(ADMIN))
-    assert response.status_code == (409 if exceeds_budget else 200), response.text
-    counts = Counter(key for key, _ in reads)
-    assert all(count == 1 for count in counts.values()), counts
-    assert sum(size for _, size in reads) <= allowance
-    if exceeds_budget:
-        assert "capacity" in response.json()["detail"]
-        proposal = await session.get_one(
-            TaskQaProposal, proposal_id, populate_existing=True
-        )
-        assert proposal.experiment == {}
-    else:
-        assert set(response.json()["task_drafts"]) == {
-            str(task_id) for task_id in task_ids
-        }
-        assert len(response.json()["prompt_diffs"]) == (
-            len(tasks) if edit_other_tasks else 1
-        )
+    assert response.status_code == 200, response.text
+    expected_drafts = tasks if lane == "collection" or edit_other_tasks else tasks[:1]
+    assert set(response.json()["task_drafts"]) == {
+        task["task_id"] for task in expected_drafts
+    }
+    assert set(response.json()["task_ids"]) == {task["task_id"] for task in tasks}
+    assert len(response.json()["prompt_diffs"]) == (
+        len(tasks) if edit_other_tasks else 1
+    )
+    assert peak_manifests <= 2
+    assert peak_live <= 2
+    assert not live
+    assert budget.manifests == {} and budget.files == {}

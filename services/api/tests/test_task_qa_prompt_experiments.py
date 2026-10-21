@@ -27,7 +27,12 @@ UNDECLARED = "steps/unused/instruction.md"
 
 def _declare_step(root):
     """Retain an unused root and stray step beside the one executable step."""
+    root.mkdir(parents=True, exist_ok=True)
     config = root / "task.toml"
+    if not config.exists():
+        config.write_text(
+            '[metadata]\nname = "widget"\n[environment]\nbuild_timeout_sec = 10\n'
+        )
     config.write_text(config.read_text() + '\n[[steps]]\nname = "review"\n')
     for path in (DECLARED, UNDECLARED):
         instruction = root / path
@@ -114,7 +119,12 @@ async def test_experiment_freezes_only_declared_instruction_edits(
         response.text
     )
     if unrelated is not None:
-        assert "prompt-only draft" in response.json()["detail"]
+        expected = (
+            "Remove unrelated skill or unlisted edits before this prompt comparison"
+            if lane == "repository"
+            else "This draft also changes code or grading; use a prompt-only draft"
+        )
+        assert response.json()["detail"] == expected
         proposal = await session.get_one(
             TaskQaProposal, proposal_id, populate_existing=True
         )

@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
-import { fetchPromptFile, fetchPromptListing, fetchPromptTree } from "./prompt-workspaces-client";
+import { fetchPromptFile, fetchPromptListing, fetchPromptTree, type PromptRecoveryVersion } from "./prompt-workspaces-client";
 
 /** Query keys for a benchmark's prompt workspace, under the benchmark's own key. */
 export const promptWorkspaceKeys = {
@@ -28,10 +28,11 @@ export function usePromptListing(devUserId: string, benchmarkId: string) {
 }
 
 /** One file's text as the workspace has it. */
-export function usePromptFile(devUserId: string, benchmarkId: string, path: string) {
+export function usePromptFile(devUserId: string, benchmarkId: string, path: string, recovery?: PromptRecoveryVersion) {
+  const key = promptWorkspaceKeys.file(devUserId, benchmarkId, path);
   return useQuery({
-    queryKey: promptWorkspaceKeys.file(devUserId, benchmarkId, path),
-    queryFn: ({ signal }) => fetchPromptFile(benchmarkId, path, signal),
+    queryKey: recovery ? [...key, "recovery", recovery.draftId, recovery.revisionId] : key,
+    queryFn: ({ signal }) => fetchPromptFile(benchmarkId, path, signal, recovery),
     // A save from another tab shows on return, so an unsaved draft is warned before Save.
     refetchOnWindowFocus: true,
   });

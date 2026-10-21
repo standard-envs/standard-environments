@@ -223,12 +223,9 @@ export function Refinement({
 
   /** Reuse the revision's file scope and feedback for the next explicit proposal. */
   async function revise(revision: Revision) {
-    let available = targets.data;
-    if (!available) {
-      const loaded = await targets.refetch();
-      if (loaded.error) throw loaded.error;
-      available = loaded.data;
-    }
+    const loaded = await targets.refetch();
+    if (loaded.error) throw loaded.error;
+    const available = loaded.data;
     const selected = available?.find((item) => targetMatchesRevision(item, revision));
     if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
       setTargetKey(selected.key);
@@ -448,7 +445,11 @@ export function Refinement({
               {error || historyError?.message}
             </p>
           ) : null}
-          <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
+          <details open={historyOpen} onToggle={(event) => {
+            const opening = event.currentTarget.open;
+            setHistoryOpen(opening);
+            if (opening && !historyOpen && !separateHistory) void currentRevisions.refetch();
+          }}>
           <summary className="cursor-pointer font-semibold">Refinement history · newest first</summary>
           <div className="space-y-3 py-3">
           <div className="flex flex-wrap items-center gap-2">

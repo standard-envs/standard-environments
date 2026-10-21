@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-stack-01-view-doc"
+  at: "2026-10-21T03:18:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the save callback and searched the UI architecture note for saved-view references; the full architecture note was not re-read."
+  details: "Added one JSDoc sentence describing the existing serial queued-view save behavior. No executable code changed."

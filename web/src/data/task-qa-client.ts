@@ -51,6 +51,7 @@ export interface QaTurn {
   error?: string | null;
   status: string;
   context_revision: number;
+  context?: QaContext & { intent?: "question" | "refine" };
   usage: Record<string, unknown>;
   evidence: Record<string, unknown>[];
   feedback: "positive" | "negative" | null;

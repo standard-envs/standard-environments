@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1133-round3"
+  at: "2026-10-21T13:23:19Z"
+  kind: reread
+  status: pass
+  method: "Read owning Task QA prompt-change and approval contract plus workspace-specific application paragraph against route post-lock replay, real concurrent HTTP requests on distinct DB sessions held after detached preflight, committed draft revision/event counts and current bytes. Verified workspace cross-reference anchor and retained CAS/atomic-write invariants. Other sections were not re-read."
+  details: "Add synchronized concurrent approval replay coverage and replace duplicated detached-preparation prose with a link to its owning Task QA note; production behavior remains unchanged."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/pr1133-round3"
+  at: "2026-10-21T13:23:19Z"
+  kind: reread
+  status: pass
+  method: "Read owning Task QA prompt-change and approval contract plus workspace-specific application paragraph against route post-lock replay, real concurrent HTTP requests on distinct DB sessions held after detached preflight, committed draft revision/event counts and current bytes. Verified workspace cross-reference anchor and retained CAS/atomic-write invariants. Other sections were not re-read."
+  details: "Add synchronized concurrent approval replay coverage and replace duplicated detached-preparation prose with a link to its owning Task QA note; production behavior remains unchanged."

@@ -66,7 +66,9 @@ async def prepare_prompt_inputs(
                 remote = [
                     (item["path"], files[item["path"]].sha)
                     for item in discovery.files
-                    if item["kind"] == "skill" and item["path"] in paths
+                    if item["kind"] == "skill"
+                    and item["path"] in paths
+                    and item["path"] not in discovery.edited_paths
                 ]
         finally:
             await db.rollback()

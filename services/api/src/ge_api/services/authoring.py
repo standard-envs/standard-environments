@@ -10,12 +10,11 @@ from __future__ import annotations
 import asyncio
 import re
 import tomllib
-from collections.abc import Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import Literal, Protocol, cast
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -110,16 +109,6 @@ _STORAGE_CAPABILITIES = (
     "put_dir_layered",
     "materialise_dir",
 )
-
-
-class ManifestReader(Protocol):
-    """Authoring reads verified manifests without owning a read-budget policy."""
-
-    async def read(
-        self, storage: ObjectStorage, digests: Sequence[str]
-    ) -> dict[str, tuple[LayerEntry, ...]]:
-        """Read verified entries for each immutable digest."""
-        ...
 
 
 class AuthoringError(Exception):
@@ -624,8 +613,6 @@ async def create_or_resume_draft(
     storage: ObjectStorage,
     principal: Principal,
     base_task_id: UUID,
-    *,
-    budget: ManifestReader | None = None,
 ) -> AuthoringDraft:
     """Create or resume an editable task draft under identity and grant locks."""
     storage = _require_layered_storage(storage)
@@ -656,10 +643,7 @@ async def create_or_resume_draft(
         )
 
     # The stored manifest is the draft's first revision: nothing is re-stored.
-    if (
-        await _stored_harbor_digest(storage, task.archive_digest, budget=budget)
-        != task.digest
-    ):
+    if await _stored_harbor_digest(storage, task.archive_digest) != task.digest:
         raise AuthoringValidationError(
             "stored task bundle does not match its Harbor digest"
         )
@@ -820,26 +804,8 @@ async def _store_scaffold(
     return stored, harbor_content_digest(tree.root)
 
 
-async def _stored_harbor_digest(
-    storage: ObjectStorage,
-    archive_digest: str,
-    *,
-    budget: ManifestReader | None = None,
-) -> str:
+async def _stored_harbor_digest(storage: ObjectStorage, archive_digest: str) -> str:
     """A stored bundle's Harbor digest from its manifest, reading `DIGEST_FILES`."""
-    if budget is not None:
-        entries = (await budget.read(storage, [archive_digest]))[archive_digest]
-        files = {
-            entry.path: await _read_entry(storage, entries, entry.path)
-            for entry in entries
-            if not entry.directory
-            and any(
-                PurePosixPath(entry.path).full_match(pattern)
-                for pattern in DIGEST_FILES
-            )
-        }
-        tree = ManifestTree(entries, files)
-        return harbor_content_digest_from_entries(tree.root, entries)
     try:
         async with open_bundle(storage, archive_digest, DIGEST_FILES) as opened:
             return harbor_content_digest_from_entries(opened.root, opened.entries)
@@ -1199,22 +1165,12 @@ async def read_draft_file(
     principal: Principal,
     draft_id: UUID,
     raw_path: str,
-    *,
-    budget: ManifestReader | None = None,
 ) -> AuthoringFile:
-    """Read the authorized current draft, reusing verified manifests when supplied."""
     storage = _require_layered_storage(storage)
     path = _canonical_path(raw_path)
     draft = await _draft_row(session, principal, draft_id)
     revision = await _current_revision(session, draft)
-    entries = (
-        (await budget.read(storage, [revision.manifest_digest]))[
-            revision.manifest_digest
-        ]
-        if budget is not None
-        else await _manifest_entries(storage, revision)
-    )
-    data = await _read_entry(storage, entries, path)
+    data = await _read_entry(storage, await _manifest_entries(storage, revision), path)
     try:
         content = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -1784,14 +1740,27 @@ async def delete_draft_file(
     raw_path: str,
     *,
     expected_revision: UUID,
+    allow_missing_base_root: bool = False,
 ) -> AuthoringDraft:
+    """Delete editable files, preserving roots required by a task's base."""
     storage = _require_layered_storage(storage)
     path = _editable_path(raw_path)
-    if path in {"instruction.md", "task.toml"}:
+    if path == "task.toml" or (
+        path == "instruction.md" and not allow_missing_base_root
+    ):
         raise AuthoringValidationError(f"draft file {path} is required")
     draft, current = await _locked_revision(
         session, principal, draft_id, expected_revision
     )
+    if path == "instruction.md":
+        base_digest = await session.scalar(
+            sa.select(Task.archive_digest).where(Task.task_id == draft.base_task_id)
+        )
+        if base_digest is None or any(
+            entry.path == path
+            for entry in await manifest_entries_at(storage, base_digest)
+        ):
+            raise AuthoringValidationError(f"draft file {path} is required")
     await _require_editable_revision(session, current.revision_id)
     entries = await _manifest_entries(storage, current)
     await _reject_ignored(storage, entries, path)

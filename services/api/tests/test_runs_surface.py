@@ -1147,6 +1147,10 @@ async def test_batch_lists_one_graded_run_page_per_task(
             "has_more": False,
             "limit": 20,
             "offset": 0,
+            "configurations": [],
+            "grade_counts": {},
+            "scores_updating": False,
+            "scores_stale": False,
         }
     ]
 

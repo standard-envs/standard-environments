@@ -1,6 +1,6 @@
 "use client";
 
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { qaRequest, qaContextRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
@@ -79,8 +79,16 @@ export function TaskQaWorkspace({
   const [precreate, setPrecreate] = useState<{ context: QaContext; choices: EvidenceChoices; initialTaskIds: string[] } | null>(null);
   const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
+  const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
+  const benchmarkEvidence = useQuery({
+    queryKey: ["task-qa-start-evidence", identity.userId, benchmarkId, navigation.groupId],
+    enabled: open && membersUnavailable,
+    retry: false,
+    queryFn: () => benchmarkEvidenceContext(emptyContext, benchmarkId!, navigation.groupId),
+  });
   const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
-  const tasksUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
+  // Bounded run evidence supplies its own task IDs; oversized narrowing retains the benchmark task scope.
+  const tasksUnavailable = membersUnavailable && (!benchmarkEvidence.data?.context.group_ids.length || Boolean(benchmarkEvidence.data.choices));
   const selectedRuns = precreate?.context.group_ids.length ?? 0;
   const selectedIdentities = precreate ? executionIdentityCount(precreate.context) : 0;
   const runLimit = precreate?.choices.max_selected_runs ?? MAX_SELECTED_RUNS;
@@ -136,12 +144,15 @@ export function TaskQaWorkspace({
       let context = precreate?.context ?? (analyze.selected ? analyze.data! : { ...emptyContext,
         task_ids: taskIds.length || !benchmarkId ? taskIds : availableTasks.map((task) => task.id) });
       if (benchmarkId && !analyze.selected && !precreate) {
-        const selected = await benchmarkEvidenceContext(context, benchmarkId, navigation.groupId);
+        const result = await benchmarkEvidence.refetch();
+        if (result.error) throw result.error;
+        const selected = result.data!;
+        if (membersUnavailable && (!selected.context.group_ids.length || selected.choices)) return;
         if (selected.choices) {
-          setPrecreate({ context: selected.context, choices: selected.choices, initialTaskIds: selected.context.task_ids });
+          setPrecreate({ context: { ...selected.context, task_ids: context.task_ids, editable_paths: context.editable_paths }, choices: selected.choices, initialTaskIds: context.task_ids });
           return;
         }
-        context = selected.context;
+        if (selected.context.group_ids.length) context = selected.context;
         if (!context.task_ids.length && !context.group_ids.length) {
           notice = "No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.";
         }

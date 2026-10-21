@@ -26,6 +26,7 @@ from ge_api.deps import (
     UploadSlot,
 )
 from ge_api.plugin_inputs import run_reads
+from ge_api.prompt_listing_limits import LISTING_ADMISSION_RESPONSES
 from ge_api.refinement_schemas import (
     RefinementCreate,
     RefinementDecision,
@@ -52,13 +53,16 @@ from ge_api.services.task_qa import (
     session_for,
     validate_execution_capacity,
 )
-from ge_api.services.task_qa_prompt_types import PromptInputs
+from ge_api.services.task_qa_prompt_types import (
+    PromptCall,
+    PromptInputs,
+    parse_prompt_call,
+)
 from ge_api.services.task_qa_tools import QaTools
 from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaAnalyzeSelection,
     QaEvidenceChoices,
-    QaPropose,
     QaRuntimeEvent,
     QaToolCall,
 )
@@ -161,7 +165,9 @@ async def runtime_event(
     return {"accepted": True}
 
 
-@router.post("/runtime/{session_id}/{generation}/tools")
+@router.post(
+    "/runtime/{session_id}/{generation}/tools", responses=LISTING_ADMISSION_RESPONSES
+)
 async def runtime_tool(
     session_id: UUID,
     generation: int,
@@ -186,13 +192,15 @@ async def runtime_tool(
     assert turn is not None
     inputs = None
     state = None
+    parsed = None
     if prompt_call:
         from ge_api.services import prompt_workspaces as workspace
         from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
 
         state = _runtime_prompt_state(row, turn)
         await authorize_context(db, principal, row.benchmark_id, turn.context)
-        paths = await _runtime_prompt_paths(db, body)
+        parsed = parse_prompt_call(body.name, body.arguments)
+        paths = await _runtime_prompt_paths(db, body.turn_id, parsed)
         source_identity = (
             await workspace.read_prompt_source_identity(db, row.benchmark_id)
             if row.benchmark_id is not None
@@ -228,7 +236,7 @@ async def runtime_tool(
         if body.name in PROMPT_TOOLS:
             from ge_api.services.task_qa_proposals import prompt_tool
 
-            assert inputs is not None
+            assert inputs is not None and parsed is not None
             result = await prompt_tool(
                 db,
                 services.storage,
@@ -236,8 +244,7 @@ async def runtime_tool(
                 github,
                 row,
                 turn,
-                body.name,
-                body.arguments,
+                parsed,
                 inputs,
             )
         else:
@@ -276,27 +283,20 @@ async def runtime_tool(
     return result
 
 
-async def _runtime_prompt_paths(db: AsyncSession, body: QaToolCall) -> set[str]:
+async def _runtime_prompt_paths(
+    db: AsyncSession, turn_id: UUID, call: PromptCall
+) -> set[str]:
     """Skip known request bases; prompt_tool rechecks payload and access."""
-    try:
-        if body.name == "read_prompt":
-            return {body.arguments["path"]}
-        if body.name == "prepare_proposal":
-            request = QaPropose.model_validate(body.arguments)
-            existing = await db.scalar(
-                sa.select(TaskQaProposal.proposal_id).where(
-                    TaskQaProposal.turn_id == body.turn_id,
-                    TaskQaProposal.request_id == request.request_id,
-                )
+    if call.proposal is not None:
+        existing = await db.scalar(
+            sa.select(TaskQaProposal.proposal_id).where(
+                TaskQaProposal.turn_id == turn_id,
+                TaskQaProposal.request_id == call.proposal.request_id,
             )
-            return (
-                set()
-                if existing is not None
-                else {change.path for change in request.changes}
-            )
-        return set()
-    except (KeyError, ValueError, TypeError) as exc:
-        raise HTTPException(422, "Invalid evidence tool arguments") from exc
+        )
+        if existing is not None:
+            return set()
+    return call.paths
 
 
 async def _revalidate_runtime_prompt_source(
@@ -315,7 +315,7 @@ async def _revalidate_runtime_prompt_source(
     await workspace.lock_source(db, row.benchmark_id)
     await workspace.lock_source_import(db, row.benchmark_id)
     base = await workspace.load_base(db, principal, row.benchmark_id, refresh=True)
-    await workspace.open_repo(db, base, github, prepared=inputs.prepared)
+    await workspace.open_repo(db, base, github, principal, prepared=inputs.prepared)
     if (
         await workspace.read_prompt_source_identity(db, row.benchmark_id)
         != inputs.discovery.source
@@ -489,7 +489,9 @@ async def read_cited_source(
 
 # Refinement routes share conversation authorization; orchestration lives in services.
 # CLAUDE.md's size guideline concerns PRs; splitting adds no contract boundary.
-@router.get("/sessions/{session_id}/refinement-targets")
+@router.get(
+    "/sessions/{session_id}/refinement-targets", responses=LISTING_ADMISSION_RESPONSES
+)
 async def refinement_targets(
     session_id: UUID,
     principal: CurrentUser,
@@ -653,7 +655,9 @@ async def refresh_refinements(
     return records
 
 
-@router.post("/sessions/{session_id}/refinements")
+@router.post(
+    "/sessions/{session_id}/refinements", responses=LISTING_ADMISSION_RESPONSES
+)
 async def prepare_refinement(
     session_id: UUID,
     body: RefinementCreate,
@@ -752,7 +756,10 @@ async def refinement_experiment(
     return {"proposal_id": str(proposal.proposal_id), "spec": proposal.experiment}
 
 
-@router.post("/sessions/{session_id}/refinements/{refinement_id}/decision")
+@router.post(
+    "/sessions/{session_id}/refinements/{refinement_id}/decision",
+    responses=LISTING_ADMISSION_RESPONSES,
+)
 async def refinement_decision(
     session_id: UUID,
     refinement_id: UUID,

@@ -6,6 +6,9 @@ import type { Run } from "@/data/runs-client";
 import * as api from "@/data/runs-client";
 import { TaskRunExpansion } from "./task-graded-runs";
 
+/** A batch page as the server sends it when it has no totals to report. */
+const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
+
 /** A persisted completed run with optional overrides. */
 function run(overrides: Partial<Run> = {}): Run {
   return {
@@ -50,7 +53,7 @@ function setup(props: Partial<ComponentProps<typeof TaskRunExpansion>> = {}) {
 /** Return identifiable rows in a production-shaped page. */
 function page(offset: number, count: number, total: number) {
   return { items: Array.from({ length: count }, (_, index) => run({ jobId: `run-${offset + index}`, trialIds: [`trial-${offset + index}`] })),
-    offset, limit: 20, hasMore: offset + count < total };
+    offset, limit: 20, ...NO_RUN_TOTALS, hasMore: offset + count < total };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -58,7 +61,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("keeps all ten batch-started runs accessible without paging controls", async () => {
   const first = page(0, 5, 10);
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 5, 10)]]));
-  setup({ batchResult: { page: { ...first, limit: 5, hasMore: true }, unavailable: false, error: null } });
+  setup({ batchResult: { page: { ...first, limit: 5, ...NO_RUN_TOTALS, hasMore: true }, unavailable: false, error: null } });
   const region = await screen.findByRole("region");
   expect(region).toHaveAttribute("tabindex", "0");
   Object.defineProperties(region, {
@@ -142,7 +145,7 @@ it("refreshes loaded pages without replacing the scroll viewport", async () => {
 });
 
 it("refreshes older batch-loaded rows even when the first page is unchanged", async () => {
-  const firstPage = { ...page(0, 5, 6), limit: 5, hasMore: true };
+  const firstPage = { ...page(0, 5, 6), limit: 5, ...NO_RUN_TOTALS, hasMore: true };
   const batch = { page: firstPage, unavailable: false, error: null, updatedAt: 1 };
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 1, 6)]]));
   const { client, rerender } = setup({ batchResult: batch });
@@ -202,7 +205,7 @@ it("fills short viewports without IntersectionObserver before waiting for scroll
     return this.querySelectorAll("tbody tr").length > 5 ? 800 : 400;
   });
   const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 20, 30)]]));
-  setup({ batchResult: { page: { ...page(0, 5, 30), limit: 5, hasMore: true }, unavailable: false, error: null } });
+  setup({ batchResult: { page: { ...page(0, 5, 30), limit: 5, ...NO_RUN_TOTALS, hasMore: true }, unavailable: false, error: null } });
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(26));
   expect(load).toHaveBeenCalledTimes(1);
   expect(load).toHaveBeenCalledWith(["task"], 20, expect.anything(), 5);
@@ -223,4 +226,13 @@ it("loads all older rounds serially from the trial disclosure", async () => {
   await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   expect(load).toHaveBeenLastCalledWith(["task"], 20, expect.anything(), 21);
   await waitFor(() => expect(screen.getAllByRole("link", { name: "View run" })).toHaveLength(40));
+});
+
+/** Totals the projector has not stored yet, or failed to, say so above the table. */
+it.each([
+  [{ scoresUpdating: true, scoresStale: false }, "Scores are still updating."],
+  [{ scoresUpdating: true, scoresStale: true }, "Scores may be stale: their last update failed."],
+])("labels totals that are not current: %o", async (state, label) => {
+  setup({ batchResult: { page: { ...page(0, 1, 1), ...state }, unavailable: false, error: null } });
+  expect(await screen.findByText(label)).toHaveAttribute("role", "status");
 });

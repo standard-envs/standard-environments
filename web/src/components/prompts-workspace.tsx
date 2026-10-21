@@ -10,8 +10,6 @@ import {
   discardPromptFile,
   editInstructions,
   hasDeclaredRootInstruction,
-  PromptFileNotText,
-  savePromptFile,
   savePromptPicks,
   startPullRequest,
   type InstructionOutcome,
@@ -22,24 +20,19 @@ import {
 } from "@/data/prompt-workspaces-client";
 import {
   promptWorkspaceKeys,
-  usePromptFile,
   usePromptListing,
   usePromptTree,
 } from "@/data/prompt-workspaces-hooks";
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
+import { PromptEditor } from "./prompts-workspace-editor";
+import { PromptRebaseRecovery } from "./prompts-workspace-recovery";
+import { BUTTON, PANEL } from "./prompts-workspace-styles";
 import { usePromptViewReconciliation, useViewSaver, viewKey } from "./prompts-workspace-view-hooks";
 
-const PANEL = "border-b border-border-soft p-4 text-[13px]";
 const TASKS_PER_PAGE = 25;
 const INSTRUCTIONS_PER_PAGE = 20;
-
-const BUTTON =
-  "rounded border border-border-soft px-2 py-1 text-[12px] text-muted hover:bg-elev disabled:opacity-50";
-/** A card's one primary action while it can act: the accent fill. */
-const PRIMARY_BUTTON =
-  "rounded border border-accent bg-accent px-2 py-1 text-[12px] font-semibold text-accent-fg hover:opacity-90";
 
 interface PromptsWorkspaceProps {
   readonly benchmarkId: string;
@@ -66,9 +59,13 @@ function BenchmarkPromptsWorkspace({
   readOnly = false,
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
+  const conflict = listing.data?.rebaseConflict;
+  const [recoveryDirty, setRecoveryDirty] = useState(false);
+  const recovering = Boolean(conflict) || recoveryDirty;
   // The caller's ticks, kept in the database per benchmark, so they come back on any
   // browser or port. Seeded from the first listing on screen (cached or fresh).
   const [open, setOpen] = useState<readonly string[]>([]);
+  const [unlistedOpen, setUnlistedOpen] = useState<readonly string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
@@ -87,7 +84,7 @@ function BenchmarkPromptsWorkspace({
   const rebaseView = viewSaver.rebase;
   const currentKey = viewKey({ openPaths: open, selectedTaskIds: [...selected] });
   const { baseline, touch: touchView } = usePromptViewReconciliation({
-    listing,
+    listing: recovering ? { ...listing, data: undefined } : listing,
     currentKey,
     viewSaver,
     setOpen,
@@ -95,12 +92,12 @@ function BenchmarkPromptsWorkspace({
   });
   const lastSent = useRef<string | null>(null);
   useEffect(() => {
-    if (currentKey === baseline) rebaseView({ openPaths: open, selectedTaskIds: [...selected] });
-  }, [baseline, currentKey, open, rebaseView, selected]);
+    if (!recovering && currentKey === baseline) rebaseView({ openPaths: open, selectedTaskIds: [...selected] });
+  }, [baseline, recovering, currentKey, open, rebaseView, selected]);
   useEffect(
     /** Saves the ticks whenever they differ from what the server last had. */
     () => {
-      if (baseline === null) return;
+      if (recovering || baseline === null) return;
       const view: PromptView = { openPaths: open, selectedTaskIds: [...selected] };
       const key = viewKey(view);
       if (key === baseline && !viewSaver.saving) { lastSent.current = key; return; }
@@ -108,7 +105,7 @@ function BenchmarkPromptsWorkspace({
       lastSent.current = key;
       saveView(view);
     },
-    [baseline, open, saveView, selected, viewSaver.saving],
+    [baseline, recovering, open, saveView, selected, viewSaver.saving],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
@@ -123,7 +120,24 @@ function BenchmarkPromptsWorkspace({
   const bulkTaskIds = new Set(
     data.tasks.filter(hasDeclaredRootInstruction).map((task) => task.taskId),
   );
-  const editorPaths = [...new Set([...open, ...dirty])];
+  const unlistedPaths = new Set(data.unlisted.map((file) => file.path));
+  const recoverableInstructions = new Set(data.unlisted
+    .filter((file) => file.instructionRecovery === true).map((file) => file.path));
+  const writablePaths = new Set([
+    ...data.skills.flatMap((skill) => skill.files.map((file) => file.path)),
+    ...data.files.map((file) => file.path),
+    ...data.tasks.flatMap((task) => task.instructionPaths),
+    ...recoverableInstructions,
+  ]);
+  const editorPaths = [...new Set([...open, ...unlistedOpen.filter((path) => unlistedPaths.has(path)), ...dirty])];
+  /** Opens retained edits without persisting an executable prompt selection. */
+  const openUnlisted = (path: string) => setUnlistedOpen((paths) => paths.includes(path) ? paths : [...paths, path]);
+  /** Closes the single mounted editor while retaining any unsaved text. */
+  const closeEditor = (path: string) => {
+    if (dirty.has(path)) return;
+    if (unlistedOpen.includes(path)) setUnlistedOpen((paths) => paths.filter((value) => value !== path));
+    else toggleOpen(path);
+  };
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
@@ -150,6 +164,9 @@ function BenchmarkPromptsWorkspace({
     <div>
       <AnalysisRecommendations />
       {failed}
+      <PromptRebaseRecovery benchmarkId={benchmarkId} devUserId={devUserId}
+        conflict={conflict ?? null} readOnly={readOnly} repository={`${data.fullName} at ${data.commit.slice(0, 7)}`} onDirtyChange={setRecoveryDirty} />
+      {recovering ? null : (
       <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-muted")}>
         <span className="min-w-0 flex-1">
           {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}
@@ -171,7 +188,8 @@ function BenchmarkPromptsWorkspace({
           </>
         )}
       </div>
-      {picking && !readOnly ? (
+      )}
+      {picking && !readOnly && !recovering ? (
         <PromptPicker
           benchmarkId={benchmarkId}
           devUserId={devUserId}
@@ -179,8 +197,8 @@ function BenchmarkPromptsWorkspace({
           onClose={() => setPicking(false)}
         />
       ) : null}
-      <div className="grid gap-0 lg:grid-cols-[minmax(16rem,22rem)_1fr]">
-        <PromptTree
+      <div hidden={recovering} className={recovering ? "hidden" : "grid gap-0 lg:grid-cols-[minmax(16rem,22rem)_1fr]"}>
+        {!recovering ? <PromptTree
           listing={data}
           open={open}
           selected={selected}
@@ -188,7 +206,7 @@ function BenchmarkPromptsWorkspace({
           onToggleOpen={toggleOpen}
           onToggleSelected={toggleSelected}
           onSelectAll={selectAllTasks}
-        />
+        /> : null}
         <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
           {editorPaths.length === 0 ? (
             <p className="text-[13px] text-muted">
@@ -202,23 +220,26 @@ function BenchmarkPromptsWorkspace({
                 devUserId={devUserId}
                 path={path}
                 edited={isEdited(data, path)}
-                readOnly={readOnly}
-                onClose={() => toggleOpen(path)}
+                readOnly={readOnly || recovering}
+                recoveryUnavailable={!writablePaths.has(path)}
+                onClose={() => closeEditor(path)}
                 onDirtyChange={markDirty}
               />
             ))
           )}
         </div>
       </div>
-      {data.unlisted.length > 0 ? (
+      {!recovering && data.unlisted.length > 0 ? (
         <UnlistedEdits
           benchmarkId={benchmarkId}
           devUserId={devUserId}
           files={data.unlisted}
           readOnly={readOnly}
+          onOpen={openUnlisted}
+          openable={recoverableInstructions}
         />
       ) : null}
-      {readOnly ? null : (
+      {readOnly || recovering ? null : (
         <>
           <BulkInstructionBar
             benchmarkId={benchmarkId}
@@ -243,11 +264,11 @@ function BenchmarkPromptsWorkspace({
 
 /** Whether the workspace holds an edit of *path*. */
 function isEdited(listing: PromptListing, path: string): boolean {
-  const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files];
+  const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files, ...listing.unlisted];
   return (
     files.some((file) => file.path === path && file.edited) ||
     listing.tasks.some((task) =>
-      (task.path === path && task.edited) ||
+      (task.path === path && task.instructionPaths.includes(path) && task.edited) ||
       (task.instructionPaths.includes(path) && task.otherChanges.includes(path.slice(task.folder.length + 1))),
     )
   );
@@ -422,133 +443,6 @@ function FileRow({
   );
 }
 
-/** One file's editor: save, discard or close, warning when it changed underneath. */
-function PromptEditor({
-  benchmarkId,
-  devUserId,
-  path,
-  edited,
-  readOnly,
-  onClose,
-  onDirtyChange,
-}: {
-  readonly benchmarkId: string;
-  readonly devUserId: string;
-  readonly path: string;
-  readonly edited: boolean;
-  readonly readOnly: boolean;
-  readonly onClose: () => void;
-  /** Told whether this editor holds unsaved text, so the page can hold a GitHub push. */
-  readonly onDirtyChange: (path: string, dirty: boolean) => void;
-}) {
-  const queryClient = useQueryClient();
-  const file = usePromptFile(devUserId, benchmarkId, path);
-  const [draft, setDraft] = useState<string | null>(null);
-  // The text the draft started from, to tell when the file changed under it.
-  const [draftBase, setDraftBase] = useState<string | null>(null);
-  /** Refetches the listing and this file after a save or discard. */
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
-      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.file(devUserId, benchmarkId, path) }),
-    ]);
-  const save = useMutation({
-    mutationFn: (text: string) => savePromptFile(benchmarkId, path, text),
-    onSuccess: async () => {
-      await refresh();
-      setDraft(null);
-    },
-  });
-  const discard = useMutation({
-    mutationFn: () => discardPromptFile(benchmarkId, path),
-    onSuccess: async () => {
-      await refresh();
-      setDraft(null);
-    },
-  });
-  const dirty = draft !== null;
-  useEffect(() => {
-    onDirtyChange(path, dirty);
-    return () => onDirtyChange(path, false);
-  }, [dirty, onDirtyChange, path]);
-  const notText = file.error instanceof PromptFileNotText;
-  const text = draft ?? file.data ?? "";
-  const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
-  const busy = save.isPending || discard.isPending;
-  const error = file.error ?? save.error ?? discard.error;
-  const parts = path.split("/");
-  const fileName = parts.at(-1);
-  // The folder holding the file names its skill or task, which tells two SKILL.md apart.
-  const folderName = parts.at(-2) ?? "";
-  return (
-    <section aria-label={path} className="paper flex flex-col overflow-hidden rounded-xl border text-[13px]">
-      <header className="flex items-center gap-2 border-b border-border-soft px-4 py-2.5">
-        <span className="flex min-w-0 flex-1 items-baseline gap-2" title={path}>
-          <span className="shrink-0 font-semibold">{fileName}</span>
-          <span className="min-w-0 truncate text-[12px] text-faint">{folderName}</span>
-        </span>
-        {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
-        {readOnly || notText ? null : (
-          <>
-            <button
-              type="button"
-              className={draft !== null && !busy ? PRIMARY_BUTTON : BUTTON}
-              aria-label={`Save ${path}`}
-              disabled={draft === null || busy}
-              onClick={() => save.mutate(text)}
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              aria-label={`Discard ${path}`}
-              disabled={(!edited && draft === null) || busy}
-              onClick={() => (edited ? discard.mutate() : setDraft(null))}
-            >
-              Discard
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          className={BUTTON}
-          aria-label={`Close ${path}`}
-          disabled={dirty}
-          title={dirty ? "Save or discard first" : undefined}
-          onClick={onClose}
-        >
-          Close
-        </button>
-      </header>
-      {error ? (
-        <p role="alert" className="px-4 py-2 text-err">
-          {error.message}
-        </p>
-      ) : null}
-      {changedUnderDraft ? (
-        <p role="status" className="px-4 py-2 text-warn">
-          This file changed since you started editing; Discard to see it, or Save to
-          overwrite it.
-        </p>
-      ) : null}
-      {notText ? null : (
-        <textarea
-          aria-label={`Edit ${path}`}
-          className="min-h-64 resize-y bg-panel px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-          value={text}
-          readOnly={readOnly}
-          disabled={file.isPending || busy}
-          onChange={(event) => {
-            if (draft === null) setDraftBase(file.data ?? "");
-            setDraft(event.target.value);
-          }}
-        />
-      )}
-    </section>
-  );
-}
-
 /** Replaces one passage in every selected task's instruction at once. */
 function BulkInstructionBar({
   benchmarkId,
@@ -687,7 +581,7 @@ function RunEdits({
 }) {
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const included = listing.tasks.filter((task) => !excluded.has(task.taskId));
-  const drafted = included.filter((task) => task.draftId && task.revisionId);
+  const drafted = included.filter((task) => task.instructionEdited && task.draftId && task.revisionId);
   const skillsEdited = listing.skills.some((skill) => skill.files.some((file) => file.edited));
   const ready = included.length > 0 && (drafted.length > 0 || skillsEdited);
   // What the built arms ran from: an edit made after building makes them stale.
@@ -818,11 +712,15 @@ function UnlistedEdits({
   devUserId,
   files,
   readOnly,
+  onOpen,
+  openable,
 }: {
   readonly benchmarkId: string;
   readonly devUserId: string;
   readonly files: readonly PromptFile[];
   readonly readOnly: boolean;
+  readonly onOpen: (path: string) => void;
+  readonly openable: ReadonlySet<string>;
 }) {
   const queryClient = useQueryClient();
   const discard = useMutation({
@@ -848,6 +746,16 @@ function UnlistedEdits({
             <span className={file.changedUpstream ? "text-warn" : "text-faint"}>
               {file.changedUpstream ? "gone or changed in the repository" : "not picked"}
             </span>
+            {openable.has(file.path) ? (
+              <button
+                type="button"
+                className={BUTTON}
+                aria-label={`Open ${file.path}`}
+                onClick={() => onOpen(file.path)}
+              >
+                Open
+              </button>
+            ) : null}
             {readOnly ? null : (
               <button
                 type="button"

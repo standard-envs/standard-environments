@@ -8,12 +8,12 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import prompt_listing_limits
 from ge_api.db.tables import RepoBenchmark
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services import prompt_workspaces as workspace
+from ge_api.services.prompt_task_listing import project_instruction_paths
 from ge_api.services.task_qa_prompt_types import PromptDiscovery
-from ge_api.services.task_tree import ManifestReadBudget, read_visible_task_manifests
+from ge_api.services.task_tree import read_visible_task_manifest
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -43,7 +43,6 @@ async def discover_prompt_files(
     """Keep executable prompt files paired with their exact configured source."""
     benchmark_id = await repository_benchmark(db, row)
     items: list[dict[str, Any]] = []
-    budget = ManifestReadBudget(remaining=prompt_listing_limits.MAX_MANIFEST_READ_BYTES)
     if benchmark_id:
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
@@ -55,8 +54,11 @@ async def discover_prompt_files(
             github,
             prepared=prepared,
             admitted=admitted,
-            budget=budget,
         )
+        if listing.rebase_conflict is not None:
+            raise HTTPException(
+                409, "Recover retained prompt edits in Prompts before using Task QA"
+            )
         for skill in listing.skills:
             for file in skill.files:
                 if file.path.endswith(PROMPT_SUFFIXES) and not file.changed_upstream:
@@ -78,25 +80,34 @@ async def discover_prompt_files(
             items,
             source,
             skill_roots=tuple(skill.path for skill in listing.skills),
-            budget=budget,
+            edited_paths=frozenset(
+                file.path
+                for skill in listing.skills
+                for file in skill.files
+                if file.edited
+            ),
         )
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]
-    manifests = await read_visible_task_manifests(
-        db, storage, principal, [task_id for task_id, _ in tasks], budget=budget
-    )
+    # Complete selections retain compact rows while full inputs live for one task.
     for task_id, folder in tasks:
-        entries = manifests[task_id]
-        for path in await workspace.instruction_paths(storage, entries, budget=budget):
+        entries = await read_visible_task_manifest(db, storage, principal, task_id)
+        relative_paths = await workspace.instruction_paths(storage, entries)
+        del entries
+        for path, full_path in zip(
+            relative_paths,
+            project_instruction_paths(folder, relative_paths),
+            strict=True,
+        ):
             items.append(
                 {
-                    "path": f"{folder}/{path}",
+                    "path": full_path,
                     "task_id": str(task_id),
                     "relative_path": path,
                     "kind": "instruction",
                 }
             )
-    return PromptDiscovery(items, budget=budget)
+    return PromptDiscovery(items)
 
 
 async def prepare_prompt_sources(

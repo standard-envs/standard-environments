@@ -1133,6 +1133,39 @@ skipped family, so a reader switch waits until the queue has drained. A `--famil
 names no task is refused with exit 2 rather than reported clean. No page
 reads these tables yet; readers move to them in later layers, each after a clean check.
 
+The same pass writes `trial_metric_values` (2026-10-20, one row per trial and metric
+key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.
+Statement triggers on `trial_metric_projections` and `trial_criterion_results` join the
+sources above, so a trace projection or a criterion regrade landing after the projector
+ran re-queues its family. A trace counts only while its `source_revision` and
+`EXTRACTOR_VERSION` are current, as the snapshot read decides; a metric a trial did not
+record has no row, never a 0. `score-projection-check` compares these rows too, and
+prints `unknown_tool harness=… name=… trials=N` for every tool name in a stored trace that
+`TOOL_CLASSES` (`trace_tool_metrics.py`) has no row for. Such a tool counts as `other`;
+the listing is a data gap and does not change the exit code. The migration does not
+seed the queue: it runs before the deploy replaces the worker, so the old worker would
+drain the seed without writing values. Instead `projection_versions` records
+`PROJECTION_VERSION`, a hash of `score_projection.py`, `metric_registry.py` and
+`trace_tool_metrics.py`; when the control worker's projector starts with a different
+hash it re-queues every run family once (`requeue_on_new_projection`) and records its
+own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
+after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
+control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
+saved trace that is stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace
+that never saved is left to cold reads and the backfill CLI) through the same
+saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
+and the score projector starts draining only after that pass, so each family re-projects
+once. `PROJECTION_VERSION` also hashes `trace_metrics.py`, whose freshness rules decide
+which traces count.
+The migration widens the `trials` UPDATE trigger to watch `agent_name` and
+`artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
+classes and a trace's revision read them. Every `trials` trigger also queues each family
+sharing the changed trial's job, since a job's trial count decides whether its job-wide
+gateway usage counts as one trial's own. An agent with no `TOOL_CLASSES` rows stores no
+tool-class shares, and a shell call counts as a read or search only when every program
+in it only reads or searches and nothing redirects into a file (`shell_classes` in the
+trace projection).
+
 
 ## Stall watchdog (2026-10-18)
 

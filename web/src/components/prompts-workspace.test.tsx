@@ -954,6 +954,31 @@ it("keeps Run disabled, with its reason, until something is edited", async () =>
   expect(screen.getByText(/Edit a skill file or an instruction first/)).toBeInTheDocument();
 });
 
+it.each(["instruction.md", "steps/legacy/instruction.md", "tests/test.sh"])("does not run a draft whose only change is %s outside declared prompts", /** Retained files remain editable without becoming an Edited instruction arm. */ async (relative) => {
+  const data = twoTasks();
+  fixture.state.listing = {
+    ...data,
+    tasks: [{ ...data.tasks[0]!, instruction_paths: ["evals/tasks/ge-001/steps/review/instruction.md"],
+      instruction_edited: false, other_changes: [relative] }],
+  };
+  renderWorkspace();
+  expect(await screen.findByRole("button", { name: "Run edited against committed" })).toBeDisabled();
+  expect(screen.getByText(/Edit a skill file or an instruction first/)).toBeInTheDocument();
+});
+
+it("omits a legacy-only draft when edited skills enable the comparison", /** A skills comparison keeps the task on its committed instruction bytes. */ async () => {
+  const user = userEvent.setup();
+  fixture.state.listing = listingWire({
+    tasks: [{ ...listingWire().tasks[0]!, instruction_paths: ["evals/tasks/ge-001/steps/review/instruction.md"],
+      instruction_edited: false, other_changes: ["instruction.md"] }],
+  });
+  renderWorkspace();
+  await user.click(await screen.findByRole("button", { name: "Run edited against committed" }));
+  await screen.findByText("launcher for two arms");
+  expect(launched.at(-1)!.promptArms!.taskDrafts).toEqual({});
+  expect(screen.getByText(/Edited prompts: 0 instructions and skill files/)).toBeInTheDocument();
+});
+
 it.each([false, true])("warns only about changes outside declared step instructions (grader edited: %s)", /** Keep instruction edits marked while naming only additional task edits. */ async (graderEdited) => {
   const data = twoTasks();
   const step = "steps/review/instruction.md";
@@ -1050,6 +1075,7 @@ it("lists an edit the listing no longer shows, so it can be discarded", async ()
 
   const stray = await screen.findByRole("region", { name: "Edits not in this listing" });
   expect(within(stray).getByText(gone)).toBeInTheDocument();
+  expect(within(stray).queryByRole("button", { name: `Open ${gone}` })).not.toBeInTheDocument();
   expect(within(stray).getByText(/gone or changed in the repository/)).toBeInTheDocument();
   await user.click(within(stray).getByRole("button", { name: `Discard ${gone}` }));
 
@@ -1058,6 +1084,65 @@ it("lists an edit the listing no longer shows, so it can be discarded", async ()
       calls.find((call) => call.method === "DELETE" && call.url.endsWith(`/prompts/files/${gone}`)),
     ).toBeDefined(),
   );
+});
+
+/** Retained instruction edits stay inspectable without becoming executable selections. */
+it.each(["instruction.md", "steps/legacy/instruction.md"].flatMap((relative) =>
+  [true, false, undefined].map((marker) => ({ relative, marker })),
+))("opens an unlisted legacy instruction only with API permission ($relative, $marker)", async ({ relative, marker }) => {
+  const path = `evals/tasks/ge-001/${relative}`;
+  const step = "evals/tasks/ge-001/steps/review/instruction.md";
+  fixture.state.fileText = "Saved legacy instruction.";
+  fixture.state.listing = {
+    ...twoTasks(),
+    tasks: [{ ...twoTasks().tasks[0]!, instruction_paths: [step], other_changes: [relative] }],
+    unlisted: [{ path, size: 25, edited: true, changed_upstream: false, digest: `sha256:${"d".repeat(64)}`, instruction_recovery: marker }],
+  };
+  const user = userEvent.setup();
+  renderWorkspace();
+  const unlisted = await screen.findByRole("region", { name: "Edits not in this listing" });
+  if (marker !== true) {
+    expect(within(unlisted).queryByRole("button", { name: `Open ${path}` })).not.toBeInTheDocument();
+    expect(within(unlisted).getByRole("button", { name: `Discard ${path}` })).toBeEnabled();
+    return;
+  }
+  await user.click(within(unlisted).getByRole("button", { name: `Open ${path}` }));
+  const editor = await screen.findByRole("region", { name: path });
+  const text = within(editor).getByRole("textbox", { name: `Edit ${path}` });
+  await waitFor(() => expect(text).toHaveValue("Saved legacy instruction."));
+  expect(within(editor).getByRole("button", { name: `Discard ${path}` })).toBeEnabled();
+  await user.type(text, " Reviewed.");
+  expect(within(editor).getByRole("button", { name: `Close ${path}` })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open pull request" })).toBeDisabled();
+  await user.click(within(editor).getByRole("button", { name: `Save ${path}` }));
+  await waitFor(() => expect(calls.some((call) => call.method === "PUT" && call.url.endsWith(`/prompts/files/${path}`))).toBe(true));
+  await waitFor(() => expect(within(editor).getByRole("button", { name: `Close ${path}` })).toBeEnabled());
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
+});
+
+/** Revoking the API marker keeps an already-open recovery buffer local and read-only. */
+it("uses API permission when a retained instruction editor loses recovery eligibility", async () => {
+  const path = "evals/tasks/ge-001/steps/legacy/instruction.md";
+  const entry = { path, size: 25, edited: true, changed_upstream: false, digest: `sha256:${"d".repeat(64)}`, instruction_recovery: true };
+  const listing = { ...twoTasks(), tasks: [{ ...twoTasks().tasks[0]!,
+    instruction_paths: ["evals/tasks/ge-001/steps/current/instruction.md"], other_changes: ["steps/legacy/instruction.md"] }], unlisted: [entry] };
+  fixture.state.listing = listing;
+  fixture.state.fileText = "Retained instruction";
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><PromptsWorkspace benchmarkId={BENCHMARK}
+    devUserId="dev-contributor" onLaunched={vi.fn()} /></QueryClientProvider>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: `Open ${path}` }));
+  const editor = await screen.findByRole("textbox", { name: `Edit ${path}` });
+  await user.type(editor, " local correction");
+  fixture.state.listing = { ...listing, unlisted: [{ ...entry, instruction_recovery: false }] };
+  await act(async () => { await client.invalidateQueries({ queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK) }); });
+  await waitFor(() => expect(editor).toHaveAttribute("readonly"));
+  expect(editor).toHaveValue("Retained instruction local correction");
+  const card = screen.getByRole("region", { name: path });
+  expect(within(card).getByRole("button", { name: `Save ${path}` })).toBeDisabled();
+  await user.click(within(card).getByRole("button", { name: `Discard ${path}` }));
+  expect(calls.some(({ method, url }) => ["PUT", "DELETE"].includes(method) && url.endsWith(`/prompts/files/${path}`))).toBe(false);
 });
 
 it("holds both Save picks and Use ge.toml while either is in flight", async () => {

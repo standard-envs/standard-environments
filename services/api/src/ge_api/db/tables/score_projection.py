@@ -84,6 +84,28 @@ class TrialOutcome(Base):
     projected_at: Mapped[datetime] = created_at()
 
 
+class TrialMetricValue(Base):
+    """One registry metric of one trial, projected beside its outcome; a metric the
+    trial did not record has no row, and `complete` marks a partly measured value."""
+
+    __tablename__ = "trial_metric_values"
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
+    )
+    metric_key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    value: Mapped[float] = mapped_column(sa.Float)
+    complete: Mapped[bool] = mapped_column(sa.Boolean)
+
+
+class ProjectionVersion(Base):
+    """The projector code that wrote the stored rows; a worker running different code
+    re-queues every family once and records its own version."""
+
+    __tablename__ = "projection_versions"
+    name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    version: Mapped[str] = mapped_column(sa.Text)
+
+
 class TrialGrade(Base):
     """One grade of one run. A regrade adds a row and keeps the earlier ones, failed
     ones included; `counted` marks the grade the run is scored by."""

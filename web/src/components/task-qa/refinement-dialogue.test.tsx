@@ -145,9 +145,9 @@ it("prepares the latest discussed correction after a two-turn refinement convers
       paths: ["review/SKILL.md"], label: "Prompts" }];
     if (path.includes("/refinements/refresh")) return [];
     if (path.endsWith("/messages")) {
-      const turn = { ...row.turns[0], turn_id: `discussion-${++messageCount}`, message: (body as { message: string }).message,
+      const turn: qa.QaTurn = { ...row.turns[0], turn_id: `discussion-${++messageCount}`, message: (body as { message: string }).message,
         answer: messageCount === 1 ? "I can narrow the scope." : "I will keep the evidence checks.", status: "completed",
-        context_revision: 1, usage: {}, evidence: [], feedback: null };
+        context_revision: 1, context: { ...row.context, intent: "refine" }, usage: {}, evidence: [], feedback: null };
       row = { ...row, turns: [...row.turns, turn], cursor: row.cursor + 1 };
       return turn;
     }
@@ -177,7 +177,7 @@ it("prepares the latest discussed correction after a two-turn refinement convers
 it.each(["failed", "interrupted"])("prepares the user's correction after a %s assistant turn", async (status) => {
   const objective = "Correction: preserve the existing examples.";
   row = { ...row, turns: [{ ...row.turns[0], turn_id: "terminal-correction", message: objective,
-    answer: "Partial assistant answer", status }] };
+    answer: "Partial assistant answer", context: { ...row.context, intent: "refine" }, status }] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
@@ -201,7 +201,7 @@ it.each(["failed", "interrupted"])("prepares the user's correction after a %s as
 /** Long saved discussion stays intact while preparation requires an API-sized objective. */
 it.each([{ length: 16000, character: "x" }, { length: 16001, character: "x" }, { length: 16000, character: "🙂" }])("recovers preparation from a saved objective of $length $character characters", async ({ length, character }) => {
   const message = character.repeat(length);
-  row = { ...row, turns: [{ ...row.turns[0], turn_id: "long-discussion", message, answer: "Saved discussion", status: "completed" }] };
+  row = { ...row, turns: [{ ...row.turns[0], turn_id: "long-discussion", message, answer: "Saved discussion", context: { ...row.context, intent: "refine" }, status: "completed" }] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
@@ -234,4 +234,94 @@ it.each([{ length: 16000, character: "x" }, { length: 16001, character: "x" }, {
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
     expect.objectContaining({ objective: length > 16000 ? "Keep the evidence checks" : message })));
   expect(row.turns[0].message).toBe(message);
+});
+
+/** Ordinary questions remain saved background and do not become an automatic improvement objective. */
+it.each(["question", "missing"])("requires an explicit objective after a %s intent turn", async (intent) => {
+  row = { ...row, turns: [{ ...row.turns[0], turn_id: "ordinary-question", message: "What caused this failure?",
+    answer: "The retained attempt missed an assertion.", status: "completed",
+    ...(intent === "question" ? { context: { ...row.context, intent: "question" } } : {}) }] };
+  const savedTurns = row.turns;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await screen.findByText("Skills from Prompts · 1 enabled");
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  expect(prepare).toBeDisabled();
+  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Clarify evidence-backed coverage findings");
+  await waitFor(() => expect(prepare).toBeEnabled());
+  await user.click(prepare);
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective: "Clarify evidence-backed coverage findings" })));
+  expect(row.turns).toEqual(savedTurns);
+});
+
+/** Later questions do not replace an earlier explicit refinement objective. */
+it("uses the latest refinement objective while retaining newer ordinary dialogue", async () => {
+  const turn = row.turns[0];
+  row = { ...row, turns: [
+    { ...turn, turn_id: "refine", message: "Keep evidence-backed coverage findings", answer: "I will preserve the examples.",
+      status: "completed", context: { ...row.context, intent: "refine" } },
+    { ...turn, turn_id: "question", message: "Which attempt demonstrates the gap?", answer: "The retained attempt identifies the fixture.",
+      status: "completed", context: { ...row.context, intent: "question" } },
+  ] };
+  const savedTurns = row.turns;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+  await user.click(prepare);
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective: "Keep evidence-backed coverage findings" })));
+  expect(row.turns).toEqual(savedTurns);
+});
+
+/** A new composer draft takes precedence over a saved refinement objective. */
+it("prepares the current composer draft when a different refinement objective is saved", async () => {
+  const savedObjective = "Keep evidence-backed coverage findings";
+  const draftObjective = "Clarify the example without changing its scope";
+  row = { ...row, turns: [{ ...row.turns[0], turn_id: "saved-refinement", message: savedObjective,
+    answer: "I will preserve the examples.", status: "completed",
+    context: { ...row.context, intent: "refine" } }] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
+      paths: ["review/SKILL.md"], label: "Prompts" }];
+    if (path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await screen.findByText("Skills from Prompts · 1 enabled");
+  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), draftObjective);
+  const prepare = screen.getByRole("button", { name: "Prepare proposal" });
+  await waitFor(() => expect(prepare).toBeEnabled());
+
+  await user.click(prepare);
+
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/refinements", "POST",
+    expect.objectContaining({ objective: draftObjective })));
+  expect(row.turns[0].message).toBe(savedObjective);
 });

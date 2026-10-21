@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr1132"
+  at: "2026-10-21T11:58:38Z"
+  kind: reread
+  status: pass
+  method: "Read affected Task QA dialogue, proposal, authorization, selection and layout sections against integrated source and focused regressions; preserved main prompt admission, source/revision fences and runtime storage contracts."
+  details: "Integrate current main while retaining dialogue intent, terminal correction retry identity, bounded objectives, answer context authorization, single revise action and short-pane checks; every revision restore now refetches targets and refuses stale fallback on failure."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/pr1132"
+  at: "2026-10-21T11:58:38Z"
+  kind: reread
+  status: pass
+  method: "Read affected Task QA dialogue, proposal, authorization, selection and layout sections against integrated source and focused regressions; preserved main prompt admission, source/revision fences and runtime storage contracts."
+  details: "Integrate current main while retaining dialogue intent, terminal correction retry identity, bounded objectives, answer context authorization, single revise action and short-pane checks; every revision restore now refetches targets and refuses stale fallback on failure."

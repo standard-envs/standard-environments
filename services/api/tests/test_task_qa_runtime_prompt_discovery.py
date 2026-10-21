@@ -27,7 +27,7 @@ from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import task_qa_prompt_reads
 from ge_api.services.task_qa import digest
 from ge_api.settings import get_api_settings
-from ge_api.task_qa_schemas import QaToolCall
+from ge_api.task_qa_schemas import QaPropose, QaToolCall
 from ge_api.testing import as_user
 
 
@@ -74,6 +74,14 @@ async def test_runtime_prompt_github_reads_have_no_transaction(
     )
     transport = api_app.state.github_app._client._transport
     original, transactions = transport.handler, []
+    validate, parsed = QaPropose.model_validate, []
+
+    def validate_proposal(value, **kwargs):
+        """Count candidate parsing across detached preparation and execution."""
+        parsed.append(value)
+        return validate(value, **kwargs)
+
+    monkeypatch.setattr(QaPropose, "model_validate", validate_proposal)
     async with factory() as db:
 
         def observed(request):
@@ -94,7 +102,16 @@ async def test_runtime_prompt_github_reads_have_no_transaction(
             "private-capability",
         )
         await db.commit()
-        assert result
+        if name == "prompts":
+            current = await db.get_one(TaskQaTurn, turn_id)
+            assert {item["path"] for item in result} == set(
+                current.context["editable_paths"]
+            )
+            assert [item["path"] for item in result] == [ORCHESTRATOR]
+        else:
+            assert result
+        if name == "prepare_proposal":
+            assert len(parsed) == 1
         assert transactions and not any(active for _, active in transactions), (
             transactions
         )
@@ -212,7 +229,7 @@ async def test_runtime_prompt_rechecks_changes_during_github(
                 else:
                     base = await workspace.load_base(writer, principal, benchmark)
                     repo = await workspace.open_repo(
-                        writer, base, github, prepared=prepared
+                        writer, base, github, principal, prepared=prepared
                     )
                     await workspace.save_prompt_file(
                         writer,

@@ -18,6 +18,7 @@ SCRIPTS = PLUGIN / "src" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+import ra_check  # noqa: E402 (the scripts folder is put on the path above)
 import ra_common  # noqa: E402 (the scripts folder is put on the path above)
 import ra_fetch  # noqa: E402
 
@@ -139,17 +140,58 @@ def block_for(index, task_id):
     }
 
 
-def write_analysis(out, index, task_id, block=None, text=None):
-    """Write a task's analysis file: prose, then the JSON block as the last fenced block."""
-    path = out / ra_common.analysis_path(index, task_id)
+def task_units(index, task_id):
+    """The task x configuration units one task ran as, by configuration."""
+    return sorted((u for u in ra_common.units(index).values() if u["task_id"] == task_id), key=lambda u: u["slug"])
+
+
+def problems_by_task(out):
+    """ra_check's problems by task id across its configurations, each without its file's path."""
+    index = ra_common.load_index(out)
+    units = ra_common.units(index)
+    found: dict[str, list[str]] = {}
+    for unit_id, (_, problems) in ra_check.check_all(out, index).items():
+        found.setdefault(units[unit_id]["task_id"], []).extend(p.split(": ", 1)[-1] for p in problems)
+    return found
+
+
+def summary_of(index, task_id):
+    """The summary path of a task's first configuration."""
+    return ra_common.summary_path(index, task_units(index, task_id)[0])
+
+
+def write_file(path, body):
+    """One analysis file: prose, then *body*, whose JSON block is the last fenced block."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = (
-        text if text is not None else "```json\n" + json.dumps(block or block_for(index, task_id), indent=1) + "\n```\n"
-    )
     path.write_text(
         '# Analysis\n\nThe agent read the brief.\n\n```json\n{"an": "earlier example block"}\n```\n\n' + body
     )
     return path
+
+
+def fenced(block):
+    """A JSON block as the analysis files carry it."""
+    return "```json\n" + json.dumps(block, indent=1) + "\n```\n"
+
+
+def write_analysis(out, index, task_id, block=None, text=None):
+    """Write a task's analysis from one combined block: each execution entry becomes that attempt's
+    file and the rest each configuration's summary (*text*, when given, replaces every summary).
+    Returns the first configuration's summary path."""
+    block = block or block_for(index, task_id)
+    entries = block.get("executions")
+    by_id = {e.get("execution_id"): e for e in entries if isinstance(e, dict)} if isinstance(entries, list) else {}
+    rest = {k: v for k, v in block.items() if k != "executions"}
+    paths = []
+    for unit in task_units(index, task_id):
+        for e in unit["executions"]:
+            if e["execution_id"] in by_id:
+                write_file(out / ra_common.attempt_path(index, unit, e), fenced(by_id[e["execution_id"]]))
+        held = [e["execution_id"] for e in unit["executions"]]
+        summary = {"configuration": unit["configuration"], "attempts": held, **rest}
+        body = text if text is not None else fenced(summary)
+        paths.append(write_file(out / ra_common.summary_path(index, unit), body))
+    return paths[0]
 
 
 @pytest.fixture

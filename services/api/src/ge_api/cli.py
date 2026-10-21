@@ -238,7 +238,7 @@ from ge_api.services.temporal_control import (
     StartedImages,
     TemporalDatasetWorkflowClient,
 )
-from ge_api.services.trace_metrics import save_trial_metrics, trials_missing_metrics
+from ge_api.services.trace_metrics import refresh_metrics, trials_missing_metrics
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
@@ -366,6 +366,7 @@ def _non_negative_int(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The `ge-ingest` parser with every subcommand and its options."""
     parser = argparse.ArgumentParser(
         prog="ge-ingest",
         description="Load a Harbor dataset or job output into the platform index.",
@@ -600,7 +601,7 @@ def build_parser() -> argparse.ArgumentParser:
     display_backfill.add_argument("--dry-run", action="store_true")
     score_check = sub.add_parser(
         "score-projection-check",
-        help="Compare stored trial and job outcomes with a fresh projection.",
+        help="Compare stored outcomes and metric values with a fresh projection.",
     )
     score_check.add_argument(
         "--family",
@@ -608,6 +609,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="ORG/NAME",
         help="Check only this task family (repeatable); default every family.",
+    )
+    score_check.add_argument(
+        "--requeue",
+        action="store_true",
+        help="Queue the families for re-projection instead of checking them.",
     )
     pricing_backfill = sub.add_parser(
         "pricing-backfill",
@@ -3817,10 +3823,20 @@ async def _run_display_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+def _printable(value: object) -> str:
+    """`value` with control characters escaped: trace tool names and reward
+    dimensions come from task authors and agents, never raw to a terminal."""
+    return str(value).encode("unicode_escape").decode()
+
+
 async def _run_score_projection_check(args: argparse.Namespace) -> int:
-    """Print every stored outcome field that differs from its source rows; exit 1
-    on a difference or a family still queued, so a reader switch waits for both."""
-    from ge_api.services.score_projection import projection_differences
+    """Print every stored outcome and metric value that differs from its source rows;
+    exit 1 on a difference or a queued family, so a reader switch waits for both."""
+    from ge_api.services.score_projection import (
+        projection_differences,
+        requeue_families,
+        unknown_tool_names,
+    )
 
     families = None
     if args.family:
@@ -3849,11 +3865,21 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
             ]:
                 print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
                 return 2
+        if args.requeue:
+            print(f"requeued_families {await requeue_families(session, families)}")
+            return 0
         differences, skipped = await projection_differences(session, families)
+        tool_gaps = await unknown_tool_names(session, families)
     for difference in differences:
         print(
-            f"{difference.table} {difference.key} {difference.field}: "
+            f"{difference.table} {_printable(difference.key)} {difference.field}: "
             f"stored={difference.stored!r} expected={difference.expected!r}"
+        )
+    # A data gap, not drift: the tool counts as "other" until it has a TOOL_CLASSES row.
+    for harness, tool, trials in tool_gaps:
+        print(
+            f"unknown_tool harness={_printable(harness)} name={_printable(tool)} "
+            f"trials={trials}"
         )
     print(f"differences {len(differences)} skipped_queued_families {skipped}")
     return 1 if differences or skipped else 0
@@ -3870,33 +3896,16 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
     if args.dry_run:
         return 0
     storage = build_object_storage(get_settings())
-    lane_outputs = lane_output_storage_for(get_settings(), storage)
-    slots = asyncio.Semaphore(args.concurrency)
-    outcomes: Counter[str] = Counter()
-
-    async def save(trial_id: UUID) -> None:
-        """Save one trial in its own session; a failure is counted, not fatal."""
-        async with slots, session_scope() as session:
-            try:
-                result = await save_trial_metrics(
-                    session,
-                    trial_id,
-                    storage=storage,
-                    lane_output_storage=lane_outputs,
-                )
-                outcomes[result["state"] if result else "gone"] += 1
-            except Exception as exc:  # noqa: BLE001 -- report and continue the backfill
-                # As the worker's saver does, so the scope's commit starts clean.
-                await session.rollback()
-                print(
-                    f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
-                )
-                outcomes["failed"] += 1
-
-    # One task per trial, as the other backfills do: the backlog is historical (the
-    # worker saves each new trial at finish), and the full 3,280-trial run on
-    # 2026-10-17 finished in one pass; the semaphore bounds the work in flight.
-    await asyncio.gather(*(save(trial_id) for trial_id in trial_ids))
+    outcomes = await refresh_metrics(
+        session_scope,
+        trial_ids,
+        storage=storage,
+        lane_output_storage=lane_output_storage_for(get_settings(), storage),
+        concurrency=args.concurrency,
+        report=lambda trial_id, exc: print(
+            f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
+        ),
+    )
     for state, count in sorted(outcomes.items()):
         print(f"{state:20s} {count}")
     return 1 if outcomes["failed"] else 0

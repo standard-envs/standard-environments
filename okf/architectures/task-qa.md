@@ -22,11 +22,10 @@ covers:
   - "services/api/src/ge_api/services/task_qa_prompt_reads.py"
   - "services/api/src/ge_api/services/task_qa_approval.py"
   - "services/api/tests/test_task_qa_runtime_prompt_discovery.py"
+  - "services/api/tests/test_task_qa_prompt_read_streams.py"
+  - "services/api/tests/test_task_qa_edited_prompt_inputs.py"
+  - "services/api/tests/test_prompt_lock_order.py"
   - "services/api/tests/test_task_qa_approval_discovery.py"
-  - "services/api/tests/test_task_qa_prompt_experiments.py"
-  - "services/api/tests/test_task_qa_experiment_discovery.py"
-  - "services/api/tests/test_task_qa_comparison_budget.py"
-  - "services/api/tests/test_task_qa_terminal.py"
   - "services/api/tests/task_qa_prompt_concurrency_support.py"
   - "services/api/tests/test_task_qa_prompt_selection.py"
   - "services/api/tests/test_task_qa_prompt_discovery.py"
@@ -106,6 +105,10 @@ covers:
   - "services/api/src/ge_api/routers/run_groups.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/tests/test_task_qa_prompt_admission_schema.py"
+  - "services/api/tests/test_prompt_experiment_admission.py"
+  - "services/api/tests/test_task_qa_prompt_config_budget.py"
+  - "services/api/tests/test_task_qa_deleted_collection_instruction.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
@@ -203,8 +206,11 @@ dark, and links, errors, placeholders and keyboard focus use contrasting paper c
 The single composer selects Ask a question or Refine skills without clearing its text.
 Refine skills opens the selector rail and skill-file controls. Send continues the
 conversation with a refinement intent; Prepare proposal separately freezes the draft
-objective and saved discussion. Completed, failed and interrupted turns can supply
-the latest user objective after Send clears the composer. Objectives over 16,000
+objective and saved discussion. Nonempty composer text takes precedence over the saved
+refinement objective; completed, failed and interrupted refinement turns supply that
+fallback after Send clears the composer. Ordinary questions
+remain background discussion and do not replace that objective; without a saved
+refinement message, preparation requires an explicit objective. Objectives over 16,000
 characters disable Prepare with guidance to enter a concise objective; the saved
 discussion remains unchanged. Launch and reviewed
 application remain separate
@@ -215,7 +221,8 @@ The summary reads the saved context, independently of staged selector changes.
 If the pane is shorter than its summary and composer, the conversation column keeps
 a vertical scroll fallback so Send and Stop remain reachable; the transcript retains
 its independent scrollbar at normal heights. `web/qa/task-qa-short-pane.check.js` checks
-the rendered fallback and action reachability after scrolling the column to the bottom.
+actual column overflow, bottom scroll position and action reachability after
+scrolling the column to the bottom; a non-overflowing setup cannot pass the short-pane check.
 Runs, tasks and reports are attached evidence; prompt proposal permissions and
 editable refinement skill files are labeled separately. The skill-file list shows six
 rows before it scrolls; each folder's header stays pinned with its ticked count, and its
@@ -244,10 +251,13 @@ an oversized group opens the existing evidence picker before any session is crea
 All group sources stay staged locally with their actual run and job-plus-trial counts
 and limits; an explicit nonempty selection within capacity enables creation.
 Model-only narrowing preserves the current task scope; explicit task filters replace
-that scope and All tasks restores it. Prompt permissions stay selected. Neither changes
-changes saved group or execution settings. Creation waits for benchmark member
-discovery when those tasks supply the fallback; failures expose Retry benchmark tasks.
-An empty benchmark can discuss selected Prompts files.
+that scope and All tasks restores it. Prompt permissions stay selected. These choices preserve
+saved group and execution settings. Run evidence within capacity supplies its own
+task scope and permits creation while benchmark member discovery is pending or
+failed. Oversized selections and task-only starts wait for member discovery;
+failures expose Retry benchmark tasks. Creation refreshes run evidence; a failed
+refresh or newly empty group cannot use its older evidence. An empty benchmark
+can discuss selected Prompts files.
 Repository proposal permissions use the caller's saved Prompts selection, including
 an explicit empty selection. Without a saved view, enabled skill roots' `SKILL.md`
 entrypoints start selected,
@@ -277,8 +287,9 @@ failure leaves retained history readable with `prompt_selection_error`; the comp
 shows that failure, disables Send, and offers Retry prompt selection. My Tasks and
 ordinary collections retain explicit task-based prompt permissions and validate paths
 against their executable declarations even when the client supplies a baseline.
-Approval rechecks the current shared selection and holds its view lock through apply,
-so revocation cannot commit between the permission check and writing the candidate.
+Approval rechecks the current shared selection and holds source/import and view locks
+through byte validation and apply, including repository reads, so revocation or an
+import switch cannot commit between the permission check and writing the candidate.
 The session/history/proposal routes live in `routers/task_qa_sessions.py`; runtime,
 evidence and refinement routes retain their existing router and public paths.
 Open questions can be sent with no selected evidence. The composer and message API
@@ -604,13 +615,25 @@ bytes and exact diff. Approval compares every base before writing the existing
 draft/workspace transaction. Proposal orchestration uses public workspace
 synchronization and draft-inspection operations. A stale base refuses the whole approval. Proposal
 creation and repeated approvals cannot silently rewrite a manual edit.
+Repository approval and comparison preparation lock the source and import before
+workspace prompt reads. Prompts refinement snapshots use the same source-before-link
+row order as picked-root updates, preventing either flow from holding a dependent row
+while waiting for an earlier source lock.
 
+Prompt-call arguments are parsed once and carried through detached preparation and
+execution; runtime listings contain exactly the active turn's selected editable paths.
 Prompt tools and approval fetch authorized repository trees and selected committed
 blobs before taking conversation write locks, with no database transaction during
 GitHub reads. Committed blobs must match their Git object IDs and fit the existing
 2 MiB prompt limit before CAS retention. Each GitHub blob iterator closes on normal
 completion, size refusal and cancellation, releasing its HTTP response immediately.
-Discovery-side writes are rolled back. A saved proposal request skips committed blob
+The shared prompt-content consumer closes current workspace iterators on every exit.
+Discovery-side writes are rolled back. Discovery retains current skill-edit paths
+internally, so edited prompts skip committed-base fetches and read current CAS bytes
+under the final source locks. If an edit disappears, missing prepared bytes refuse
+with 409; changed edits still face proposal and approval digest checks. No remote
+fallback runs under those locks.
+A saved proposal request skips committed blob
 fetches on retry; the runtime still discovers and revalidates its current authorized
 source, lease, active turn and exact saved payload. If that saved proposal disappears
 during preflight, missing prepared bytes refuse creation instead of fetching under locks.
@@ -631,16 +654,40 @@ invalid tool arguments remain 422.
 
 Instruction discovery follows Harbor's `declared_instruction_paths`: steps named
 in the imported `task.toml`, or the root instruction when no steps are declared.
-Repository and My Tasks pickers exclude undeclared step-shaped files. Repository
-discovery shares the bounded Prompts listing and its explicit 404/409/429 failures;
-its separate instruction-array JSON output allowance also applies to QA discovery.
-the generic task-manifest reader retains its per-object cap without that listing policy.
+Repository and My Tasks pickers exclude undeclared step-shaped files.
+For My Tasks and ordinary collections, a declared instruction missing from the
+authorized current draft reads as empty and can be restored by proposal approval.
+Reads capture one immutable revision; approval retains its digest checks and passes
+the read revision to the existing compare-and-swap write.
+Prompts may expose an existing changed legacy instruction for recovery, but that
+compatibility does not grant QA selection or proposal permission. Repository
+discovery shares the Prompts listing and its explicit 404/409/429 failures.
+Session creation/selection, prompt listing, proposal approval/comparison preparation
+and runtime prompt tools declare 429 in OpenAPI; busy replies retain `Retry-After: 30`.
+Benchmark refinement targets, preparation and reviewed draft application use that
+same repository admission and declare its retryable 429 response.
+Repository discovery refuses with 409 while Prompts reports a retained rebase
+conflict; recover the old edits before selecting current QA prompts. Prompt discovery
+has no aggregate task-count, manifest/configuration-transfer or instruction-output
+threshold. Repository listings release full manifest/configuration inputs between
+batches, while My Tasks and ordinary collections read and release one task's inputs
+at a time. Existing per-object integrity, schema and size checks remain. Complete
+picker metadata still grows with the selected tasks and instructions.
 
+Repository comparison preparation retains one admission after authorization and
+cached-result lookup, through approved-byte checks, listing, overlay construction,
+difference reads and result creation. Nested helpers reuse that admission and retain
+file-worker cancellation draining. Authorized cached retries remain available when
+busy, and ordinary overlays keep their commit-before-stream behavior.
 Configure comparison freezes exact draft revisions, skill overlays and task IDs.
-The [comparison preparation protocol](task-qa-comparisons.md) describes collection
-identity locks, repository revalidation, shared manifest budgets and retained retries.
-An approved edit is not evidence of improvement; inspect completed evaluations
-before using the existing manual PR flow.
+The [comparison preparation protocol](task-qa-comparisons.md) describes proposing-turn
+scope, detached reads, per-task input lifetime, draft/source revalidation and retained
+concurrent retries. Both lanes admit only changes to instructions declared by the
+immutable task base; undeclared instruction, code/grading and unlisted skill changes
+refuse preparation. The launcher requires equal model, effort, judge, repetitions and
+lane across committed and edited arms and at least one task affected by the proposal.
+An approved edit is not evidence of improvement; inspect completed evaluations before
+the existing manual PR flow.
 
 ## Skill refinement
 
@@ -700,8 +747,10 @@ available when history pages or filters change, and scrolls into keyboard focus 
 preparation. A locally prepared proposal stays current until an unfiltered first-page
 server refresh includes it; the newest server revision then becomes current, including
 proposals prepared in another tab. Revising restores its objective and files into the same composer after
-loading current target choices; stale targets show an error beside the action. Each ready
-proposal exposes one revise control, including Prompts candidates before and after draft application.
+refreshing target choices from the server on every action, including a fresh cache.
+A failed refresh refuses restoration instead of falling back to cached choices; removed
+files show an error beside the action. Each ready proposal exposes one revise control,
+including Prompts candidates before and after draft application.
 A lost-response preparation retry reuses its request ID only while the objective,
 selection and terminal discussion turn IDs are unchanged; completed, failed and
 interrupted user corrections all start a new preparation identity.
@@ -709,7 +758,9 @@ Current-proposal refresh failures stay visible outside collapsed controls with R
 current proposal, including when no candidate was cached. The same refresh failure is
 not repeated inside the history controls.
 The current proposal and unfiltered first history page share one five-second refresh
-schedule; filtered history and later pages keep their own execution refresh.
+schedule; filtered history and later pages keep their own execution refresh. Opening
+the default saved history explicitly refreshes that shared page even while its cache
+is fresh, so newer cross-tab proposals are discoverable without focus polling.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
