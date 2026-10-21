@@ -1172,15 +1172,16 @@ to drop. Each one's source is a data row, so the next harness is a row:
 - **`skills` and `mcp_servers`, by name.** These come from one argument of a dispatcher
   (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, Antigravity `call_mcp_tool.ServerName`,
   Grok Build's `use_tool.tool_name` read through its MCP naming),
-  from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose and
-  Grok Build `server__tool`), or from a shell line that prints
+  from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose,
+  Grok Build and Cline `server__tool`), or from a shell line that prints
   `skills/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or a print-only
   `sed -n`; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
   neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
   name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
-  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`). Claude Code leaves
+  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`); a JSON-string
+  `observation` is decoded first. Claude Code leaves
   the flag off successful Read, Write and Skill results, so every one of its results
   counts as recorded. The native-transcript fallback (`IncrementalClaudeCodeProjector`)
   writes the same flag from each tool_result's `is_error`, and marks the placeholder
@@ -1188,7 +1189,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   as unrecorded. An Antigravity result
   without a status is unrecorded, and `covered` counts only results that have one.
 - **`reasoning_tokens` and `cache_write_tokens`.** A sealed total in
-  `final_metrics.extra` wins (`FINAL_TOKEN_EXTRAS`: Grok Build, mini-swe-agent);
+  `final_metrics.extra` wins (`FINAL_TOKEN_EXTRAS`: Grok Build, mini-swe-agent), summed
+  over a multi-step trial's source trajectories when every one sealed it;
   otherwise the turns' `metrics.extra` paths are summed (`STEP_TOKEN_EXTRAS`).
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the

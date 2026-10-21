@@ -188,6 +188,37 @@ def step_token_extra(step: dict[str, Any], key: str) -> int | float | None:
     return None
 
 
+def step_observation(step: dict[str, Any]) -> dict[str, Any]:
+    """A step's observation, decoding the JSON-string shape the combiner keeps."""
+    observation = step.get("observation")
+    if isinstance(observation, str):
+        try:
+            observation = json.loads(observation)
+        except (ValueError, RecursionError):
+            return {}
+    return mapping(observation)
+
+
+def sealed_total(extras: list[Any], names: tuple[str, ...]) -> int | float | None:
+    """One sealed count summed over every source's `final_metrics.extra`; None
+    unless each source sealed it."""
+    totals = []
+    for extra in extras:
+        found = next(
+            (
+                n
+                for name in names
+                if (n := metric_number(mapping(extra).get(name), count=True))
+                is not None
+            ),
+            None,
+        )
+        if found is None:
+            return None
+        totals.append(found)
+    return metric_sum(totals, count=True)
+
+
 def label_counts(values: list[Any]) -> dict[str, int]:
     """Count recorded string labels, such as each turn's model or stop reason."""
     counts: Counter[str] = Counter()
@@ -201,6 +232,7 @@ def compact_trajectory(
     document: dict[str, Any],
     *,
     source_final_costs: list[Any] | None = None,
+    source_final_extras: list[Any] | None = None,
     readable_source_names: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Extract ordered agent-turn metrics and counts without transcript text."""
@@ -235,9 +267,7 @@ def compact_trajectory(
         else trajectory_model
         for s in agents
     ]
-    results = [
-        r for s in steps for r in objects(mapping(s.get("observation")).get("results"))
-    ]
+    results = [r for s in steps for r in objects(step_observation(s).get("results"))]
     errors = tool_errors(results, harness)
     # Only the reader supplies per-source costs; artifact extras are untrusted.
     costs = (
@@ -298,16 +328,14 @@ def compact_trajectory(
         result["metrics"]["tool_errors"] = measurement(
             errors[0], "ATIF observation result extra", errors[1], len(results)
         )
-    sealed = mapping(mapping(document.get("final_metrics")).get("extra"))
+    # Only the reader supplies per-source finals; a combined document seals none.
+    extras = (
+        source_final_extras
+        if source_final_extras
+        else [mapping(document.get("final_metrics")).get("extra")]
+    )
     for key in STEP_TOKEN_EXTRAS:
-        total = next(
-            (
-                n
-                for name in FINAL_TOKEN_EXTRAS[key]
-                if (n := metric_number(sealed.get(name), count=True)) is not None
-            ),
-            None,
-        )
+        total = sealed_total(extras, FINAL_TOKEN_EXTRAS[key])
         if total is not None:
             result["metrics"][key] = measurement(
                 total, "ATIF final_metrics.extra", eligible, eligible
@@ -405,6 +433,11 @@ def extract_metrics_result(
         if source is not None
         else []
     )
+    source_final_extras = (
+        [mapping(final).get("extra") for final in source.source_final_metrics]
+        if source is not None
+        else []
+    )
     if (
         not step_names
         and projection_eligible(resolved.agent_name)
@@ -419,6 +452,7 @@ def extract_metrics_result(
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
             source_final_costs.clear()
+            source_final_extras.clear()
             readable_source_names = ("root",)
             terminal_refusal = False
     projection = (
@@ -428,6 +462,7 @@ def extract_metrics_result(
                     compact_trajectory(
                         document,
                         source_final_costs=source_final_costs or None,
+                        source_final_extras=source_final_extras or None,
                         readable_source_names=readable_source_names,
                     )
                 )

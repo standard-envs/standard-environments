@@ -1,6 +1,7 @@
 """One trial's stored facts become per-metric values; trace documents come from
 `compact_trajectory`, the writer of `trial_metric_projections.document`."""
 
+import json
 from typing import Any
 
 import pytest
@@ -1052,3 +1053,51 @@ def test_a_skill_file_read_discarding_only_errors_loads_the_skill():
         "codex", _call("exec_command", {"cmd": "cat skills/pdf/SKILL.md 2>/dev/null"})
     )
     assert trace["skills"] == {"pdf": 1}
+
+
+def test_multi_step_sealed_totals_sum_over_each_source_trajectory():
+    """A combined document carries no sealed extras; each source's do count."""
+    trace = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "grok-build"},
+            "steps": [{"step_id": 1, "source": "agent"}],
+        },
+        source_final_extras=[
+            {"total_reasoning_tokens": 136},
+            {"total_reasoning_tokens": 64},
+        ],
+    )
+    assert _values(agent_name="grok-build", trace=trace)["reasoning_tokens"] == (
+        200.0,
+        True,
+    )
+
+
+def test_cline_names_its_mcp_server_as_server__tool():
+    """cline-cli calls `task-files__write_csv` (harness-enablement evidence)."""
+    trace = _steps_trace("cline-cli", _call("task-files__write_csv", {}))
+    assert trace["mcp_servers"] == {"task-files": 1}
+
+
+def test_a_json_string_observation_still_counts_tool_errors():
+    """The legacy shape the trajectory combiner keeps: observation as a string."""
+    trace = _steps_trace(
+        "claude-code",
+        {
+            "tool_calls": [
+                {"tool_call_id": "t1", "function_name": "Bash", "arguments": {}}
+            ],
+            "observation": json.dumps(
+                {
+                    "results": [
+                        {
+                            "source_call_id": "t1",
+                            "extra": {"tool_result_is_error": True},
+                        }
+                    ]
+                }
+            ),
+        },
+    )
+    assert _values(agent_name="claude-code", trace=trace)["tool_errors"] == (1.0, True)

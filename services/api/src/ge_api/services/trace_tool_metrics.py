@@ -348,6 +348,7 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "claude-code": re.compile(r"mcp__(.+?)(?:__|$)"),
     "goose": re.compile(r"(.+?)__"),
     "grok-build": re.compile(r"(.+?)__"),
+    "cline-cli": re.compile(r"(.+?)__"),
 }
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"skills/([\w.:@-]+)/SKILL\.md")
