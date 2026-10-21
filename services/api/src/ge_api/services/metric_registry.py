@@ -86,6 +86,9 @@ class TrialMetricInput:
         trace = self.trace
         if trace is None or trace.get("trace_status") != "available":
             return counts
+        # `inner_tools` is `tool_usage` over every call: a code-mode exec is unpacked
+        # into its inner tools and every direct call is kept as itself, so a direct
+        # call beside an exec is counted here; `tools` is only a fallback.
         tools = trace.get("inner_tools") or trace.get("tools") or {}
         harness = self.agent_name or _mapping(trace.get("trace_metadata")).get("agent")
         if not has_tool_classes(harness):
