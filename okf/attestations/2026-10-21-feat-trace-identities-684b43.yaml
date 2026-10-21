@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-trace-identities"
+  at: "2026-10-21T13:06:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for TraceProjectionRead, TraceTurnRead, trace_steps, 'trace projection' and trial_metric_projections; only run-submission.md matched, and its Analyze projection passage was re-read and updated. The rest of each note was not read: it is named only through schemas.py and openapi.json."
+  details: "This PR adds optional trace projection fields (skills, mcp_servers, stop_reasons, models; per-turn reasoning/cache-write tokens, model, at) to TraceProjectionRead and TraceTurnRead."
