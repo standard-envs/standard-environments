@@ -71,8 +71,18 @@ it("sends a session the API no longer accepts back through sign-in", async () =>
   vi.mocked(forwardAuthenticatedRequest).mockResolvedValue(Response.json({ detail: "Sign-in required" }, { status: 401 }));
   const res = await GET(at("?return=%2Fblog%2Fdrafts%2F"));
   expect(res.headers.get("location")).toBe(
-    "https://dev.general-environments.ai/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F",
+    "https://dev.general-environments.ai/auth/start?returnTo=%2Fblog%2Fdraft-access%3Freturn%3D%252Fblog%252Fdrafts%252F%26retry%3D1",
   );
+});
+
+it("stops after one fresh sign-in the API still refuses, instead of looping", async () => {
+  oidc();
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "u" }, accessToken: "fresh" } as never);
+  vi.mocked(forwardAuthenticatedRequest).mockResolvedValue(Response.json({ detail: "no valid identity" }, { status: 401 }));
+  const res = await GET(at("?return=%2Fblog%2Fdrafts%2F&retry=1"));
+  expect(res.status).toBe(401);
+  expect(res.headers.get("location")).toBeNull();
+  expect(await res.text()).toContain("sign out and sign in again");
 });
 
 it("tells a signed-in user with another role that drafts are for admins and devs", async () => {

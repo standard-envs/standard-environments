@@ -32,12 +32,15 @@ async function draftToken(request: NextRequest, returnTo: string): Promise<Respo
   });
   if (workosEnabled()) {
     const back = `/blog/draft-access?return=${encodeURIComponent(returnTo)}`;
-    const signIn = () => NextResponse.redirect(`${configuration.origin}/auth/start?returnTo=${encodeURIComponent(back)}`, { headers: NO_STORE });
+    /** Sends the browser through sign-in and back here; `retry` marks the pass after a refused session. */
+    const signIn = (retry = "") => NextResponse.redirect(`${configuration.origin}/auth/start?returnTo=${encodeURIComponent(back + retry)}`, { headers: NO_STORE });
     const session = await withAuth();
     if (!session.user || !session.accessToken) return signIn();
     const answer = await forwardAuthenticatedRequest(call, ["blog", "draft-access"], configuration, session.accessToken);
-    // A 401 here is a session the API no longer accepts, so sign in again rather than retry.
-    return answer.status === 401 ? signIn() : answer;
+    if (answer.status !== 401) return answer;
+    // A refused session signs in once more; refused again (say, a deactivated account), it stops.
+    if (request.nextUrl.searchParams.get("retry") === "1") return plain(401, "This account was not accepted. Try to sign out and sign in again.");
+    return signIn("&retry=1");
   }
   if (!loopbackCaller(request)) return plain(403, "The development identity bridge serves loopback callers only.");
   return forwardDevHeaderRequest(call, ["blog", "draft-access"], configuration, await devUserFor(request));
@@ -48,6 +51,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const returnTo = draftReturn(request.nextUrl.searchParams.get("return"));
   const answer = await draftToken(request, returnTo);
   if (answer.status >= 300 && answer.status < 400) return answer;
+  if (answer.status === 401) return answer;
   if (answer.status === 403) return plain(403, "Drafts are visible to admins and devs only.");
   if (!answer.ok) return plain(answer.status === 503 ? 503 : 502, "Drafts are unavailable right now. Try again in a minute.");
   const { token } = (await answer.json()) as { token: string };
