@@ -1,4 +1,5 @@
 // The /blog/drafts/ gate: an app-issued token, kept as a cookie, opens drafts; nothing else does.
+// Test callbacks take no docstring: the title passed to test() or it() is their description.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
@@ -20,7 +21,9 @@ function envWith(overrides = {}) {
     env: {
       BLOG_DRAFT_SECRET: KEY,
       APP_ORIGIN: "https://dev.general-environments.ai",
-      ASSETS: { async fetch(request) { served.push(new URL(request.url).pathname); return new Response("draft page", { headers: { "content-type": "text/html" } }); } },
+      ASSETS: {
+        /** Records the path it was asked for and answers a stand-in draft page. */
+        async fetch(request) { served.push(new URL(request.url).pathname); return new Response("draft page", { headers: { "content-type": "text/html" } }); } },
       ...overrides,
     },
   };
