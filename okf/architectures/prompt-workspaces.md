@@ -194,7 +194,8 @@ across remote fetch and database projection, so later arrivals cannot take its c
 between phases. Shared helpers never commit caller-owned writes.
 An open ordinary editor whose path is no longer available keeps its text read-only
 and copyable, disables Save, and offers local Discard without a file mutation.
-Retained paths still listed as unlisted edits remain eligible for their existing recovery.
+Only retained instruction paths remain writable through unlisted recovery; ordinary
+skill and template edits offer the separate Unlisted Discard action.
 Fresh instruction edits reject paths absent from the imported task's declarations.
 Retained changed instructions have the recovery access described below.
 Rebasing preserves only instructions declared by the replacement

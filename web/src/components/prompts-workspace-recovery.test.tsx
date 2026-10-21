@@ -239,3 +239,51 @@ it("keeps a dropped undeclared step buffer read-only with local discard", async 
   expect(fixture.state.calls.some(({ method, url }) => ["PUT", "DELETE"].includes(method) && url.endsWith(`/prompts/files/${currentPath}`))).toBe(false);
   expect(screen.getByRole("button", { name: "Open steps/remaining/instruction.md" })).toBeInTheDocument();
 });
+
+/** Unselecting an ordinary saved edit preserves local text without reopening writes outside the current picks. */
+it.each([{ kind: "skill", path: SKILL }, { kind: "template", path: normal.files[0]!.path }])(
+  "keeps an unselected ordinary $kind buffer read-only and retains explicit saved-edit discard",
+  async ({ kind, path }) => {
+    const original = kind === "skill" ? normal.skills[0]!.files[0]! : normal.files[0]!;
+    const savedFile = { ...original, edited: true, digest: `sha256:${"d".repeat(64)}` };
+    fixture.state.fileText = "Saved ordinary edit";
+    fixture.state.listing = { ...normal,
+      skills: normal.skills.map((skill) => ({ ...skill, files: skill.files.map((file) => file.path === path ? savedFile : file) })),
+      files: normal.files.map((file) => file.path === path ? savedFile : file),
+    };
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    let unselected = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (unselected && String(input).endsWith(`/prompts/files/${path}`) && (init?.method ?? "GET") === "GET") {
+        return Response.json({ detail: "This file is outside the current picks" }, { status: 409 });
+      }
+      return base(input, init);
+    }));
+    const { client } = mount();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: path }));
+    const editor = await screen.findByRole("textbox", { name: `Edit ${path}` });
+    await waitFor(() => expect(editor).toHaveValue("Saved ordinary edit"));
+    await user.type(editor, " unsaved correction");
+    unselected = true;
+    fixture.state.listing = { ...normal, picked: true,
+      roots: { skills: kind === "skill" ? [] : normal.roots.skills, files: kind === "template" ? [] : normal.roots.files },
+      skills: kind === "skill" ? [] : normal.skills,
+      files: normal.files.filter((file) => file.path !== path), unlisted: [savedFile],
+    };
+    await act(async () => { await client.invalidateQueries({ queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK) }); });
+    await waitFor(() => expect(editor).toHaveAttribute("readonly"));
+    const card = screen.getByRole("region", { name: path });
+    expect(editor).toHaveValue("Saved ordinary edit unsaved correction");
+    expect(within(card).getByRole("button", { name: `Save ${path}` })).toBeDisabled();
+    await user.type(editor, " cannot add more");
+    expect(editor).toHaveValue("Saved ordinary edit unsaved correction");
+    await user.click(within(card).getByRole("button", { name: `Discard ${path}` }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: `Edit ${path}` })).not.toBeInTheDocument());
+    expect(fixture.state.calls.some(({ method, url }) => ["PUT", "DELETE"].includes(method) && url.endsWith(`/prompts/files/${path}`))).toBe(false);
+    const unlisted = screen.getByRole("region", { name: "Edits not in this listing" });
+    expect(within(unlisted).queryByRole("button", { name: `Open ${path}` })).not.toBeInTheDocument();
+    await user.click(within(unlisted).getByRole("button", { name: `Discard ${path}` }));
+    await waitFor(() => expect(fixture.state.calls.some(({ method, url }) => method === "DELETE" && url.endsWith(`/prompts/files/${path}`))).toBe(true));
+  },
+);
