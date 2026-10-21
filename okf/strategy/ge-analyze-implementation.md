@@ -376,7 +376,8 @@ Run-analysis 0.9.0 analyzes each task per configuration (harness, model and reas
 failure mode, strengths, weaknesses and observations) and each task and configuration a
 `summary.md` comparing its attempts, whose block lists the `attempts` it compares and carries the
 misses, suggestions and verdicts. A `<configuration>` folder is the label's first 48 folder-safe
-characters plus an 8-character digest of the whole label (`ra_common.configuration_folder`, which
+characters plus an 8-character digest of its raw harness, model and reasoning values
+(`ra_common.configuration_folder`, which
 `ra_fetch` also uses), so a long model name stays under the file-name limit and two labels that read
 alike never share a folder. Facts are written per configuration
 (`facts/<task>/<configuration>.json`), the ledger has one row per task and configuration, helpers

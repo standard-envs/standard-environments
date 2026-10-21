@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the 0.9.0 paragraph against ra_common configuration_folder and units, ra_fetch file_tasks and the recommendations schema and rendering in ge-analysis-results.tsx on this branch."
   details: "Review round 2: bounded digest configuration folders shared by fetch; recommendations and verdicts show their configuration."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T01:00:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the folder-naming sentence against ra_common configuration_folder and units and ra_fetch file_tasks on this branch."
+  details: "Review round 3: configuration folders digest the raw harness, model and reasoning values."

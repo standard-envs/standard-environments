@@ -25,7 +25,6 @@ from ra_common import (
     INDEX_NAME,
     Fatal,
     cli,
-    configuration,
     configuration_folder,
     emit,
     load_config,
@@ -435,10 +434,10 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
         execution["files"]["dir"] = f"raw/{scope}/{tasks[execution['task_id']]['slug']}/{execution['execution_id'][:8]}"
     for task_id, task in tasks.items():
         # The web opens a task's one summary; a task run on several configurations has none to name.
-        ran = {configuration(e) for e in executions if e["task_id"] == task_id}
+        ran = {configuration_folder(e) for e in executions if e["task_id"] == task_id}
         if len(ran) == 1:
-            (label,) = ran
-            task["report"] = summary_path({"tasks": tasks}, {"task_id": task_id, "slug": configuration_folder(label)})
+            (folder,) = ran
+            task["report"] = summary_path({"tasks": tasks}, {"task_id": task_id, "slug": folder})
         task["draft_revisions"] = sorted(
             {e["draft_revision_id"] for e in executions if e["task_id"] == task_id and e.get("draft_revision_id")}
         )

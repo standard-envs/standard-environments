@@ -200,10 +200,12 @@ def prior_run_suggestions(out: Path) -> list[dict[str, Any]]:
     return [item for item in _previous_suggestions(out) if isinstance(item.get("tasks"), list)]
 
 
-def configuration_folder(label: str) -> str:
-    """A configuration's folder name: a readable prefix and a digest of the whole label, so a long
-    label stays under the file-name limit and two labels that read alike never share a folder."""
-    return f"{slug(label)[:48].rstrip('-.')}-{hashlib.sha256(label.encode()).hexdigest()[:8]}"
+def configuration_folder(execution: dict[str, Any]) -> str:
+    """A configuration's folder: a readable prefix of its label and a digest of its raw values, so a
+    long label fits the file-name limit and two configurations that read alike never share one."""
+    effort = (execution.get("configuration") or {}).get("reasoning_effort")
+    raw = json.dumps([execution["harness"], execution["model"], effort])
+    return f"{slug(configuration(execution))[:48].rstrip('-.')}-{hashlib.sha256(raw.encode()).hexdigest()[:8]}"
 
 
 def configuration(execution: dict[str, Any]) -> str:
@@ -229,7 +231,7 @@ def units(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for execution in ordered:
         label = configuration(execution)
-        folder = configuration_folder(label)
+        folder = configuration_folder(execution)
         unit = found.setdefault(
             f"{execution['task_id']}/{folder}",
             {"task_id": execution["task_id"], "configuration": label, "slug": folder, "executions": []},

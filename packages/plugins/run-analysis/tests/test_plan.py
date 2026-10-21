@@ -544,3 +544,13 @@ def test_configuration_folders_are_bounded_and_tell_near_identical_labels_apart(
     units = task_units(index, TASK_FAILED_THEN_PASSED)
     assert len(units) == 2 and len({u["slug"] for u in units}) == 2
     assert all(len(u["slug"]) <= 64 for u in units)
+
+
+def test_models_that_read_alike_once_cleaned_stay_separate_analyses(api, out):
+    """Review (Codex, PR 1139): `vendor/a#b` and `vendor/ab` share a cleaned label, which merged
+    their attempts; a unit is now told apart by the raw harness, model and reasoning values."""
+    index = fetch(out, EARLY, RERUN)
+    attempts = [e for e in index["executions"] if e["task_id"] == TASK_FAILED_THEN_PASSED]
+    attempts[0]["model"], attempts[1]["model"] = "vendor/a#b", "vendor/ab"
+    units = task_units(index, TASK_FAILED_THEN_PASSED)
+    assert len(units) == 2 and [len(u["executions"]) for u in units] == [1, 1]
