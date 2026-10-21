@@ -89,3 +89,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because config.py, api main.py, worker main.py or harbor_dataset_publish.py changed. Searched each for http_pool, pool_size, max_concurrency, to_thread, executor, thread pool and connection-pool claims; only run-submission's trial max_concurrency, the threat model's DB pool rows and two-vm-gcp-batch's separate Compute transport pool matched, none about the GCS adapter. Notes otherwise not read."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude/perf-gcs-concurrency"
+  at: "2026-10-21T19:16:05Z"
+  kind: reread
+  status: pass
+  method: "Read the full ADR against the gcs_storage.py change: it decides SHA-256 addressing, storage tiers and copy-on-write; it states nothing about call concurrency, thread pools or connection pools, so the change leaves it accurate"
+  details: "No change needed; concurrency is not part of this decision"
