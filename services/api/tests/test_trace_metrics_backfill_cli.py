@@ -139,3 +139,35 @@ async def test_a_failed_commit_is_counted_and_the_other_trials_still_save(monkey
     )
     assert outcomes == {"failed": 1, "available": 1}
     assert reported == [ids[0]]
+
+
+async def test_the_refresh_runs_a_fixed_pool_not_a_task_per_trial(monkeypatch):
+    """A large backlog keeps `concurrency` tasks alive, not one per stale trial."""
+    import asyncio
+
+    from ge_api.services.trace_metrics import refresh_metrics
+
+    live: list[int] = []
+
+    async def save(*_args, **_kwargs):
+        """Record how many tasks exist while a save runs."""
+        live.append(len(asyncio.all_tasks()))
+        await asyncio.sleep(0)
+        return {"state": "available"}
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session per trial."""
+        yield AsyncMock()
+
+    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+    outcomes = await refresh_metrics(
+        scope,
+        [uuid4() for _ in range(200)],
+        storage=None,
+        lane_output_storage=None,
+        concurrency=4,
+        report=lambda *_: None,
+    )
+    assert outcomes == {"available": 200}
+    assert max(live) <= 4 + 1

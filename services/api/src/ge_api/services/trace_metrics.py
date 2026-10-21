@@ -485,34 +485,38 @@ async def refresh_metrics(
     concurrency: int,
     report: Callable[[UUID, Exception], None],
 ) -> Counter[str]:
-    """Save each trial's metrics in its own session, `concurrency` at a time; a
-    failure is rolled back, reported and counted, and the rest still save."""
-    slots = asyncio.Semaphore(concurrency)
+    """Save each trial's metrics in its own session, `concurrency` workers at a time;
+    a failure is rolled back, reported and counted, and the rest still save."""
+    pending = iter(trial_ids)
     outcomes: Counter[str] = Counter()
 
     async def save(trial_id: UUID) -> None:
         """Save one trial; a failure anywhere in its scope, commit included, is
         rolled back where a session exists, reported and counted."""
-        async with slots:
-            try:
-                async with scope() as session:
-                    try:
-                        result = await save_trial_metrics(
-                            session,
-                            trial_id,
-                            storage=storage,
-                            original_storage=original_storage,
-                            lane_output_storage=lane_output_storage,
-                        )
-                    except Exception:
-                        await session.rollback()
-                        raise
-                outcomes[result["state"] if result else "gone"] += 1
-            except Exception as exc:  # noqa: BLE001 -- report and continue the refresh
-                report(trial_id, exc)
-                outcomes["failed"] += 1
+        try:
+            async with scope() as session:
+                try:
+                    result = await save_trial_metrics(
+                        session,
+                        trial_id,
+                        storage=storage,
+                        original_storage=original_storage,
+                        lane_output_storage=lane_output_storage,
+                    )
+                except Exception:
+                    await session.rollback()
+                    raise
+            outcomes[result["state"] if result else "gone"] += 1
+        except Exception as exc:  # noqa: BLE001 -- report and continue the refresh
+            report(trial_id, exc)
+            outcomes["failed"] += 1
 
-    await asyncio.gather(*(save(trial_id) for trial_id in trial_ids))
+    async def worker() -> None:
+        """Take the next trial until none remain; the workers share one iterator."""
+        for trial_id in pending:
+            await save(trial_id)
+
+    await asyncio.gather(*(worker() for _ in range(concurrency)))
     return outcomes
 
 
