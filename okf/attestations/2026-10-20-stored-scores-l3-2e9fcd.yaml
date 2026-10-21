@@ -82,3 +82,10 @@
   status: pass
   method: "Wrote the sentence from score_state.family_states and the five readers (custom_benchmark_leaderboard, leaderboard_groups, dataset_leaderboard, custom_benchmark_run_scores, run_totals); each reader's statement-order test failed before the move and passes after. Only the stored-scores paragraph was re-read."
   details: "Readers take projection status before stored outcomes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/stored-scores-l3"
+  at: "2026-10-21T12:05:42Z"
+  kind: reread
+  status: pass
+  method: "Wrote the sentences from migration 20261021_stored_leaderboard_reads (TRIGGERS, BOOKKEEPING_ERASE, _invalidate) and 20261019's INVALIDATE; test_an_empty_successful_projection_dirties_the_published_comparison failed before and passes after on a fresh database. Only the stored-outcomes sentences of the comparison paragraph were re-read."
+  details: "score_refresh_state is a DELETE source that dirties without erasing."

@@ -302,6 +302,10 @@ async def usage_by_root(
         summary.label("retained_metrics"),
         *root_metric_columns(root),
     ).join(root, root.trial_id == receipts.c.root_trial_id)
+    # Stored as a JSON list the drift check compares, so order must not follow plans.
+    statement = statement.order_by(
+        receipts.c.root_trial_id, receipts.c.receipt_trial_id
+    )
     by_root: dict[UUID, list[dict[str, Any]]] = {}
     for record in await session.execute(statement):
         data = {key: _jsonable(value) for key, value in record._mapping.items()}

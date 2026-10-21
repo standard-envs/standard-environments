@@ -752,6 +752,24 @@ async def test_rounds_require_benchmark_access_and_include_all_its_submitters(
     assert admin["items"] == owner["items"]
 
 
+async def test_hidden_run_groups_do_not_set_the_rounds_status(
+    client, session, users
+) -> None:
+    """Another user's owner-only group never colours the page's status, so its queued
+    family can neither mislabel the scores nor reveal that hidden work is running."""
+    session.info["score_projector"] = False
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks[:1])
+    await _trial(session, group, tasks[0], reward=1.0)
+    hidden = await _group(session, benchmark, tasks[1:], submitted_by=STRANGER)
+    hidden.owner_only = True
+    await drain_score_queue(session)
+    session.add(ScoreRefreshQueue(task_org=tasks[1].org, task_name=tasks[1].name))
+    await session.flush()
+    page = (await _rounds(client, benchmark)).json()
+    assert page["scores_updating"] is False
+
+
 async def test_reading_rounds_writes_no_round_registry_rows(
     client, session, users
 ) -> None:

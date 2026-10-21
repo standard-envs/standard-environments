@@ -16,16 +16,34 @@ depends_on = None
 # Comparison pages read trial_outcomes, so its inserts and updates dirty them. A DELETE
 # trigger would blank them on every projector reinsert; trials erase removed trials.
 OUTCOME_SOURCE = ("trial_outcomes", ("trial_id", "task_id", "job_id"))
-# A failure writes no outcome but flips a page's "updating" to "stale". Only a family
-# that has failed is ever updated: a first lease inserts, a success deletes.
+# A lease inserts a family's state row, a failure updates it ("stale") and a success
+# deletes it, which also covers a family whose projection writes no outcome at all.
 STATE_SOURCE = "score_refresh_state"
 TRIGGERS = ((OUTCOME_SOURCE[0], "INSERT"), (OUTCOME_SOURCE[0], "UPDATE"))
-TRIGGERS += ((STATE_SOURCE, "UPDATE"),)
+TRIGGERS += ((STATE_SOURCE, "UPDATE"), (STATE_SOURCE, "DELETE"))
+TRANSITIONS = {
+    "UPDATE": "OLD TABLE AS old_comparison_rows NEW TABLE AS new_comparison_rows",
+    "DELETE": "OLD TABLE AS old_comparison_rows",
+}
+# A deleted source erases its cached page; a deleted state row is bookkeeping, so it
+# only dirties the page.
+ERASE = "USING TG_OP = 'DELETE';"
+BOOKKEEPING_ERASE = f"USING TG_OP = 'DELETE' AND TG_TABLE_NAME <> '{STATE_SOURCE}';"
 
 
 def _comparison_reads() -> dict:
     """The comparison-read migration's trigger helpers and source list."""
     return run_path(str(Path(__file__).with_name("20261019_comparison_reads.py")))
+
+
+def _invalidate(comparison: dict, erase: str) -> str:
+    """The comparison-read trigger function with the given DELETE erase rule."""
+    sql = comparison["INVALIDATE"].replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"
+    )
+    if sql.count(ERASE) != 1:
+        raise RuntimeError("dirty_comparison_reads no longer has one DELETE erase rule")
+    return sql.replace(ERASE, erase)
 
 
 def _fields(comparison: dict, table: str) -> str:
@@ -61,13 +79,10 @@ def upgrade() -> None:
         "ix_trial_outcomes_projection_version", "trial_outcomes", ["projection_version"]
     )
     comparison = _comparison_reads()
+    op.execute(_invalidate(comparison, BOOKKEEPING_ERASE))
     for table, event in TRIGGERS:
         fields = _fields(comparison, table).replace("'", "''")
-        transition = (
-            "OLD TABLE AS old_comparison_rows NEW TABLE AS new_comparison_rows"
-            if event == "UPDATE"
-            else "NEW TABLE AS new_comparison_rows"
-        )
+        transition = TRANSITIONS.get(event, "NEW TABLE AS new_comparison_rows")
         op.execute(
             f"CREATE TRIGGER comparison_read_dirty_{event.lower()} AFTER {event} "
             f"ON {table} REFERENCING {transition} FOR EACH STATEMENT "
@@ -81,12 +96,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the outcome triggers, the activation barrier on them, the index and the
-    columns."""
+    """Drop the outcome and state triggers, their activation barrier, the state-row
+    erase exception, the index and the columns."""
     comparison = _comparison_reads()
     op.execute(comparison["_activation_sql"](tuple(comparison["SOURCES"])))
     for table, event in TRIGGERS:
         op.execute(f"DROP TRIGGER comparison_read_dirty_{event.lower()} ON {table}")
+    op.execute(_invalidate(comparison, ERASE))
     op.drop_index("ix_trial_outcomes_projection_version", "trial_outcomes")
     op.drop_column("trial_outcomes", "projection_version")
     op.drop_column("trial_outcomes", "usage")

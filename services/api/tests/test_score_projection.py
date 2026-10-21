@@ -540,3 +540,23 @@ async def test_a_large_new_family_projects_under_stale_planner_statistics(
     await session.execute(sa.text("SET LOCAL statement_timeout = '30s'"))
     projection = await project_family(session, task.org, task.name)
     assert len(projection.outcomes) == 5000
+
+
+async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):
+    """A run's receipts are stored sorted by trial id, so an unchanged family projects
+    the same usage whatever order the database returns them in."""
+    _benchmark_row, task, group = await _family(session)
+    job, _first = await _trial(session, group, task, reward=None, failed=True)
+    for _ in range(4):
+        job, _retry = await _trial(
+            session, group, task, reward=None, failed=True, retry_of=job, member=False
+        )
+    await _trial(session, group, task, reward=0.5, retry_of=job, member=False)
+    await project_family(session, task.org, task.name)
+    stored = await session.scalars(
+        sa.select(TrialOutcome.usage).where(TrialOutcome.task_name == task.name)
+    )
+    [usage] = [value for value in stored if value]
+    receipts = [r["receipt_trial_id"] for r in usage["usage_receipts"]]
+    assert len(receipts) == 6
+    assert receipts == sorted(receipts)

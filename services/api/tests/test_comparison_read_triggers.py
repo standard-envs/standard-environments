@@ -252,3 +252,23 @@ async def test_a_failed_projection_dirties_the_published_comparison(session, use
     await session.refresh(row)
     assert row.generation == generation + 1
     assert row.dirty_since is not None
+
+
+async def test_an_empty_successful_projection_dirties_the_published_comparison(
+    session, users
+):
+    """A family whose last trials were deleted projects no outcome, so the projector's
+    success (it deletes the family's state row) must rebuild a page still "updating"."""
+    benchmark, task, _group, _job, _trial = await _seed(session)
+    session.add(ScoreRefreshState(task_org=task.org, task_name=task.name))
+    await session.flush()
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, row = await _ready(session, benchmark)
+    generation = row.generation
+    await session.execute(
+        sa.delete(ScoreRefreshState).where(ScoreRefreshState.task_name == task.name)
+    )
+    await session.refresh(row)
+    assert row.generation == generation + 1
+    assert row.dirty_since is not None
+    assert row.document is not None

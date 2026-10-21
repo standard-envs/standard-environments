@@ -157,6 +157,8 @@ async def custom_benchmark_rounds(
         .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
         .where(
             RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+            benchmark_evaluation_access(principal),
+            run_group_evidence_allowed(principal),
             *([RunGroup.group_id == group_id] if group_id is not None else []),
         )
     )
