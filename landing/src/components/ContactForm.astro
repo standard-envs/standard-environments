@@ -1,0 +1,93 @@
+---
+/** Contact form posting to /api/contact; it keeps the visitor's text whenever sending fails (R22–R24). */
+import { REQUEST_TYPES } from "../../worker/contact.ts";
+import { workerVars } from "../lib/site-config";
+
+const siteKey = workerVars().TURNSTILE_SITE_KEY ?? "";
+const hints: Record<string, string> = {
+  inquiry: "Questions about the platform, the research or working together.",
+  access: "Platform access is limited while compute capacity grows; tell us what you would run.",
+  workflow: "A workflow and the evaluations that keep it from regressing, built for your team.",
+};
+---
+<form class="contactForm" data-contact-form data-ready={siteKey ? "" : undefined} novalidate>
+  <fieldset>
+    <legend>What is this about?</legend>
+    {Object.entries(REQUEST_TYPES).map(([value, label], i) => (
+      <label class="choice">
+        <input type="radio" name="type" value={value} checked={i === 0} />
+        <span><strong>{label.replace(" request", "")}</strong><span class="hint">{hints[value]}</span></span>
+      </label>
+    ))}
+  </fieldset>
+  <div class="field">
+    <label for="contact-name">Name</label>
+    <input id="contact-name" name="name" autocomplete="name" required aria-describedby="contact-name-error" />
+    <p class="fieldError" id="contact-name-error"></p>
+  </div>
+  <div class="field">
+    <label for="contact-email">Email</label>
+    <input id="contact-email" name="email" type="email" autocomplete="email" required aria-describedby="contact-email-error" />
+    <p class="fieldError" id="contact-email-error"></p>
+  </div>
+  <div class="field">
+    <label for="contact-organization">Organization <span class="optional">(optional)</span></label>
+    <input id="contact-organization" name="organization" autocomplete="organization" />
+  </div>
+  <div class="field">
+    <label for="contact-message">Message</label>
+    <textarea id="contact-message" name="message" rows="7" required aria-describedby="contact-message-error"></textarea>
+    <p class="fieldError" id="contact-message-error"></p>
+  </div>
+  {siteKey && <div class="cf-turnstile" data-sitekey={siteKey} data-theme="auto" data-size="flexible"></div>}
+  <p class="fieldError" id="contact-check-error"></p>
+  <div class="formActions">
+    <button type="submit" disabled={!siteKey}>Send message</button>
+    <p class="formStatus" role="status" aria-live="polite">{siteKey ? "" : "The form is not switched on yet. It opens once its spam check is set up."}</p>
+  </div>
+  <noscript><p class="formStatus">This form needs JavaScript for its spam check.</p></noscript>
+</form>
+{siteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+<script>
+  type Reply = { status: "sent" | "refused" | "retry" | "unavailable"; field?: string; message: string };
+  const form = document.querySelector<HTMLFormElement>("[data-contact-form]");
+  const wanted = new URLSearchParams(location.search).get("type");
+  form?.querySelector<HTMLInputElement>(`input[name="type"][value="${CSS.escape(wanted ?? "")}"]`)?.click();
+
+  /** Clears earlier field errors before a new attempt. */
+  function clearErrors(f: HTMLFormElement) {
+    for (const p of f.querySelectorAll(".fieldError")) p.textContent = "";
+    for (const el of f.querySelectorAll("[aria-invalid]")) el.removeAttribute("aria-invalid");
+  }
+
+  if (form && form.hasAttribute("data-ready")) {
+    const status = form.querySelector<HTMLElement>(".formStatus")!;
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      clearErrors(form);
+      button.disabled = true;
+      status.textContent = "Sending…";
+      let reply: Reply;
+      try {
+        const res = await fetch("/api/contact", { method: "POST", body: new FormData(form), headers: { accept: "application/json" } });
+        reply = await res.json();
+      } catch {
+        reply = { status: "retry", message: "Your message did not send. It is still in the form; check your connection and try again." };
+      }
+      const fieldError = reply.status === "refused" && reply.field && form.querySelector(`#contact-${reply.field}-error`);
+      status.textContent = fieldError ? "Fix the marked field, then send again." : reply.message;
+      status.dataset.state = reply.status;
+      if (reply.status === "sent") form.reset();
+      if (reply.status === "refused" && reply.field) {
+        const input = form.querySelector<HTMLElement>(`[name="${reply.field}"]`);
+        const error = form.querySelector<HTMLElement>(`#contact-${reply.field}-error`);
+        if (error) error.textContent = reply.message;
+        input?.setAttribute("aria-invalid", "true");
+        input?.focus();
+      }
+      (window as unknown as { turnstile?: { reset(): void } }).turnstile?.reset();
+      button.disabled = false;
+    });
+  }
+</script>
