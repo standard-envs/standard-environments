@@ -217,3 +217,33 @@ async def test_columns_the_stored_metric_values_read_queue_on_update(
         .values(**values)
     )
     assert set(await _queued(session)) == {(task.org, task.name)}
+
+
+async def test_a_trial_joining_a_job_queues_every_family_in_that_job(session, users):
+    """A job's trial count decides whether job-wide gateway usage is a trial's own,
+    so a trial added to (or removed from) a job re-queues the job's other families."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    job, trial = await _trial(session, group, tasks[0], reward=0.5)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    other = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=f"trial-{uuid4().hex[:8]}",
+        task_id=tasks[1].task_id,
+        task_name=tasks[1].name,
+        task_digest=tasks[1].digest,
+        agent_name="codex",
+        model_name=trial.model_name,
+        model_provider="openai",
+        submitted_by=trial.submitted_by,
+        credential_source=trial.credential_source,
+        harbor_payload={},
+    )
+    session.add(other)
+    await session.flush()
+    families = {(t.org, t.name) for t in tasks}
+    assert set(await _queued(session)) == families
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(sa.delete(Trial).where(Trial.trial_id == other.trial_id))
+    assert set(await _queued(session)) == families

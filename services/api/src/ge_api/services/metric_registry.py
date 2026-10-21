@@ -108,6 +108,15 @@ class TrialMetricInput:
         return counts
 
     @cached_property
+    def scored_rewards(self) -> dict[str, float | None]:
+        """Each named dimension's first scored value, indexed once per trial."""
+        scored: dict[str, float | None] = {}
+        for reward in self.rewards:
+            if reward.dimension and reward.status == "scored":
+                scored.setdefault(reward.dimension, reward.value)
+        return scored
+
+    @cached_property
     def answer_key(self) -> dict[str, float | None]:
         """The answer-key metrics, derived once for every answer-key row."""
         return answer_key_metrics(self)
@@ -277,10 +286,7 @@ def _read_edit_ratio(source: TrialMetricInput) -> Measured | None:
 
 def _scored_reward(source: TrialMetricInput, name: str) -> float | None:
     """The first scored value of one reward dimension."""
-    for reward in source.rewards:
-        if reward.dimension == name and reward.status == "scored":
-            return reward.value
-    return None
+    return source.scored_rewards.get(name)
 
 
 def answer_key_criteria(criteria: Sequence[CriterionInput]) -> list[CriterionInput]:
@@ -712,6 +718,7 @@ def extract_metrics(source: TrialMetricInput) -> dict[str, Measured]:
         *(
             _reward_row(dimension)
             for dimension in dict.fromkeys(r.dimension for r in source.rewards)
+            if dimension
         ),
     ]
     values = ((row.key, row.extract(source)) for row in rows)

@@ -439,3 +439,19 @@ def test_every_classed_agent_has_a_shell_tool_the_extractor_reads():
         if not set(classes.get("run", ())) & set(SHELL_TOOLS)
     ]
     assert missing == []
+
+
+def test_terminus_keystrokes_count_their_program():
+    """Terminus sends `keystrokes`, as terminus_2.py writes its bash_command calls."""
+    trace = _trace(
+        "terminus-2", ("bash_command", {"keystrokes": "cat a.py\n", "duration": 0.1})
+    )
+    values = _values(agent_name="terminus-2", trace=trace)
+    assert values["commands"] == (1.0, True)
+    assert values["share_read"] == (1.0, True)
+
+
+def test_a_blank_reward_dimension_stores_no_metric():
+    """`reward:` has no registry row, so a blank dimension is not stored."""
+    values = _values(rewards=[RewardInput("", 1.0, "scored")])
+    assert not [k for k in values if k.startswith("reward:")]

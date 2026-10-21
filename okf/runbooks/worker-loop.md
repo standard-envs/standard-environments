@@ -1146,7 +1146,9 @@ the listing is a data gap and does not change the exit code. Migration
 `20261020_trial_metric_values.py` re-queues every family, so the first worker after the
 deploy fills the table. The same migration widens the `trials` UPDATE trigger to watch
 `agent_name` and `artifacts_digest`, and the `job_submissions` one to watch `output_dir`,
-since tool classes and a trace's revision read them. An agent with no `TOOL_CLASSES` rows
+since tool classes and a trace's revision read them. Every `trials` trigger now also queues each family
+sharing the changed trial's job, since a job's trial count decides whether its job-wide
+gateway usage counts as one trial's own. An agent with no `TOOL_CLASSES` rows
 stores no tool-class shares, and shell calls whose program only reads or searches
 (`COMMAND_CLASSES`) count as reads or searches. A `TOOL_CLASSES`, `COMMAND_CLASSES` or
 registry edit changes no source row, so after it ships run `score-projection-check

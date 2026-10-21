@@ -37,7 +37,7 @@ TOOL_CALL = re.compile(r"tools\.([A-Za-z_]\w*)\s*\(")
 SHELL_TOOLS = {
     "Bash": "command",
     "bash": "command",
-    "bash_command": "command",
+    "bash_command": "keystrokes",
     "shell": "command",
     "exec_command": "cmd",
     "run_shell_command": "command",
