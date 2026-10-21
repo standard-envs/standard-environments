@@ -797,6 +797,7 @@ async def save_prompt_file(
                 task.task_id,
                 task.path,
                 text,
+                retained_revision=task.retained_revision,
             )
         saved_draft_id = row.draft_id if row else None
         return PromptEditRead(
@@ -944,6 +945,7 @@ async def discard_prompt_file(
                 task.task_id,
                 task.path,
                 text,
+                retained_revision=task.retained_revision,
             )
 
 

@@ -59,6 +59,7 @@ covers:
   - "services/api/tests/test_prompt_instruction_saves_api.py"
   - "services/api/tests/test_prompt_discovery.py"
   - "services/api/tests/test_prompt_listing_current_revision.py"
+  - "services/api/tests/test_prompt_legacy_revision_race.py"
   - "services/api/tests/test_prompt_file_admission.py"
   - "services/api/tests/test_prompt_file_import_race.py"
   - "services/api/tests/test_prompt_repo_admission.py"
@@ -268,7 +269,9 @@ here, with its exact CAS metadata. Its Open action uses the existing editor, who
 dirty state blocks closing and GitHub publication; other unlisted files keep only
 Discard. The retained instruction can be read, revised and discarded while that
 actual change remains linked to the stored workspace import; no fresh undeclared instruction
-is admitted. An added legacy root or step absent from the committed task can also
+is admitted. Current legacy saves and discards compare the checked revision under the
+authoring draft lock; a generic draft write after eligibility returns 409 and requires reload.
+An added legacy root or step absent from the committed task can also
 be revised and pushed as an addition; saving empty text keeps an empty added file.
 Discard removes an added file through an immutable draft revision, or restores an
 existing file's committed bytes, then ends legacy access. Removing an added root

@@ -59,6 +59,7 @@ class InstructionLocation:
     folder: str
     task_id: UUID
     path: str
+    retained_revision: UUID | None = None
 
 
 def project_instruction_paths(folder: str, relative_paths: Iterable[str]) -> list[str]:
@@ -280,12 +281,15 @@ async def instruction_location(
                     .with_for_update(of=PromptWorkspace)
                 )
                 if retained is not None:
-                    _, changed = await task_draft_changes(
+                    revision, changed = await task_draft_changes(
                         session, storage, task_id, retained.draft_id, budget=budget
                     )
                     if relative in changed:
                         return InstructionLocation(
-                            folder=found, task_id=task_id, path=relative
+                            folder=found,
+                            task_id=task_id,
+                            path=relative,
+                            retained_revision=revision,
                         )
                 raise WorkspaceInvalid(
                     f"{path} is not an instruction this task declares"
