@@ -330,6 +330,9 @@ def order_facts(case: dict, folder: Path) -> dict:
 
 def report_limits() -> dict:
     """The app's report caps (`ge_core.plugin_exec`), for the collect hook to apply."""
+    # Review (PR 1139), shown invalid: the app's 16 MiB encoded-manifest check is left
+    # out on purpose; a case's report holds tens of files, and encoding it here would
+    # copy `encode_layer_manifest` into an image that runs without ge_core.
     return {"max_entries": MAX_BUNDLE_ENTRIES, "file_bytes": MAX_REPORT_FILE_BYTES,
             "file_limits": dict(REPORT_FILE_LIMITS)}  # fmt: skip
 

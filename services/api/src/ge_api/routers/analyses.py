@@ -75,6 +75,9 @@ router = APIRouter(prefix="/analyses", tags=["datasets"])
 legacy_router = APIRouter(prefix="/round-analyses", tags=["datasets"])
 
 #: A packed report compresses well; this bounds the wire before the body ends.
+# Review (PR 1139), shown invalid: the principal removed the report size limit on
+# 2026-10-21, and `_capped` streams the body into CAS without holding it, so the
+# shared bundle limit is the bound a report keeps; it is not raised past it.
 MAX_ANALYSIS_UPLOAD_BYTES = MAX_BUNDLE_DECOMPRESSED_BYTES
 
 _GZIP_BODY = {

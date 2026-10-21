@@ -75,3 +75,35 @@
   status: pass
   method: "Re-read the analysis report cap sentence against plugin_results and the analyses upload on this branch."
   details: "Report byte total removed; per-file caps stay; upload follows bundle limits."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read the collect-hook paragraph against collect_report.too_large and generate.report_limits, and the round-analysis upload refusal sentence against store_analysis and routers/analyses MAX_ANALYSIS_UPLOAD_BYTES; did not re-read the rest of either note."
+  details: "Evals note names the caps the hook applies and that the 16 MiB manifest check is not repeated; round-analysis note states the shared 2 GiB unpacked limit in place of the removed 64 MB report total."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read the collect-hook paragraph against collect_report.too_large and generate.report_limits, and the round-analysis upload refusal sentence against store_analysis and routers/analyses MAX_ANALYSIS_UPLOAD_BYTES; did not re-read the rest of either note."
+  details: "Evals note names the caps the hook applies and that the 16 MiB manifest check is not repeated; round-analysis note states the shared 2 GiB unpacked limit in place of the removed 64 MB report total."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:20:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through plugin_exec.py and run-submission.md; searched each note for report limits (MAX_REPORT, MAX_BUNDLE, 64 MB/MiB, byte total, report_folders, manifest bytes, report caps) and found none; did not re-read the notes in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:20:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through plugin_exec.py and run-submission.md; searched each note for report limits (MAX_REPORT, MAX_BUNDLE, 64 MB/MiB, byte total, report_folders, manifest bytes, report caps) and found none; did not re-read the notes in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:20:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through plugin_exec.py and run-submission.md; searched each note for report limits (MAX_REPORT, MAX_BUNDLE, 64 MB/MiB, byte total, report_folders, manifest bytes, report caps) and found none; did not re-read the notes in full."
