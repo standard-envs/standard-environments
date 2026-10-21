@@ -83,3 +83,10 @@
   status: pass
   method: "Read the added sentence against sync_reads._analysis_grants (TaskTreeError skip) and analyses.find_analysis_file/analysis_file_page (requested_manifest_path first)."
   details: "Unreadable legacy manifest drops only its own grant; NUL paths refused with 404."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analysis-tree-rows"
+  at: "2026-10-21T12:17:05Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against analysis-files-hooks.ts (non-empty replica walk only)."
+  details: "An empty replica walk falls back to REST."

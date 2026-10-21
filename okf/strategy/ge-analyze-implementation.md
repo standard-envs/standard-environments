@@ -58,7 +58,8 @@ Queued histories poll every five seconds and stop when the newest matching analy
 finishes. Refresh, relaunch and reopening GE Analyze recheck histories before report
 selection. An older ready report remains visible while a newer analysis is queued.
 Since 2026-10-21 the standalone report reads the analysis without its files and takes
-the files from the Zero replica when one is mounted and holds every page, else from
+the files from the Zero replica when one is mounted and holds every page of a
+non-empty walk (a ready analysis always has files, so an empty one waits on replication), else from
 `GET /analyses/{id}/files` a page at a time; a revoked replica read is answered by REST, and
 the report shows a loading line until the files arrive. Other report readers keep the
 REST walk inside `fetchAnalysis`.

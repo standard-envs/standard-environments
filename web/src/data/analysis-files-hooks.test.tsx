@@ -39,6 +39,16 @@ it("uses a complete replica walk and never reads REST", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("reads REST when the replica's complete walk is empty", async () => {
+  // Review (2026-10-21): a ready analysis always has files, so an empty replica walk means its
+  // rows or grant have not reached the replica (or never will); it showed an empty report.
+  const fetch = vi.spyOn(analysesApi, "fetchAnalysisFiles").mockResolvedValue(restFiles);
+  replica.value = [];
+  render(<Probe />, { wrapper });
+  await waitFor(() => expect(screen.getByTestId("files")).toHaveTextContent("SUMMARY.md"));
+  expect(fetch).toHaveBeenCalled();
+});
+
 it("answers a revoked replica read from a fresh REST read", async () => {
   const fetch = vi.spyOn(analysesApi, "fetchAnalysisFiles").mockResolvedValue(restFiles);
   replica.value = { zeroReadRevokedAt: Date.now() - 1 };

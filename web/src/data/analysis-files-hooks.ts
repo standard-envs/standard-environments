@@ -12,8 +12,10 @@ import type { ManifestEntry } from "./dataset-client";
  *  read that is revoked is answered by a fresh REST read. */
 export function useAnalysisFiles(userId: string | undefined, analysisId: string, enabled: boolean) {
   const synced = useZeroAnalysisFiles(analysisId, enabled);
+  // A ready analysis always has files, so only a non-empty walk is trusted; an empty one
+  // means its rows or grant have not reached the replica, and REST answers instead.
   const zeroFiles = useMemo<ManifestEntry[] | undefined>(
-    () => Array.isArray(synced)
+    () => Array.isArray(synced) && synced.length > 0
       ? synced.map((file) => ({ path: file.path, directory: false, sizeBytes: file.sizeBytes, digest: file.digest, mode: null }))
       : undefined,
     [synced],
