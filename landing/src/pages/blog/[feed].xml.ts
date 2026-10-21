@@ -16,7 +16,7 @@ export async function GET(context: APIContext) {
     description: "Research notes and experiments from General Environments.",
     site: context.site!,
     items: posts.map((p) => ({
-      title: p.entry.data.status === "draft" ? `${p.entry.data.title} (draft)` : p.entry.data.title,
+      title: p.entry.data.title,
       description: p.entry.data.dek,
       pubDate: p.entry.data.published,
       link: new URL(p.href, context.site).href,

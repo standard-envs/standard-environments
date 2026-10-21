@@ -50,7 +50,7 @@ const hasToc = tocSections.length > 0;
   <main id="main" class:list={["post", { hasToc }]}>
     <header class="postHead">
       <p class="back">{isDraft ? <a href="/blog/drafts/">All drafts</a> : <a href="/blog/">{isArticle ? "All posts" : "All posts and lab notes"}</a>}</p>
-      {data.status === "draft" && (
+      {isDraft && (
         <p class="draftBanner" role="note"><strong>Draft, in progress.</strong> This post is still being written, and its results may change before it is final.</p>
       )}
       <h1>{data.title}</h1>

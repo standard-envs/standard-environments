@@ -82,10 +82,9 @@ export function isoDay(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Topic ids that get a page: those with a published post, or any visible post under `astro dev` (R12). */
+/** Topic ids that get a page: those `posts` (the published ones) name (R12). */
 export function topicsWithPages(posts: Post[]): Set<string> {
-  const listed = posts.filter((p) => p.entry.data.status === "published" || import.meta.env.DEV);
-  return new Set(listed.flatMap((p) => p.entry.data.topics.map((t) => t.id)));
+  return new Set(posts.flatMap((p) => p.entry.data.topics.map((t) => t.id)));
 }
 
 /** Up to three other posts sharing the most topics with `post`, newest first on ties (R10). */

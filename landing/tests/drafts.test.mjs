@@ -26,7 +26,9 @@ function envWith(overrides = {}) {
   };
 }
 
+/** A clock frozen at `seconds` since the epoch, in the milliseconds Date.now returns. */
 const at = (seconds) => () => seconds * 1000;
+/** A GET to `path` on the public site, with `cookie` as its Cookie header when given. */
 const get = (path, cookie) => new Request(`${SITE}${path}`, { headers: cookie ? { cookie } : {} });
 
 test("a draft request with no cookie is sent to the app to sign in, and nothing is served", async () => {

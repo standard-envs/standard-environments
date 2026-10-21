@@ -55,7 +55,10 @@ The site preview image `public/assets/og-image.png` is a 1200×630 screenshot of
 from `landing/` with
 `chrome --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=public/assets/og-image.png og-image.html`.
 A post without `ogImage` uses that image; for its own, take the same kind of
-screenshot into `public/blog/og/<slug>.png` and name it in frontmatter.
+screenshot into `public/blog/og/<slug>.png` and name it in frontmatter. Everything
+under `public/` is served to anyone, drafts' images included, so add a post's image when
+publishing it. A draft's CSVs are built into its gated page; images it imports from its
+folder are emitted under hashed `/_astro/` names that no public page links to, not gated.
 
 The blog is the canonical home. On Medium, use Import a story with the post's URL,
 which sets the canonical link back to the blog, then add the Medium URL to the post's
