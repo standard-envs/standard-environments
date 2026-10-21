@@ -12,3 +12,10 @@
   status: pass
   method: "Read the gate-selection paragraph against scripts/run_touched_tests.py (NODE_PACKAGES, node_packages, run_node_packages, touched_surfaces, execute_gate's unmapped-code refusal); test_landing_code_is_owned_by_its_node_package and test_execute_gate_runs_the_landing_check_and_tests failed before and pass after. The rest of the runbook was not re-read."
   details: "The sentence on JavaScript outside web/ now says landing/ is a NODE_PACKAGES row running its own astro check and node tests, and that unmapped code is refused rather than given the full gate."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-landing-blog"
+  at: "2026-10-21T14:00:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the NODE_PACKAGES sentence against run_node_packages in scripts/run_touched_tests.py, which runs pnpm install --frozen-lockfile unconditionally; test_landing_installs_even_when_node_modules_already_exists covers it. The rest of the runbook was not re-read."
+  details: "The sentence now says a landing change always runs the frozen install before its check and tests, instead of installing only if needed."

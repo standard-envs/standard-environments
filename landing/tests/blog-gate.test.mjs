@@ -82,3 +82,13 @@ describe("a bar chart whose max names a column its CSV does not have", () => {
     assert.match(site.log, /max="totla"/);
   });
 });
+
+describe("a post naming a share image that is not in public/", () => {
+  const site = buildSite("missing-og", "missing-og");
+
+  test("fails the build, naming the post and the path", () => {
+    assert.notEqual(site.status, 0);
+    assert.match(site.log, /no-image/);
+    assert.match(site.log, /\/blog\/og\/no-image\.png/);
+  });
+});

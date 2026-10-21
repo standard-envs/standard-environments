@@ -95,7 +95,7 @@ describe("article and lab note pages", () => {
   test("a post has canonical, og:image and twitter:card tags, using its own image when it names one", () => {
     const own = readBuilt(site.out, "blog/five-sections/index.html");
     assert.match(own, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/five-sections\/"/);
-    assert.match(own, /<meta property="og:image" content="https:\/\/general-environments\.ai\/blog\/og\/five-sections\.png"/);
+    assert.match(own, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/evaluation-landscape\.webp"/);
     assert.match(own, /<meta name="twitter:card" content="summary_large_image"/);
     assert.match(readBuilt(site.out, "blog/three-sections/index.html"), /og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
   });
@@ -108,6 +108,12 @@ describe("article and lab note pages", () => {
     assert.match(html, new RegExp(`<figcaption id="${id}"[^>]*>\\s*Scores for three models`));
     assert.match(html, /role="img" aria-label="Beta scores highest"/);
     assert.match(html, /<summary>Data table<\/summary>/);
+  });
+
+  test("a scatter chart without series still draws a marker for every row", () => {
+    const html = readBuilt(site.out, "blog/chart-post/index.html");
+    assert.equal(count(html, 'class="point" data-series="0"'), 3);
+    assert.doesNotMatch(html, /data-series="-1"/);
   });
 
   test("tables scroll inside a keyboard-reachable region and code blocks carry a copy button", () => {

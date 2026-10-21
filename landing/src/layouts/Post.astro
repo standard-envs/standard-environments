@@ -1,6 +1,8 @@
 ---
 /** Page frame for one article or lab note: header, body, end matter (R5–R10, R19, R20). */
 import BlogFooter from "../components/BlogFooter.astro";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { MarkdownHeading } from "astro";
 import { getEntries } from "astro:content";
 import CopyCode from "../components/CopyCode.astro";
@@ -26,6 +28,9 @@ const { data } = post.entry;
 const posts = await visiblePosts();
 const topicPages = topicsWithPages(posts);
 const authors = await getEntries(data.authors);
+if (data.ogImage && !existsSync(join(process.cwd(), "public", data.ogImage))) {
+  throw new Error(`Post "${post.entry.id}" names ogImage ${data.ogImage}, which is not in public/.`);
+}
 const isArticle = post.kind === "article";
 const related = relatedPosts(post, posts);
 const parts = seriesParts(post, posts);

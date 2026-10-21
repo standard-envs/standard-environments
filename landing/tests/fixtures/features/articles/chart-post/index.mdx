@@ -19,6 +19,8 @@ Scores by model.
   <Chart kind="bars" data={scores} title="Beta scores highest" value="score" max={1} highlight={(r) => r.model === "beta"} text={(r) => r.score.toFixed(2)} />
 </Figure>
 
+<Chart kind="scatter" data={scores} title="Score spread" x="score" y="score" domain={[0, 1]} />
+
 | Model | Score |
 | --- | --- |
 | alpha | 0.42 |

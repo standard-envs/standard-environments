@@ -56,8 +56,8 @@ const pct = (v: number, lo = d0, hi = d1) => `${(((v - lo) / (hi - lo)) * 100).t
 /** A row's numeric cell, or 0 when no column is named. */
 const num = (r: Row, col?: string) => Number(col ? r[col] : 0);
 const seriesNames = p.series ? [...new Set(rows.map((r) => String(r[p.series!])))] : [];
-/** The position of a row's series in `seriesNames`, which picks its color and marker. */
-const seriesIndex = (r: Row) => seriesNames.indexOf(String(r[p.series!]));
+/** The position of a row's series in `seriesNames`, which picks its color and marker; 0 with no series. */
+const seriesIndex = (r: Row) => (p.series ? seriesNames.indexOf(String(r[p.series])) : 0);
 const [y0, y1] = p.yDomain ?? [0, 1];
 ---
 <div class={`chart chart-${p.kind}`}>

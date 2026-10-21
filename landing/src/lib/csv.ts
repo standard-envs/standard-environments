@@ -35,10 +35,12 @@ export function parseCsv(text: string): { columns: string[]; rows: Row[] } {
   return { columns, rows };
 }
 
-/** Rounds half up at `digits` places, so a stored 0.425 reads 0.43 as the article's tables do. */
+/** Rounds half away from zero at `digits` places by shifting the decimal text, not multiplying,
+ * so 0.425 reads 0.43 and 10.075 reads 10.08 at any magnitude. */
 export function fixed(value: number, digits = 2): string {
-  const scale = 10 ** digits;
-  return (Math.round((value + Number.EPSILON) * scale) / scale).toFixed(digits);
+  const [mantissa, exponent = "0"] = String(Math.abs(value)).split("e");
+  const scaled = Math.round(Number(`${mantissa}e${Number(exponent) + digits}`));
+  return (Math.sign(value) * Number(`${scaled}e-${digits}`)).toFixed(digits);
 }
 
 /** Formats a signed number with a true minus sign, e.g. +0.033 or −0.003. */
