@@ -159,6 +159,9 @@ async def score_samples(
         .join(per_config, per_config.c.config_key == ranked.c.config_key)
         .where(per_config.c.rounds == 0),
     ).subquery("leaderboard_judged")
+    # Review finding (PR 1140, a projection between the two reads raises KeyError) is
+    # invalid: `judges` is a defaultdict, so a dropped key reads as no judges, and the
+    # status read first already marks that read "updating" until the next poll.
     judges: dict[str, list[tuple[Any, int]]] = defaultdict(list)
     for config_key, judge, count in await session.execute(
         sa.select(judged.c.config_key, judged.c.judge, sa.func.count()).group_by(
