@@ -366,6 +366,7 @@ def _non_negative_int(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The `ge-ingest` parser with every subcommand and its options."""
     parser = argparse.ArgumentParser(
         prog="ge-ingest",
         description="Load a Harbor dataset or job output into the platform index.",

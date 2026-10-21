@@ -412,3 +412,30 @@ def test_an_answer_key_row_naming_an_unknown_metric_fails_at_definition():
 
     with pytest.raises(ValueError, match="key_recal"):
         _answer_key("key_recal")
+
+
+@pytest.mark.parametrize(
+    ("agent", "name", "args"),
+    [
+        # Argument shapes read from production trajectories, 2026-10-20.
+        ("grok-build", "run_terminal_command", {"command": "cat a.py"}),
+        ("antigravity-cli", "run_command", {"CommandLine": "cat a.py", "Cwd": "/app"}),
+    ],
+)
+def test_grok_and_antigravity_shell_calls_count_their_programs(agent, name, args):
+    """Their shell tools record the program, so `cat` is a command and a read."""
+    values = _values(agent_name=agent, trace=_trace(agent, (name, args)))
+    assert values["commands"] == (1.0, True)
+    assert values["share_read"] == (1.0, True)
+
+
+def test_every_classed_agent_has_a_shell_tool_the_extractor_reads():
+    """An agent with tool rows but no SHELL_TOOLS entry would store zero commands."""
+    from ge_api.services.trace_tool_metrics import _TOOL_CLASS_ROWS, SHELL_TOOLS
+
+    missing = [
+        agent
+        for agent, classes in _TOOL_CLASS_ROWS.items()
+        if not set(classes.get("run", ())) & set(SHELL_TOOLS)
+    ]
+    assert missing == []

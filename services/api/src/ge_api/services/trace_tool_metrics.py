@@ -41,6 +41,8 @@ SHELL_TOOLS = {
     "shell": "command",
     "exec_command": "cmd",
     "run_shell_command": "command",
+    "run_terminal_command": "command",
+    "run_command": "CommandLine",
 }
 #: Per harness (Trial.agent_name), the tool names of each class. A name with no row
 #: counts as "other" and `score-projection-check` lists it as a data gap.

@@ -107,6 +107,11 @@ class TrialMetricInput:
             counts["run"] -= moved
         return counts
 
+    @cached_property
+    def answer_key(self) -> dict[str, float | None]:
+        """The answer-key metrics, derived once for every answer-key row."""
+        return answer_key_metrics(self)
+
 
 @dataclass(frozen=True)
 class MetricRow:
@@ -343,7 +348,7 @@ def _answer_key(name: str) -> Callable[[TrialMetricInput], Measured | None]:
 
     def extract(source: TrialMetricInput) -> Measured | None:
         """The named metric of this trial's answer key, when it can be computed."""
-        value = answer_key_metrics(source)[name]
+        value = source.answer_key[name]
         return None if value is None else Measured(value)
 
     return extract
