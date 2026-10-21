@@ -1,0 +1,25 @@
+---
+/** Every draft, newest first; the Worker serves this list only to admins and devs. */
+import BlogFooter from "../../../components/BlogFooter.astro";
+import Header from "../../../components/Header.astro";
+import PostCard from "../../../components/PostCard.astro";
+import Base from "../../../layouts/Base.astro";
+import { draftPosts, topicsWithPages, visiblePosts } from "../../../lib/posts";
+import "../../../styles/blog.css";
+
+const drafts = await draftPosts();
+const topicPages = topicsWithPages(await visiblePosts());
+---
+<Base title="Drafts · General Environments" description="Posts in progress, visible to admins and devs." canonical={false}>
+  <Header />
+  <main id="main" class="blogIndex">
+    <div class="blogHead">
+      <h1>Drafts</h1>
+      <p>Posts in progress. Only admins and devs signed in to General Environments can open these pages.</p>
+    </div>
+    {drafts.length > 0
+      ? <section class="articles" aria-label="Drafts">{drafts.map((p) => <PostCard post={p} topicPages={topicPages} />)}</section>
+      : <p>No drafts right now.</p>}
+  </main>
+  <BlogFooter />
+</Base>

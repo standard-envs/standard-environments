@@ -5,7 +5,7 @@ import "../styles/landing.css";
 
 interface Props {
   title: string;
-  /** Site path this page is the canonical copy of; `false` for pages served at many paths, which also get noindex. */
+  /** Site path this page is the canonical copy of; `false` (404, drafts) for pages search engines should skip, which get noindex. */
   canonical?: string | false;
   description: string;
   ogTitle?: string;

@@ -1,56 +1,67 @@
-// Post states and the publish gate: hidden stays local, drafts and published posts go public.
+// Post states and the publish gate: published posts are public; drafts build only under /blog/drafts/.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { describe, test } from "node:test";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
 
-describe("a blog with only hidden posts", () => {
-  const site = buildSite("hidden-only", "hidden-only");
+describe("a post still marked with the removed hidden state", () => {
+  const site = buildSite("retired-hidden", "retired-hidden");
 
-  test("builds without a blog, feed or Blog link", () => {
-    assert.equal(site.status, 0, site.log);
-    assert.equal(existsSync(join(site.out, "blog")), false);
-    assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
-    assert.doesNotMatch(readBuilt(site.out, "sitemap-0.xml"), /\/blog\//);
+  test("fails the build, naming the post", () => {
+    assert.notEqual(site.status, 0);
+    assert.match(site.log, /secret/);
+    assert.match(site.log, /status/);
   });
 });
 
-describe("a blog with published, draft and hidden posts", () => {
+describe("a blog with published posts and drafts", () => {
   const site = buildSite("mixed", "mixed");
 
-  test("lists the published and draft posts on the index and omits the hidden one", () => {
+  test("lists only published posts on the index", () => {
     assert.equal(site.status, 0, site.log);
     const index = readBuilt(site.out, "blog/index.html");
     assert.match(index, /Published post/);
-    assert.match(index, /Draft post/);
-    assert.doesNotMatch(index, /Hidden post/);
+    assert.doesNotMatch(index, /Draft post|Harness draft/);
   });
 
-  test("carries the same posts in the feed and the sitemap", () => {
+  test("keeps drafts out of the feed and the sitemap", () => {
     const feed = readBuilt(site.out, "blog/rss.xml");
     assert.match(feed, /https:\/\/general-environments\.ai\/blog\/published-post\//);
-    assert.match(feed, /https:\/\/general-environments\.ai\/blog\/draft-post\//);
-    assert.doesNotMatch(feed, /hidden-post/);
+    assert.doesNotMatch(feed, /draft-post|harness-draft/);
     const sitemap = readBuilt(site.out, "sitemap-0.xml");
-    assert.match(sitemap, /\/blog\/draft-post\//);
-    assert.doesNotMatch(sitemap, /hidden-post/);
+    assert.match(sitemap, /\/blog\/published-post\//);
+    assert.doesNotMatch(sitemap, /draft/);
   });
 
-  test("marks the draft and never builds the hidden post's page", () => {
-    assert.match(readBuilt(site.out, "blog/draft-post/index.html"), /Draft, in progress/);
+  test("builds a draft only under /blog/drafts/, marked and asking not to be indexed", () => {
+    assert.equal(readBuilt(site.out, "blog/draft-post/index.html"), null);
+    const draft = readBuilt(site.out, "blog/drafts/draft-post/index.html");
+    assert.match(draft, /Draft, in progress/);
+    assert.match(draft, /<meta name="robots" content="noindex"/);
+    assert.doesNotMatch(draft, /rel="canonical"/);
     assert.doesNotMatch(readBuilt(site.out, "blog/published-post/index.html"), /Draft, in progress/);
-    assert.equal(readBuilt(site.out, "blog/hidden-post/index.html"), null);
+  });
+
+  test("lists every draft at /blog/drafts/, and no public page links there", () => {
+    const list = readBuilt(site.out, "blog/drafts/index.html");
+    assert.match(list, /href="\/blog\/drafts\/draft-post\/"/);
+    assert.match(list, /href="\/blog\/drafts\/harness-draft\/"/);
+    assert.match(list, /<meta name="robots" content="noindex"/);
+    for (const page of ["index.html", "blog/index.html", "blog/published-post/index.html"]) {
+      assert.doesNotMatch(readBuilt(site.out, page), /href="\/blog\/drafts\//, page);
+    }
   });
 });
 
 describe("a blog with only a draft", () => {
   const site = buildSite("draft-only", "draft-only");
 
-  test("goes public with the index and the Blog link", () => {
+  test("has no public blog, feed or Blog link, but builds the draft", () => {
     assert.equal(site.status, 0, site.log);
-    assert.ok(readBuilt(site.out, "blog/index.html"));
-    assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
+    assert.equal(readBuilt(site.out, "blog/index.html"), null);
+    assert.equal(readBuilt(site.out, "blog/rss.xml"), null);
+    assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
+    assert.doesNotMatch(readBuilt(site.out, "sitemap-0.xml"), /\/blog\//);
+    assert.ok(readBuilt(site.out, "blog/drafts/draft-post/index.html"));
   });
 });
 
