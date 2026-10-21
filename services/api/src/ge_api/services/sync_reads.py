@@ -11,21 +11,31 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.comparison_contracts import ComparisonSelection
-from ge_api.db.tables import JobSubmission, RunGroup, Task, Trial
+from ge_api.db.tables import Analysis, JobSubmission, RunGroup, Task, Trial
 from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
 from ge_api.services import signed_tokens
+from ge_api.services.analyses import (
+    analysis_facts,
+    index_analysis_files,
+    may_read_analysis_metrics,
+)
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.task_access import visible_to
+from ge_api.services.task_tree import TaskTreeError
 from ge_api.services.visibility import trial_readable_to
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 
 TOKEN_AUDIENCE = "ge-zero"
 TOKEN_ISSUER = signed_tokens.ISSUER
 TOKEN_SECONDS = 300
-ResourceKind = Literal["task", "trial", "job", "run_group"]
+ResourceKind = Literal[
+    "task", "trial", "job", "run_group", "analysis", "analysis_evidence"
+]
 
 
 class SyncResource(BaseModel):
@@ -87,11 +97,20 @@ async def grant_resources(
     principal: Principal,
     resources: list[SyncResource],
     epoch: int,
+    storage: ObjectStorage,
 ) -> list[SyncResource]:
     """Authorize by kind in bounded queries and publish only live allowed grants."""
     requested: dict[ResourceKind, set[UUID]] = defaultdict(set)
     for resource in resources:
-        requested[resource.kind].add(resource.id)
+        # An evidence grant is decided with its analysis's read grant, never alone.
+        asked = "analysis" if resource.kind == "analysis_evidence" else resource.kind
+        requested[asked].add(resource.id)
+    decided: dict[ResourceKind, set[UUID]] = {}
+    if "analysis" in requested:
+        decided["analysis"], decided["analysis_evidence"] = await _analysis_grants(
+            session, storage, principal, requested["analysis"]
+        )
+        requested["analysis_evidence"] = requested["analysis"]
     allowed: list[SyncResource] = []
     policies = {
         "task": (Task.task_id, visible_to(principal)),
@@ -99,7 +118,9 @@ async def grant_resources(
         "job": (JobSubmission.job_id, job_visible_to(principal)),
     }
     for kind, ids in sorted(requested.items()):
-        if kind == "run_group":
+        if kind in decided:
+            readable = decided[kind]
+        elif kind == "run_group":
             groups = list(
                 await session.scalars(
                     sa.select(RunGroup).where(RunGroup.group_id.in_(ids))
@@ -141,6 +162,43 @@ async def grant_resources(
             )
         )
     return allowed
+
+
+async def _analysis_grants(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    ids: set[UUID],
+) -> tuple[set[UUID], set[UUID]]:
+    """The ready analyses *principal* may read and those whose evidence it may read;
+    a readable analysis filed before file rows existed is indexed here."""
+    # Ready only: staging can make a queued analysis owner-only without moving the
+    # epoch; a ready one's policy columns no longer change (review, 2026-10-21).
+    rows = list(
+        await session.scalars(
+            sa.select(Analysis).where(
+                Analysis.analysis_id.in_(ids), Analysis.status == AnalysisStatus.READY
+            )
+        )
+    )
+    facts = await analysis_facts(session, rows, principal)
+    readable = []
+    for row in rows:
+        if row.analysis_id not in facts.readable:
+            continue
+        try:
+            await index_analysis_files(session, storage, row)
+        except TaskTreeError:
+            continue  # REST answers an analysis whose manifest cannot be read
+        readable.append(row)
+    return (
+        {row.analysis_id for row in readable},
+        {
+            row.analysis_id
+            for row in readable
+            if may_read_analysis_metrics(row, principal)
+        },
+    )
 
 
 async def authorization_epoch(session: AsyncSession, *, lock: bool = False) -> int:

@@ -13,7 +13,6 @@ import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import Analysis, AnalysisUsageFinalization, DeletedAnalysisTree
-from ge_api.services.analyses import read_analysis_tree
 from ge_api.services.plugin_results import file_plugin_result
 from ge_core import plugin_exec
 from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -29,6 +28,18 @@ REPORT = {
 }
 USAGE = {"input_tokens": 1200, "cached_input_tokens": 800, "output_tokens": 90}
 LEAKED_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2mZ" * 6
+
+
+async def _paths(session, analysis: Analysis) -> set[str]:  # noqa: ANN001
+    """The paths recorded as the analysis's file rows."""
+    from ge_api.db.tables import AnalysisFile
+
+    found = await session.scalars(
+        sa.select(AnalysisFile.path).where(
+            AnalysisFile.analysis_id == analysis.analysis_id
+        )
+    )
+    return set(found)
 
 
 async def _queued(session) -> Analysis:  # noqa: ANN001
@@ -103,8 +114,7 @@ async def test_a_finished_run_files_its_report_and_its_token_counts(
     CLI's token counts and the end time are recorded."""
     analysis = await _filed(session, api_app, tmp_path, REPORT)
 
-    entries = await read_analysis_tree(api_app.state.services.storage, analysis)
-    files = {entry.path for entry in entries if not entry.directory}
+    files = await _paths(session, analysis)
     assert analysis.status == AnalysisStatus.READY
     assert files == set(REPORT)
     assert analysis.file_count == len(REPORT)
@@ -388,8 +398,7 @@ async def test_a_draft_left_in_the_report_folder_is_not_published(
         {**REPORT, "sections/coding/tasks/draft-widget.md": b"# half\n"},
     )
 
-    entries = await read_analysis_tree(api_app.state.services.storage, analysis)
-    files = {entry.path for entry in entries if not entry.directory}
+    files = await _paths(session, analysis)
     assert analysis.status == AnalysisStatus.READY
     assert files == set(REPORT)
 

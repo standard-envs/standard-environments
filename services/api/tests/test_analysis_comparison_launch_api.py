@@ -119,10 +119,10 @@ async def test_comparison_pins_sources_and_cancel_keeps_children_running(
     validated = []
     original = plugin_runs.require_comparison_metrics
 
-    async def track_validation(storage, source):
+    async def track_validation(session, storage, source):
         """Count source artifact validation independently of authorization."""
         validated.append(source.analysis_id)
-        await original(storage, source)
+        await original(session, storage, source)
 
     monkeypatch.setattr(plugin_runs, "require_comparison_metrics", track_validation)
     comparison = await _launch(
@@ -335,7 +335,7 @@ async def test_comparison_admission_caps_metadata_before_metric_reads(
     await session.commit()
     validated = []
 
-    async def track_validation(storage, source):
+    async def track_validation(session, storage, source):
         """Record body validation, which the metadata budget must precede."""
         validated.append(source.analysis_id)
 

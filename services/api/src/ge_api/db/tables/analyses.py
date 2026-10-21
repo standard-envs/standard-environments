@@ -177,6 +177,30 @@ class AnalysisTrial(Base):
     )
 
 
+class AnalysisFile(Base):
+    """One file of a ready analysis's report, so readers page rows by path instead of
+    decoding its manifest; `narrative` marks what every reader of the analysis sees."""
+
+    __tablename__ = "analysis_files"
+    __table_args__ = (
+        sa.CheckConstraint("char_length(path) > 0", name="path_present"),
+        sa.CheckConstraint("size_bytes >= 0", name="size_nonnegative"),
+    )
+
+    analysis_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: Byte order ("C"), so SQL pages and their `after` cursor follow one fixed order.
+    path: Mapped[str] = mapped_column(sa.Text(collation="C"), primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    #: The file mode its manifest recorded, returned with the file.
+    mode: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    narrative: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+
+
 class PluginSettings(Base):
     """An admin's settings for one in-app plugin, keyed by its manifest name: who may
     launch it, and the run form's one-target pick its runs use."""

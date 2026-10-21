@@ -73,6 +73,7 @@ function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   vi.spyOn(analysesApi, "fetchAnalysis").mockResolvedValue(detail);
+  vi.spyOn(analysesApi, "fetchAnalysisFiles").mockResolvedValue([...detail.files]);
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
     detail,
     { ...DETAIL, analysisId: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", roundRevision: 1, createdAt: "2026-10-07T09:00:00Z" },
