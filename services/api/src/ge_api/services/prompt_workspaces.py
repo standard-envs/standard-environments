@@ -1519,11 +1519,6 @@ def _mirror_targets(
     return targets
 
 
-def _blob_id(data: bytes) -> str:
-    """Git's object id for a blob of *data*, as GitHub's trees list it."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-
-
 async def _stored_blob_id(storage: ObjectStorage, digest: str, size: int) -> str:
     """Git's blob id of a stored object, hashed as it streams."""
     git = hashlib.sha1(b"blob %d\0" % size)
@@ -1588,7 +1583,7 @@ async def push_pull_request(
                 )
     paths = sorted(edits) + list(texts)
     content: dict[str, str | None] = {
-        path: _blob_id(data) if data is not None else None
+        path: _blob_sha(data) if data is not None else None
         for path, data in texts.items()
     }
     for path, edit in edits.items():

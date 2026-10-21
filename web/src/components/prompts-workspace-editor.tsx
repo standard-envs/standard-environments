@@ -39,6 +39,9 @@ export function PromptEditor({
   const [boundRecovery, setBoundRecovery] = useState(recovery);
   const versionChanged = Boolean(recovery && (recovery.draftId !== boundRecovery?.draftId || recovery.revisionId !== boundRecovery?.revisionId));
   if (draft === null && versionChanged) setBoundRecovery(recovery);
+  // Review note: every ticked file loads its text at once by the principal's choice: no
+  // editor starts minimized and no read is capped. A selection is what the user ticked,
+  // each file holds at most 2 MiB, and capacity is scaled on the server, not refused here.
   const file = usePromptFile(devUserId, benchmarkId, path, boundRecovery);
   // The text the draft started from, to tell when the file changed under it.
   const [draftBase, setDraftBase] = useState<string | null>(null);
