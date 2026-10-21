@@ -121,6 +121,8 @@ Every repository discovery entrance uses this registry, including tree reads,
 refinement targets and snapshots, overlay construction and publication. Admission
 counts the authenticated caller; GitHub access still uses the source owner.
 Already admitted listing and file preparation pass their held slot explicitly.
+The internal reuse flag requires a caller-held listing slot; HTTP request inputs
+cannot set it. Ordinary service entrypoints acquire admission by default.
 Tree, overlay, publication, refinement-target, refinement-preparation and
 refinement-decision routes document the same retryable 429 outcome.
 Both routers reuse response metadata from `prompt_listing_limits.py`, preserving

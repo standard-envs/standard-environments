@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T05:24:41Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of prompt preparation admission paragraphs and all admitted keyword call sites in prompt services and routers; unrelated note sections were not reread."
+  details: "Recorded the existing trusted internal caller-held slot precondition and absence of an HTTP binding for the reuse flag. Audited every true and propagated admission keyword against its owning slot. Only explanatory comments and documentation changed. Tests and static type checks were skipped because runtime and interfaces are unchanged; retained admission regression evidence is listed in the receipt."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01"
+  at: "2026-10-21T05:25:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named Task QA because it cites the prompt workspace note. Searched the Task QA comparison preparation admission call sites; the dependent note was not reread."
+  details: "Dependency-only record for a comment and primary-note clarification of the existing internal admission reuse precondition. Runtime, interface and quota behavior are unchanged."

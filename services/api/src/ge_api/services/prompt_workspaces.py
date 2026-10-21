@@ -738,6 +738,9 @@ async def _prepare_prompt_file[T](
     admitted: bool = False,
 ) -> T:
     """Drain owned file preparation under a new or reused admission."""
+    # admitted=True reuses a listing slot held by the trusted internal caller.
+    # HTTP inputs cannot set this flag; ordinary file requests acquire here.
+    # Repository comparison preparation holds one outer slot through reused calls.
     with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
         (result,) = await gather_without_cancelling([prepare()])
         if isinstance(result, BaseException):
