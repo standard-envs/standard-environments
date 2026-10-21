@@ -24,12 +24,12 @@ from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
-from ge_api.services.prompt_workspaces import read_view
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.skill_refinement_drafts import apply_prompt_draft
 from ge_api.services.skill_refinement_drafts import prompt_snapshot as snapshot
 from ge_api.services.skill_refinement_targets import (
     editable_overlay_path,
+    prompt_default_paths,
     prompt_sources,
     prompt_workspace_baseline,
 )
@@ -234,9 +234,7 @@ async def target_options(
             raise HTTPException(
                 503, "GitHub repositories are not configured on this deployment"
             )
-        sources = await prompt_sources(db, principal, benchmark_id, github)
-        view = await read_view(db, principal, benchmark_id)
-        selected = set(view.open_paths) if view.saved else None
+        sources, skill_roots = await prompt_sources(db, principal, benchmark_id, github)
         return (
             [
                 {
@@ -245,11 +243,9 @@ async def target_options(
                     "prompt_workspace": True,
                     "paths": list(sources),
                     "source_paths": sources,
-                    "default_paths": [
-                        path
-                        for path, source in sources.items()
-                        if selected is None or source in selected
-                    ],
+                    "default_paths": await prompt_default_paths(
+                        db, principal, benchmark_id, sources, skill_roots=skill_roots
+                    ),
                 }
             ]
             if sources

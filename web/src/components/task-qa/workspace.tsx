@@ -1,14 +1,18 @@
 "use client";
 
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { qaRequest, qaContextRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
+import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { useQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { useIdentity } from "@/lib/identity";
 import { Conversation } from "./conversation";
 import { conversationOptions } from "./conversation-title";
 import type { TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
+import { GroupPicker } from "./group-picker";
+import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, executionIdentityCount, filterExecutions, type EvidenceChoices } from "./evidence-selection";
+import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 
 const emptyContext: QaContext = {
   task_ids: [],
@@ -18,12 +22,41 @@ const emptyContext: QaContext = {
   editable_paths: [],
 };
 
+/** Resolve the active shared group into bounded evidence for a new benchmark chat. */
+async function benchmarkEvidenceContext(
+  context: QaContext,
+  benchmarkId: string,
+  selectedGroupId: string | null | undefined,
+): Promise<{ context: QaContext; choices?: EvidenceChoices }> {
+  const catalog = await fetchLeaderboardGroupsSummary(benchmarkId);
+  const activeGroupId = selectedGroupId ?? catalog.groups[0]?.group_id;
+  if (!activeGroupId) return { context };
+
+  const choices = await qaRequest<EvidenceChoices>(`/benchmarks/${benchmarkId}/evidence-choices`);
+  const group = choices.groups.find((item) => item.id === activeGroupId);
+  if (!group || group.unavailable) throw new Error("The active group is unavailable. Choose an available group before starting a conversation.");
+
+  const filter = { ...emptyFilter, comparison_id: activeGroupId };
+  const executions = filterExecutions(choices, filter);
+  if (!executions.length) return { context };
+
+  const selected = executionContext(context, executions, filter, choices.max_selected_runs, choices.max_selected_execution_identities);
+  if (!selected.group_ids.length) return { choices, context: {
+    ...executionContext(context, executions, filter, Infinity, Infinity),
+    task_ids: context.task_ids, editable_paths: context.editable_paths,
+  } };
+  return { context: selected };
+}
+
 /** Tabs share the selected conversation without owning its lifetime. */
 export function TaskQaWorkspace({
   inline = false,
   benchmarkId,
   taskIds = [],
   availableTasks = [],
+  availableTasksPending = false,
+  availableTasksError,
+  onRetryAvailableTasks,
   onOpen,
 }: TaskQaProps) {
   const { capabilities, identity } = useIdentity();
@@ -41,9 +74,26 @@ export function TaskQaWorkspace({
     }
   });
   const [error, setError] = useState<string | null>(null);
+  const [contextNotice, setContextNotice] = useState("");
   const [creating, setCreating] = useState(false);
+  const [precreate, setPrecreate] = useState<{ context: QaContext; choices: EvidenceChoices; initialTaskIds: string[] } | null>(null);
   const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
+  const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
+  const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
+  const benchmarkEvidence = useQuery({
+    queryKey: ["task-qa-start-evidence", identity.userId, benchmarkId, navigation.groupId],
+    enabled: open && membersUnavailable,
+    retry: false,
+    queryFn: () => benchmarkEvidenceContext(emptyContext, benchmarkId!, navigation.groupId),
+  });
   const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
+  // Bounded run evidence supplies its own task IDs; oversized narrowing retains the benchmark task scope.
+  const tasksUnavailable = membersUnavailable && (!benchmarkEvidence.data?.context.group_ids.length || Boolean(benchmarkEvidence.data.choices));
+  const selectedRuns = precreate?.context.group_ids.length ?? 0;
+  const selectedIdentities = precreate ? executionIdentityCount(precreate.context) : 0;
+  const runLimit = precreate?.choices.max_selected_runs ?? MAX_SELECTED_RUNS;
+  const identityLimit = precreate?.choices.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES;
+  const precreateValid = Boolean(selectedRuns && selectedRuns <= runLimit && selectedIdentities <= identityLimit);
   const client = useQueryClient();
   const scope = benchmarkId ?? "my-tasks";
   const historyKey = ["task-qa-history", identity.userId, scope];
@@ -73,6 +123,7 @@ export function TaskQaWorkspace({
   /** Remember a conversation ID, without storing its private content in local storage. */
   function select(id: string | null) {
     setSessionId(id);
+    setContextNotice("");
     const key = `ge.task-qa:${identity.userId}:${scope}`;
     try {
       if (id) localStorage.setItem(key, id);
@@ -84,14 +135,35 @@ export function TaskQaWorkspace({
 
   /** Compute starts on the first message, after the user selects evidence. */
   async function create() {
+    if (tasksUnavailable || (precreate && !precreateValid)) return;
     setCreating(true);
     setError(null);
+    setContextNotice("");
     try {
+      let notice = "";
+      let context = precreate?.context ?? (analyze.selected ? analyze.data! : { ...emptyContext,
+        task_ids: taskIds.length || !benchmarkId ? taskIds : availableTasks.map((task) => task.id) });
+      if (benchmarkId && !analyze.selected && !precreate) {
+        const result = await benchmarkEvidence.refetch();
+        if (result.error) throw result.error;
+        const selected = result.data!;
+        if (membersUnavailable && (!selected.context.group_ids.length || selected.choices)) return;
+        if (selected.choices) {
+          setPrecreate({ context: { ...selected.context, task_ids: context.task_ids, editable_paths: context.editable_paths }, choices: selected.choices, initialTaskIds: context.task_ids });
+          return;
+        }
+        if (selected.context.group_ids.length) context = selected.context;
+        if (!context.task_ids.length && !context.group_ids.length) {
+          notice = "No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.";
+        }
+      }
       const row = await qaRequest<QaSession>("/sessions", "POST", {
         benchmark_id: benchmarkId ?? null,
-        context: qaContextRequest(analyze.data ?? { ...emptyContext, task_ids: taskIds }),
+        context: qaContextRequest(context),
       });
       select(row.session_id);
+      setPrecreate(null);
+      setContextNotice(notice);
       await client.invalidateQueries({ queryKey: historyKey });
     } catch (cause) {
       setError(String(cause));
@@ -185,7 +257,7 @@ export function TaskQaWorkspace({
             <button
               className="button-secondary"
               onClick={() => void create()}
-              disabled={creating || analyzeUnavailable}
+              disabled={creating || analyzeUnavailable || tasksUnavailable || Boolean(precreate)}
             >
               New
             </button>
@@ -195,7 +267,25 @@ export function TaskQaWorkspace({
               {error ?? history.error?.message}
             </p>
           ) : null}
-          {sessionId ? (
+          {contextNotice ? <p role="status" className="shrink-0 p-3 text-sm text-muted">{contextNotice}</p> : null}
+          {tasksUnavailable ? availableTasksError ? <p role="alert" className="p-3 text-sm text-err">
+            Could not load benchmark tasks: {availableTasksError}{" "}
+            <button type="button" onClick={onRetryAvailableTasks}>Retry benchmark tasks</button>
+          </p> : <p role="status" className="p-3 text-sm">Loading benchmark tasks…</p> : null}
+          {precreate && benchmarkId ? <section aria-label="Choose conversation evidence" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm">
+            <h2 className="font-semibold">Choose conversation evidence</h2>
+            <p>Narrow the active group by model, task, harness or run before creating a conversation.</p>
+            <p role="status">{selectedRuns} runs · {selectedIdentities} jobs and trials selected. Limits: {runLimit} runs and {identityLimit} jobs and trials.</p>
+            <fieldset disabled={creating}>
+              <GroupPicker benchmarkId={benchmarkId} draft={precreate.context} allowOversizedDraft onChange={(context) => setPrecreate((current) => current ? {
+                ...current, context: { ...context, task_ids: context.evidence_filter?.task_ids ?? current.initialTaskIds, editable_paths: current.context.editable_paths },
+              } : current)} />
+            </fieldset>
+            <div className="flex gap-2">
+              <button type="button" className="button-primary" disabled={creating || tasksUnavailable || !precreateValid} onClick={() => void create()}>Create conversation</button>
+              <button type="button" className="button-secondary" disabled={creating} onClick={() => setPrecreate(null)}>Cancel</button>
+            </div>
+          </section> : sessionId ? (
             <Conversation
               key={`${identity.userId}:${sessionId}`}
               sessionId={sessionId}
@@ -223,7 +313,7 @@ export function TaskQaWorkspace({
               {analyze.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry</button></p> : null}
               <button
                 className="button-primary"
-                disabled={creating || analyzeUnavailable}
+                disabled={creating || analyzeUnavailable || tasksUnavailable}
                 onClick={() => void create()}
               >
                 Start conversation

@@ -1740,14 +1740,27 @@ async def delete_draft_file(
     raw_path: str,
     *,
     expected_revision: UUID,
+    allow_missing_base_root: bool = False,
 ) -> AuthoringDraft:
+    """Delete editable files, preserving roots required by a task's base."""
     storage = _require_layered_storage(storage)
     path = _editable_path(raw_path)
-    if path in {"instruction.md", "task.toml"}:
+    if path == "task.toml" or (
+        path == "instruction.md" and not allow_missing_base_root
+    ):
         raise AuthoringValidationError(f"draft file {path} is required")
     draft, current = await _locked_revision(
         session, principal, draft_id, expected_revision
     )
+    if path == "instruction.md":
+        base_digest = await session.scalar(
+            sa.select(Task.archive_digest).where(Task.task_id == draft.base_task_id)
+        )
+        if base_digest is None or any(
+            entry.path == path
+            for entry in await manifest_entries_at(storage, base_digest)
+        ):
+            raise AuthoringValidationError(f"draft file {path} is required")
     await _require_editable_revision(session, current.revision_id)
     entries = await _manifest_entries(storage, current)
     await _reject_ignored(storage, entries, path)

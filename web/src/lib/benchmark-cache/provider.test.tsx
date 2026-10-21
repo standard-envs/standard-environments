@@ -8,7 +8,8 @@ import type { CacheEntry } from "./protocol";
 import type { ReactNode } from "react";
 import * as leaderboard from "@/data/custom-benchmark-leaderboard";
 import * as qa from "@/data/task-qa-client";
-import { GroupPicker, type EvidenceChoices } from "@/components/task-qa/group-picker";
+import { GroupPicker } from "@/components/task-qa/group-picker";
+import type { EvidenceChoices } from "@/components/task-qa/evidence-selection";
 
 const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, open: vi.fn(), clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
 vi.mock("./client", () => ({

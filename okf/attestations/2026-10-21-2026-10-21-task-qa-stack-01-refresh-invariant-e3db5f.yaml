@@ -1,0 +1,14 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-stack-01-refresh-invariant"
+  at: "2026-10-21T05:43:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Prompts listing lock and refresh paragraph against _list_prompts, read_repo and load_base; read_repo always returns RepoRead, so the post-lock base refresh is unconditional. Other note claims were not re-read."
+  details: "The note now states the existing unconditional refresh explicitly; runtime behavior is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-01-refresh-invariant"
+  at: "2026-10-21T05:43:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task-qa.md for unconditional base refresh, listing lock order and prompt-workspaces; it describes shared bounded Prompts discovery and links prompt-workspaces, but does not state this refresh detail. The body was not otherwise re-read."
+  details: "The code cleanup makes no Task QA behavior change; prompt-workspaces now states the existing refresh invariant."

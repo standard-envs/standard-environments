@@ -21,6 +21,8 @@ from ra_test_support import (
     WORLD,
     block_for,
     fetch,
+    summary_of,
+    task_units,
     write_analysis,
 )
 
@@ -63,10 +65,10 @@ def write_all_reports(out, capsys):
     """Run the group and master steps, writing every report they ask for; returns the briefs written."""
     _, groups = report("groups", out, capsys)
     for brief in groups["briefs"]:
-        write_as_agent(brief, ("analysis.md", "summary.md"))
+        write_as_agent(brief, ("draft-analysis.md", "draft-summary.md"))
     _, master = report("master", out, capsys)
     if master["brief"]:
-        write_as_agent(master["brief"], ("SUMMARY.md",))
+        write_as_agent(master["brief"], ("draft-SUMMARY.md",))
     return groups["briefs"], master["brief"]
 
 
@@ -92,6 +94,7 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "task_name",
         "harness",
         "model",
+        "configuration",
         "round",
         "run_group_id",
         "attempt_number",
@@ -110,9 +113,12 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "what_changed",
         "improvement",
         "analysis_path",
+        "attempt_path",
         "observations",
     )
     rerun = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "2")
+    # Review (run-analysis 0.9.0): the results page tells a task's configurations apart by this.
+    assert rerun["configuration"] == task_units(analyzed, TASK_FAILED_THEN_PASSED)[0]["configuration"]
     assert (rerun["outcome"], rerun["reward"], rerun["passed"], rerun["task_status"]) == (
         "scored",
         "0.78",
@@ -128,7 +134,7 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "infra_error",
     )
     assert first["what_changed"] == rerun["what_changed"] == "The rerun pulled the image and the agent finished."
-    assert first["analysis_path"] == ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    assert first["analysis_path"] == summary_of(analyzed, TASK_FAILED_THEN_PASSED)
 
 
 def test_phrases_with_commas_quotes_and_line_breaks_survive_the_csv(analyzed, out, capsys):
@@ -143,15 +149,11 @@ def test_phrases_with_commas_quotes_and_line_breaks_survive_the_csv(analyzed, ou
 
 def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analyzed, out, capsys):
     """Invalid analysis keeps its fact columns and fails the final check."""
-    (out / ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
+    (out / summary_of(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
     write_all_reports(out, capsys)
     code, printed = report("finish", out, capsys)
     assert code == 1
-    assert [
-        p
-        for p in printed["problems"]
-        if ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED) in p and "invalid" in p
-    ]
+    assert [p for p in printed["problems"] if summary_of(analyzed, TASK_FAILED_THEN_PASSED) in p and "invalid" in p]
     lines = [r for r in rows(out) if r["task_id"] == TASK_FAILED_THEN_PASSED]
     assert [(r["round"], r["outcome"]) for r in lines] == [("1", "failed"), ("2", "scored")]
     # Its failed execution is recorded as a failure of the analysis; the passed one has no type.
@@ -164,7 +166,7 @@ def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analy
 def test_an_app_jobs_partial_check_files_the_report_and_names_each_unanalyzed_task(analyzed, out, capsys):
     """Principal, Q3 (2026-10-18): an app job's check accepts tasks left pending or invalid,
     records them as not analyzed, and the master brief names them for SUMMARY.md."""
-    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    path = summary_of(analyzed, TASK_FAILED_THEN_PASSED)
     (out / path).write_text("no block\n")
     _, master = write_all_reports(out, capsys)
     brief = Path(master).read_text()
@@ -237,10 +239,10 @@ def test_rewriting_one_task_analysis_redoes_its_group_reports_and_the_master_onl
     assert groups["briefs"] == [str(out / "briefs" / f"group-{index['tasks'][TASK_PASSED_ONCE]['capability_key']}.md")]
     assert index["tasks"][TASK_FAILED_THEN_PASSED]["capability_key"] in groups["reused"]
     assert report("finish", out, capsys)[0] == 1
-    write_as_agent(groups["briefs"][0], ("analysis.md", "summary.md"))
+    write_as_agent(groups["briefs"][0], ("draft-analysis.md", "draft-summary.md"))
     _, master = report("master", out, capsys)
     assert master["brief"] == str(out / "briefs" / "master.md")
-    write_as_agent(master["brief"], ("SUMMARY.md",))
+    write_as_agent(master["brief"], ("draft-SUMMARY.md",))
     assert report("finish", out, capsys)[0] == 0
 
 
@@ -251,7 +253,7 @@ def test_new_execution_makes_the_task_its_group_and_the_master_out_of_date(analy
     fetch(out, LATE)
     code, printed = report("finish", out, capsys)
     assert code == 1 and len(rows(out)) == 8
-    assert [p for p in printed["problems"] if "invalid (missing execution" in p]
+    assert [p for p in printed["problems"] if "pending (" in p and "no analysis file yet" in p]
     assert [p for p in printed["problems"] if p.endswith("analysis.md: missing, or built from older task analyses")]
     assert [p for p in printed["problems"] if p.startswith("SUMMARY.md")]
 
@@ -283,7 +285,7 @@ def test_single_job_writes_the_csv_and_no_group_or_master_brief(api, out, capsys
 def test_a_partial_summary_that_leaves_out_an_unanalyzed_task_is_sent_back(analyzed, out, capsys):
     """Codex (PR 1054): the report must name each task it could not analyze, so a master
     summary that drops the section is a SUMMARY.md problem, briefed again like the rest."""
-    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    path = summary_of(analyzed, TASK_FAILED_THEN_PASSED)
     (out / path).write_text("no block\n")
     write_all_reports(out, capsys)
     summary = ra_common.draft(out / "SUMMARY.md")
@@ -302,7 +304,7 @@ def test_a_one_job_partial_report_names_its_missing_analysis_instead_of_linking_
     job_id = next(key.split("/")[2] for key in WORLD if key.startswith("/jobs/36b2c522"))
     assert ra_fetch.main(["--job", job_id, "--out", str(out), "--json"]) == 0
     index = ra_common.load_index(out)
-    path = ra_common.analysis_path(index, TASK_PASSED_ONCE)
+    path = summary_of(index, TASK_PASSED_ONCE)
 
     code, printed = report("finish", out, capsys, "--partial")
 
@@ -518,7 +520,7 @@ def test_missing_grade_is_counted_separately_from_execution_failure(analyzed, ou
 
 def test_a_partial_summary_must_list_each_unanalyzed_path_as_its_own_bullet(analyzed, out, capsys):
     """Codex (PR 1054): a longer path that merely contains the missing one does not name it."""
-    path = ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)
+    path = summary_of(analyzed, TASK_FAILED_THEN_PASSED)
     (out / path).write_text("no block\n")
     write_all_reports(out, capsys)
     summary = ra_common.draft(out / "SUMMARY.md")
@@ -532,7 +534,7 @@ def test_a_partial_summary_must_list_each_unanalyzed_path_as_its_own_bullet(anal
 
 def test_a_task_without_a_valid_analysis_links_no_analysis_file(analyzed, out, capsys):
     """Codex (PR 1054): the report UI opens every analysis_path, so an unanalyzed task's rows carry none."""
-    (out / ra_common.analysis_path(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
+    (out / summary_of(analyzed, TASK_FAILED_THEN_PASSED)).write_text("no block\n")
     write_all_reports(out, capsys)
 
     report("finish", out, capsys, "--partial")

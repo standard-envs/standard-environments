@@ -576,6 +576,34 @@ async def test_an_uploaded_report_file_a_reader_cannot_open_is_refused(
     assert "results.csv is not UTF-8 text" in refused.text
 
 
+async def test_an_uploaded_file_past_its_reader_cap_is_refused_before_it_is_stored(
+    client, session, users, tmp_path: Path, api_app
+) -> None:
+    """Codex (PR 1139): a file past what a reader opens was written to the content
+    store whole before the upload was refused; it is refused as it streams in."""
+    from hashlib import sha256
+
+    from ge_api.services.bundles import archive_dir
+
+    job_id = (await _job(session, OWNER)).job_id
+    root = tmp_path / "r"
+    (root / "sections").mkdir(parents=True)
+    (root / "SUMMARY.md").write_text("# Run analysis\n")
+    oversized = b"x" * (2 * 1024 * 1024 + 1)
+    (root / "sections" / "big.md").write_bytes(oversized)
+
+    refused = await client.post(
+        f"/analyses?job_id={job_id}&producer=p",
+        content=archive_dir(root),
+        headers={**as_user(OWNER), **GZIP},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert "sections/big.md is past the 2 MiB a reader can open" in refused.text
+    digest = "sha256:" + sha256(oversized).hexdigest()
+    assert not await api_app.state.services.storage.exists(digest)
+
+
 async def test_metrics_larger_than_prose_limit_publish_and_read(
     client, session, users, tmp_path: Path
 ) -> None:

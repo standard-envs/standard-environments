@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-stack-02-precreate-review"
+  at: "2026-10-20T21:25:20Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA creation and saved-group sections plus custom-benchmark Task QA section against workspace, member-loading props, existing GroupPicker staging and the neutral evidence-selection helpers. Focused mounted tests verify overflow narrowing, preserved context, delayed members and both Apply refresh keys; controlled removal of each refresh key fails. Other note sections and live browser behavior were not re-verified."
+  details: "Pre-create narrowing preserves all sources until explicit valid selection, waits for task discovery, and keeps saved group/execution settings unchanged; evidence types and pure calculations are shared outside the UI component."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-stack-02-precreate-review"
+  at: "2026-10-20T21:25:20Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA creation and saved-group sections plus custom-benchmark Task QA section against workspace, member-loading props, existing GroupPicker staging and the neutral evidence-selection helpers. Focused mounted tests verify overflow narrowing, preserved context, delayed members and both Apply refresh keys; controlled removal of each refresh key fails. Other note sections and live browser behavior were not re-verified."
+  details: "Pre-create narrowing preserves all sources until explicit valid selection, waits for task discovery, and keeps saved group/execution settings unchanged; evidence types and pure calculations are shared outside the UI component."

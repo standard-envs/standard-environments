@@ -20,6 +20,7 @@ import {
   type QaTurn,
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
+import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { EvidencePicker } from "./evidence-picker";
 import { Refinement, type RefinementHandle } from "./refinement";
@@ -64,8 +65,8 @@ export function Conversation({
       );
       const current = client.getQueryData<QaSession>(queryKey);
       if (!current || current.cursor <= saved.cursor) return saved;
-      return saved.context_revision > current.context_revision
-        ? { ...current, context: saved.context, context_revision: saved.context_revision }
+      return saved.context_revision >= current.context_revision
+        ? { ...current, context: saved.context, context_revision: saved.context_revision, prompt_selection_error: saved.prompt_selection_error }
         : current;
     },
   });
@@ -276,6 +277,10 @@ export function Conversation({
         "PUT",
       );
     } finally {
+      if (benchmarkId) {
+        void client.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(identity.userId, benchmarkId) });
+        void client.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
+      }
       contextSavePending.current = false;
       setSavingContext(false);
     }
@@ -286,7 +291,7 @@ export function Conversation({
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
-    isSendDisabled: savingContext || preparing || !row || (mode === "refine" && (!canRefine || active || sending)),
+    isSendDisabled: savingContext || preparing || !row || Boolean(row.prompt_selection_error) || (mode === "refine" && (!canRefine || active || sending)),
     onNew: async (message) => {
       const text = message.content
           .filter((part) => part.type === "text")
@@ -341,6 +346,7 @@ export function Conversation({
           onAvailabilityChange={setCanRefine} onObjectiveChange={(objective) => runtime.thread.composer.setText(objective)} /> : null}
         </aside>
         <div className={styles.conversation}>
+          {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
           <div className={styles.evidenceSummary} role="region" aria-label="Attached evidence">
             <div className="min-w-0 flex-1">
               <p className="font-semibold">{row?.context.analyze_snapshot?.group_name ?? "Attached evidence"}</p>
@@ -349,7 +355,7 @@ export function Conversation({
                 {row?.context.trial_ids != null ? ` · ${count(row.context.trial_ids.length, "attempt")}` : ""}
                 {row?.context.analyze_snapshot ? ` · ${count(row.context.analyze_snapshot.rows.length, "model row")}` : row?.context.evidence_filter?.model_keys ? ` · ${count(row.context.evidence_filter.model_keys.length, "model row")}` : ""}
               </p>
-              <p className="text-xs text-muted">Saved sources for future messages · {row?.context.editable_paths.length ?? 0} files allow prompt proposals</p>
+              <p className="text-xs text-muted">{row ? `Saved sources for future messages · ${row.context.editable_paths.length} files allow prompt proposals` : "Loading saved prompt selection…"}</p>
             </div>
             <button ref={editSelection} type="button" className="button-secondary" aria-controls={selectorsId}
               aria-expanded={selectorsOpen} onClick={() => {

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -35,7 +35,11 @@ from ge_api.services.benchmark_access import (
     shared_analysis,
     shared_job,
 )
-from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+from ge_api.services.bundle_stream import (
+    MemberScan,
+    UploadRefused,
+    store_streamed_bundle,
+)
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -50,8 +54,6 @@ from ge_api.services.task_tree import (
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
 from ge_core.plugin_exec import (
-    MAX_REPORT_BYTES,
-    MAX_REPORT_FILES,
     report_file_limit,
 )
 from ge_core.ports.identity import Principal
@@ -61,8 +63,6 @@ from ge_core.ports.storage import ObjectStorage
 #: The file every analysis opens on, at the root of its tree.
 ENTRY_FILE = "SUMMARY.md"
 #: A report is prose and tables; an in-app run applies the same caps before upload.
-MAX_ANALYSIS_UNPACKED_BYTES = MAX_REPORT_BYTES
-MAX_ANALYSIS_ENTRIES = MAX_REPORT_FILES
 #: The most jobs one `jobs` analysis may name, as many as a page of My tasks selects.
 MAX_ANALYSIS_JOBS = 200
 
@@ -298,21 +298,50 @@ async def check_report_readable(
 ) -> None:
     """Every report file opens as the files route opens it (bounded UTF-8 text);
     `TaskFileUnsupported` names the first that does not."""
-    files = tuple(entries)
-    pool = asyncio.Semaphore(16)
+    pending = iter([entry for entry in entries if not entry.directory])
+    refused = asyncio.Event()
 
-    async def opens(path: str) -> None:
-        """One file read as a reader reads it."""
-        async with pool:
-            await read_manifest_file(
-                storage,
-                files,
-                path,
-                subject="analysis",
-                max_bytes=report_file_limit(path),
-            )
+    async def reader() -> None:
+        """Read files in turn, each through its own entry, until one is refused."""
+        for entry in pending:
+            if refused.is_set():
+                return
+            try:
+                await read_manifest_file(
+                    storage,
+                    (entry,),
+                    entry.path,
+                    subject="analysis",
+                    max_bytes=report_file_limit(entry.path),
+                )
+            except Exception:
+                refused.set()
+                raise
 
-    await asyncio.gather(*(opens(entry.path) for entry in files if not entry.directory))
+    try:
+        # A refusal also cancels the peers' reads in flight before the check returns.
+        async with asyncio.TaskGroup() as readers:
+            for _ in range(16):
+                readers.create_task(reader())
+    except ExceptionGroup as group:
+        raise group.exceptions[0] from None
+
+
+def _report_member_scan(key_prefix: str) -> Callable[[str, int], MemberScan]:
+    """The upload's leak scan, after refusing a file past what a reader opens before
+    any of its bytes are stored; *path* may still carry the archive's wrapper folder."""
+    scan = member_scan(key_prefix)
+
+    def check(path: str, size: int) -> MemberScan:
+        """Refuse *path* past its own cap and its unwrapped name's, else scan it."""
+        unwrapped = path.partition("/")[2] or path
+        limit = max(report_file_limit(path), report_file_limit(unwrapped))
+        if size > limit:
+            mib = limit // (1024 * 1024)
+            raise UploadRefused(f"{path} is past the {mib} MiB a reader can open")
+        return scan(path, size)
+
+    return check
 
 
 async def store_analysis(
@@ -337,10 +366,8 @@ async def store_analysis(
     streamed = await store_streamed_bundle(
         storage,
         body,
-        max_unpacked=MAX_ANALYSIS_UNPACKED_BYTES,
-        max_entries=MAX_ANALYSIS_ENTRIES,
         entry_file=ENTRY_FILE,
-        member_scan=member_scan(key_prefix),
+        member_scan=_report_member_scan(key_prefix),
     )
     # A report is no task fixture, so it takes no `allow` globs.
     await check_upload_secrets(storage, streamed)
