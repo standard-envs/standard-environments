@@ -1151,7 +1151,8 @@ hash it re-queues every run family once (`requeue_on_new_projection`) and record
 own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
 after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
 control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
-trace whose projection is missing or from an older `EXTRACTOR_VERSION` through the same
+saved trace that is stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace
+that never saved is left to cold reads and the backfill CLI) through the same
 saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
 and the score projector starts draining only after that pass, so each family re-projects
 once. `PROJECTION_VERSION` also hashes `trace_metrics.py`, whose freshness rules decide

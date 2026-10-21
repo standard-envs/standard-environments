@@ -299,21 +299,17 @@ def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, i
 
 
 #: Output redirections that write no file: to /dev/null or onto another descriptor.
-_HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null\b|&\s*\d+)")
-#: Flags that make a searching program change files or run other commands.
-_WRITING_FLAGS = frozenset(
-    (
-        "-delete",
-        "-exec",
-        "-execdir",
-        "-ok",
-        "-okdir",
-        "-fprint",
-        "-fprint0",
-        "-fprintf",
-        "-fls",
-    )
-)
+_HARMLESS_REDIRECT = re.compile(r"(?<!\d)\d*>>?\s*(?:/dev/null(?![^\s;&|)])|&\s*\d+)")
+#: Per searching program, the flags that make it write files or run other commands.
+_WRITING_FLAGS: dict[str, frozenset[str]] = {
+    "find": frozenset(
+        ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0")
+        + ("-fprintf", "-fls")
+    ),
+    "fd": frozenset(("-x", "-X", "--exec", "--exec-batch")),
+    "tree": frozenset(("-o",)),
+    "rg": frozenset(("--pre",)),
+}
 #: A lone `&` starts a command the program split misses, so the call stays a run.
 #: Substitutions (`$(…)`, backticks, `<(…)`) also run commands the split misses.
 _HIDDEN_COMMAND = re.compile(r"(?<![&>|])&(?![&>])|\$\(|`|<\(")
@@ -324,14 +320,14 @@ def shell_class(line: str) -> str | None:
     nothing redirects into a file; otherwise None, and the call stays a run."""
     if ">" in _HARMLESS_REDIRECT.sub("", line) or _HIDDEN_COMMAND.search(line):
         return None
-    programs = [
-        program
-        for segment in re.split(r"&&|\|\||[;|\n]", line)
-        if (program := shell_program(segment))
-        and program not in {"cd", "export", "set"}
-    ]
-    if set(line.split()) & _WRITING_FLAGS:
-        return None
+    programs = []
+    for segment in re.split(r"&&|\|\||[;|\n]", line):
+        program = shell_program(segment)
+        flags = _WRITING_FLAGS.get(program or "", frozenset())
+        if any(word.split("=")[0] in flags for word in segment.split()):
+            return None
+        if program and program not in {"cd", "export", "set"}:
+            programs.append(program)
     classes = [COMMAND_CLASSES.get(program) for program in programs]
     if not classes or None in classes:
         return None

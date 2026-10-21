@@ -527,11 +527,11 @@ async def refresh_stale_metrics(
     lane_output_storage: LaneOutputStorage | None,
     original_storage: ObjectStorage | None = None,
 ) -> Counter[str]:
-    """The worker's start-up pass: re-read every trace whose saved projection is
-    missing, stale or from an older extractor, so an extractor bump fills itself."""
+    """The worker's start-up pass: re-read every saved trace that is stale or from an
+    older extractor; an unsaved trace is left to cold reads, not retried per start."""
     try:
         async with sessions() as session:
-            trial_ids = await trials_missing_metrics(session)
+            trial_ids = await trials_missing_metrics(session, stored_only=True)
     except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
         logger.warning("trace metrics refresh unavailable type=%s", type(exc).__name__)
         return Counter()
@@ -562,10 +562,11 @@ async def refresh_stale_metrics(
 
 
 async def trials_missing_metrics(
-    session: AsyncSession, *, limit: int | None = None
+    session: AsyncSession, *, limit: int | None = None, stored_only: bool = False
 ) -> list[UUID]:
     """Finished harbor-run trials whose saved metrics are absent, from an older
-    extractor, or bound to a source revision the trial no longer has."""
+    extractor, or bound to a source revision the trial no longer has; with
+    `stored_only`, only trials that have a saved projection."""
     from ge_api.services.run_visibility import HARBOR_RUN_KIND
 
     query = (
@@ -586,6 +587,7 @@ async def trials_missing_metrics(
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.purged_at.is_(None),
             Trial.finished_at.is_not(None),
+            *([TrialMetricProjection.trial_id.is_not(None)] if stored_only else []),
         )
         .order_by(Trial.finished_at.desc())
         .execution_options(yield_per=500)

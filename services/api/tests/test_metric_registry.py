@@ -559,3 +559,25 @@ def test_sourcing_a_script_keeps_a_shell_call_a_run(command):
     trace = _trace("claude-code", ("Bash", {"command": command}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values["share_run"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("command", "share"),
+    [
+        ("fd -e py -x rm", "share_run"),
+        ("fd --exec-batch rm", "share_run"),
+        ("tree -o listing.txt", "share_run"),
+        ("rg --pre ./decode.sh secret", "share_run"),
+        ("rg --pre=./decode.sh secret", "share_run"),
+        ("cat a.py >/dev/null.txt", "share_run"),
+        ("grep -o needle a.py", "share_search"),
+        ("grep -e -delete README.md", "share_search"),
+        ("cat a.py >/dev/null 2>&1", "share_read"),
+    ],
+)
+def test_write_flags_count_only_for_the_program_that_writes(command, share):
+    """fd/tree/rg write or execute flags keep a call a run; the same letters on
+    grep do not, and only a complete /dev/null target is a harmless redirect."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[share] == (1.0, True)

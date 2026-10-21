@@ -47,3 +47,17 @@
   status: pass
   method: "Read the rewritten paragraph against score_projection.requeue_on_new_projection/PROJECTION_VERSION/run_score_projection, trace_metrics.refresh_stale_metrics/refresh_metrics, worker main.py trace_refresh wiring, the migration's projection_versions table and removed seed; covered by test_a_new_projection_version_requeues_every_family_once, test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures and test_the_control_worker_refreshes_stale_traces_once_at_start. The rest of the note was not re-read."
   details: "Worker-owned fill: projection-version re-queue replaces the migration seed, and a start-up trace refresh replaces the manual backfill after an extractor bump."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-21T04:13:02Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against trace_metrics.trials_missing_metrics(stored_only=True) and refresh_stale_metrics; covered by test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_row. The rest of the note was not re-read."
+  details: "Start-up refresh re-reads only saved stale projections; unsaved traces stay with cold reads and the backfill CLI."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-metric-values"
+  at: "2026-10-21T04:13:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against trace_metrics.trials_missing_metrics(stored_only=True) and refresh_stale_metrics; covered by test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_row. The rest of the note was not re-read."
+  details: "Start-up refresh re-reads only saved stale projections; unsaved traces stay with cold reads and the backfill CLI."

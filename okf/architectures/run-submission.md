@@ -2127,7 +2127,7 @@ Analysis-only projections continue to exclude agent evidence. Analyze charts and
 exports consume compact numeric projections in `trial_metric_projections`. The worker
 populates them for each finished harbor-run trial at the end of `finish`, the job
 workflow's last step, reading the trial's trajectory from its shipped output as the API does
-(`save_trial_metrics`); the control worker re-reads every missing or stale one once per
+(`save_trial_metrics`); the control worker re-reads every saved stale one once per
 start (`refresh_stale_metrics`, so an `EXTRACTOR_VERSION` bump fills itself after deploy),
 `ge-ingest trace-metrics-backfill` does the same by hand, and a cold authorized read
 still fills any it missed. Cache entries bind to the retained

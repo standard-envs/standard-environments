@@ -77,6 +77,10 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     outcomes = await refresh_stale_metrics(
         _Session, storage=None, lane_output_storage=None
     )
+    trace_metrics.trials_missing_metrics.assert_awaited_once()
+    assert trace_metrics.trials_missing_metrics.await_args.kwargs == {
+        "stored_only": True
+    }
     assert save.await_count == 2
     assert outcomes == {"failed": 1, "available": 1}
     assert str(ids[0]) in caplog.text
