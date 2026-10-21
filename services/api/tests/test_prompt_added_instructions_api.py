@@ -112,7 +112,16 @@ async def test_added_legacy_instruction_can_be_recovered(
     assert other.status_code == 200 and other.text == f"Original {STEPS[1]}.\n"
 
 
-@pytest.mark.parametrize("kind", ["committed", "new", "unlinked"])
+@pytest.mark.parametrize(
+    "kind,allow",
+    [
+        ("committed", False),
+        ("new", False),
+        ("unlinked", False),
+        ("committed", True),
+        ("new", True),
+    ],
+)
 async def test_required_committed_and_new_task_roots_cannot_be_deleted(
     client,
     session,
@@ -120,6 +129,7 @@ async def test_required_committed_and_new_task_roots_cannot_be_deleted(
     repo,
     bundle_storage,
     kind,
+    allow,
 ):
     """Retained-addition recovery does not loosen required root deletion."""
     principal = Principal(user_id=ADMIN, role=Role.ADMIN)
@@ -169,4 +179,5 @@ async def test_required_committed_and_new_task_roots_cannot_be_deleted(
             draft_id,
             "instruction.md",
             expected_revision=revision_id,
+            allow_missing_base_root=allow,
         )

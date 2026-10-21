@@ -878,7 +878,7 @@ async def test_phased_listing_revalidates_source_and_preserves_caller_transactio
     sa.event.listen(session.sync_session, "after_commit", record_commit)
     try:
         with pytest.raises(WorkspaceRefused, match="source or import changed"):
-            await workspace.list_prompts(
+            await workspace.list_prepared_prompts(
                 session,
                 bundle_storage,
                 principal,

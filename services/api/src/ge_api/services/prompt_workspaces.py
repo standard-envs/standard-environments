@@ -9,15 +9,17 @@ import zlib
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
+    Awaitable,
     Callable,
     Iterator,
     Mapping,
     Sequence,
 )
-from contextlib import aclosing, contextmanager, nullcontext, suppress
+from contextlib import aclosing, contextmanager, suppress
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from functools import partial
+from functools import partial, wraps
+from typing import Concatenate
 from uuid import UUID
 
 import httpx
@@ -28,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import prompt_listing_limits as listing_limits
 from ge_api.db.tables import (
+    DraftRevision,
     PromptWorkspace,
     PromptWorkspaceDraft,
     PromptWorkspaceFile,
@@ -46,6 +49,8 @@ from ge_api.prompt_workspace_schemas import (
     PromptPicks,
     PromptPullRequestLink,
     PromptPullRequestRead,
+    PromptRebaseConflictRead,
+    PromptRecoveryPrecondition,
     PromptSkillRead,
     PromptTreeEntry,
     PromptTreeRead,
@@ -59,8 +64,10 @@ from ge_api.services.authoring import (
     AuthoringValidationError,
     create_or_resume_draft,
     delete_draft_file,
+    get_draft,
     read_bundle_text,
     read_draft_file,
+    read_draft_revision_file,
     write_draft_file,
 )
 from ge_api.services.bundle_stream import UploadRefused
@@ -82,10 +89,13 @@ from ge_api.services.prompt_discovery import (
 )
 from ge_api.services.prompt_task_listing import (
     INSTRUCTION_FILE,
+    InstructionPathBudget,
     instruction_location,
     instruction_paths,
     list_prompt_tasks,
     listed_task_rows,
+    retained_instruction_changes,
+    retained_instruction_files,
     task_draft_changes,
     task_rows,
     workspace_drafts,
@@ -96,6 +106,7 @@ from ge_api.services.skill_overlays import store_skill_overlay
 from ge_api.services.task_tree import (
     ManifestReadBudget,
     TaskTreeUnavailable,
+    _drain_reads,
     read_visible_task_manifests,
 )
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
@@ -359,6 +370,10 @@ async def synchronize_workspace(
     return workspace
 
 
+class _LegacyInstructionConflict(WorkspaceRefused):
+    """A preserved legacy instruction needs review before import migration."""
+
+
 async def _rebase_draft(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -397,7 +412,7 @@ async def _rebase_draft(
             if is_instruction_path(path) and path not in declared
         )
         if legacy:
-            raise WorkspaceRefused(
+            raise _LegacyInstructionConflict(
                 "Saved legacy instruction edits need review before rebasing: "
                 + ", ".join(f"{row.path}/{path}" for path in legacy)
                 + f". Draft {row.draft_id} was preserved."
@@ -477,23 +492,25 @@ async def list_prompts(
     principal: Principal,
     benchmark_id: UUID,
     github: GithubApp,
-    *,
-    prepared: RepoRead | None = None,
-    admitted: bool = False,
-    budget: ManifestReadBudget | None = None,
 ) -> PromptListingRead:
-    """The prompts the benchmark's repository declares at its imported commit, grouped
-    by skill folder and by task, each marked when the workspace edited it."""
-    with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
-        return await _list_prompts(
-            session,
-            storage,
-            principal,
-            benchmark_id,
-            github,
-            prepared=prepared,
-            budget=budget,
-        )
+    """List repository prompts under one complete discovery admission."""
+    with listing_limits.listing_slot(principal.user_id):
+        return await _list_prompts(session, storage, principal, benchmark_id, github)
+
+
+async def list_prepared_prompts(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    benchmark_id: UUID,
+    github: GithubApp,
+    *,
+    prepared: RepoRead,
+) -> PromptListingRead:
+    """Project detached reads while the router retains its discovery admission."""
+    return await _list_prompts(
+        session, storage, principal, benchmark_id, github, prepared=prepared
+    )
 
 
 async def _list_prompts(
@@ -504,7 +521,6 @@ async def _list_prompts(
     github: GithubApp,
     *,
     prepared: RepoRead | None = None,
-    budget: ManifestReadBudget | None = None,
 ) -> PromptListingRead:
     """Collect a complete prompt selection under the caller's listing admission."""
     if prepared is None:
@@ -517,19 +533,24 @@ async def _list_prompts(
     )
     repo = await open_repo(session, base, github, prepared=prepared)
     members = await listed_task_rows(session, base)
-    budget = budget or ManifestReadBudget(
-        remaining=listing_limits.MAX_MANIFEST_READ_BYTES
-    )
-    workspace = await synchronize_workspace(
+    budget = ManifestReadBudget(remaining=listing_limits.MAX_MANIFEST_READ_BYTES)
+    output = InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES)
+    workspace, conflict = await _listing_workspace(
         session,
         storage,
         principal,
         base,
-        members={folder: task_id for folder, task_id, _, _ in members},
-        budget=budget,
+        {folder: task_id for folder, task_id, _, _ in members},
+        budget,
+        output,
     )
     edits = await _edited_files(session, workspace)
-    drafts = {row.path: row for row in await workspace_drafts(session, workspace)}
+    current_members = {folder: task_id for folder, task_id, _, _ in members}
+    drafts = {
+        row.path: row
+        for row in await workspace_drafts(session, workspace)
+        if row.task_id == current_members.get(row.path)
+    }
     skills = [
         PromptSkillRead(
             folder=folder.rpartition("/")[2],
@@ -542,7 +563,7 @@ async def _list_prompts(
     listed = {f.path for s in skills for f in s.files} | {f.path for f in templates}
     tree = {entry.path: entry for entry in repo.tree}
     tasks, legacy = await list_prompt_tasks(
-        session, storage, principal, members, drafts, budget=budget
+        session, storage, principal, members, drafts, budget=budget, output=output
     )
     listing = PromptListingRead(
         picked=repo.picked,
@@ -564,9 +585,104 @@ async def _list_prompts(
         + legacy,
         tasks=tasks,
         view=await read_view(session, principal, benchmark_id),
+        rebase_conflict=conflict,
     )
 
     return listing
+
+
+async def _listing_workspace(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    base: WorkspaceBase,
+    members: Mapping[str, UUID],
+    budget: ManifestReadBudget,
+    output: InstructionPathBudget,
+) -> tuple[PromptWorkspace | None, PromptRebaseConflictRead | None]:
+    """Rollback only a legacy rebase conflict and return explicit old identities."""
+    workspace = await _workspace(session, base, create=False)
+    if workspace is None or workspace.import_id == base.imported.import_id:
+        return workspace, None
+    try:
+        async with session.begin_nested():
+            await synchronize_workspace(
+                session, storage, principal, base, members=members, budget=budget
+            )
+    except _LegacyInstructionConflict as exc:
+        workspace = await _workspace(session, base, create=False)
+        assert workspace is not None
+        with _authoring_refusals():
+            instructions = await retained_instruction_files(
+                session, storage, principal, workspace, budget, output
+            )
+        assert instructions
+        return workspace, PromptRebaseConflictRead(
+            message=str(exc), import_id=workspace.import_id, instructions=instructions
+        )
+    return workspace, None
+
+
+@dataclass(frozen=True, slots=True)
+class _RetainedInstruction:
+    """A locked workspace location bound to one immutable old draft revision."""
+
+    workspace: PromptWorkspace
+    location: tuple[str, UUID, str]
+    draft_id: UUID
+    revision_id: UUID
+
+
+def _require_recovery_identity(
+    retained: _RetainedInstruction | None,
+    expected: PromptRecoveryPrecondition | None,
+) -> None:
+    """Refuse stale recovery intent before any current-file fallback."""
+    if expected is not None and (
+        retained is None
+        or retained.draft_id != expected.draft_id
+        or retained.revision_id != expected.revision_id
+    ):
+        raise WorkspaceRefused("Retained instruction changed; reload before continuing")
+
+
+async def _retained_instruction(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    base: WorkspaceBase,
+    path: str,
+) -> _RetainedInstruction | None:
+    """Match only an exact changed legacy path on a locked stale workspace."""
+    folder, _, name = path.rpartition("/")
+    if name != INSTRUCTION_FILE:
+        return None
+    workspace = await _workspace(session, base, create=False)
+    if workspace is None or workspace.import_id == base.imported.import_id:
+        return None
+    folders = [folder]
+    parts = path.rsplit("/", 3)
+    if len(parts) == 4 and parts[1] == "steps":
+        folders.append(parts[0])
+    rows = await session.scalars(
+        sa.select(PromptWorkspaceDraft).where(
+            PromptWorkspaceDraft.workspace_id == workspace.workspace_id,
+            PromptWorkspaceDraft.path.in_(folders),
+        )
+    )
+    for row in rows:
+        relative = path.removeprefix(row.path + "/")
+        if not is_instruction_path(relative):
+            continue
+        with _authoring_refusals():
+            paths, revision = await retained_instruction_changes(
+                session, storage, principal, row, ManifestReadBudget()
+            )
+        if relative in paths:
+            return _RetainedInstruction(
+                workspace, (row.path, row.task_id, relative), row.draft_id, revision
+            )
+    return None
 
 
 async def read_view(
@@ -666,6 +782,8 @@ async def _set_instruction(
     task_id: UUID,
     path: str,
     text: str | None,
+    *,
+    retained_revision: UUID | None = None,
 ) -> PromptWorkspaceDraft | None:
     """Set draft text, or remove a retained addition when *text* is None."""
     base_text = await _committed_instruction_text(
@@ -674,8 +792,22 @@ async def _set_instruction(
     row = await session.get(PromptWorkspaceDraft, (workspace.workspace_id, folder))
     if row is None and text == base_text:
         return None
-    draft = await create_or_resume_draft(session, storage, principal, task_id)
-    current = await read_draft_file(session, storage, principal, draft.draft_id, path)
+    if retained_revision is None:
+        draft = await create_or_resume_draft(session, storage, principal, task_id)
+    else:
+        assert row is not None and row.task_id == task_id
+        draft = await get_draft(session, principal, row.draft_id, for_update=True)
+        if draft.current_revision_id != retained_revision:
+            raise WorkspaceRefused("Retained draft changed; reload before saving")
+    try:
+        current = await read_draft_file(
+            session, storage, principal, draft.draft_id, path
+        )
+        current_text, current_revision = current.content, current.revision_id
+    except AuthoringNotFound:
+        if retained_revision is None:
+            raise
+        current_text, current_revision = None, retained_revision
     if text is None:
         await delete_draft_file(
             session,
@@ -683,9 +815,15 @@ async def _set_instruction(
             principal,
             draft.draft_id,
             path,
-            expected_revision=current.revision_id,
+            expected_revision=current_revision,
+            allow_missing_base_root=(
+                path == INSTRUCTION_FILE
+                and base_text is None
+                and row is not None
+                and row.task_id == task_id
+            ),
         )
-    elif current.content != text:
+    elif current_text != text:
         await write_draft_file(
             session,
             storage,
@@ -693,7 +831,7 @@ async def _set_instruction(
             draft.draft_id,
             path,
             text,
-            expected_revision=current.revision_id,
+            expected_revision=current_revision,
         )
     _, changes = await task_draft_changes(session, storage, task_id, draft.draft_id)
     if not changes:
@@ -727,6 +865,34 @@ def _check_file_size(data: bytes) -> None:
         raise WorkspaceInvalid(f"a prompt file is at most {MAX_FILE_BYTES} bytes")
 
 
+def _admitted_prompt_file[T, **P](
+    operation: Callable[
+        Concatenate[AsyncSession, ObjectStorage, Principal, P], Awaitable[T]
+    ],
+) -> Callable[Concatenate[AsyncSession, ObjectStorage, Principal, P], Awaitable[T]]:
+    """Bound file preparation and drain owned work before releasing admission."""
+
+    @wraps(operation)
+    async def admitted(
+        session: AsyncSession,
+        storage: ObjectStorage,
+        principal: Principal,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> T:
+        """Propagate cancellation after preparation drains; callers own commits."""
+        with listing_limits.listing_slot(principal.user_id):
+            (result,) = await _drain_reads(
+                [operation(session, storage, principal, *args, **kwargs)]
+            )
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+    return admitted
+
+
+@_admitted_prompt_file
 async def save_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -735,29 +901,55 @@ async def save_prompt_file(
     benchmark_id: UUID,
     path: str,
     data: bytes,
+    *,
+    recovery: PromptRecoveryPrecondition | None = None,
 ) -> PromptEditRead:
     """Save declared prompt bytes through task drafts or the shared workspace."""
     _check_file_size(data)
     base = await load_base(session, principal, benchmark_id, writable=True)
-    task = await instruction_location(session, storage, principal, base, path)
+    retained = await _retained_instruction(session, storage, principal, base, path)
+    _require_recovery_identity(retained, recovery)
+    task = (
+        retained.location
+        if retained
+        else await instruction_location(session, storage, principal, base, path)
+    )
     if task is not None:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise WorkspaceInvalid(f"{path} is not UTF-8 text") from exc
-        workspace = await synchronize_workspace(
-            session, storage, principal, base, create=True
+        workspace = (
+            retained.workspace
+            if retained
+            else await synchronize_workspace(
+                session, storage, principal, base, create=True
+            )
         )
         assert workspace is not None
         with _authoring_refusals():
             row = await _set_instruction(
-                session, storage, principal, workspace, *task, text
+                session,
+                storage,
+                principal,
+                workspace,
+                *task,
+                text,
+                retained_revision=retained.revision_id if retained else None,
             )
+        saved_draft_id = (
+            row.draft_id if row else retained.draft_id if retained else None
+        )
         return PromptEditRead(
             path=path,
             edited=row is not None,
             size=len(data),
-            draft_id=row.draft_id if row else None,
+            draft_id=saved_draft_id,
+            revision_id=(
+                await get_draft(session, principal, saved_draft_id)
+            ).current_revision_id
+            if saved_draft_id
+            else None,
         )
     repo = await open_repo(session, base, github)
     entry = repo.files().get(path)
@@ -854,18 +1046,31 @@ async def _forget_file(
             workspace.content_revision += 1
 
 
+@_admitted_prompt_file
 async def discard_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
     benchmark_id: UUID,
     path: str,
+    *,
+    recovery: PromptRecoveryPrecondition | None = None,
 ) -> None:
     """Return *path* to its committed content: an instruction's draft is written back
     to the committed text, and any other file's edit is dropped."""
     base = await load_base(session, principal, benchmark_id, writable=True)
-    task = await instruction_location(session, storage, principal, base, path)
-    workspace = await synchronize_workspace(session, storage, principal, base)
+    retained = await _retained_instruction(session, storage, principal, base, path)
+    _require_recovery_identity(retained, recovery)
+    task = (
+        retained.location
+        if retained
+        else await instruction_location(session, storage, principal, base, path)
+    )
+    workspace = (
+        retained.workspace
+        if retained
+        else await synchronize_workspace(session, storage, principal, base)
+    )
     if task is None:
         await _forget_file(session, workspace, path)
         return
@@ -876,7 +1081,15 @@ async def discard_prompt_file(
         )
         with _authoring_refusals():
             await _set_instruction(
-                session, storage, principal, workspace, folder, task_id, path, text
+                session,
+                storage,
+                principal,
+                workspace,
+                folder,
+                task_id,
+                path,
+                text,
+                retained_revision=retained.revision_id if retained else None,
             )
 
 
@@ -885,6 +1098,7 @@ async def _once(data: bytes) -> AsyncIterator[bytes]:
     yield data
 
 
+@_admitted_prompt_file
 async def read_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -892,13 +1106,34 @@ async def read_prompt_file(
     github: GithubApp,
     benchmark_id: UUID,
     path: str,
+    *,
+    recovery: PromptRecoveryPrecondition | None = None,
 ) -> AsyncIterator[bytes]:
     """Read current edits or committed bytes from an authorized repository."""
     base = await load_base(session, principal, benchmark_id)
-    task = await instruction_location(session, storage, principal, base, path)
+    retained = await _retained_instruction(session, storage, principal, base, path)
+    _require_recovery_identity(retained, recovery)
+    task = (
+        retained.location
+        if retained
+        else await instruction_location(session, storage, principal, base, path)
+    )
     if task is not None:
-        workspace = await synchronize_workspace(session, storage, principal, base)
-        text = await instruction_text(session, storage, principal, workspace, *task)
+        workspace = (
+            retained.workspace
+            if retained
+            else await synchronize_workspace(session, storage, principal, base)
+        )
+        if retained is not None:
+            with _authoring_refusals():
+                revision = await session.get_one(DraftRevision, retained.revision_id)
+                try:
+                    file = await read_draft_revision_file(storage, revision, task[2])
+                    text = file.content
+                except AuthoringNotFound:
+                    text = ""
+        else:
+            text = await instruction_text(session, storage, principal, workspace, *task)
         return _once(text.encode())
     repo = await open_repo(session, base, github)
     entry = repo.files().get(path)

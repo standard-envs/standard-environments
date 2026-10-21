@@ -22,8 +22,17 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
 )
-from ge_api.prompt_workspace_schemas import PromptFileRead, PromptTaskRead
-from ge_api.services.prompt_discovery import WorkspaceBase, WorkspaceInvalid
+from ge_api.prompt_workspace_schemas import (
+    PromptFileRead,
+    PromptInstructionRecoveryRead,
+    PromptTaskRead,
+)
+from ge_api.services.authoring import get_draft
+from ge_api.services.prompt_discovery import (
+    WorkspaceBase,
+    WorkspaceInvalid,
+    WorkspaceRefused,
+)
 from ge_api.services.task_tree import (
     ManifestReadBudget,
     TaskTreeUnavailable,
@@ -299,6 +308,72 @@ async def instruction_location(
     return None
 
 
+async def retained_instruction_changes(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    row: PromptWorkspaceDraft,
+    budget: ManifestReadBudget,
+) -> tuple[list[str], UUID]:
+    """Authorize and identify changed legacy instructions on the stored old task."""
+    draft = await get_draft(session, principal, row.draft_id)
+    if draft.base_task_id != row.task_id:
+        raise WorkspaceRefused("Retained draft no longer matches its stored task")
+    entries = (
+        await read_visible_task_manifests(
+            session, storage, principal, [row.task_id], budget=budget
+        )
+    )[row.task_id]
+    declared = await instruction_paths(storage, entries, budget=budget)
+    revision_id, changed = await task_draft_changes(
+        session, storage, row.task_id, row.draft_id, budget=budget
+    )
+    assert revision_id is not None
+    return sorted(
+        path for path in changed if is_instruction_path(path) and path not in declared
+    ), revision_id
+
+
+async def retained_instruction_files(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    workspace: PromptWorkspace,
+    budget: ManifestReadBudget,
+    output: InstructionPathBudget,
+) -> list[PromptInstructionRecoveryRead]:
+    """Project explicit old identities without making them current runnable rows."""
+    rows = await workspace_drafts(
+        session, workspace, limit=listing_limits.MAX_TASK_MANIFESTS + 1
+    )
+    if len(rows) > listing_limits.MAX_TASK_MANIFESTS:
+        raise TaskTreeUnavailable("Prompt draft migration exceeds synchronous capacity")
+    instructions = []
+    for row in rows:
+        paths, revision_id = await retained_instruction_changes(
+            session, storage, principal, row, budget
+        )
+        revision = await session.get_one(DraftRevision, revision_id)
+        entries = {
+            entry.path: entry for entry in budget.manifests[revision.manifest_digest]
+        }
+        for relative, path in zip(paths, output.project(row.path, paths), strict=True):
+            entry = entries.get(relative)
+            instructions.append(
+                PromptInstructionRecoveryRead(
+                    path=path,
+                    size=(entry.size or 0) if entry else 0,
+                    digest=entry.digest if entry else None,
+                    edited=True,
+                    folder=row.path,
+                    task_id=row.task_id,
+                    draft_id=row.draft_id,
+                    revision_id=revision_id,
+                )
+            )
+    return instructions
+
+
 async def listed_task_rows(
     session: AsyncSession, base: WorkspaceBase
 ) -> Sequence[Row[tuple[str, UUID, str, str]]]:
@@ -322,6 +397,7 @@ async def list_prompt_tasks(
     drafts: dict[str, PromptWorkspaceDraft],
     *,
     budget: ManifestReadBudget | None = None,
+    output: InstructionPathBudget | None = None,
 ) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
     """List executable instructions and retained legacy edits under one read budget."""
     budget = budget or ManifestReadBudget(
@@ -367,7 +443,7 @@ async def list_prompt_tasks(
         drafts,
         budget,
         revisions,
-        InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES),
+        output or InstructionPathBudget(listing_limits.MAX_INSTRUCTION_PATH_JSON_BYTES),
     )
     tasks = [
         await projection.task_read(

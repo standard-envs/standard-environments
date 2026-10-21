@@ -3,9 +3,10 @@ edit them on the platform, and build the skill overlays a comparison runs."""
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
 from ge_api import prompt_listing_limits
@@ -29,6 +30,7 @@ from ge_api.prompt_workspace_schemas import (
     PromptPullRequestPush,
     PromptPullRequestRead,
     PromptPullRequestStart,
+    PromptRecoveryPrecondition,
     PromptTreeRead,
     PromptViewRead,
     PromptViewWrite,
@@ -40,7 +42,7 @@ from ge_api.services.prompt_workspaces import (
     discard_prompt_file,
     edit_instructions,
     fetch_repo_read,
-    list_prompts,
+    list_prepared_prompts,
     load_base,
     prepare_repo_read,
     prompt_tree,
@@ -66,6 +68,27 @@ _ERRORS: dict[int | str, dict[str, str]] = {
     422: {"description": "The path or change is not one the workspace can take"},
     502: {"description": "GitHub did not answer"},
 }
+
+
+def _recovery_precondition(
+    x_prompt_draft_id: Annotated[UUID | None, Header()] = None,
+    x_prompt_revision_id: Annotated[UUID | None, Header()] = None,
+) -> PromptRecoveryPrecondition | None:
+    """Require both identity headers before treating a request as recovery."""
+    if (x_prompt_draft_id is None) != (x_prompt_revision_id is None):
+        raise HTTPException(
+            422, "Recovery requires both prompt draft and revision headers"
+        )
+    if x_prompt_draft_id is None or x_prompt_revision_id is None:
+        return None
+    return PromptRecoveryPrecondition(
+        draft_id=x_prompt_draft_id, revision_id=x_prompt_revision_id
+    )
+
+
+RecoveryPrecondition = Annotated[
+    PromptRecoveryPrecondition | None, Depends(_recovery_precondition)
+]
 
 
 async def _capped_body(request: Request) -> bytes:
@@ -103,14 +126,13 @@ async def read_prompts(
         with prompt_listing_limits.listing_slot(principal.user_id):
             await session.commit()
             fetched = await fetch_repo_read(prepared, github, admitted=True)
-            listing = await list_prompts(
+            listing = await list_prepared_prompts(
                 session,
                 storage,
                 principal,
                 benchmark_id,
                 github,
                 prepared=fetched,
-                admitted=True,
             )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
@@ -142,7 +164,8 @@ async def put_view(
 @router.get(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_class=StreamingResponse,
-    responses=_ERRORS,
+    responses=_ERRORS
+    | {429: {"description": "Prompt preparation is busy; retry shortly"}},
     summary="One prompt file as the workspace has it",
 )
 async def read_file(
@@ -152,11 +175,12 @@ async def read_file(
     session: DbSession,
     storage: Storage,
     github: Github,
+    recovery: RecoveryPrecondition,
 ) -> StreamingResponse:
     """The edit when the workspace holds one, else the committed file."""
     try:
         chunks = await read_prompt_file(
-            session, storage, principal, github, benchmark_id, path
+            session, storage, principal, github, benchmark_id, path, recovery=recovery
         )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
@@ -167,7 +191,11 @@ async def read_file(
 @router.put(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_model=PromptEditRead,
-    responses=_ERRORS | {413: {"description": "The body passes the file cap"}},
+    responses=_ERRORS
+    | {
+        413: {"description": "The body passes the file cap"},
+        429: {"description": "Prompt preparation is busy; retry shortly"},
+    },
     openapi_extra={
         "requestBody": {
             "content": {
@@ -187,13 +215,21 @@ async def put_file(
     storage: Storage,
     github: Github,
     _slot: UploadSlot,
+    recovery: RecoveryPrecondition,
 ) -> PromptEditRead:
     """The body is the file's whole new content; saving what the commit holds clears
     the edit."""
     data = await _capped_body(request)
     try:
         edit = await save_prompt_file(
-            session, storage, principal, github, benchmark_id, path, data
+            session,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            path,
+            data,
+            recovery=recovery,
         )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
@@ -204,7 +240,8 @@ async def put_file(
 @router.delete(
     "/{benchmark_id}/prompts/files/{path:path}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=_ERRORS,
+    responses=_ERRORS
+    | {429: {"description": "Prompt preparation is busy; retry shortly"}},
     summary="Discard an edit and return the file to its committed content",
 )
 async def discard_file(
@@ -213,10 +250,13 @@ async def discard_file(
     principal: Contributor,
     session: DbSession,
     storage: Storage,
+    recovery: RecoveryPrecondition,
 ) -> Response:
     """Drops the edited copy, or writes an instruction's committed text back."""
     try:
-        await discard_prompt_file(session, storage, principal, benchmark_id, path)
+        await discard_prompt_file(
+            session, storage, principal, benchmark_id, path, recovery=recovery
+        )
     except WORKSPACE_FAILURES as exc:
         raise workspace_error(exc) from exc
     await session.commit()

@@ -447,9 +447,9 @@ async def test_rebase_preserves_saved_legacy_instruction_edits_before_refusing(
     assert imported.status_code == 202, imported.text
 
     refused = await _listing(client, benchmark)
-    assert refused.status_code == 409, refused.text
-    assert relative in refused.json()["detail"]
-    assert str(draft_id) in refused.json()["detail"]
+    assert refused.status_code == 200, refused.text
+    assert relative in refused.json()["rebase_conflict"]["message"]
+    assert str(draft_id) in refused.json()["rebase_conflict"]["message"]
     await session.refresh(row)
     assert row.import_id == previous_import
     retained = await session.get_one(PromptWorkspaceDraft, (row.workspace_id, FOLDER))

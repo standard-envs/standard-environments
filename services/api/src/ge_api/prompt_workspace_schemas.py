@@ -75,6 +75,30 @@ class PromptViewRead(PromptViewWrite):
     saved: bool = False
 
 
+class PromptRecoveryPrecondition(BaseModel):
+    """Expected retained draft identity, supplied only for recovery operations."""
+
+    draft_id: UUID
+    revision_id: UUID
+
+
+class PromptInstructionRecoveryRead(PromptFileRead):
+    """A retained instruction and its exact old draft identity."""
+
+    folder: str
+    task_id: UUID
+    draft_id: UUID
+    revision_id: UUID
+
+
+class PromptRebaseConflictRead(BaseModel):
+    """Legacy edits that must be reviewed before the workspace changes imports."""
+
+    message: str
+    import_id: UUID | None
+    instructions: list[PromptInstructionRecoveryRead]
+
+
 class PromptListingRead(BaseModel):
     """What a benchmark's repository declares as prompts at the imported commit."""
 
@@ -97,6 +121,7 @@ class PromptListingRead(BaseModel):
     unlisted: list[PromptFileRead] = []
     #: The caller's own ticks from their last visit, wherever it was.
     view: PromptViewRead = Field(default_factory=lambda: PromptViewRead())
+    rebase_conflict: PromptRebaseConflictRead | None = None
 
 
 class PromptEditRead(BaseModel):
@@ -106,6 +131,7 @@ class PromptEditRead(BaseModel):
     edited: bool
     size: int
     draft_id: UUID | None = None
+    revision_id: UUID | None = None
 
 
 class ReplaceInstructions(BaseModel):

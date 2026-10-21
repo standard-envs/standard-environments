@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   buildPromptOverlays,
   clearPromptPicks,
+  discardPromptFile,
   editInstructions,
   fetchPromptTree,
   pushPullRequest,
@@ -53,6 +54,23 @@ it("maps the listing, keeping each draft's revision and other changes", async ()
   });
 });
 
+/** Retained old instructions are separate recovery metadata, never current task draft links. */
+it("maps an optional rebase conflict with retained instruction identities", async () => {
+  const wire = listingWire();
+  const instruction = { path: "evals/tasks/ge-001/steps/old/instruction.md", size: 22, edited: true,
+    changed_upstream: true, digest: `sha256:${"c".repeat(64)}`, folder: "evals/tasks/ge-001",
+    task_id: TASK, draft_id: DRAFT, revision_id: REVISION };
+  respond({ ...wire, tasks: [{ ...wire.tasks[0], task_id: "f07f28e8-da90-4480-8e4e-f9d278a876f3", edited: false, draft_id: null, revision_id: null, other_changes: [] }],
+    rebase_conflict: { message: "Retained instruction edits block this reimport", import_id: null, instructions: [instruction] } });
+  const listing = await fetchPromptListing(BENCHMARK);
+  expect(listing.rebaseConflict).toEqual({ message: "Retained instruction edits block this reimport", importId: null,
+    instructions: [{ path: instruction.path, size: 22, edited: true, changedUpstream: true, digest: instruction.digest,
+      folder: instruction.folder, taskId: TASK, draftId: DRAFT, revisionId: REVISION }] });
+  expect(listing.tasks[0]).toMatchObject({ taskId: "f07f28e8-da90-4480-8e4e-f9d278a876f3", edited: false, draftId: null, revisionId: null });
+  respond(wire);
+  expect((await fetchPromptListing(BENCHMARK)).rebaseConflict).toBeNull();
+});
+
 /** Keeps step paths when present and falls back to the root path for older listings. */
 it("maps executable instruction paths and supports older root-only listings", async () => {
   const wire = listingWire();
@@ -77,6 +95,19 @@ it("reads and saves a file as plain text under its encoded path", async () => {
   expect(init.method).toBe("PUT");
   expect(init.body).toBe("text");
   expect(new Headers(init.headers).get("content-type")).toBe("text/plain");
+});
+
+/** Every recovery operation names the exact old draft rather than falling through to a current task. */
+it.each(["GET", "PUT", "DELETE"])("fences a recovery %s with its retained draft and revision", async (method) => {
+  const recovery = { draftId: DRAFT, revisionId: REVISION };
+  const sent = respond(method === "GET" ? "Retained text" : method === "DELETE" ? null : { draft_id: DRAFT, revision_id: REVISION },
+    method === "DELETE" ? { status: 204 } : {});
+  if (method === "GET") await fetchPromptFile(BENCHMARK, "old/instruction.md", undefined, recovery);
+  if (method === "PUT") expect(await savePromptFile(BENCHMARK, "old/instruction.md", "text", recovery)).toEqual(recovery);
+  if (method === "DELETE") await discardPromptFile(BENCHMARK, "old/instruction.md", recovery);
+  const headers = new Headers((sent.mock.calls[0]![1] as RequestInit).headers);
+  expect(headers.get("X-Prompt-Draft-Id")).toBe(DRAFT);
+  expect(headers.get("X-Prompt-Revision-Id")).toBe(REVISION);
 });
 
 it("sends a bulk edit and maps each outcome", async () => {

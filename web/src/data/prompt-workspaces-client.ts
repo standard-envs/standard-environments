@@ -14,6 +14,13 @@ const fileWireSchema = z.object({
   digest: z.string().nullable(),
 });
 
+const instructionRecoveryWireSchema = fileWireSchema.extend({
+  folder: z.string(),
+  task_id: z.string().uuid(),
+  draft_id: z.string().uuid(),
+  revision_id: z.string().uuid(),
+});
+
 const pullLinkWireSchema = z.object({ number: z.number().int(), url: z.string(), branch: z.string() });
 
 const listingWireSchema = z.object({
@@ -23,6 +30,11 @@ const listingWireSchema = z.object({
   source_id: z.string().uuid(),
   full_name: z.string(),
   commit: z.string(),
+  rebase_conflict: z.object({
+    message: z.string(),
+    import_id: z.string().uuid().nullable(),
+    instructions: z.array(instructionRecoveryWireSchema),
+  }).nullish(),
   skills: z.array(
     z.object({ folder: z.string(), path: z.string(), files: z.array(fileWireSchema) }),
   ),
@@ -94,6 +106,32 @@ export function hasDeclaredRootInstruction(task: PromptTask): boolean {
   return task.instructionPaths.includes(task.path);
 }
 
+/** Exact retained draft identity required by recovery file reads and writes. */
+export interface PromptRecoveryVersion {
+  readonly draftId: string;
+  readonly revisionId: string;
+}
+
+/** Headers that keep retained old drafts from falling through to current task files. */
+function recoveryHeaders(recovery?: PromptRecoveryVersion): Record<string, string> {
+  return recovery ? { "X-Prompt-Draft-Id": recovery.draftId, "X-Prompt-Revision-Id": recovery.revisionId } : {};
+}
+
+/** An instruction edit retained on its old task draft after repository reimport. */
+export interface PromptInstructionRecovery extends PromptFile {
+  readonly folder: string;
+  readonly taskId: string;
+  readonly draftId: string;
+  readonly revisionId: string;
+}
+
+/** Retained instruction edits that must be recovered before normal workspace operations. */
+export interface PromptRebaseConflict {
+  readonly message: string;
+  readonly importId: string | null;
+  readonly instructions: readonly PromptInstructionRecovery[];
+}
+
 /** What a benchmark's repository declares as prompts at the imported commit. */
 export interface PromptListing {
   /** The owner picked these prompts; otherwise the repository's ge.toml names them. */
@@ -102,6 +140,7 @@ export interface PromptListing {
   readonly pullRequest: PromptPullRequestLink | null;
   readonly fullName: string;
   readonly commit: string;
+  readonly rebaseConflict?: PromptRebaseConflict | null;
   readonly skills: readonly {
     readonly folder: string;
     readonly path: string;
@@ -193,6 +232,14 @@ export async function fetchPromptListing(
     pullRequest: wire.pull_request,
     fullName: wire.full_name,
     commit: wire.commit,
+    rebaseConflict: wire.rebase_conflict ? {
+      message: wire.rebase_conflict.message,
+      importId: wire.rebase_conflict.import_id,
+      instructions: wire.rebase_conflict.instructions.map((file) => ({
+        ...fileFromWire(file), folder: file.folder, taskId: file.task_id,
+        draftId: file.draft_id, revisionId: file.revision_id,
+      })),
+    } : null,
     skills: wire.skills.map((skill) => ({
       folder: skill.folder,
       path: skill.path,
@@ -225,8 +272,9 @@ export async function fetchPromptFile(
   benchmarkId: string,
   path: string,
   signal?: AbortSignal,
+  recovery?: PromptRecoveryVersion,
 ): Promise<string> {
-  const response = await fetch(`${API_BASE_URL}${filePath(benchmarkId, path)}`, { signal });
+  const response = await fetch(`${API_BASE_URL}${filePath(benchmarkId, path)}`, { signal, ...(recovery ? { headers: recoveryHeaders(recovery) } : {}) });
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     throw new CustomBenchmarkRequestError(
@@ -256,17 +304,21 @@ export async function savePromptFile(
   benchmarkId: string,
   path: string,
   text: string,
-): Promise<void> {
-  await fetchCustomBenchmarkJson(filePath(benchmarkId, path), {
-    method: "PUT",
-    body: text,
-    headers: { "content-type": "text/plain" },
-  });
+  recovery?: PromptRecoveryVersion,
+): Promise<PromptRecoveryVersion | null> {
+  const result = z.object({ draft_id: z.string().uuid().nullish(), revision_id: z.string().uuid().nullish() }).parse(
+    await fetchCustomBenchmarkJson(filePath(benchmarkId, path), {
+      method: "PUT", body: text, headers: { "content-type": "text/plain", ...recoveryHeaders(recovery) },
+    }),
+  );
+  if (result.draft_id && result.revision_id) return { draftId: result.draft_id, revisionId: result.revision_id };
+  if (recovery) throw new Error("The saved instruction version is unavailable. Reload its recovery listing before saving again.");
+  return null;
 }
 
 /** DELETEs *path*, throwing the server's refusal; the routes answer 204 with no body. */
-async function deleteAt(path: string): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}${path}`, { method: "DELETE" });
+async function deleteAt(path: string, recovery?: PromptRecoveryVersion): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { method: "DELETE", ...(recovery ? { headers: recoveryHeaders(recovery) } : {}) });
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     throw new CustomBenchmarkRequestError(
@@ -277,8 +329,8 @@ async function deleteAt(path: string): Promise<void> {
 }
 
 /** Discards the workspace's edit of *path*, back to the committed text. */
-export async function discardPromptFile(benchmarkId: string, path: string): Promise<void> {
-  await deleteAt(filePath(benchmarkId, path));
+export async function discardPromptFile(benchmarkId: string, path: string, recovery?: PromptRecoveryVersion): Promise<void> {
+  await deleteAt(filePath(benchmarkId, path), recovery);
 }
 
 /** Applies one edit to each selected task's instruction, all or none. */

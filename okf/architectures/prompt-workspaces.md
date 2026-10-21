@@ -97,10 +97,14 @@ Task QA uses the same declared instruction list. Without `[prompts]` only
 instructions are listed.
 Listing uses the authorized task-manifest reader; missing tasks return 404 and
 unavailable or invalid task manifests return 409 through shared error translation.
-Complete prompt listings admit at most two requests per user and four per API
-process for prompt listings; excess concurrent work returns
+Prompt listings and file preparation share admission of at most two requests per
+user and four per API process; excess concurrent work returns
 429 with `Retry-After: 30`. Admission is process-local; additional API processes
 would each enforce their own limits. Busy admission refuses before GitHub or manifest reads.
+Read, save and discard hold admission through declaration, recovery and file
+preparation, including draining owned work after cancellation. Canceled writes drain
+before the router rolls back; preparation never commits. Returned file streams keep
+their existing transport behavior. This adds admission, not a declaration cache.
 Listing refuses with 409 above 1,000 member tasks, including members that share a
 manifest, or 128 MiB plus eight probe bytes of manifest/config input for discovery,
 declaration parsing and draft comparison. The member query reads at most 1,001 rows
@@ -166,7 +170,8 @@ picks; detached inputs do not retain a benchmark ORM row across that boundary.
 It takes a slot before reading the GitHub tree or blobs. If no slot is available, it
 returns 429 with `Retry-After: 30` and leaves saved picks unchanged.
 The listing returns files with their imported commit and normalized configured roots.
-It returns no separate unused identity tuple or query API.
+Ordinary callers use `list_prompts`; the router's dedicated prepared-listing entry
+retains admission across remote reads and projection. Transfer budgets stay internal.
 A benchmark source lock serializes picked-root changes before workspace
 locks. QA approval and comparison preparation acquire it before reading workspace
 prompt bytes. Refinement snapshots acquire that advisory lock, then source and
@@ -180,8 +185,14 @@ Rebasing preserves only instructions declared by the replacement
 task; retaining a retired step file does not carry its old edit onto the new import.
 Before replacing a draft link, rebase checks every changed instruction-shaped path
 against the original task's declarations. A saved legacy root or undeclared step
-returns 409 naming its path and recoverable draft; the old link and workspace import
-stay unchanged, preserving all saved edits for review.
+blocks migration and publication. Listing catches only that specific conflict,
+rolls back attempted migrations to a savepoint, and returns `rebase_conflict` with
+the old import and each instruction's exact task, draft, revision and CAS metadata.
+Current task rows remain separate; stale draft links never become current run inputs.
+Other refusals, including capacity failures, retain their existing errors.
+Read, save and discard resolve exact changed legacy paths from the stored old link
+before synchronization, preserving ownership and draft permissions. Writes retain
+the checked revision fence; current declared instructions still synchronize normally.
 Listing authorizes all member tasks in one query before fetching manifests. It
 reads each unique digest once in batches of at most eight, retaining manifest
 validation and keeping database-session operations outside concurrent reads.
@@ -217,18 +228,33 @@ A changed legacy root or step retained in the current workspace draft also appea
 here, with its exact CAS metadata. Its Open action uses the existing editor, whose
 dirty state blocks closing and GitHub publication; other unlisted files keep only
 Discard. The retained instruction can be read, revised and discarded while that
-actual change remains linked to the current import; no fresh undeclared instruction
+actual change remains linked to the stored workspace import; no fresh undeclared instruction
 is admitted. An added legacy root or step absent from the committed task can also
 be revised and pushed as an addition; saving empty text keeps an empty added file.
 Discard removes an added file through an immutable draft revision, or restores an
 existing file's committed bytes, then ends legacy access. Removing an added root
-requires a workspace link to an existing task base with no committed root; roots
-present in the base and new-task scaffold roots remain required. Other task edits
+requires workspace-validated eligibility, supplied at the authoring boundary.
+Generic authoring independently checks the immutable task base has no root and
+retains required-root refusal by default; it does not query workspace tables.
+Roots present in the base and new-task scaffold roots remain required. Other task edits
 and declared steps are preserved. Push
 includes every changed retained instruction-shaped path, including these legacy
 edits. Authorization and path validation are unchanged. QA selection still admits
 only Harbor-declared instruction paths, so these retained edits do not become QA
 proposal targets.
+After a reimport conflict, a fresh Prompts load shows retained old instruction
+editors with Save and Discard. Normal picking, publication, bulk edits, comparison
+and view autosave pause while recovery is active. Current editor buffers stay mounted
+but hidden. A dirty recovery editor blocks its list Discard; failed explicit editor
+Discard keeps its text. Background removal preserves unsaved old text read-only until
+local Discard clears it; that action does not delete current task content.
+The last retained discard refreshes the current task projection and migrates remaining
+declared edits. Server migration and publication remain blocked until review completes.
+Recovery GET, PUT and DELETE send both `X-Prompt-Draft-Id` and
+`X-Prompt-Revision-Id`; an incomplete pair returns 422 and a stale identity returns
+409 before current-file fallback. Responses to task saves include their exact
+`revision_id`, allowing the editor to rebind its own successful save safely.
+
 
 ## Where edits live
 
