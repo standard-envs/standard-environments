@@ -10,7 +10,7 @@ const hints: Record<string, string> = {
   workflow: "A workflow and the evaluations that keep it from regressing, built for your team.",
 };
 ---
-<form class="contactForm" data-contact-form data-ready={siteKey ? "" : undefined} novalidate>
+<form class="contactForm" data-contact-form data-ready={siteKey ? "" : undefined} method="post" action="/api/contact" novalidate>
   <fieldset>
     <legend>What is this about?</legend>
     {Object.entries(REQUEST_TYPES).map(([value, label], i) => (

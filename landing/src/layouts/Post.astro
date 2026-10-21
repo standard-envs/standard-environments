@@ -34,7 +34,10 @@ if (data.ogImage && !existsSync(join(process.cwd(), "public", data.ogImage))) {
 const isArticle = post.kind === "article";
 const related = relatedPosts(post, posts);
 const parts = seriesParts(post, posts);
-const hasToc = isArticle && headings.filter((h) => h.depth === 2).length >= 4;
+const h2s = headings.filter((h) => h.depth === 2);
+/** Articles with four or more sections get a table of contents; this one value sets both the list and the grid. */
+const tocSections = isArticle && h2s.length >= 4 ? h2s : [];
+const hasToc = tocSections.length > 0;
 ---
 <Base title={`${data.title} · General Environments`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={post.href}>
   <Fragment slot="head">
@@ -57,7 +60,7 @@ const hasToc = isArticle && headings.filter((h) => h.depth === 2).length >= 4;
         <p class="alsoOn">Also on {data.syndication.map((s, i) => <>{i > 0 && ", "}<a href={s.url}>{s.site}</a></>)}</p>
       )}
     </header>
-    {hasToc && <aside class="tocRail"><Toc headings={headings} /></aside>}
+    {hasToc && <aside class="tocRail"><Toc sections={tocSections} /></aside>}
     <div class="prose">
       <slot />
     </div>

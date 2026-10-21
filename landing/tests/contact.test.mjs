@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { handleContact } from "../worker/contact.ts";
 
 /** Builds an env whose send binding records every call, optionally failing like a binding error. */
-function envWith({ sendFails = false } = {}) {
+function envWith({ sendFails = false, failCode = "E_DELIVERY_FAILED" } = {}) {
   const sent = [];
   return {
     sent,
@@ -14,7 +14,7 @@ function envWith({ sendFails = false } = {}) {
       CONTACT_FROM: "contact@general-environments.ai",
       CONTACT_EMAIL: {
         async send(message) {
-          if (sendFails) throw Object.assign(new Error("delivery failed"), { code: "E_DELIVERY_FAILED" });
+          if (sendFails) throw Object.assign(new Error("delivery failed"), { code: failCode });
           sent.push(message);
           return { messageId: "m-1" };
         },
@@ -81,6 +81,13 @@ test("a send-binding failure returns try-again", async () => {
   const res = await handleContact(submission(), env, turnstile(true));
   assert.equal(res.status, 502);
   assert.equal((await res.json()).status, "retry");
+});
+
+test("a message too large for email is refused on the message field, not offered a retry", async () => {
+  const { env } = envWith({ sendFails: true, failCode: "E_CONTENT_TOO_LARGE" });
+  const res = await handleContact(submission(), env, turnstile(true));
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { status: "refused", field: "message", message: "This message is too long to send by email. Shorten it, then send again." });
 });
 
 test("line breaks in the name cannot add headers to the subject", async () => {

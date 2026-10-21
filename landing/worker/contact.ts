@@ -90,7 +90,11 @@ export async function handleContact(request: Request, env: ContactEnv, verify: t
       text,
     });
   } catch (error) {
-    console.error("contact send failed", (error as { code?: string }).code ?? error);
+    const code = (error as { code?: string }).code;
+    console.error("contact send failed", code ?? error);
+    if (code === "E_CONTENT_TOO_LARGE") {
+      return reply(400, { status: "refused", field: "message", message: "This message is too long to send by email. Shorten it, then send again." });
+    }
     return reply(502, { status: "retry", message: "Your message did not send. It is still in the form; try again in a minute." });
   }
   return reply(200, { status: "sent", message: "Sent. You will hear back by email." });

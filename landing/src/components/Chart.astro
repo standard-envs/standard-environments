@@ -1,6 +1,6 @@
 ---
 /** Build-time chart from a post's CSV: bars, intervals or a scatter, with direct labels and a data table (R8, R17). */
-import { parseCsv, type Row } from "../lib/csv";
+import { checkChart, parseCsv, type Row } from "../lib/csv";
 
 type Format = (value: number) => string;
 
@@ -32,17 +32,9 @@ interface Props {
   yLabel?: string;
 }
 
-/** The column props each kind plots; every one must name a column in the CSV. */
-const REQUIRED_COLUMNS = { bars: ["value"], intervals: ["estimate", "low", "high"], scatter: ["x", "y"] } as const;
-
 const p = Astro.props;
 const { columns, rows: parsed } = parseCsv(p.data);
-const columnProps = [...REQUIRED_COLUMNS[p.kind], ...(typeof p.max === "string" ? (["max"] as const) : [])];
-const missing = columnProps.filter((prop) => !columns.includes(String(p[prop] ?? "")));
-if (missing.length > 0) {
-  const named = missing.map((prop) => `${prop}="${p[prop] ?? ""}"`).join(", ");
-  throw new Error(`Chart "${p.title}" (${p.kind}): ${named} names no column; the CSV has ${columns.join(", ")}.`);
-}
+checkChart(p, columns, parsed);
 const rows = p.sort ? [...parsed].sort(p.sort) : parsed;
 /** The row label: the caller's function, or the first column. */
 const label = p.label ?? ((r: Row) => String(r[columns[0]]));

@@ -35,6 +35,33 @@ export function parseCsv(text: string): { columns: string[]; rows: Row[] } {
   return { columns, rows };
 }
 
+/** The column props each chart kind plots; every one must name a CSV column of numbers. */
+const PLOTTED = { bars: ["value"], intervals: ["estimate", "low", "high"], scatter: ["x", "y"] } as const;
+
+type ColumnProp = "value" | "estimate" | "low" | "high" | "x" | "y" | "series" | "max";
+
+/** The props `checkChart` reads from a chart. */
+export interface ChartColumns extends Partial<Record<Exclude<ColumnProp, "max">, string>> {
+  kind: keyof typeof PLOTTED;
+  title: string;
+  max?: number | string;
+}
+
+/** Throws, naming the chart, when a column prop names no CSV column or a plotted cell holds no number. */
+export function checkChart(chart: ChartColumns, columns: string[], rows: Row[]): void {
+  const plotted: ColumnProp[] = [...PLOTTED[chart.kind], ...(typeof chart.max === "string" ? (["max"] as const) : [])];
+  const props: ColumnProp[] = [...plotted, ...(chart.series ? (["series"] as const) : [])];
+  const missing = props.filter((prop) => !columns.includes(String(chart[prop] ?? "")));
+  if (missing.length > 0) {
+    const named = missing.map((prop) => `${prop}="${chart[prop] ?? ""}"`).join(", ");
+    throw new Error(`Chart "${chart.title}" (${chart.kind}): ${named} names no column; the CSV has ${columns.join(", ")}.`);
+  }
+  rows.forEach((row, i) => {
+    const empty = plotted.find((prop) => typeof row[String(chart[prop])] !== "number");
+    if (empty) throw new Error(`Chart "${chart.title}" (${chart.kind}): row ${i + 2} has no number in ${empty}="${chart[empty]}".`);
+  });
+}
+
 /** Rounds half away from zero at `digits` places by shifting the decimal text, not multiplying,
  * so 0.425 reads 0.43 and 10.075 reads 10.08 at any magnitude. */
 export function fixed(value: number, digits = 2): string {

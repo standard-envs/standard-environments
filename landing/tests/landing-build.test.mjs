@@ -37,3 +37,8 @@ test("the share image, favicon and landscape ship with the site", () => {
     assert.ok(readBuilt(site.out, path) !== null, `${path} missing`);
   }
 });
+
+test("without JavaScript the contact form posts to the endpoint, never into the URL", () => {
+  const html = readBuilt(site.out, "contact/index.html");
+  assert.match(html, /<form class="contactForm"[^>]* method="post" action="\/api\/contact"/);
+});

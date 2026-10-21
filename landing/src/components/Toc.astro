@@ -1,14 +1,14 @@
 ---
-/** On-this-page list for posts with four or more sections; a script marks the one in view (R7). */
+/** On-this-page list of the sections the post layout chose; a script marks the one in view (R7). */
 import type { MarkdownHeading } from "astro";
 
 interface Props {
-  headings: MarkdownHeading[];
+  sections: MarkdownHeading[];
 }
 
-const sections = Astro.props.headings.filter((h) => h.depth === 2);
+const { sections } = Astro.props;
 ---
-{sections.length >= 4 && (
+{sections.length > 0 && (
   <nav class="toc" aria-labelledby="toc-heading">
     <h2 id="toc-heading">On this page</h2>
     <ol role="list">
