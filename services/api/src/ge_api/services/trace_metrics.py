@@ -25,6 +25,7 @@ from ge_api.services.trace_tool_metrics import (
     TraceProjectionLimitExceeded,
     bounded_key,
     count_key,
+    shell_classes,
     tool_usage,
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
@@ -52,7 +53,14 @@ def check_projection_limits(document: dict[str, Any]) -> None:
     """Reject oversized maps and projections without returning partial totals."""
     if not isinstance(document, dict):
         raise TraceProjectionLimitExceeded("projection_limit")
-    for field in ("tools", "inner_tools", "commands", "step_metrics", "metrics"):
+    for field in (
+        "tools",
+        "inner_tools",
+        "commands",
+        "shell_classes",
+        "step_metrics",
+        "metrics",
+    ):
         values = document.get(field)
         if isinstance(values, dict):
             if len(values) > MAX_TOOL_MAP_ENTRIES:
@@ -198,6 +206,7 @@ def compact_trajectory(
         "tools": dict(tools),
         "inner_tools": inner,
         "commands": commands,
+        "shell_classes": shell_classes(calls),
         "trace_metadata": {
             "schema_version": str(document.get("schema_version", "unknown")),
             "agent": str(agent.get("name", "unknown")),
@@ -225,6 +234,7 @@ def compact_trajectory(
     }
     if covered != eligible:
         result["tools"], result["inner_tools"], result["commands"] = {}, {}, {}
+        result["shell_classes"] = {}
         result["metrics"] = {
             key: value
             for key, value in result["metrics"].items()

@@ -455,3 +455,23 @@ def test_a_blank_reward_dimension_stores_no_metric():
     """`reward:` has no registry row, so a blank dimension is not stored."""
     values = _values(rewards=[RewardInput("", 1.0, "scored")])
     assert not [k for k in values if k.startswith("reward:")]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cat > report.txt << 'EOF'\nhello\nEOF", "run"),
+        ("cat a.py | tee b.py", "run"),
+        ("rg foo > hits.txt", "run"),
+        ("cat a.py 2>/dev/null | head -5", "read"),
+        ("cd src && rg foo", "search"),
+        ("cat a.py | python3 x.py", "run"),
+    ],
+)
+def test_a_shell_call_moves_to_read_or_search_only_when_wholly_read_only(
+    command, expected
+):
+    """A heredoc write through `cat` or a redirect into a file stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[f"share_{expected}"] == (1.0, True)
