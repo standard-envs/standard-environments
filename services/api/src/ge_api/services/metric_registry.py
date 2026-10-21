@@ -15,6 +15,7 @@ from ge_api.services.results import GATEWAY_USAGE_KEY
 from ge_api.services.trace_tool_metrics import (
     TOOL_CLASS_NAMES,
     has_tool_classes,
+    reports_mcp_servers,
     tool_class,
 )
 
@@ -32,6 +33,10 @@ ANSWER_KEY_NAMES = (
     "known_bugs",
     "matched_bugs",
     "submitted_findings",
+)
+#: Stop reasons meaning a turn hit its output or context limit (Anthropic, OpenAI).
+TRUNCATED_STOP_REASONS = frozenset(
+    {"max_tokens", "model_context_window_exceeded", "length"}
 )
 
 
@@ -243,6 +248,68 @@ def _trace_count(key: str) -> Callable[[TrialMetricInput], Measured | None]:
         return Measured(value, entry.get("covered") == entry.get("eligible"))
 
     return extract
+
+
+def _tool_error_rate(source: TrialMetricInput) -> Measured | None:
+    """Failed tool results over results whose harness recorded success or failure."""
+    entry = _mapping(_mapping(_mapping(source.trace).get("metrics")).get("tool_errors"))
+    errored, recorded = _number(entry.get("value")), _number(entry.get("covered"))
+    if errored is None or not recorded:
+        return None
+    return Measured(errored / recorded, entry.get("covered") == entry.get("eligible"))
+
+
+def _available_map(source: TrialMetricInput, field: str) -> Mapping[str, Any] | None:
+    """One count map of a full trace, or None when the trace is partial or absent."""
+    trace = _mapping(source.trace)
+    if trace.get("trace_status") != "available":
+        return None
+    return _mapping(trace.get(field))
+
+
+def _harness(source: TrialMetricInput) -> str | None:
+    """The trial's harness, else the one its trace recorded."""
+    return source.agent_name or _mapping(
+        _mapping(source.trace).get("trace_metadata")
+    ).get("agent")
+
+
+def _invoked(field: str, *, distinct: bool = False):
+    """An extractor for calls to skills or MCP servers, or how many distinct ones."""
+
+    def extract(source: TrialMetricInput) -> Measured | None:
+        """Unknown for MCP servers when the harness's MCP calls cannot be told apart."""
+        counts = _available_map(source, field)
+        if counts is None or (
+            field == "mcp_servers" and not reports_mcp_servers(_harness(source))
+        ):
+            return None
+        calls = [n for n in counts.values() if isinstance(n, int)]
+        return Measured(float(len(calls) if distinct else sum(calls)))
+
+    return extract
+
+
+def _truncated_turns(source: TrialMetricInput) -> Measured | None:
+    """Turns stopped by an output or context limit, where stop reasons were recorded."""
+    reasons = _available_map(source, "stop_reasons")
+    if not reasons:
+        return None
+    return Measured(
+        float(
+            sum(
+                n
+                for reason, n in reasons.items()
+                if reason in TRUNCATED_STOP_REASONS and isinstance(n, int)
+            )
+        )
+    )
+
+
+def _models_used(source: TrialMetricInput) -> Measured | None:
+    """Distinct models that ran the trajectory's agent turns, where turns name one."""
+    models = _available_map(source, "models")
+    return Measured(float(len(models))) if models else None
 
 
 def _turns(source: TrialMetricInput) -> Measured | None:
@@ -528,6 +595,36 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _gateway("failed_requests"),
     ),
     _row(
+        "tool_errors",
+        "Tool errors",
+        "count",
+        "lower",
+        _RELIABILITY,
+        "Tool results the harness marked as failed. Recorded by Claude Code and "
+        "Antigravity; other harnesses do not record failures.",
+        _trace_count("tool_errors"),
+    ),
+    _row(
+        "tool_error_rate",
+        "Tool error rate",
+        "fraction",
+        "lower",
+        _RELIABILITY,
+        "Failed tool results divided by the results whose success or failure the "
+        "harness recorded.",
+        _tool_error_rate,
+    ),
+    _row(
+        "truncated_turns",
+        "Truncated turns",
+        "count",
+        "lower",
+        _RELIABILITY,
+        "Agent turns stopped by an output or context limit (max_tokens, length), "
+        "where the harness records stop reasons.",
+        _truncated_turns,
+    ),
+    _row(
         "input_tokens",
         "Input tokens",
         "tokens",
@@ -555,6 +652,28 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Input tokens served from the provider's cache.",
         _column("n_cache_tokens"),
+        "median",
+    ),
+    _row(
+        "reasoning_tokens",
+        "Reasoning tokens",
+        "tokens",
+        "neutral",
+        _EFFICIENCY,
+        "Output tokens spent on reasoning, summed over the turns that recorded them "
+        "(Claude Code thinking, Codex and OpenCode reasoning).",
+        _trace_count("reasoning_tokens"),
+        "median",
+    ),
+    _row(
+        "cache_write_tokens",
+        "Cache write tokens",
+        "tokens",
+        "neutral",
+        _EFFICIENCY,
+        "Input tokens written to the provider's cache, summed over the turns that "
+        "recorded them; priced apart from cache reads.",
+        _trace_count("cache_write_tokens"),
         "median",
     ),
     _row(
@@ -667,6 +786,52 @@ STORED_METRICS: tuple[MetricRow, ...] = (
             _share(name),
         )
         for name in TOOL_CLASS_NAMES
+    ),
+    _row(
+        "skill_calls",
+        "Skill calls",
+        "count",
+        "neutral",
+        _BEHAVIOUR,
+        "Skills invoked: Claude Code's Skill tool, or a skill's SKILL.md read through "
+        "the shell.",
+        _invoked("skills"),
+    ),
+    _row(
+        "skills_used",
+        "Skills used",
+        "count",
+        "neutral",
+        _BEHAVIOUR,
+        "Distinct skills invoked.",
+        _invoked("skills", distinct=True),
+    ),
+    _row(
+        "mcp_calls",
+        "MCP calls",
+        "count",
+        "neutral",
+        _BEHAVIOUR,
+        "Calls to MCP servers, named by the harness's MCP tool names or dispatcher.",
+        _invoked("mcp_servers"),
+    ),
+    _row(
+        "mcp_servers_used",
+        "MCP servers used",
+        "count",
+        "neutral",
+        _BEHAVIOUR,
+        "Distinct MCP servers called.",
+        _invoked("mcp_servers", distinct=True),
+    ),
+    _row(
+        "models_used",
+        "Models used",
+        "count",
+        "neutral",
+        _BEHAVIOUR,
+        "Distinct models that ran the agent's turns.",
+        _models_used,
     ),
     _row(
         "read_edit_ratio",

@@ -4569,6 +4569,12 @@ class TraceTurnRead(BaseModel):
     output_tokens: float | None = Field(ge=0, allow_inf_nan=False)
     cached_tokens: float | None = Field(ge=0, allow_inf_nan=False)
     cost_usd: float | None = Field(ge=0, allow_inf_nan=False)
+    reasoning_tokens: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    cache_write_tokens: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    #: The turn's own model, which can differ from the trajectory's.
+    model: str | None = None
+    #: The turn's recorded ATIF timestamp, as the trace wrote it.
+    at: str | None = None
 
 
 class TraceMetadataRead(BaseModel):
@@ -4609,6 +4615,13 @@ class TraceProjectionRead(BaseModel):
     #: Shell calls that only read or search, as "read" and "search" counts.
     shell_classes: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     step_metrics: dict[str, TraceStepMetricsRead] = Field(default_factory=dict)
+    #: Calls by the skill or MCP server they invoked, named by dispatcher argument,
+    #: MCP tool name or a shell read of a skill's SKILL.md.
+    skills: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    mcp_servers: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    #: Agent turns by recorded stop reason and by the model that ran them.
+    stop_reasons: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    models: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
 
 
 class ObservabilityTrialSetWrite(BaseModel):

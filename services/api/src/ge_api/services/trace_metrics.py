@@ -27,7 +27,9 @@ from ge_api.services.trace_tool_metrics import (
     TraceProjectionLimitExceeded,
     bounded_key,
     count_key,
+    invocations,
     shell_classes,
+    tool_errors,
     tool_usage,
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
@@ -47,7 +49,21 @@ from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = 5
+EXTRACTOR_VERSION = 6
+#: Token counts a harness records only in a step's `metrics.extra`, by the path each
+#: harness uses (Claude Code, Codex, OpenCode); the first path present wins.
+STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "reasoning_tokens": (
+        ("output_tokens_details", "thinking_tokens"),
+        ("reasoning_output_tokens",),
+        ("reasoning_tokens",),
+    ),
+    "cache_write_tokens": (
+        ("cache_creation_input_tokens",),
+        ("cache_write_input_tokens",),
+        ("cache_write_tokens",),
+    ),
+}
 #: Trials re-read at once by the worker's start-up refresh: the backfill CLI's default,
 #: which took the full 3,280-trial backlog in one pass on 2026-10-17.
 REFRESH_CONCURRENCY = 8
@@ -67,6 +83,10 @@ def check_projection_limits(document: dict[str, Any]) -> None:
         "shell_classes",
         "step_metrics",
         "metrics",
+        "skills",
+        "mcp_servers",
+        "stop_reasons",
+        "models",
     ):
         values = document.get(field)
         if isinstance(values, dict):
@@ -146,6 +166,26 @@ def objects(value: Any) -> list[dict[str, Any]]:
     )
 
 
+def step_token_extra(step: dict[str, Any], key: str) -> int | float | None:
+    """One `STEP_TOKEN_EXTRAS` count of an agent step, from the first path present."""
+    for path in STEP_TOKEN_EXTRAS[key]:
+        value: Any = mapping(mapping(step.get("metrics")).get("extra"))
+        for part in path:
+            value = mapping(value).get(part) if isinstance(value, dict) else None
+        if (number := metric_number(value, count=True)) is not None:
+            return number
+    return None
+
+
+def label_counts(values: list[Any]) -> dict[str, int]:
+    """Count recorded string labels, such as each turn's model or stop reason."""
+    counts: Counter[str] = Counter()
+    for value in values:
+        if isinstance(value, str) and value:
+            count_key(counts, value)
+    return dict(counts)
+
+
 def compact_trajectory(
     document: dict[str, Any],
     *,
@@ -175,6 +215,11 @@ def compact_trajectory(
     eligible = int(total) if total is not None else 1
     covered = min(int(observed) if observed is not None else 1, eligible)
     inner, commands = tool_usage(calls)
+    harness = str(agent["name"]) if agent.get("name") is not None else None
+    results = [
+        r for s in steps for r in objects(mapping(s.get("observation")).get("results"))
+    ]
+    errors = tool_errors(results, harness)
     # Only the reader supplies per-source costs; artifact extras are untrusted.
     costs = (
         source_final_costs
@@ -214,6 +259,11 @@ def compact_trajectory(
         "inner_tools": inner,
         "commands": commands,
         "shell_classes": shell_classes(calls),
+        **invocations(calls, harness),
+        "stop_reasons": label_counts(
+            [mapping(s.get("extra")).get("stop_reason") for s in agents]
+        ),
+        "models": label_counts([s.get("model_name") for s in agents]),
         "trace_metadata": {
             "schema_version": str(document.get("schema_version", "unknown")),
             "agent": str(agent.get("name", "unknown")),
@@ -225,6 +275,19 @@ def compact_trajectory(
             else None,
         },
     }
+    if errors is not None:
+        result["metrics"]["tool_errors"] = measurement(
+            errors[0], "ATIF observation result extra", errors[1], len(results)
+        )
+    for key in STEP_TOKEN_EXTRAS:
+        counts = [n for s in agents if (n := step_token_extra(s, key)) is not None]
+        if counts:
+            result["metrics"][key] = measurement(
+                metric_sum(counts, count=True),
+                "ATIF step metrics extra",
+                len(counts),
+                len(agents),
+            )
     groups: dict[str, list[dict[str, Any]]] = {
         name: [] for name in readable_source_names
     }
@@ -240,8 +303,17 @@ def compact_trajectory(
         for name, rows in groups.items()
     }
     if covered != eligible:
-        result["tools"], result["inner_tools"], result["commands"] = {}, {}, {}
-        result["shell_classes"] = {}
+        for field in (
+            "tools",
+            "inner_tools",
+            "commands",
+            "shell_classes",
+            "skills",
+            "mcp_servers",
+            "stop_reasons",
+            "models",
+        ):
+            result[field] = {}
         result["metrics"] = {
             key: value
             for key, value in result["metrics"].items()
@@ -260,6 +332,11 @@ def compact_trajectory(
                         ("cost_usd", "cost_usd"),
                     )
                 },
+                **{key: step_token_extra(s, key) for key in STEP_TOKEN_EXTRAS},
+                "model": s["model_name"]
+                if isinstance(s.get("model_name"), str)
+                else None,
+                "at": s["timestamp"] if isinstance(s.get("timestamp"), str) else None,
             }
             for i, s in enumerate(agents)
         ]

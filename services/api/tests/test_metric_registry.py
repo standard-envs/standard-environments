@@ -581,3 +581,206 @@ def test_write_flags_count_only_for_the_program_that_writes(command, share):
     trace = _trace("claude-code", ("Bash", {"command": command}))
     values = _values(agent_name="claude-code", trace=trace)
     assert values[share] == (1.0, True)
+
+
+def _steps_trace(agent: str, *steps: dict[str, Any]) -> dict[str, Any]:
+    """The projection of agent steps shaped as the prod survey of 2026-10-21 found."""
+    return compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": agent},
+            "steps": [
+                {"step_id": i + 1, "source": "agent", "llm_call_count": 1, **step}
+                for i, step in enumerate(steps)
+            ],
+        }
+    )
+
+
+def _call(name: str, args: dict[str, Any], **result_extra: Any) -> dict[str, Any]:
+    """One step with one tool call and, when given, its observation result extra."""
+    step: dict[str, Any] = {
+        "tool_calls": [
+            {"tool_call_id": f"c-{name}", "function_name": name, "arguments": args}
+        ]
+    }
+    if result_extra:
+        step["observation"] = {
+            "results": [{"source_call_id": f"c-{name}", "extra": result_extra}]
+        }
+    return step
+
+
+def test_skill_names_come_from_the_skill_tool_and_shell_reads_of_skill_files():
+    """Claude Code names a skill in `Skill.skill`; Codex reads its SKILL.md."""
+    claude = _steps_trace(
+        "claude-code",
+        _call("Skill", {"skill": "review-tests"}),
+        _call("Skill", {"skill": "review-tests", "args": "--strict"}),
+        _call("Skill", {"skill": "review-security"}),
+    )
+    assert claude["skills"] == {"review-tests": 2, "review-security": 1}
+    values = _values(agent_name="claude-code", trace=claude)
+    assert values["skill_calls"] == (3.0, True)
+    assert values["skills_used"] == (2.0, True)
+    codex = _steps_trace(
+        "codex",
+        _call("exec_command", {"cmd": "cat /root/.codex/skills/pdf/SKILL.md"}),
+        _call("exec_command", {"cmd": "pytest -q"}),
+    )
+    assert codex["skills"] == {"pdf": 1}
+    assert _values(agent_name="codex", trace=codex)["skill_calls"] == (1.0, True)
+    # Only the skill's name is kept, never another argument's text.
+    assert "--strict" not in str(claude)
+
+
+def test_mcp_servers_come_from_each_harnesss_tool_names_and_dispatcher():
+    """mcp__server__tool (Claude Code), server__tool (Goose), Antigravity ServerName."""
+    claude = _steps_trace(
+        "claude-code",
+        _call("mcp__sheets_server__sheets", {"action": "read"}),
+        _call("mcp__sheets_server", {}),
+        _call("mcp__pdf_server__pdf", {}),
+        _call("Bash", {"command": "ls"}),
+    )
+    assert claude["mcp_servers"] == {"sheets_server": 2, "pdf_server": 1}
+    values = _values(agent_name="claude-code", trace=claude)
+    assert values["mcp_calls"] == (3.0, True)
+    assert values["mcp_servers_used"] == (2.0, True)
+    agy = _steps_trace(
+        "antigravity-cli",
+        _call(
+            "call_mcp_tool",
+            {
+                "ServerName": "mail_server",
+                "ToolName": "mail",
+                "Arguments": {"to": "a@example.com"},
+                "toolAction": "send",
+                "toolSummary": "send it",
+            },
+        ),
+    )
+    assert agy["mcp_servers"] == {"mail_server": 1}
+    assert "a@example.com" not in str(agy)
+    goose = _steps_trace("goose", _call("sheets_server__sheets", {}))
+    assert goose["mcp_servers"] == {"sheets_server": 1}
+    # Codex names no MCP server in its tool names, so its MCP calls stay unknown.
+    codex = _steps_trace("codex", _call("exec_command", {"cmd": "ls"}))
+    assert "mcp_calls" not in _values(agent_name="codex", trace=codex)
+
+
+def test_tool_errors_come_from_each_harnesss_result_flag():
+    """Claude Code's tool_result_is_error and Antigravity's ERROR status; a result
+    without the field is unrecorded, so the rate covers recorded results only."""
+    claude = _steps_trace(
+        "claude-code",
+        _call("Bash", {"command": "false"}, tool_result_is_error=True),
+        _call("Bash", {"command": "true"}, tool_result_is_error=False),
+        _call("Read", {"file_path": "a.py"}, tool_result_metadata={}),
+    )
+    values = _values(agent_name="claude-code", trace=claude)
+    assert values["tool_errors"] == (1.0, False)
+    assert values["tool_error_rate"] == (0.5, False)
+    agy = _steps_trace(
+        "antigravity-cli",
+        _call("run_command", {"CommandLine": "x"}, status="ERROR", type="t"),
+        _call("run_command", {"CommandLine": "y"}, status="DONE", type="t"),
+        _call("run_command", {"CommandLine": "z"}, status="RUNNING", type="t"),
+    )
+    values = _values(agent_name="antigravity-cli", trace=agy)
+    assert values["tool_errors"] == (1.0, True)
+    assert values["tool_error_rate"] == (pytest.approx(1 / 3), True)
+    codex = _steps_trace("codex", _call("exec_command", {"cmd": "false"}))
+    assert "tool_error_rate" not in _values(agent_name="codex", trace=codex)
+
+
+@pytest.mark.parametrize(
+    ("agent", "extra", "reasoning", "cache_write"),
+    [
+        (
+            "claude-code",
+            {
+                "output_tokens_details": {"thinking_tokens": 40},
+                "cache_creation_input_tokens": 900,
+            },
+            40,
+            900,
+        ),
+        (
+            "codex",
+            {"reasoning_output_tokens": 70, "cache_write_input_tokens": 5},
+            70,
+            5,
+        ),
+        ("opencode", {"reasoning_tokens": 12, "cache_write_tokens": 33}, 12, 33),
+    ],
+)
+def test_reasoning_and_cache_write_tokens_come_from_each_harnesss_step_extra(
+    agent, extra, reasoning, cache_write
+):
+    """Each harness records these in its own `metrics.extra` path."""
+    step = {"metrics": {"prompt_tokens": 10, "completion_tokens": 100, "extra": extra}}
+    trace = _steps_trace(agent, step, step)
+    values = _values(agent_name=agent, trace=trace)
+    assert values["reasoning_tokens"] == (2.0 * reasoning, True)
+    assert values["cache_write_tokens"] == (2.0 * cache_write, True)
+    assert trace["trace_steps"][0]["reasoning_tokens"] == reasoning
+    assert trace["trace_steps"][0]["cache_write_tokens"] == cache_write
+
+
+def test_stop_reasons_models_and_timestamps_are_kept_per_turn():
+    """A max_tokens stop is a truncated turn; mixed step models are counted."""
+    trace = _steps_trace(
+        "claude-code",
+        {
+            "model_name": "anthropic/claude-sonnet-5-5",
+            "timestamp": "2026-10-21T12:00:00.000Z",
+            "extra": {"stop_reason": "tool_use"},
+        },
+        {
+            "model_name": "anthropic/claude-haiku-5-5",
+            "timestamp": "2026-10-21T12:00:09.000Z",
+            "extra": {"stop_reason": "max_tokens"},
+        },
+    )
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["truncated_turns"] == (1.0, True)
+    assert values["models_used"] == (2.0, True)
+    assert [t["model"] for t in trace["trace_steps"]] == [
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-haiku-5-5",
+    ]
+    assert trace["trace_steps"][1]["at"] == "2026-10-21T12:00:09.000Z"
+    # A harness that records no stop reasons leaves truncation unknown, not zero.
+    codex = _steps_trace("codex", {"model_name": "openai/gpt-6-luna"})
+    assert "truncated_turns" not in _values(agent_name="codex", trace=codex)
+
+
+def test_the_kept_trace_facts_survive_the_projection_read():
+    """`current_projection` re-validates a saved document through its read schema,
+    which would silently drop any field the schema does not name."""
+    from ge_api.db.tables import TrialMetricProjection
+    from ge_api.services.trace_metrics import EXTRACTOR_VERSION, current_projection
+
+    document = _steps_trace(
+        "claude-code",
+        {
+            **_call("Skill", {"skill": "review-tests"}),
+            "model_name": "m",
+            "timestamp": "2026-10-21T12:00:00.000Z",
+            "extra": {"stop_reason": "tool_use"},
+            "metrics": {"extra": {"cache_creation_input_tokens": 9}},
+        },
+        _call("mcp__pdf_server__pdf", {}, tool_result_is_error=True),
+    )
+    saved = TrialMetricProjection(
+        source_revision="r", extractor_version=EXTRACTOR_VERSION, document=document
+    )
+    read = current_projection(saved, "r")
+    assert read is not None
+    for field in ("skills", "mcp_servers", "stop_reasons", "models"):
+        assert read[field] == document[field] != {}
+    assert read["metrics"]["tool_errors"]["value"] == 1
+    assert read["trace_steps"][0]["model"] == "m"
+    assert read["trace_steps"][0]["at"] == "2026-10-21T12:00:00.000Z"
+    assert read["trace_steps"][0]["cache_write_tokens"] == 9

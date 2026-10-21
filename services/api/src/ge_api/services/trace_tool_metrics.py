@@ -334,6 +334,77 @@ def shell_class(line: str) -> str | None:
     return "search" if "search" in classes else "read"
 
 
+#: Per harness, dispatcher tools whose one argument names what they invoke: the
+#: projection map it feeds and that argument (no other argument is kept).
+IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
+    ("claude-code", "Skill"): ("skills", "skill"),
+    ("antigravity-cli", "call_mcp_tool"): ("mcp_servers", "ServerName"),
+}
+#: Per harness, how a direct MCP tool's name carries its server.
+MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
+    "claude-code": re.compile(r"mcp__(.+?)(?:__|$)"),
+    "goose": re.compile(r"(.+?)__"),
+    "grok-build": re.compile(r"(.+?)__"),
+}
+#: A skill loaded by reading its file through the shell, as Codex does.
+SKILL_FILE = re.compile(r"skills/([^/\s'\"]+)/SKILL\.md")
+#: Per harness, the observation-result field marking a failed tool call, and the
+#: values that mean failure; a result without the field is unrecorded.
+RESULT_ERROR_FIELDS: dict[str, tuple[str, frozenset[Any]]] = {
+    "claude-code": ("tool_result_is_error", frozenset({True})),
+    "antigravity-cli": ("status", frozenset({"ERROR"})),
+}
+
+
+def reports_mcp_servers(harness: str | None) -> bool:
+    """Whether this harness's MCP calls can be told apart from its own tools."""
+    return (harness or "") in MCP_TOOL_NAMES or any(
+        h == harness and kind == "mcp_servers"
+        for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()
+    )
+
+
+def invocations(
+    calls: list[dict[str, Any]], harness: str | None
+) -> dict[str, dict[str, int]]:
+    """Skills and MCP servers each call invoked, by name, without argument bodies."""
+    found: dict[str, Counter[str]] = {"skills": Counter(), "mcp_servers": Counter()}
+    pattern = MCP_TOOL_NAMES.get(harness or "")
+    for call in calls:
+        name = str(call.get("function_name", ""))
+        raw_args = call.get("arguments")
+        args = raw_args if isinstance(raw_args, dict) else {}
+        row = IDENTITY_ARGUMENTS.get((harness or "", name))
+        if row is not None:
+            value = args.get(row[1])
+            if isinstance(value, str) and value:
+                count_key(found[row[0]], value)
+        elif pattern is not None and (match := pattern.match(name)):
+            count_key(found["mcp_servers"], match[1])
+    for _tool, line in _entries(calls):
+        for skill in dict.fromkeys(SKILL_FILE.findall(line or "")):
+            count_key(found["skills"], skill)
+    return {kind: dict(counts) for kind, counts in found.items()}
+
+
+def tool_errors(
+    results: list[dict[str, Any]], harness: str | None
+) -> tuple[int, int] | None:
+    """Failed and recorded tool results; None when the harness records no failures."""
+    row = RESULT_ERROR_FIELDS.get(harness or "")
+    if row is None:
+        return None
+    field, failures = row
+    errored = recorded = 0
+    for result in results:
+        extra = result.get("extra")
+        if isinstance(extra, dict) and field in extra:
+            recorded += 1
+            value = extra[field]
+            errored += isinstance(value, (bool, str)) and value in failures
+    return errored, recorded
+
+
 def shell_classes(calls: list[dict[str, Any]]) -> dict[str, int]:
     """Shell calls that only read or search, by class, for tool-class shares."""
     counts: Counter[str] = Counter()

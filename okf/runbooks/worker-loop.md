@@ -1166,6 +1166,30 @@ tool-class shares, and a shell call counts as a read or search only when every p
 in it only reads or searches and nothing redirects into a file (`shell_classes` in the
 trace projection).
 
+Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts it used
+to drop. Each one's source is a data row, so the next harness is a row:
+
+- **`skills` and `mcp_servers`, by name.** These come from one argument of a dispatcher
+  (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, Antigravity `call_mcp_tool.ServerName`),
+  from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose and
+  Grok Build `server__tool`), or from a shell read of `skills/<name>/SKILL.md`.
+- **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
+  Claude Code `tool_result_is_error`, Antigravity `status=ERROR`). Results without the
+  flag are unrecorded, so the measurement's `covered` counts only results that have it.
+- **`reasoning_tokens` and `cache_write_tokens`.** Read from each harness's
+  `metrics.extra` path (`STEP_TOKEN_EXTRAS`).
+- **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
+  also carries its `model` and timestamp (`at`).
+
+No other argument text is kept. Codex and OpenCode MCP calls stay unattributed: Codex's
+tool names carry no server, and OpenCode joins server and tool with a single `_`.
+In a sample of 8 prod traces per harness, Codex recorded no tool failure (all 4,899
+calls had status `completed`), Grok Build had no per-turn tokens or timestamps, and no
+harness filled `agent.tool_definitions`. The
+registry turns these into `tool_errors`, `tool_error_rate`, `truncated_turns`,
+`reasoning_tokens`, `cache_write_tokens`, `skill_calls`, `skills_used`, `mcp_calls`,
+`mcp_servers_used` and `models_used`.
+
 
 ## Stall watchdog (2026-10-18)
 
