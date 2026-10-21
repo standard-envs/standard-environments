@@ -10,39 +10,29 @@ import {
   discardPromptFile,
   editInstructions,
   hasDeclaredRootInstruction,
-  PromptFileNotText,
-  savePromptFile,
   savePromptPicks,
   startPullRequest,
   type InstructionOutcome,
   type PromptFile,
   type PromptListing,
-  type PromptRebaseConflict,
-  type PromptRecoveryVersion,
-  type PromptInstructionRecovery,
   type PromptTask,
   type PromptView,
 } from "@/data/prompt-workspaces-client";
 import {
   promptWorkspaceKeys,
-  usePromptFile,
   usePromptListing,
   usePromptTree,
 } from "@/data/prompt-workspaces-hooks";
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
+import { PromptEditor } from "./prompts-workspace-editor";
+import { PromptRebaseRecovery } from "./prompts-workspace-recovery";
+import { BUTTON, PANEL } from "./prompts-workspace-styles";
 import { usePromptViewReconciliation, useViewSaver, viewKey } from "./prompts-workspace-view-hooks";
 
-const PANEL = "border-b border-border-soft p-4 text-[13px]";
 const TASKS_PER_PAGE = 25;
 const INSTRUCTIONS_PER_PAGE = 20;
-
-const BUTTON =
-  "rounded border border-border-soft px-2 py-1 text-[12px] text-muted hover:bg-elev disabled:opacity-50";
-/** A card's one primary action while it can act: the accent fill. */
-const PRIMARY_BUTTON =
-  "rounded border border-accent bg-accent px-2 py-1 text-[12px] font-semibold text-accent-fg hover:opacity-90";
 
 interface PromptsWorkspaceProps {
   readonly benchmarkId: string;
@@ -272,67 +262,6 @@ function BenchmarkPromptsWorkspace({
   );
 }
 
-/** Recover old instruction drafts without exposing them as current runnable tasks. */
-function PromptRebaseRecovery({ benchmarkId, devUserId, conflict, readOnly, repository, onDirtyChange }: {
-  readonly benchmarkId: string;
-  readonly devUserId: string;
-  readonly conflict: PromptRebaseConflict | null;
-  readonly readOnly: boolean;
-  readonly repository: string;
-  readonly onDirtyChange: (dirty: boolean) => void;
-}) {
-  const client = useQueryClient();
-  const [open, setOpen] = useState<readonly string[]>([]);
-  const [dirty, setDirty] = useState<ReadonlySet<string>>(new Set());
-  /** Keep list actions from discarding text still held by an editor. */
-  const markDirty = useCallback((path: string, unsaved: boolean) => {
-    setDirty((current) => {
-      if (current.has(path) === unsaved) return current;
-      const next = new Set(current);
-      if (unsaved) next.add(path);
-      else next.delete(path);
-      return next;
-    });
-  }, []);
-  const discard = useMutation({
-    mutationFn: (file: PromptInstructionRecovery) => discardPromptFile(benchmarkId, file.path, file),
-    onSuccess: () => client.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
-  });
-  useEffect(() => { onDirtyChange(dirty.size > 0); }, [dirty, onDirtyChange]);
-  const instructions = conflict?.instructions ?? [];
-  const available = new Set(instructions.map((file) => file.path));
-  const editors = [...new Set([...open, ...dirty])].filter((path) => available.has(path) || dirty.has(path));
-  if (!conflict && dirty.size === 0) return null;
-  return <section aria-label="Prompt rebase recovery" className={PANEL}>
-    <p className="text-muted">{repository}</p>
-    <h2 className="mt-2 font-semibold">Recover retained instruction edits</h2>
-    <p role="alert" className="mt-2 text-warn">{conflict?.message ?? "The retained instruction edits were cleared elsewhere. Your unsaved text is kept below."}</p>
-    <p className="mt-2">These instructions belong to retained task drafts from the previous import. Open them to inspect or update that old version.
-      Discard the retained instruction changes before picking prompts, running tasks or publishing a pull request.</p>
-    {readOnly ? <p className="mt-2 text-muted">This benchmark is read-only here; retained instructions can only be inspected.</p> : null}
-    <ul aria-label="Retained instruction edits" className="mt-3 space-y-2">
-      {instructions.map((file) => <li key={file.path} className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 break-all">{file.path}</span>
-        {file.digest === null ? <span className="text-warn">deleted in retained draft</span> : null}
-        <button type="button" className={BUTTON} aria-label={`Open ${file.path}`}
-          onClick={() => setOpen((paths) => paths.includes(file.path) ? paths : [...paths, file.path])}>Open</button>
-        {readOnly ? null : <button type="button" className={BUTTON} aria-label={`Discard ${file.path}`}
-          disabled={discard.isPending || dirty.has(file.path)} title={dirty.has(file.path) ? "Save or discard unsaved text in its editor first" : undefined}
-          onClick={() => discard.mutate(file)}>Discard</button>}
-      </li>)}
-    </ul>
-    {discard.error ? <p role="alert" className="mt-2 text-err">{discard.error.message}</p> : null}
-    <div className="mt-3 grid auto-rows-min gap-3 xl:grid-cols-2">
-      {editors.map((path) => {
-        const version = instructions.find((file) => file.path === path);
-        return <PromptEditor key={path} benchmarkId={benchmarkId} devUserId={devUserId}
-          path={path} edited readOnly={readOnly} recovery={version} recoveryUnavailable={!available.has(path)} onDirtyChange={markDirty}
-          onClose={() => setOpen((paths) => paths.filter((value) => value !== path))} />;
-      })}
-    </div>
-  </section>;
-}
-
 /** Whether the workspace holds an edit of *path*. */
 function isEdited(listing: PromptListing, path: string): boolean {
   const files = [...listing.skills.flatMap((skill) => skill.files), ...listing.files, ...listing.unlisted];
@@ -511,145 +440,6 @@ function FileRow({
       {file.edited ? <span className="text-accent">edited</span> : null}
       {file.changedUpstream ? <span className="text-warn">changed upstream</span> : null}
     </label>
-  );
-}
-
-/** One file's editor: save, discard or close, warning when it changed underneath. */
-function PromptEditor({
-  benchmarkId,
-  devUserId,
-  path,
-  edited,
-  readOnly,
-  recoveryUnavailable = false,
-  recovery,
-  onClose,
-  onDirtyChange,
-}: {
-  readonly benchmarkId: string;
-  readonly devUserId: string;
-  readonly path: string;
-  readonly edited: boolean;
-  readonly readOnly: boolean;
-  readonly recoveryUnavailable?: boolean;
-  readonly recovery?: PromptRecoveryVersion;
-  readonly onClose: () => void;
-  /** Told whether this editor holds unsaved text, so the page can hold a GitHub push. */
-  readonly onDirtyChange: (path: string, dirty: boolean) => void;
-}) {
-  const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [boundRecovery, setBoundRecovery] = useState(recovery);
-  const versionChanged = Boolean(recovery && (recovery.draftId !== boundRecovery?.draftId || recovery.revisionId !== boundRecovery?.revisionId));
-  if (draft === null && versionChanged) setBoundRecovery(recovery);
-  const file = usePromptFile(devUserId, benchmarkId, path, boundRecovery);
-  // The text the draft started from, to tell when the file changed under it.
-  const [draftBase, setDraftBase] = useState<string | null>(null);
-  /** Refetches the listing and this file after a save or discard. */
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.listing(devUserId, benchmarkId) }),
-      queryClient.invalidateQueries({ queryKey: promptWorkspaceKeys.file(devUserId, benchmarkId, path) }),
-    ]);
-  const save = useMutation({
-    mutationFn: (text: string) => savePromptFile(benchmarkId, path, text, boundRecovery),
-    onSuccess: async (savedVersion) => {
-      if (boundRecovery && savedVersion) setBoundRecovery(savedVersion);
-      await refresh();
-      setDraft(null);
-    },
-  });
-  const discard = useMutation({
-    mutationFn: () => discardPromptFile(benchmarkId, path, boundRecovery),
-    onSuccess: async () => {
-      await refresh();
-      setDraft(null);
-    },
-  });
-  const dirty = draft !== null;
-  useEffect(() => {
-    onDirtyChange(path, dirty);
-    return () => onDirtyChange(path, false);
-  }, [dirty, onDirtyChange, path]);
-  const recoveryLost = recoveryUnavailable || (versionChanged && !save.isPending);
-  const notText = file.error instanceof PromptFileNotText && !recoveryLost;
-  const text = draft ?? file.data ?? "";
-  const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
-  const busy = save.isPending || discard.isPending;
-  const error = file.error ?? save.error ?? discard.error;
-  const parts = path.split("/");
-  const fileName = parts.at(-1);
-  // The folder holding the file names its skill or task, which tells two SKILL.md apart.
-  const folderName = parts.at(-2) ?? "";
-  return (
-    <section aria-label={path} className="paper flex flex-col overflow-hidden rounded-xl border text-[13px]">
-      <header className="flex items-center gap-2 border-b border-border-soft px-4 py-2.5">
-        <span className="flex min-w-0 flex-1 items-baseline gap-2" title={path}>
-          <span className="shrink-0 font-semibold">{fileName}</span>
-          <span className="min-w-0 truncate text-[12px] text-faint">{folderName}</span>
-        </span>
-        {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
-        {readOnly || notText ? null : (
-          <>
-            <button
-              type="button"
-              className={draft !== null && !busy && !recoveryLost ? PRIMARY_BUTTON : BUTTON}
-              aria-label={`Save ${path}`}
-              disabled={draft === null || busy || recoveryLost}
-              onClick={() => save.mutate(text)}
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              aria-label={`Discard ${path}`}
-              disabled={(!edited && draft === null) || busy}
-              onClick={() => (edited && !recoveryLost ? discard.mutate() : setDraft(null))}
-            >
-              {recoveryLost ? "Discard unsaved text" : "Discard"}
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          className={BUTTON}
-          aria-label={`Close ${path}`}
-          disabled={dirty}
-          title={dirty ? "Save or discard first" : undefined}
-          onClick={onClose}
-        >
-          Close
-        </button>
-      </header>
-      {error ? (
-        <p role="alert" className="px-4 py-2 text-err">
-          {error.message}
-        </p>
-      ) : null}
-      {recoveryLost ? <p role="status" className="px-4 py-2 text-warn">{boundRecovery
-        ? "This retained draft changed or was cleared elsewhere. Copy or discard the unsaved text; it cannot be saved to the current task."
-        : "This file is no longer declared in the workspace. Copy or discard the unsaved text; it cannot be saved here."}</p> : null}
-      {changedUnderDraft && !recoveryLost ? (
-        <p role="status" className="px-4 py-2 text-warn">
-          This file changed since you started editing; Discard to see it, or Save to
-          overwrite it.
-        </p>
-      ) : null}
-      {notText ? null : (
-        <textarea
-          aria-label={`Edit ${path}`}
-          className="min-h-64 resize-y bg-panel px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-          value={text}
-          readOnly={readOnly || recoveryLost}
-          disabled={file.isPending || busy}
-          onChange={(event) => {
-            if (draft === null) setDraftBase(file.data ?? "");
-            setDraft(event.target.value);
-          }}
-        />
-      )}
-    </section>
   );
 }
 

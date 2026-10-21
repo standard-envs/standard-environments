@@ -7,6 +7,7 @@ tags: [repo-sources, custom-benchmark, authoring, skill-overlay]
 sources:
   - resource: "services/api/src/ge_api/services/prompt_discovery.py"
   - resource: "services/api/src/ge_api/services/prompt_workspaces.py"
+  - resource: "services/api/src/ge_api/async_tasks.py"
   - resource: "services/api/src/ge_api/services/prompt_instruction_recovery.py"
   - resource: "services/api/src/ge_api/services/prompt_task_listing.py"
   - resource: "services/api/src/ge_api/routers/prompt_workspaces.py"
@@ -30,6 +31,10 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/prompt_discovery.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
+  - "services/api/src/ge_api/async_tasks.py"
+  - "services/api/tests/test_async_task_batches.py"
+  - "services/api/tests/test_manifest_loop_lifetime.py"
+  - "services/api/tests/test_prompt_deleted_step_rebase.py"
   - "services/api/src/ge_api/services/prompt_instruction_recovery.py"
   - "services/api/src/ge_api/services/prompt_task_listing.py"
   - "services/api/src/ge_api/prompt_listing_limits.py"
@@ -53,6 +58,9 @@ covers:
   - "services/api/tests/test_prompt_discovery.py"
   - "services/api/tests/prompt_workspace_helpers.py"
   - "web/src/components/prompts-workspace.tsx"
+  - "web/src/components/prompts-workspace-recovery.tsx"
+  - "web/src/components/prompts-workspace-editor.tsx"
+  - "web/src/components/prompts-workspace-styles.ts"
   - "web/src/components/prompts-workspace.test.tsx"
   - "web/src/components/prompts-workspace-view.test.tsx"
   - "web/src/components/prompts-workspace-pagination.test.tsx"
@@ -126,6 +134,8 @@ and old-draft read/save/discard, alongside the shared instruction text and mutat
 helpers. The workspace service retains admission, base authorization, workspace
 locks and synchronization; it passes an already-locked workspace to recovery.
 Instruction helpers never commit. Existing public file routes and responses are unchanged.
+Shared batch lifetime handling lives in `async_tasks.py`; it drains owned work
+through repeated caller cancellation while retaining ordered child exception results.
 The `prompt_task_listing.py` service owns member enumeration,
 instruction-path projection and draft inspection. It passes the prompt listing
 byte allowance to the generic task-manifest reader. By default, the generic reader
@@ -136,9 +146,10 @@ allowance. The shared reader admits eight manifest fetch/decode pipelines per AP
 event loop before fetching raw bytes, with a separate single decoder slot after
 fetch. It can retain up to eight raw buffers; later readers wait without raw bytes.
 Cancellation drains owned fetches and queued or active decoding before releasing
-pipeline admission. Separate loops/processes have separate slots. This bounds active
-decoder scratch, not entries already retained in a caller's cache; no aggregate
-entry/heap cap is imposed here. Over-budget bytes are refused before manifest decoding.
+pipeline admission. Separate loops/processes have separate slots. Registry values
+are weak references; active readers retain both slots, so a completed contended loop
+can be collected. This bounds active decoder scratch, not entries retained in a
+caller's cache; no aggregate entry/heap cap is imposed here. Over-budget bytes are refused before manifest decoding.
 These limits return no partial instruction selection and apply to every caller
 of the shared repository listing service. A cancelled listing retains admission until its active storage reads and
 manifest decoder and instruction-declaration threads finish, including repeated cancellation.
@@ -210,6 +221,9 @@ Fresh instruction edits reject paths absent from the imported task's declaration
 Retained changed instructions have the recovery access described below.
 Rebasing preserves only instructions declared by the replacement
 task; retaining a retired step file does not carry its old edit onto the new import.
+A deleted declared step stays deleted after rebase, distinct from an empty file;
+a replacement without that declaration skips the old change. Reads authorize the old
+draft and use the comparator's immutable revision without adding a task identity lock.
 Before replacing a draft link, rebase checks every changed instruction-shaped path
 against the original task's declarations. A saved legacy root or undeclared step
 blocks migration and publication. Listing catches only that specific conflict,

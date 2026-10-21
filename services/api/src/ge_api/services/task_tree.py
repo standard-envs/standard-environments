@@ -19,16 +19,17 @@ of a request that takes a minute and looks like a hang.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from threading import Lock
 from uuid import UUID
-from weakref import WeakKeyDictionary
+from weakref import ReferenceType, WeakKeyDictionary, ref
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.async_tasks import gather_without_cancelling
 from ge_api.db.tables import Task
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -49,7 +50,8 @@ from ge_core.storage_stream import read_entry
 MAX_CONCURRENT_MANIFEST_READS = 8
 MAX_CONCURRENT_MANIFEST_DECODES = 1
 _manifest_semaphores: WeakKeyDictionary[
-    asyncio.AbstractEventLoop, tuple[asyncio.Semaphore, asyncio.Semaphore]
+    asyncio.AbstractEventLoop,
+    tuple[ReferenceType[asyncio.Semaphore], ReferenceType[asyncio.Semaphore]],
 ] = WeakKeyDictionary()
 _manifest_semaphore_lock = Lock()
 
@@ -165,26 +167,27 @@ def _manifest_capacity_error() -> TaskTreeUnavailable:
 
 
 def _manifest_semaphores_for_loop() -> tuple[asyncio.Semaphore, asyncio.Semaphore]:
-    """Share bounded fetch pipelines and a separate decode slot across readers."""
+    """Reuse live slots without the registry retaining their event loop."""
     loop = asyncio.get_running_loop()
     with _manifest_semaphore_lock:
-        semaphores = _manifest_semaphores.get(loop)
-        if semaphores is None:
-            semaphores = (
-                asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_READS),
-                asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_DECODES),
-            )
-            _manifest_semaphores[loop] = semaphores
-        return semaphores
+        references = _manifest_semaphores.get(loop)
+        if references is not None:
+            reads, decodes = references[0](), references[1]()
+            if reads is not None and decodes is not None:
+                return reads, decodes
+        reads = asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_READS)
+        decodes = asyncio.Semaphore(MAX_CONCURRENT_MANIFEST_DECODES)
+        _manifest_semaphores[loop] = ref(reads), ref(decodes)
+        return reads, decodes
 
 
 async def _read_manifest(
     storage: ObjectStorage, digest: str, subject: str, max_bytes: int
 ) -> tuple[tuple[LayerEntry, ...], int]:
     """Admit before fetching raw bytes and drain owned work before releasing."""
-    reads, _ = _manifest_semaphores_for_loop()
-    async with reads:
-        (result,) = await _drain_reads(
+    semaphores = _manifest_semaphores_for_loop()
+    async with semaphores[0]:
+        (result,) = await gather_without_cancelling(
             [_fetch_manifest(storage, digest, subject, max_bytes)]
         )
         if isinstance(result, BaseException):
@@ -202,8 +205,8 @@ async def _fetch_manifest(
         raise TaskTreeUnavailable(f"{subject} bundle is unavailable") from exc
     if max_bytes < MAX_MANIFEST_BYTES and len(raw) > max_bytes:
         raise _manifest_capacity_error()
-    _, decodes = _manifest_semaphores_for_loop()
-    async with decodes:
+    semaphores = _manifest_semaphores_for_loop()
+    async with semaphores[1]:
         entries = await asyncio.to_thread(_decode_entries, raw, digest, subject)
     return entries, len(raw)
 
@@ -221,24 +224,9 @@ async def _read_manifest_batch(
     storage: ObjectStorage, digests: list[str], max_bytes: int
 ) -> list[tuple[tuple[LayerEntry, ...], int] | BaseException]:
     """Read one bounded batch of immutable manifests and drain its decoder threads."""
-    return await _drain_reads(
+    return await gather_without_cancelling(
         [_read_manifest(storage, digest, "task", max_bytes) for digest in digests]
     )
-
-
-async def _drain_reads[T](reads: Sequence[Awaitable[T]]) -> list[T | BaseException]:
-    """Drain active reads before cancellation frees admission, even if repeated."""
-    batch = asyncio.gather(*reads, return_exceptions=True)
-    try:
-        return await asyncio.shield(batch)
-    except asyncio.CancelledError:
-        while not batch.done():
-            try:
-                await asyncio.shield(batch)
-            except asyncio.CancelledError:
-                continue
-        batch.result()
-        raise
 
 
 async def read_visible_task_manifest(
@@ -317,7 +305,7 @@ class ManifestReadBudget:
                     and sum((entry.size or 0) + 1 for entry in batch) > self.remaining
                 ):
                     batch.pop()
-            results = await _drain_reads(
+            results = await gather_without_cancelling(
                 [self.read_file(storage, entry, max_bytes=max_bytes) for entry in batch]
             )
             for result in results:

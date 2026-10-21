@@ -28,7 +28,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import prompt_listing_limits as listing_limits
+from ge_api.async_tasks import gather_without_cancelling
 from ge_api.db.tables import (
+    DraftRevision,
     PromptWorkspace,
     PromptWorkspaceDraft,
     PromptWorkspaceFile,
@@ -56,7 +58,12 @@ from ge_api.prompt_workspace_schemas import (
     PromptViewWrite,
 )
 from ge_api.services import prompt_instruction_recovery as instruction_recovery
-from ge_api.services.authoring import MAX_FILE_BYTES, get_draft
+from ge_api.services.authoring import (
+    MAX_FILE_BYTES,
+    AuthoringNotFound,
+    get_draft,
+    read_draft_revision_file,
+)
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.prompt_discovery import (
     RepoRead,
@@ -101,7 +108,6 @@ from ge_api.services.skill_overlays import store_skill_overlay
 from ge_api.services.task_tree import (
     ManifestReadBudget,
     TaskTreeUnavailable,
-    _drain_reads,
     read_visible_task_manifests,
 )
 from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
@@ -384,9 +390,10 @@ async def _rebase_draft(
     if task_id == row.task_id:
         return
     with _authoring_refusals():
+        await get_draft(session, principal, row.draft_id)
         old_task = await session.get_one(Task, row.task_id)
         assert old_task.archive_digest is not None
-        changes = {}
+        changes: dict[str, str | None] = {}
         if budget is None:
             entries = await bundle_entries(storage, old_task.archive_digest)
             comparison_budget = ManifestReadBudget(
@@ -398,7 +405,7 @@ async def _rebase_draft(
             ]
             comparison_budget = budget
         declared = await instruction_paths(storage, entries, budget=comparison_budget)
-        _, edited = await task_draft_changes(
+        revision_id, edited = await task_draft_changes(
             session, storage, row.task_id, row.draft_id, budget=comparison_budget
         )
         legacy = sorted(
@@ -412,10 +419,13 @@ async def _rebase_draft(
                 + ", ".join(f"{row.path}/{path}" for path in legacy)
                 + f". Draft {row.draft_id} was preserved."
             )
+        revision = await session.get_one(DraftRevision, revision_id)
+        text: str | None
         for path in declared:
-            text = await instruction_text(
-                session, storage, principal, workspace, row.path, row.task_id, path
-            )
+            try:
+                text = (await read_draft_revision_file(storage, revision, path)).content
+            except AuthoringNotFound:
+                text = None
             if text != await _base_text(storage, old_task, path):
                 changes[path] = text
         folder = row.path
@@ -715,7 +725,7 @@ def _admitted_prompt_file[T, **P](
     ) -> T:
         """Propagate cancellation after preparation drains; callers own commits."""
         with listing_limits.listing_slot(principal.user_id):
-            (result,) = await _drain_reads(
+            (result,) = await gather_without_cancelling(
                 [operation(session, storage, principal, *args, **kwargs)]
             )
             if isinstance(result, BaseException):

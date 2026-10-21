@@ -470,6 +470,12 @@ findings are labeled with analysis provenance. Individual launches do not implic
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.
 
+The Prompts workspace composes retained-draft recovery from
+`prompts-workspace-recovery.tsx`, which owns its open editors, dirty paths and
+discard action. Both recovery and normal files use `prompts-workspace-editor.tsx`;
+that editor keeps unsaved recovery text bound to its original draft version across listing
+refreshes. Shared panel and button classes live in `prompts-workspace-styles.ts`.
+
 The shared analysis detail viewer opens Markdown citations to retained `.md` files
 and the root `results.csv` inside the report. Other CSVs keep ordinary link behavior
 because the results table only supports the results/comparison schema. It encodes

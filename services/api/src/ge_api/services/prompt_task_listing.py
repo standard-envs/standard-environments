@@ -13,6 +13,7 @@ from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import prompt_listing_limits as listing_limits
+from ge_api.async_tasks import gather_without_cancelling
 from ge_api.db.tables import (
     CustomBenchmarkTask,
     DraftRevision,
@@ -36,7 +37,6 @@ from ge_api.services.prompt_discovery import (
 from ge_api.services.task_tree import (
     ManifestReadBudget,
     TaskTreeUnavailable,
-    _drain_reads,
     read_visible_task_manifests,
 )
 from ge_core.bundle import bundle_entries, is_instruction_path
@@ -93,7 +93,9 @@ async def instruction_paths(
         files[config.path] = await (budget or ManifestReadBudget()).read_file(
             storage, config, max_bytes=MAX_TASK_TOML_BYTES
         )
-    (paths,) = await _drain_reads([asyncio.to_thread(_declared_paths, entries, files)])
+    (paths,) = await gather_without_cancelling(
+        [asyncio.to_thread(_declared_paths, entries, files)]
+    )
     if isinstance(paths, BaseException):
         raise paths
     return paths
