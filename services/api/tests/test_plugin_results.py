@@ -612,3 +612,40 @@ async def test_the_readable_check_stops_reading_after_the_first_refusal(
         await analyses.check_report_readable(None, files)  # type: ignore[arg-type]
 
     assert len(reads) <= 32
+
+
+async def test_the_readable_check_cancels_reads_in_flight_when_one_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review (PR 1139): a refusal returned while peer readers were still reading;
+    they are cancelled before the check returns, so no read outlives the refusal."""
+    import asyncio
+
+    from ge_api.services import analyses
+    from ge_api.services.task_tree import TaskFileUnsupported
+    from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
+
+    started: list[str] = []
+    cancelled: list[str] = []
+
+    async def slow(storage, entries, path, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Refuse the first file once its peers are reading; the rest read slowly."""
+        if path == "a-0.md":
+            await asyncio.sleep(0)
+            raise TaskFileUnsupported("a-0.md is not text")
+        started.append(path)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.append(path)
+            raise
+
+    monkeypatch.setattr(analyses, "read_manifest_file", slow)
+    digest = "sha256:" + "0" * 64
+    files = [LayerEntry(f"a-{n}.md", digest, 1, mode=REGULAR_MODE) for n in range(6)]
+
+    with pytest.raises(TaskFileUnsupported):
+        await asyncio.wait_for(analyses.check_report_readable(None, files), 5)  # type: ignore[arg-type]
+
+    assert started
+    assert sorted(cancelled) == sorted(started)

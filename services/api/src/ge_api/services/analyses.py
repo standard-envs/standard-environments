@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -33,7 +33,11 @@ from ge_api.services.benchmark_access import (
     shared_analysis,
     shared_job,
 )
-from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+from ge_api.services.bundle_stream import (
+    MemberScan,
+    UploadRefused,
+    store_streamed_bundle,
+)
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -306,11 +310,34 @@ async def check_report_readable(
                     subject="analysis",
                     max_bytes=report_file_limit(entry.path),
                 )
-            except BaseException:
+            except Exception:
                 refused.set()
                 raise
 
-    await asyncio.gather(*(reader() for _ in range(16)))
+    try:
+        # A refusal also cancels the peers' reads in flight before the check returns.
+        async with asyncio.TaskGroup() as readers:
+            for _ in range(16):
+                readers.create_task(reader())
+    except ExceptionGroup as group:
+        raise group.exceptions[0] from None
+
+
+def _report_member_scan(key_prefix: str) -> Callable[[str, int], MemberScan]:
+    """The upload's leak scan, after refusing a file past what a reader opens before
+    any of its bytes are stored; *path* may still carry the archive's wrapper folder."""
+    scan = member_scan(key_prefix)
+
+    def check(path: str, size: int) -> MemberScan:
+        """Refuse *path* past its own cap and its unwrapped name's, else scan it."""
+        unwrapped = path.partition("/")[2] or path
+        limit = max(report_file_limit(path), report_file_limit(unwrapped))
+        if size > limit:
+            mib = limit // (1024 * 1024)
+            raise UploadRefused(f"{path} is past the {mib} MiB a reader can open")
+        return scan(path, size)
+
+    return check
 
 
 async def store_analysis(
@@ -336,7 +363,7 @@ async def store_analysis(
         storage,
         body,
         entry_file=ENTRY_FILE,
-        member_scan=member_scan(key_prefix),
+        member_scan=_report_member_scan(key_prefix),
     )
     # A report is no task fixture, so it takes no `allow` globs.
     await check_upload_secrets(storage, streamed)

@@ -127,6 +127,9 @@ async def _report_entries(storage: ObjectStorage, digest: str) -> list[LayerEntr
         raise ReportRefused(f"the run's report layer is unreadable: {exc}") from exc
     files = [entry for entry in entries if not entry.directory]
     # The reader counts folders as entries, so filing does too.
+    # Review (PR 1139), shown invalid: a report has no byte total by the principal's
+    # choice (2026-10-21); filing keeps paths, sizes and the manifest, never the files,
+    # and reads each file once, bounded by its reader cap, so no read grows with it.
     if len(entries) > MAX_BUNDLE_ENTRIES:
         raise ReportRefused(f"the report holds more than {MAX_BUNDLE_ENTRIES} entries")
     for entry in files:

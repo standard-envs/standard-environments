@@ -107,3 +107,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check through plugin_exec.py and run-submission.md; searched each note for report limits (MAX_REPORT, MAX_BUNDLE, 64 MB/MiB, byte total, report_folders, manifest bytes, report caps) and found none; did not re-read the notes in full."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-run-analysis-attempt-files"
+  at: "2026-10-21T10:35:16Z"
+  kind: reread
+  status: pass
+  method: "Read the report-limits paragraph against check_report_readable (TaskGroup plus refused flag) and store_analysis's _report_member_scan; did not re-read the rest of the note."
+  details: "The readable check cancels in-flight reads on refusal; an upload refuses an oversized file before storing it."
