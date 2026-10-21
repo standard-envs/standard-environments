@@ -10,6 +10,12 @@ MAX_MANIFEST_READ_BYTES = 128 * 1024 * 1024 + 8
 MAX_INSTRUCTION_PATH_JSON_BYTES = MAX_MANIFEST_READ_BYTES
 MAX_LISTINGS_PER_USER = 2
 MAX_LISTINGS_PER_PROCESS = 4
+LISTING_ADMISSION_RESPONSES: dict[int | str, dict[str, str]] = {
+    429: {"description": "Prompt listing is busy; retry shortly"},
+}
+FILE_ADMISSION_RESPONSES: dict[int | str, dict[str, str]] = {
+    429: {"description": "Prompt preparation is busy; retry shortly"},
+}
 _listings_in_flight: dict[str, int] = {}
 
 

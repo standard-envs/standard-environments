@@ -20,6 +20,10 @@ from ge_api.deps import (
     Storage,
     UploadSlot,
 )
+from ge_api.prompt_listing_limits import (
+    FILE_ADMISSION_RESPONSES,
+    LISTING_ADMISSION_RESPONSES,
+)
 from ge_api.prompt_workspace_schemas import (
     InstructionsEdit,
     InstructionsEditRead,
@@ -109,7 +113,7 @@ async def _capped_body(request: Request) -> bytes:
 @router.get(
     "/{benchmark_id}/prompts",
     response_model=PromptListingRead,
-    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="The prompts a repository benchmark's repository declares",
 )
 async def read_prompts(
@@ -164,8 +168,7 @@ async def put_view(
 @router.get(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_class=StreamingResponse,
-    responses=_ERRORS
-    | {429: {"description": "Prompt preparation is busy; retry shortly"}},
+    responses=_ERRORS | FILE_ADMISSION_RESPONSES,
     summary="One prompt file as the workspace has it",
 )
 async def read_file(
@@ -192,10 +195,8 @@ async def read_file(
     "/{benchmark_id}/prompts/files/{path:path}",
     response_model=PromptEditRead,
     responses=_ERRORS
-    | {
-        413: {"description": "The body passes the file cap"},
-        429: {"description": "Prompt preparation is busy; retry shortly"},
-    },
+    | FILE_ADMISSION_RESPONSES
+    | {413: {"description": "The body passes the file cap"}},
     openapi_extra={
         "requestBody": {
             "content": {
@@ -240,8 +241,7 @@ async def put_file(
 @router.delete(
     "/{benchmark_id}/prompts/files/{path:path}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=_ERRORS
-    | {429: {"description": "Prompt preparation is busy; retry shortly"}},
+    responses=_ERRORS | FILE_ADMISSION_RESPONSES,
     summary="Discard an edit and return the file to its committed content",
 )
 async def discard_file(
@@ -266,7 +266,7 @@ async def discard_file(
 @router.post(
     "/{benchmark_id}/prompts/overlays",
     response_model=PromptOverlaysRead,
-    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="Build the skill overlays of the committed and the edited prompts",
 )
 async def post_overlays(
@@ -324,7 +324,7 @@ async def post_instructions(
 @router.get(
     "/{benchmark_id}/prompts/tree",
     response_model=PromptTreeRead,
-    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="The repository's folders and files at the imported commit",
 )
 async def read_tree(
@@ -345,7 +345,7 @@ async def read_tree(
 @router.put(
     "/{benchmark_id}/prompts/picks",
     response_model=PromptPicks,
-    responses=_ERRORS | {429: {"description": "Prompt listing is busy; retry shortly"}},
+    responses=_ERRORS | LISTING_ADMISSION_RESPONSES,
     summary="Pick the prompts this benchmark edits, in place of ge.toml",
 )
 async def put_picks(
@@ -425,11 +425,9 @@ async def start_pull_request(
 @router.post(
     "/{benchmark_id}/prompts/pull-request",
     response_model=PromptPullRequestRead,
-    responses={
-        **_ERRORS,
-        403: {"description": "The sign-in is not this caller's"},
-        429: {"description": "Prompt listing is busy; retry shortly"},
-    },
+    responses=_ERRORS
+    | LISTING_ADMISSION_RESPONSES
+    | {403: {"description": "The sign-in is not this caller's"}},
     summary="Commit the edits as the owner and open or update the pull request",
 )
 async def post_pull_request(

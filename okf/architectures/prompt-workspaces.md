@@ -120,6 +120,8 @@ counts the authenticated caller; GitHub access still uses the source owner.
 Already admitted listing and file preparation pass their held slot explicitly.
 Tree, overlay, publication, refinement-target, refinement-preparation and
 refinement-decision routes document the same retryable 429 outcome.
+Both routers reuse response metadata from `prompt_listing_limits.py`, preserving
+separate listing and file-preparation descriptions.
 Read, save and discard hold admission through declaration, recovery and file
 preparation, including draining owned work after cancellation. Canceled writes drain
 before the router rolls back; preparation never commits. Returned file streams keep
