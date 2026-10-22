@@ -2709,7 +2709,8 @@ class JobService:
             ):
                 if datetime.now(UTC) >= deadline:
                     raise RunnerPreparationFailed(
-                        "runner image preparation exceeded 45 minutes"
+                        "runner image preparation exceeded 45 minutes: "
+                        + shape_scrub("; ".join(reasons))[:1000]
                     ) from exc
                 job.runner_image_run_id = None
                 job.last_error = "Preparing runner image: restarting timed-out build"

@@ -651,8 +651,12 @@ async def test_execution_timeout_cannot_restart_after_the_job_budget_expires(
 
     client.runner_image_result.side_effect = expired_result
     set_reasons([])
-    with pytest.raises(RunnerPreparationFailed, match="preparation exceeded"):
+    with pytest.raises(RunnerPreparationFailed) as failed:
         await service._prepare_runner_image(session, job)
+    assert str(failed.value) == (
+        "runner image preparation exceeded 45 minutes: "
+        "runner_image_behind_contract: old"
+    )
     assert job.runner_image_started_at == held_at
     assert job.runner_image_run_id == "exact"
     client.start_runner_image.assert_not_awaited()
