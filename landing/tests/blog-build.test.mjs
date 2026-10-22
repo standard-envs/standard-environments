@@ -30,6 +30,24 @@ describe("theme and header", () => {
     const html = readBuilt(site.out, "index.html");
     assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
     assert.match(html, /class="themeLabel"/, "the toggle has no visible label");
+    const scripts = readdirSync(join(site.out, "_astro"))
+      .filter((file) => file.endsWith(".js"))
+      .map((file) => readFileSync(join(site.out, "_astro", file), "utf8"))
+      .join("\n");
+    assert.match(html + scripts, /meta\[name=(\\?["'])theme-color\1\]/, "the toggle leaves the browser bar's color behind");
+  });
+
+  test("the contact form's spam check follows the page's theme, not the device", () => {
+    process.env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
+    try {
+      const keyed = buildSite("theme-turnstile", "mixed");
+      assert.equal(keyed.status, 0, keyed.log);
+      const html = readBuilt(keyed.out, "contact/index.html");
+      assert.match(html, /class="cf-turnstile"[^>]* data-theme="dark"/);
+      assert.doesNotMatch(html, /data-theme="auto"/);
+    } finally {
+      delete process.env.TURNSTILE_SITE_KEY;
+    }
   });
 
   test("section links work from the landing page and from blog pages", () => {

@@ -39,7 +39,8 @@ const hints: Record<string, string> = {
     <textarea id="contact-message" name="message" rows="7" required aria-describedby="contact-message-error"></textarea>
     <p class="fieldError" id="contact-message-error"></p>
   </div>
-  {siteKey && <div class="cf-turnstile" data-sitekey={siteKey} data-theme="auto" data-size="flexible"></div>}
+  {siteKey && <div class="cf-turnstile" data-sitekey={siteKey} data-theme="dark" data-size="flexible"></div>}
+  {siteKey && <script is:inline>if(document.documentElement.dataset.theme==="light")document.querySelector(".cf-turnstile").dataset.theme="light"</script>}
   <p class="fieldError" id="contact-check-error"></p>
   <div class="formActions">
     <button type="submit" disabled={!siteKey}>Send message</button>

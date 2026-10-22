@@ -18,7 +18,7 @@
     }
   }
 
-  /** Applies a choice to the document and the button, storing Light only. */
+  /** Applies a choice to the document, the button and the browser bar's color, storing Light only. */
   function apply(button: HTMLButtonElement, choice: Choice) {
     const root = document.documentElement;
     const next: Choice = choice === "dark" ? "light" : "dark";
@@ -32,6 +32,8 @@
     button.querySelector(".themeLabel")!.textContent = label;
     button.setAttribute("aria-label", `Switch to ${label.toLowerCase()}`);
     button.dataset.next = next;
+    const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (bar) bar.content = getComputedStyle(root).getPropertyValue("--bg").trim();
   }
 
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-toggle]")) {
