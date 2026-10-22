@@ -12,6 +12,7 @@ from test_prompt_workspaces_api import (
     ORCHESTRATOR,
     REFERENCE,
     SECURITY,
+    TEMPLATE,
     _linked,
     _listing,
     _put,
@@ -25,6 +26,7 @@ from ge_api.db.tables import PromptWorkspaceDraft
 from ge_api.db.tables.prompt_workspaces import PromptWorkspace, PromptWorkspaceFile
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services.prompt_workspaces import WorkspaceRefused
+from ge_api.services.task_qa_proposals import NOT_PROMPT
 from ge_api.services.task_tree import TaskTreeUnavailable
 from ge_api.testing import as_user
 
@@ -548,3 +550,20 @@ def test_apply_refusal_names_why_a_ticked_file_is_unavailable() -> None:
     assert apply_refusal(SECURITY, context) == (
         f"{SECURITY} is not ticked in Prompts; tick it to apply"
     )
+
+
+async def test_ticked_template_is_listed_as_unavailable(client, session, qa, repo):
+    """A ticked file Task QA cannot edit always comes back with a reason."""
+    benchmark, _ = await _linked(client, repo)
+    saved = await _view(
+        client, benchmark, {"open_paths": [TEMPLATE, ORCHESTRATOR]}, ADMIN
+    )
+    assert saved.status_code == 200, saved.text
+    context = (await conversation(client, benchmark))["context"]
+    assert context["editable_paths"] == [ORCHESTRATOR]
+    assert context["unavailable_prompts"] == [
+        {
+            "path": TEMPLATE,
+            "reason": NOT_PROMPT,
+        }
+    ]

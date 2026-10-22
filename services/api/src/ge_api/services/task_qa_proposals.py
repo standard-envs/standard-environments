@@ -154,11 +154,15 @@ async def prompt_context(
         **context,
         "editable_paths": [path for path in ticked if path in eligible],
         "unavailable_prompts": [
-            {"path": path, "reason": reasons[path]}
+            {"path": path, "reason": reasons.get(path, NOT_PROMPT)}
             for path in ticked
-            if path in reasons
+            if path not in eligible
         ],
     }
+
+
+#: Why a ticked template or other listed non-prompt file stays read-only here.
+NOT_PROMPT = "Not an executable prompt; Task QA edits skills and task instructions"
 
 
 def apply_refusal(path: str, context: dict[str, Any]) -> str:
