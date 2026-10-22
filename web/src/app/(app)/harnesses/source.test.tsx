@@ -27,6 +27,12 @@ function renderSource(kind: "github" | "harbor", fileStatus = 200, fileContent =
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
 }
 
+it("owns its scroll container because the app shell clips overflow", /** Verify the page root scrolls inside the clipped shell. */ async () => {
+  const { container } = renderSource("github");
+  await screen.findByText("print", { selector: "span.hljs-built_in" });
+  expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
+});
+
 it("renders original Python with revision-bound downloads", /** Verify Python highlighting and exact-revision downloads. */ async () => {
   renderSource("github");
   expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
