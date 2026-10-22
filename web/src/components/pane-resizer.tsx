@@ -37,9 +37,13 @@ export function usePaneShare(storageKey: string, floors = DEFAULT_FLOORS) {
     }
   }
 
-  /** The row's style: the `--pane-left` width its grid columns read, or none for the default.
-      CSS caps it at whatever leaves the right pane its floor and the 1px divider, at any row width. */
-  const style = share === null ? undefined : ({ "--pane-left": `min(${share}%, calc(100% - ${floors.right + 1}px))` } as CSSProperties);
+  /** The row's style: the column floors its grid reads, and the saved `--pane-left` width,
+      capped so the right pane keeps its floor and the 1px divider at any row width. */
+  const style = {
+    "--pane-floor-left": `${floors.left}px`,
+    "--pane-floor-right": `${floors.right}px`,
+    ...(share === null ? {} : { "--pane-left": `min(${share}%, calc(100% - ${floors.right + 1}px))` }),
+  } as CSSProperties;
   return { share, setShare, style };
 }
 

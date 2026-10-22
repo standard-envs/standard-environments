@@ -110,5 +110,7 @@ it("lets the reader resize the transcript and grading panes, keeping the split p
   fireEvent.keyDown(separator, { key: "ArrowLeft" });
 
   expect(row.style.getPropertyValue("--pane-left")).toBe("min(48%, calc(100% - 381px))");
+  expect(row.style.getPropertyValue("--pane-floor-right")).toBe("380px");
+  expect(row.className).toContain("minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)");
   expect(localStorage.getItem("ge.trial-pane-share")).toBe("48");
 });

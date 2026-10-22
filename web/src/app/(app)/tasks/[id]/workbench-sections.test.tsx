@@ -196,5 +196,5 @@ it("lets the reader resize the definition and run panes, keeping the split per b
 
   expect(row.style.getPropertyValue("--pane-left")).toBe("min(52%, calc(100% - 401px))");
   expect(localStorage.getItem("ge.task-pane-share")).toBe("52");
-  expect(row.className).toContain("var(--pane-left,1fr)");
+  expect(row.className).toContain("minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)");
 });

@@ -55,7 +55,7 @@ import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
-/** The trial page's column floors: its grid's `minmax` minimums for each pane. */
+/** The trial page's column floors, which its grid reads as `--pane-floor-left` and `-right`. */
 const TRIAL_PANE_FLOORS = { left: 360, right: 380 };
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
@@ -238,7 +238,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
       <div
         ref={paneRow}
         style={panes.style}
-        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,var(--pane-left,1fr))_1px_minmax(380px,1fr)]"
+        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)]"
       >
         <OutputLinkBoundary
           className="min-h-0 overflow-auto"

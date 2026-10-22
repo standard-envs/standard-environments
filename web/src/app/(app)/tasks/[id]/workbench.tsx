@@ -512,7 +512,7 @@ export function Workbench({
       <div
         ref={paneRow}
         style={panes.style}
-        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,var(--pane-left,1fr))_1px_minmax(400px,1.1fr)]"
+        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)]"
       >
         <section aria-label="Task definition" className="flex min-h-0 flex-col overflow-hidden">
           <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">

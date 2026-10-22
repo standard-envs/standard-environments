@@ -36,9 +36,8 @@ import styles from "./task-sections.module.css";
 
 /** True once *target* comes within 100px of *root*'s viewport, or at once when *now* is set. */
 function useSeenOnce(root: RefObject<HTMLElement | null>, target: RefObject<HTMLElement | null>, now: boolean): boolean {
-  // Without IntersectionObserver nothing can say when a section is near, so it counts as seen.
-  // No hydration mismatch: the server never renders a section, since the workbench shows
-  // "loading workspace…" until its client-side workspace read returns (workbench.tsx).
+  // Without IntersectionObserver nothing can say when a section is near, so it counts as seen;
+  // the server never renders one (the workbench shows "loading workspace…"), so no hydration mismatch.
   const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     if (now || seen || !target.current) return;

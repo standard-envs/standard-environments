@@ -92,3 +92,11 @@ it("caps a saved share so the right pane keeps its floor however narrow the row 
   // 65% of an 800px row would leave the right pane under its 400px floor; the cap holds it at the floor.
   expect(screen.getByTestId("row").style.getPropertyValue("--pane-left")).toBe("min(65%, calc(100% - 401px))");
 });
+
+it("publishes the column floors for the grid to read, saved share or not", () => {
+  render(<Row />);
+
+  const row = screen.getByTestId("row");
+  expect(row.style.getPropertyValue("--pane-floor-left")).toBe("360px");
+  expect(row.style.getPropertyValue("--pane-floor-right")).toBe("400px");
+});
