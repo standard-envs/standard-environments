@@ -409,6 +409,17 @@ describe("TaskRunsSection", () => {
     expect(within(row).getByText("Timeout")).toBeInTheDocument();
   });
 
+  it("names the dimension a score came from when it is not the reward", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [{ ...runs().items[1], reward: 0.9, rewardDimension: "accuracy" }, { ...runs().items[0], rewardDimension: "reward" }],
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const accuracy = (await screen.findByText("0.90")).closest("td")!;
+    expect(within(accuracy).getByText("accuracy")).toBeInTheDocument();
+    expect(within(screen.getByText("0.00").closest("td")!).queryByText("reward")).toBeNull();
+  });
+
   it("colours a partial score distinctly from a pass and a failure", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [1, 0.6, 0].map((reward, index) => ({ ...runs().items[0], trialId: `t${index}`, agent: `agent-${index}`, reward, href: `/bench/t${index}` })),

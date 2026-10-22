@@ -1322,7 +1322,7 @@ describe("fetchTaskRuns", () => {
 
     const runs = await fetchTaskRuns(TASK_ID, null);
 
-    expect(runs.items.find((run) => run.source === "api")).toMatchObject({ reward: 0, jobId: "efcb7487-750b-4d3a-acb5-336c5d0268b5" });
+    expect(runs.items.find((run) => run.source === "api")).toMatchObject({ reward: 0, rewardDimension: "reward", jobId: "efcb7487-750b-4d3a-acb5-336c5d0268b5" });
   });
 
   it("uses the API's retained-artifact eligibility for Analyze", async () => {

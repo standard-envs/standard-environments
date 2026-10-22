@@ -1462,6 +1462,8 @@ export interface TaskRun {
   readonly model: string | null;
   /** Null is a void trial. It is drawn as a dash, never as a failing 0.00. */
   readonly reward: number | null;
+  /** The dimension `reward` was read from; not `reward` when the verifier wrote none (TrialRead.reward_dimension). */
+  readonly rewardDimension?: string | null;
   readonly stepCount: number | null;
   readonly toolCallCount: number | null;
   readonly durationMs: number | null;
@@ -1572,6 +1574,7 @@ export async function fetchTaskRuns(
       agent: trial.agent_name,
       model: trial.model_name,
       reward: trial.reward,
+      rewardDimension: trial.reward_dimension,
       jobId: trial.job_id,
       submittedBy: trial.submitted_by,
       stepCount: null,

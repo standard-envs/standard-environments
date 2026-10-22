@@ -89,6 +89,7 @@
 .runTable td:nth-child(4), .runTable td:nth-child(5) { white-space: nowrap; font: 10.5px var(--font-mono); }
 .runTable td:nth-child(4) svg, .runTable td:nth-child(5) svg { display: inline; margin-right: 3px; color: var(--muted); vertical-align: -2px; }
 .runTable td:last-child { width: 46px; }
+.rewardDimension { display: block; margin-top: 3px; color: var(--muted); font: 9.5px var(--font-mono); }
 .traceLink { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 8px; color: var(--accent); background: color-mix(in oklch, var(--accent) 9%, transparent); }
 .runActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .runTable td strong, .runTable td code { display: block; }
