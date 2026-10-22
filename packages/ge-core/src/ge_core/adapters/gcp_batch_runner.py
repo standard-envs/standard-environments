@@ -1994,8 +1994,13 @@ class GcpBatchRunner:
         if metric == UNKNOWN_METRIC:
             # fobcR/fodP9: a transient read, not confirmed exhaustion — wait
             # for the next poll's re-check instead of refusing on an outage.
+            returned = binding is not None and binding.eligible_now
             return await self._wait_for_next_poll(
-                typed, attempt, "capacity reads failed everywhere this pass"
+                typed,
+                attempt,
+                "capacity returned since the group's sweep"
+                if returned
+                else "capacity reads failed everywhere this pass",
             )
         hint = f" ({metric})" if metric else ""
         gpus = _gpu_types(typed.gpu_shapes.get(typed.phase.value, []))
