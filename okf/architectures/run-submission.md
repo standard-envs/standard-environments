@@ -2398,6 +2398,9 @@ DeepSeek) is judged by its own row whatever the target, so another provider's mo
 refused with "this <key provider> key cannot be combined with the <model provider> model
 <model>", and an unprefixed one as "<provider> model route is invalid", on every lane. Anthropic and OpenAI list no prices, so a listed model takes
 OpenRouter's price for the same model; one with no unique match is refused as unpriced.
+A key whose own listing fails is refused as "<provider> could not list models for this key
+(<reason>)", before any price check, on every lane (live check 2026-10-22: an Anthropic key
+not scoped to a workspace answers HTTP 400 and reads `provider_unavailable`).
 
 ## Provider-named route picks — 2026-09-16 (PR 412)
 

@@ -372,7 +372,9 @@ route names a provider the older CHECK lacks. The
 `GE_CHEAPERINFERENCE_BYOK_ENABLED` switch gates every such row. The credential
 preflight (`live_probe.py`) derives one bearer probe per `LITELLM_BYOK` row from
 its upstream's `api_base` and `catalog_path`, so a key the vendor revoked is
-refused before a VM is spent, for DeepSeek exactly as for CheaperInference.
+refused before a VM is spent, for DeepSeek exactly as for CheaperInference. An
+explicit `LIVE_PROBES` entry replaces the derived one: an Anthropic API key is probed
+with `x-api-key` (`probe_anthropic_api_key`), not a bearer token.
 `OpenAICompatibleModelsCatalog` refuses a listing that reflects the request
 secret (`contains_secret`, shared with the CheaperInference normalizer), and
 `provider_sync.py` stamps `pricing_checked_at` with the same bounded
@@ -676,6 +678,8 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   Anthropic and OpenAI list no prices (probe `models-listing-fields.json`), so both take
   OpenRouter's. Matching makes version separators and a trailing date uniform and requires
   exactly one match in the namespace; an unmatched model stays unpriced and launch refuses it.
+  A static price past its 30-day window counts as missing: it takes OpenRouter's fresh price,
+  and a listing that was stale only for expired prices reads fresh once every one is replaced.
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
   and OpenAI keys keep the live probe they had.
 - Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).

@@ -476,9 +476,10 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
       })),
     }));
 
-    expect(
-      runTargetRefusal(both, [{ harness: "aider", providerModelId: shared }]),
-    ).not.toBe("Select a credential for this OpenAI model.");
+    const pick = [{ harness: "aider", providerModelId: shared }];
+
+    expect(runTargetRefusal(both, pick)).toBeNull();
+    expect(resolveRunTargets(both, pick)).toHaveLength(1);
   });
 
   it("names the provider whose key the model needs", () => {

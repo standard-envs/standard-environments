@@ -12,6 +12,7 @@ import type {
   ModelEndpoint,
   RunTargetSelection,
   UnreadableAgent,
+  CredentialProvider,
 } from "@/contracts";
 import {
   fetchOpenRouterModelSearch,
@@ -36,7 +37,6 @@ import {
 } from "@/data/run-setup";
 import { providerLabel } from "@/lib/credential-catalog";
 import {
-  agentOffersAnyByokModel,
   byokModelProvider,
   nativeCatalogOffers,
   agentOffersGatewayModel,
@@ -118,6 +118,25 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   };
 }
 
+/** The provider whose key this target's model needs and lacks, or undefined; a native
+ * pick its own catalog lists is not one (OpenRouter shares `openai/` and `anthropic/` ids). */
+function missingOwnKeyProvider(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+): CredentialProvider | undefined {
+  const provider = byokModelProvider(agent, target.providerModelId);
+  if (provider === undefined || target.providerModelId === undefined) return undefined;
+  if (!target.gateway && nativeCatalogOffers(agent, target.providerModelId)) {
+    return undefined;
+  }
+  if (agentOffersGatewayModel(agent, target.providerModelId, target.gateway)) {
+    return undefined;
+  }
+  return agentOffersByokModel(agent, target.providerModelId, target.credentialId)
+    ? undefined
+    : provider;
+}
+
 function targetIsCurrent(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,
@@ -131,13 +150,7 @@ function targetIsCurrent(
     rosterAgent,
     target.gateway ? undefined : target.credentialId,
   );
-  if (
-    agentOffersAnyByokModel(agent, target.providerModelId) &&
-    !agentOffersGatewayModel(agent, target.providerModelId, target.gateway) &&
-    !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
-  ) {
-    return false;
-  }
+  if (missingOwnKeyProvider(agent, target) !== undefined) return false;
   const gatewayRouted = agentUsesGatewayRoute(
     agent,
     target.providerModelId,
@@ -400,19 +413,8 @@ export function runTargetRefusal(
     if (agent.credentialChoiceRequired && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
     }
-    const byokProvider = byokModelProvider(agent, target.providerModelId);
-    // OpenRouter lists `openai/` and `anthropic/` ids too: a native pick its own key
-    // lists is not an own-key model left without a key.
-    const nativePick =
-      !target.gateway &&
-      target.providerModelId !== undefined &&
-      nativeCatalogOffers(agent, target.providerModelId);
-    if (
-      byokProvider !== undefined &&
-      !nativePick &&
-      !agentOffersGatewayModel(agent, target.providerModelId, target.gateway) &&
-      !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
-    ) {
+    const byokProvider = missingOwnKeyProvider(agent, target);
+    if (byokProvider !== undefined) {
       return `Select a credential for this ${providerLabel(byokProvider)} model.`;
     }
     const gatewayRouted = agentUsesGatewayRoute(

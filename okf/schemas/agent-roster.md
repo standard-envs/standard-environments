@@ -121,7 +121,12 @@ OpenRouter one; their native route keeps the key. Choices are gateway selection 
 launcher (`runTargetRefusal` in `web/src/components/run-setup.tsx`) answers a model only an
 own-key route offers, picked without its key, with "Select a credential for this <provider>
 model.", on every lane, except a native pick that the selected key's own catalog lists, since
-OpenRouter shares `openai/` and `anthropic/` ids with those routes.
+OpenRouter shares `openai/` and `anthropic/` ids with those routes. The same check
+(`missingOwnKeyProvider`) decides whether `resolveRunTargets` keeps the pick, so a pick the
+prompt lets through is also launched. The per-key listing those routes read
+(`GET /settings/credentials/{id}/models`) lists an API key through its provider's own-key row
+with `own_key_catalog`, the catalog the roster and admission use; before, an Anthropic key took
+claude-code's CLI-listed row and read `listing` forever, hiding the route.
 When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.

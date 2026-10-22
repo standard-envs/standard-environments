@@ -539,7 +539,12 @@ ANTHROPIC_MODELS_BODY = (
 
 
 async def _with_anthropic_byok(
-    api_app, session, tmp_path: Path, *, seen: list[httpx.Request]
+    api_app,
+    session,
+    tmp_path: Path,
+    *,
+    seen: list[httpx.Request],
+    listing: httpx.Response | None = None,
 ) -> UserCredential:
     """An Anthropic key through the real listing adapter over the recorded
     `/v1/models` body; OpenRouter's public catalog prices it (2026-10-22)."""
@@ -572,7 +577,7 @@ async def _with_anthropic_byok(
     def respond(request: httpx.Request) -> httpx.Response:
         """The recorded Anthropic listing, noting each request."""
         seen.append(request)
-        return httpx.Response(200, content=ANTHROPIC_MODELS_BODY)
+        return listing or httpx.Response(200, content=ANTHROPIC_MODELS_BODY)
 
     class OpenRouterCatalog:
         """OpenRouter's public catalog with one priced Claude model."""
@@ -615,9 +620,76 @@ async def _with_anthropic_byok(
             ),
             "openrouter": OpenRouterCatalog(),
         },
-        {"anthropic": row, "openrouter": MODEL_PROVIDERS["openrouter"]},
+        # Production lists claude-code first, the row a key's listing must not take.
+        {
+            "claude-code": MODEL_PROVIDERS["claude-code"],
+            "anthropic": row,
+            "openrouter": MODEL_PROVIDERS["openrouter"],
+        },
     )
     return credential
+
+
+async def test_an_anthropic_keys_route_listing_is_its_own_key_catalog(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Live launcher (2026-10-22): the per-key listing took claude-code's CLI-listed
+    row, read `listing` forever, and hid the opencode Anthropic route."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    service = api_app.state.model_catalogs
+    service._providers = {
+        "claude-code": MODEL_PROVIDERS["claude-code"],
+        **service._providers,
+    }
+
+    response = await client.get(
+        f"/settings/credentials/{credential.credential_id}/models",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["freshness"] == "fresh", body
+    priced = {m["provider_model_id"]: m["price"] for m in body["items"]}
+    assert priced["claude-haiku-5-5"] is not None
+
+
+async def test_a_key_whose_listing_fails_is_refused_with_the_listing_reason(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Live check (2026-10-22): an organization Anthropic key's listing answers 400,
+    and the refusal blamed a price instead of saying the key could not list models."""
+    body = {
+        "type": "error",
+        "error": {
+            "type": "invalid_request_error",
+            "message": "This API key is not scoped to a workspace, so this request "
+            "must include the anthropic-workspace-id header",
+        },
+    }
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=[], listing=httpx.Response(400, json=body)
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "Anthropic could not list models for this key (provider_unavailable)"
+    )
 
 
 async def test_an_anthropic_key_launches_goose_on_its_own_key_route(

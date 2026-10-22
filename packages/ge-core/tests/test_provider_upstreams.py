@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -25,6 +26,7 @@ from ge_core.models.provider_upstreams import (
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
+    CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCatalog,
     ModelPrice,
@@ -99,10 +101,19 @@ def test_an_ambiguous_or_foreign_openrouter_id_prices_nothing() -> None:
 class _Listing:
     """A catalog source answering with fixed models."""
 
-    def __init__(self, provider: CredentialProvider, models: tuple[CatalogModel, ...]):
-        """Answer for `provider` with these models."""
+    def __init__(
+        self,
+        provider: CredentialProvider,
+        models: tuple[CatalogModel, ...],
+        *,
+        freshness: CatalogFreshness = CatalogFreshness.FRESH,
+        reason: CatalogUnavailableReason | None = None,
+    ):
+        """Answer for `provider` with these models, at this freshness."""
         self._provider = provider
         self._models = models
+        self._freshness = freshness
+        self._reason = reason
 
     async def list_models(self, credential, freshness) -> ModelCatalog:
         """The fixed catalog this fake answers with."""
@@ -111,7 +122,8 @@ class _Listing:
             provider=self._provider,
             credential_id=None,
             endpoint="https://example.test/models",
-            freshness=CatalogFreshness.FRESH,
+            freshness=self._freshness,
+            reason=self._reason,
             models=self._models,
             observed_at=now,
             fresh_until=now + timedelta(minutes=5),
@@ -167,6 +179,49 @@ async def test_an_unpriced_own_key_listing_takes_openrouters_price() -> None:
     assert by_id["claude-unlisted-9"].price is None
     # A native listing never reaches for OpenRouter: its prices go unused there.
     assert all(model.price is None for model in native.models)
+
+
+async def test_an_expired_static_price_takes_openrouters_fresh_price() -> None:
+    """Review (PR 1152): DeepSeek's expired row price left its listing stale, so
+    admission refused although OpenRouter, the last resort, prices the model."""
+    now = datetime.now(UTC)
+    expired = ModelPrice(
+        input_usd_per_token=Decimal("0.00000027"),
+        output_usd_per_token=Decimal("0.0000011"),
+        observed_at=now - timedelta(days=31),
+    )
+    fresh = ModelPrice(
+        input_usd_per_token=Decimal("0.0000003"),
+        output_usd_per_token=Decimal("0.0000012"),
+        observed_at=now,
+    )
+    listed = replace(
+        _model("deepseek-flash", "deepseek", expired),
+        availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+    )
+    service = ModelCatalogService(
+        {
+            "deepseek": _Listing(
+                CredentialProvider.DEEPSEEK,
+                (listed,),
+                freshness=CatalogFreshness.STALE,
+                reason=CatalogUnavailableReason.CACHE_EXPIRED,
+            ),
+            "openrouter": _Listing(
+                CredentialProvider.OPENROUTER,
+                (_model("deepseek/deepseek-flash", "openrouter", fresh),),
+            ),
+        },
+        MODEL_PROVIDERS,
+    )
+
+    catalog = await service.own_key_catalog(
+        "deepseek", credential=None, freshness=FreshnessRequirement.ADMISSION_FRESH
+    )
+
+    assert catalog.freshness is CatalogFreshness.FRESH and catalog.reason is None
+    (model,) = catalog.models
+    assert model.price == fresh and model.availability_reason is None
 
 
 async def test_an_own_key_openrouter_route_lists_the_keys_own_account() -> None:

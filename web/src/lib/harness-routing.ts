@@ -345,7 +345,14 @@ export function agentOffersByokModel(
       candidate.credentialId === credentialId &&
       candidate.catalog.freshness !== "unavailable",
   );
-  if (!route) return false;
+  return route !== undefined && routeListsModel(route, providerModelId);
+}
+
+/** Whether an own-key route's catalog lists this model as available. */
+function routeListsModel(
+  route: NonNullable<AgentRosterEntry["modelRoutes"]>[number],
+  providerModelId: string,
+): boolean {
   return route.catalog.models
     ? route.catalog.models.some(
         (model) => model.providerModelId === providerModelId && model.available,
@@ -359,20 +366,12 @@ export function byokModelProvider(
   providerModelId: string | undefined,
 ): CredentialProvider | undefined {
   if (!agent || !providerModelId || agent.state !== "available") return undefined;
-  const route = (agent.modelRoutes ?? []).find((route) => {
-    if (
-      route.fundingRoute !== "byo_api_key" ||
-      route.catalog.freshness === "unavailable"
-    ) {
-      return false;
-    }
-    return route.catalog.models
-      ? route.catalog.models.some(
-          (model) =>
-            model.providerModelId === providerModelId && model.available,
-        )
-      : route.catalog.choices.includes(providerModelId);
-  });
+  const route = (agent.modelRoutes ?? []).find(
+    (route) =>
+      route.fundingRoute === "byo_api_key" &&
+      route.catalog.freshness !== "unavailable" &&
+      routeListsModel(route, providerModelId),
+  );
   return route?.provider;
 }
 

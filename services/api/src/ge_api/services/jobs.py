@@ -835,6 +835,11 @@ async def _litellm_byok_intent(
         raise JobSubmissionRefused(
             f"{name} credential became unusable during admission"
         )
+    if catalog.reason is not None and not catalog.models:
+        # A listing the key cannot read is the key's problem, not a missing price.
+        raise JobSubmissionRefused(
+            f"{name} could not list models for this key ({catalog.reason})"
+        )
     match = next(
         (model for model in catalog.models if model.provider_model_id == model_id),
         None,

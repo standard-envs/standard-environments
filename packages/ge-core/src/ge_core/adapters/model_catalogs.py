@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
@@ -276,7 +277,7 @@ class ModelCatalogService:
             upstream is None
             or upstream.openrouter_namespace is None
             or litellm_byok_provider(provider.credential_provider) is not provider
-            or not any(model.price is None for model in listed.models)
+            or not any(_needs_price(model) for model in listed.models)
             or OPENROUTER_PROVIDER_ID not in self._sources
         ):
             return listed
@@ -291,12 +292,21 @@ class ModelCatalogService:
         ids = frozenset(priced)
         models = tuple(
             model
-            if model.price is not None
+            if not _needs_price(model)
             or (match := upstream.openrouter_match(model.provider_model_id, ids))
             is None
-            else replace(model, price=priced[match])
+            else replace(model, price=priced[match], availability_reason=None)
             for model in listed.models
         )
+        if (
+            listed.reason is CatalogUnavailableReason.CACHE_EXPIRED
+            and listed.freshness is CatalogFreshness.STALE
+            and not any(_needs_price(model) for model in models)
+        ):
+            # Only expired prices made the listing stale, and each now has a fresh one.
+            return replace(
+                listed, models=models, freshness=CatalogFreshness.FRESH, reason=None
+            )
         return replace(listed, models=models)
 
     async def account_catalog(
@@ -383,3 +393,10 @@ def build_model_catalog_service(
         elif provider.access_mode is AccessMode.API_KEY:
             sources[provider.id] = GatewayCatalogSource(provider, model_gateway)
     return ModelCatalogService(sources, providers)
+
+
+def _needs_price(model: CatalogModel) -> bool:
+    """Whether admission would refuse this model's price: none, or no longer fresh."""
+    return model.price is None or not cheaperinference_price_is_fresh(
+        model.price.observed_at
+    )

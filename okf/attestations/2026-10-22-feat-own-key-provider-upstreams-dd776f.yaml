@@ -109,3 +109,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Own-key upstreams (2026-10-22): credentials.py changed validate_credential_material (gateway-only keys only list their catalog at save) and resolve_gateway_api_key (own_key_gateway_providers). Searched both ADRs for validate_credential_material, gateway_only, own-key, LITELLM_BYOK, resolve_gateway_api_key, registration catalog and probe; the only hit is ADR-0008's grok login-file shape probe, unrelated. Bodies not otherwise re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat-own-key-provider-upstreams"
+  at: "2026-10-22T15:28:02Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against live_probe.LIVE_PROBES, model_catalogs.own_key_catalog/_needs_price, jobs._litellm_byok_intent, services/model_catalogs.provider_for_credential/credential_models_catalog and run-setup.tsx missingOwnKeyProvider. Red-then-green: test_an_expired_static_price_takes_openrouters_fresh_price, test_a_key_whose_listing_fails_is_refused_with_the_listing_reason, test_an_anthropic_keys_route_listing_is_its_own_key_catalog, the native-pick vitest case. Live: worktree stack on a restored dump; the rest of each body was not re-read."
+  details: "Live check and review round 2 (2026-10-22): preflight sentence names the explicit Anthropic x-api-key probe; an expired static price falls back to OpenRouter's fresh one; a key whose listing fails is refused by reason; the launcher's missingOwnKeyProvider keeps a native pick it lets through; the per-key listing reads the own-key row through own_key_catalog."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-own-key-provider-upstreams"
+  at: "2026-10-22T15:28:02Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against live_probe.LIVE_PROBES, model_catalogs.own_key_catalog/_needs_price, jobs._litellm_byok_intent, services/model_catalogs.provider_for_credential/credential_models_catalog and run-setup.tsx missingOwnKeyProvider. Red-then-green: test_an_expired_static_price_takes_openrouters_fresh_price, test_a_key_whose_listing_fails_is_refused_with_the_listing_reason, test_an_anthropic_keys_route_listing_is_its_own_key_catalog, the native-pick vitest case. Live: worktree stack on a restored dump; the rest of each body was not re-read."
+  details: "Live check and review round 2 (2026-10-22): preflight sentence names the explicit Anthropic x-api-key probe; an expired static price falls back to OpenRouter's fresh one; a key whose listing fails is refused by reason; the launcher's missingOwnKeyProvider keeps a native pick it lets through; the per-key listing reads the own-key row through own_key_catalog."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-own-key-provider-upstreams"
+  at: "2026-10-22T15:28:02Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against live_probe.LIVE_PROBES, model_catalogs.own_key_catalog/_needs_price, jobs._litellm_byok_intent, services/model_catalogs.provider_for_credential/credential_models_catalog and run-setup.tsx missingOwnKeyProvider. Red-then-green: test_an_expired_static_price_takes_openrouters_fresh_price, test_a_key_whose_listing_fails_is_refused_with_the_listing_reason, test_an_anthropic_keys_route_listing_is_its_own_key_catalog, the native-pick vitest case. Live: worktree stack on a restored dump; the rest of each body was not re-read."
+  details: "Live check and review round 2 (2026-10-22): preflight sentence names the explicit Anthropic x-api-key probe; an expired static price falls back to OpenRouter's fresh one; a key whose listing fails is refused by reason; the launcher's missingOwnKeyProvider keeps a native pick it lets through; the per-key listing reads the own-key row through own_key_catalog."
