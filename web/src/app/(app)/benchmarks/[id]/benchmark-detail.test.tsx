@@ -1165,7 +1165,7 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
-    const table = await screen.findByRole("table", { name: "Completed graded runs" });
+    const table = await screen.findByRole("table", { name: "Graded runs" });
     expect(table.closest("td")).toHaveAttribute("colspan", "5");
     await userEvent.click(screen.getByRole("checkbox", { name: "Show task metadata" }));
     expect(table.closest("td")).toHaveAttribute("colspan", "8");
@@ -1233,7 +1233,7 @@ describe("BenchmarkDetail", () => {
       name: "Show all graded runs",
     }));
 
-    expect(await screen.findAllByRole("table", { name: "Completed graded runs" })).toHaveLength(2);
+    expect(await screen.findAllByRole("table", { name: "Graded runs" })).toHaveLength(2);
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 20, expect.anything());
     expect(individual).not.toHaveBeenCalled();
@@ -1247,7 +1247,7 @@ describe("BenchmarkDetail", () => {
     ));
     expect(batch).toHaveBeenCalledTimes(2);
     expect(individual).not.toHaveBeenCalled();
-    await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Completed graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
+    await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
   /** Batch expansion follows trial counts and checks missing counts only for truncated membership. */
@@ -1270,10 +1270,10 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-    expect(screen.getByText("0 graded trials")).toBeInTheDocument();
+    expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledWith(expected.map((item) => item.id), 20, expect.anything()));
-    expect(screen.getAllByRole("table", { name: "Completed graded runs" })).toHaveLength(expected.length);
+    expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(expected.length);
     expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
   });
 
@@ -1303,7 +1303,7 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
-    expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
     expect(batch).toHaveBeenCalledWith([visibleTask.id], 20, expect.anything());
   });
 
@@ -1332,7 +1332,7 @@ describe("BenchmarkDetail", () => {
     ).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await vi.waitFor(() => expect(
-      screen.getByRole("table", { name: "Completed graded runs" }),
+      screen.getByRole("table", { name: "Graded runs" }),
     ).toBeInTheDocument());
 
     count = 0;
@@ -1342,7 +1342,7 @@ describe("BenchmarkDetail", () => {
     expect(batch).toHaveBeenLastCalledWith([visibleTask.id], 20, expect.anything());
     const hide = screen.getByRole("button", { name: "Hide graded trials" });
     fireEvent.click(hide);
-    expect(screen.queryByText("completed graded runs")).not.toBeInTheDocument();
+    expect(screen.queryByText("graded runs")).not.toBeInTheDocument();
   });
 
   it("does not fan out individual queries while the batch route is unavailable", async () => {
@@ -1415,7 +1415,7 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
-    const table = await screen.findByRole("table", { name: "Completed graded runs" });
+    const table = await screen.findByRole("table", { name: "Graded runs" });
     expect(within(table).queryByText("2 unresolved")).not.toBeInTheDocument();
     expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
     expect(within(table).getByText("claude-code")).toBeInTheDocument();
@@ -1441,18 +1441,18 @@ describe("BenchmarkDetail", () => {
       items: [...grades], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
     const mounted = renderDetail(APEX_AGENTS_ID);
-    await vi.waitFor(() => expect(screen.getByText("0 graded trials")).toBeInTheDocument());
+    await vi.waitFor(() => expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument());
 
     grades.push(run());
     await act(async () => vi.advanceTimersByTimeAsync(30_100));
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "1 graded trial" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "1 graded trial" }));
-    await vi.waitFor(() => expect(screen.getByRole("table", { name: "Completed graded runs" })).toBeInTheDocument());
+    await vi.waitFor(() => expect(screen.getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
 
     grades.push(run({ jobId: "second", reward: 0 }));
     await act(async () => vi.advanceTimersByTimeAsync(30_100));
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "2 graded trials" })).toBeInTheDocument());
-    expect(within(screen.getByRole("table", { name: "Completed graded runs" })).getAllByRole("row")).toHaveLength(3);
+    expect(within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row")).toHaveLength(3);
     expect(results).toHaveBeenCalledTimes(2);
     expect(detail).toHaveBeenCalledTimes(1);
     expect(corpus).toHaveBeenCalledTimes(1);
@@ -1483,12 +1483,12 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "21 graded trials" }));
-    await screen.findByRole("table", { name: "Completed graded runs" });
+    await screen.findByRole("table", { name: "Graded runs" });
     fireEvent.scroll(screen.getByRole("region", { name: /Graded runs for task/ }));
     await waitFor(() => expect(load).toHaveBeenCalledWith(
       [task(1).id], 20, expect.anything(), 20,
     ));
-    expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
   });
 
   it("pages through the corpus and keeps the window honest", async () => {

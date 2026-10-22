@@ -777,7 +777,7 @@ function MemberTable({
             domainColumn(),
             capabilityColumn(),
             {
-              heading: "Trials",
+              heading: "Graded trials",
               cell: ({ task, gradedTrialCount }) => (
                 <GradedRunsToggle
                   count={gradedTrialCount}
