@@ -22,6 +22,11 @@ class PromptDiscovery:
     source: PromptSourceIdentity | None = None
     skill_roots: tuple[str, ...] = ()
     edited_paths: frozenset[str] = frozenset()
+    #: Listed files Task QA cannot edit, each with its path, kind and reason.
+    unavailable: tuple[dict[str, str], ...] = ()
+    #: The skill and instruction files a Prompts view ticks from, as Prompts lists them.
+    tick_skills: tuple[str, ...] = ()
+    tick_instructions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

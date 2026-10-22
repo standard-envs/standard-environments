@@ -110,16 +110,14 @@ it.each([{ paths: [] }, { paths: ["review/SKILL.md"] }])("waits for saved prompt
 });
 
 /** Successful context writes advance the picker key before the next evidence-only Apply. */
-it("uses the new prompt baseline after applying prompt narrowing and then task evidence", async () => {
-  row = { ...row, context: { ...context, editable_paths: ["review/SKILL.md"], prompt_selection: ["review/SKILL.md"] } };
+it("keeps an applied collection narrowing through the next task evidence Apply", async () => {
+  row = { ...row, context: { ...context, editable_paths: ["review/SKILL.md"] } };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/prompts")) return [{ path: "review/SKILL.md" }];
     if (path.endsWith("/context") && method === "PUT") {
       const requested = (body as { context: QaContext }).context;
-      if (JSON.stringify(requested.prompt_selection) !== JSON.stringify(row.context.prompt_selection)) throw new Error("Prompt selection changed");
-      row = { ...row, context_revision: row.context_revision + 1,
-        context: { ...requested, prompt_selection: requested.editable_paths } };
+      row = { ...row, context_revision: row.context_revision + 1, context: requested };
       return row;
     }
     return previous(path, method, body, ...args);
@@ -136,7 +134,7 @@ it("uses the new prompt baseline after applying prompt narrowing and then task e
   await screen.findByText("0 runs · 2 tasks · 0 reports");
   const saves = vi.mocked(qa.qaRequest).mock.calls.filter(([path, method]) => path.endsWith("/context") && method === "PUT");
   expect(saves).toHaveLength(2);
-  expect(saves[1][2]).toMatchObject({ expected_revision: 2, context: { editable_paths: [], prompt_selection: [] } });
+  expect(saves[1][2]).toMatchObject({ expected_revision: 2, context: { editable_paths: [] } });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 

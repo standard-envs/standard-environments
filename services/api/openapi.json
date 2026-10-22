@@ -16779,7 +16779,6 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 200,
             "title": "Editable Paths",
             "type": "array"
           },
@@ -16808,21 +16807,6 @@
             },
             "title": "Job Ids",
             "type": "array"
-          },
-          "prompt_selection": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 200,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prompt Selection"
           },
           "selected_jobs": {
             "anyOf": [

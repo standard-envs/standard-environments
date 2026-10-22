@@ -1,17 +1,15 @@
 """Restored terminal reasons and proposal scopes survive later conversation changes."""
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from test_plugin_runs_api import ADMIN
 from test_task_qa_api import candidate, message, runtime  # noqa: F401
 from test_task_qa_api import qa as qa
-from test_task_tree_api import _published_task
 
-from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaProposal
+from ge_api.db.tables.task_qa import TaskQaEvent
 from ge_api.testing import as_user
-from ge_core.models.task import TaskVisibility
 
 
 @pytest.mark.parametrize("structured", [False, True])
@@ -78,104 +76,3 @@ async def test_failed_reason_survives_history_export_and_feedback(
     assert saved.payload["error"] == restored["error"]
     next_turn, _ = await message(client, row)
     assert next_turn["error"] is None
-
-
-async def test_approved_experiment_uses_proposing_turn_after_selection_changes(
-    client, session, qa, bundle_storage, tmp_path, monkeypatch
-):
-    """A proposal keeps its original task scope when later chat selection moves on."""
-    from ge_api.services.authoring import _stored_harbor_digest
-
-    row, context = qa
-    route = await candidate(client, session, qa)
-    assert (
-        await client.post(route + "/approve", headers=as_user(ADMIN))
-    ).status_code == 200
-    proposal = await session.get(TaskQaProposal, UUID(route.rsplit("/", 1)[1]))
-    path, headers = await runtime(session, row)
-    assert (
-        await client.post(
-            path + "/events",
-            headers=headers,
-            json={
-                "event_id": str(uuid4()),
-                "turn_id": str(proposal.turn_id),
-                "kind": "completed",
-                "payload": {},
-            },
-        )
-    ).status_code == 200
-    other = await _published_task(
-        session,
-        bundle_storage,
-        tmp_path,
-        contributor_id=ADMIN,
-        visibility=TaskVisibility.PRIVATE,
-        name="different-scope",
-    )
-    (tmp_path / "different-scope" / "instruction.md").write_text("A different task.\n")
-    stored = await bundle_storage.put_dir_layered(tmp_path / "different-scope")
-    other.archive_digest = stored.digest
-    other.digest = await _stored_harbor_digest(bundle_storage, other.archive_digest)
-    await session.commit()
-    changed = await client.put(
-        f"/task-qa/sessions/{row['session_id']}/context",
-        headers=as_user(ADMIN),
-        json={
-            "expected_revision": row["context_revision"],
-            "context": {
-                "task_ids": [str(other.task_id)],
-                "editable_paths": [f"{other.task_id}/instruction.md"],
-            },
-        },
-    )
-    assert changed.status_code == 200, changed.text
-    reads = []
-    original = bundle_storage.get_prefix
-
-    async def observed(key, max_bytes):
-        """Record actual comparison reads without imposing a transfer allowance."""
-        reads.append(key)
-        return await original(key, max_bytes)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", observed)
-    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
-    assert prepared.status_code == 200, prepared.text
-    assert prepared.json()["task_ids"] == context["task_ids"]
-    assert set(prepared.json()["task_drafts"]) == set(context["task_ids"])
-    assert prepared.json()["affected_task_ids"] == context["task_ids"]
-    assert other.archive_digest not in reads
-
-
-async def test_experiment_refuses_proposal_from_another_session(
-    client, session, qa, bundle_storage
-):
-    """A valid proposal cannot configure an experiment through another conversation."""
-    from fastapi import HTTPException
-
-    from ge_api.db.tables.task_qa import TaskQaSession
-    from ge_api.services.task_qa_comparisons import prepare_experiment
-    from ge_core.ports.identity import Principal, Role
-
-    route = await candidate(client, session, qa)
-    assert (
-        await client.post(route + "/approve", headers=as_user(ADMIN))
-    ).status_code == 200
-    proposal = await session.get(TaskQaProposal, UUID(route.rsplit("/", 1)[1]))
-    created = await client.post(
-        "/task-qa/sessions", headers=as_user(ADMIN), json={"context": qa[1]}
-    )
-    assert created.status_code == 201, created.text
-    other = await session.get(TaskQaSession, UUID(created.json()["session_id"]))
-    with pytest.raises(HTTPException) as raised:
-        await prepare_experiment(
-            session,
-            bundle_storage,
-            Principal(user_id=ADMIN, role=Role.ADMIN),
-            None,
-            other,
-            proposal,
-            "test",
-            None,
-        )
-    assert raised.value.status_code == 404

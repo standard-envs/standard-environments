@@ -64,7 +64,6 @@ async def test_prompt_discovery_precedes_session_write_locks(
                         expected_revision=row["context_revision"],
                         context=QaContext(
                             editable_paths=row["context"]["editable_paths"],
-                            prompt_selection=row["context"]["prompt_selection"],
                         ),
                     ),
                     principal,
@@ -149,7 +148,6 @@ async def test_prompt_import_switch_after_discovery_requires_reload(
                     QaContextUpdate(
                         expected_revision=row["context_revision"],
                         context=QaContext(
-                            prompt_selection=row["context"]["prompt_selection"],
                             editable_paths=row["context"]["editable_paths"],
                         ),
                     ),
@@ -199,7 +197,7 @@ async def test_prompt_import_switch_after_discovery_requires_reload(
 async def test_prompts_save_finishes_while_qa_lists_repository_files(
     isolated_engine, bundle_storage, api_app, saved_prompt_view, monkeypatch
 ):
-    """Slow prompt IO cannot block a Prompts save, whose bulk tasks QA must retain."""
+    """Slow prompt IO cannot block a Prompts save, and QA leaves its view alone."""
     benchmark, row, task_id, principal = saved_prompt_view
     listing_started, release_listing = asyncio.Event(), asyncio.Event()
     original = task_qa_proposals.discover_prompt_files
@@ -215,7 +213,7 @@ async def test_prompts_save_finishes_while_qa_lists_repository_files(
         return available
 
     async def save_qa():
-        """Save QA's narrowed prompt choices in its own committed transaction."""
+        """Project QA's prompt files in its own committed transaction."""
         async with factory() as db:
             stored = await db.get_one(TaskQaSession, UUID(row["session_id"]))
             await task_qa_proposals.prompt_context(
@@ -224,8 +222,8 @@ async def test_prompts_save_finishes_while_qa_lists_repository_files(
                 principal,
                 api_app.state.github_app,
                 stored,
-                {"editable_paths": [REFERENCE], "prompt_selection": [ORCHESTRATOR]},
-                mode="update",
+                {"editable_paths": [REFERENCE]},
+                lock=True,
             )
             await db.commit()
 
@@ -250,7 +248,7 @@ async def test_prompts_save_finishes_while_qa_lists_repository_files(
         await asyncio.wait_for(pending, timeout=5)
         async with factory() as db:
             view = await workspace.read_view(db, principal, benchmark)
-            assert view.open_paths == [TEMPLATE, REFERENCE]
+            assert view.open_paths == [TEMPLATE, ORCHESTRATOR]
             assert view.selected_task_ids == [task_id]
     finally:
         release_listing.set()
@@ -331,7 +329,6 @@ async def test_import_switch_waits_for_qa_projection_commit(
                         expected_revision=row["context_revision"],
                         context=QaContext(
                             editable_paths=row["context"]["editable_paths"],
-                            prompt_selection=row["context"]["prompt_selection"],
                         ),
                     ),
                     *args,

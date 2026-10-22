@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator, Awaitable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from difflib import unified_diff
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DraftRevision, RepoBenchmark
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
-from ge_api.prompt_workspace_schemas import PromptViewWrite
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -49,12 +48,9 @@ from ge_api.services.task_qa_prompt_types import (
     PromptDiscovery,
     PromptInputs,
 )
-from ge_api.task_qa_schemas import MAX_EDITABLE_PROMPT_PATHS
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-
-PromptContextMode = Literal["read", "update", "snapshot"]
 
 
 def _require_prompt_paths(paths: list[str], eligible: set[str]) -> None:
@@ -116,11 +112,14 @@ async def prompt_context(
     row: TaskQaSession,
     context: dict[str, Any],
     *,
-    mode: PromptContextMode,
+    lock: bool,
     discovery: PromptDiscovery | None = None,
 ) -> dict[str, Any]:
-    """Apply shared Prompts choices and reject edits based on an older selection."""
+    """Editable files for the next turn: the Prompts ticks, or a collection's picks."""
     benchmark_id = await repository_benchmark(db, row)
+    context = {
+        key: value for key, value in context.items() if key != "prompt_selection"
+    }
     paths = context.get("editable_paths", [])
     if (
         benchmark_id is None
@@ -133,18 +132,45 @@ async def prompt_context(
             db, storage, principal, github, row, context
         )
     eligible = {item["path"] for item in discovery.files}
-    if benchmark_id is not None and mode != "read":
+    if benchmark_id is not None and lock:
         await workspace.lock_source(db, benchmark_id)
         # The row lock blocks finish_import and make_current until admission commits.
         await workspace.lock_source_import(db, benchmark_id)
+        # An untick in Prompts waits until a write that read these ticks commits.
         await workspace.lock_view(db, principal, benchmark_id)
     await _validate_prompt_source(db, row, discovery)
     if benchmark_id is None:
         _require_prompt_paths(paths, eligible)
         return context
-    return await _reconcile_prompt_selection(
-        db, principal, benchmark_id, row, context, discovery, mode
+    view = await workspace.read_view(db, principal, benchmark_id)
+    ticked = workspace.effective_prompt_paths(
+        view,
+        discovery.tick_skills,
+        discovery.tick_instructions,
+        skill_roots=discovery.skill_roots,
     )
+    reasons = {item["path"]: item["reason"] for item in discovery.unavailable}
+    return {
+        **context,
+        "editable_paths": [path for path in ticked if path in eligible],
+        "unavailable_prompts": [
+            {"path": path, "reason": reasons[path]}
+            for path in ticked
+            if path in reasons
+        ],
+    }
+
+
+def with_prompt_paths(
+    context: dict[str, Any], projected: dict[str, Any]
+) -> dict[str, Any]:
+    """Carry a projection's prompt files onto a context, dropping the old baseline."""
+    kept = {key: value for key, value in context.items() if key != "prompt_selection"}
+    return kept | {
+        key: projected[key]
+        for key in ("editable_paths", "unavailable_prompts")
+        if key in projected
+    }
 
 
 async def _validate_prompt_source(
@@ -164,68 +190,6 @@ async def _validate_prompt_source(
                 else "Repository picked prompts changed; reload before continuing"
             )
             raise HTTPException(409, detail)
-
-
-async def _reconcile_prompt_selection(
-    db: AsyncSession,
-    principal: Principal,
-    benchmark_id: UUID,
-    row: TaskQaSession,
-    context: dict[str, Any],
-    discovery: PromptDiscovery,
-    mode: PromptContextMode,
-) -> dict[str, Any]:
-    """Project the view and persist prompt changes only with a current baseline."""
-    paths = context.get("editable_paths", [])
-    available = discovery.files
-    eligible = {item["path"] for item in available}
-    view = await workspace.read_view(db, principal, benchmark_id)
-    selected = [
-        path
-        for path in workspace.effective_prompt_paths(
-            view,
-            [item["path"] for item in available if item["kind"] == "skill"],
-            [item["path"] for item in available if item["kind"] == "instruction"],
-            skill_roots=discovery.skill_roots,
-        )
-        if path in eligible
-    ]
-    baseline = context.get("prompt_selection")
-    if baseline is None and row.session_id is not None:
-        previous = row.context or {}
-        baseline = previous.get("prompt_selection")
-        if baseline is None:
-            baseline = previous.get("editable_paths", [])
-    if mode == "update" and (baseline is None or paths != baseline):
-        if baseline is not None and set(baseline) != set(selected):
-            raise HTTPException(
-                409, "Prompt selection changed in Prompts; reload before editing"
-            )
-        _require_prompt_paths(paths, eligible)
-        _require_prompt_capacity(paths)
-        await workspace.save_view(
-            db,
-            principal,
-            benchmark_id,
-            PromptViewWrite(
-                open_paths=[path for path in view.open_paths if path not in eligible]
-                + paths,
-                selected_task_ids=view.selected_task_ids,
-            ),
-        )
-        selected = list(paths)
-    _require_prompt_capacity(selected)
-    return {**context, "editable_paths": selected, "prompt_selection": selected}
-
-
-def _require_prompt_capacity(paths: list[str]) -> None:
-    """Refuse oversized QA scope while preserving the caller's full Prompts view."""
-    if len(paths) > MAX_EDITABLE_PROMPT_PATHS:
-        raise HTTPException(
-            409,
-            f"Task QA supports at most {MAX_EDITABLE_PROMPT_PATHS} prompt files; "
-            "narrow the selection in Prompts and retry",
-        )
 
 
 async def _collection_prompt_file(
@@ -514,16 +478,20 @@ async def approve_proposal(
         github,
         row,
         row.context,
-        mode="snapshot",
+        lock=True,
         discovery=inputs.discovery,
     )
     available = {item["path"]: item for item in inputs.discovery.files}
     for change in proposal.changes:
+        if change["path"] not in context.get("editable_paths", []):
+            raise HTTPException(
+                409, f"{change['path']} is not ticked in Prompts; tick it to apply"
+            )
         item = available.get(change["path"])
-        if item != change["target"] or change["path"] not in context.get(
-            "editable_paths", []
-        ):
-            raise HTTPException(409, "Prompt selection or imported revision changed")
+        if item != change["target"]:
+            raise HTTPException(
+                409, "Prompt changed since this proposal; request a fresh candidate"
+            )
         current = await _prepared_prompt_bytes(
             db,
             storage,

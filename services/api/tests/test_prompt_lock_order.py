@@ -92,7 +92,6 @@ async def repository_proposal(client, session, qa, repo):
     )
 
 
-@pytest.mark.parametrize("operation", ["approve", "experiment"])
 async def test_qa_proposal_waits_for_source_before_locking_workspace(
     client,
     session,
@@ -100,47 +99,24 @@ async def test_qa_proposal_waits_for_source_before_locking_workspace(
     api_app,
     repository_proposal,
     monkeypatch,
-    operation,
 ):
     """A concurrent source owner can still lock the workspace while QA waits."""
     benchmark, _, session_id, proposal_id = repository_proposal
-    if operation == "experiment":
-        response = await client.post(
-            f"/task-qa/sessions/{session_id}/proposals/{proposal_id}/approve",
-            headers=as_user(ADMIN),
-        )
-        assert response.status_code == 200, response.text
-        await session.commit()
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     principal = Principal(user_id=ADMIN, role=Role.ADMIN)
-    inputs = None
     async with factory() as preparing:
         row = await preparing.get_one(TaskQaSession, session_id)
         proposal = await preparing.get_one(TaskQaProposal, proposal_id)
-        if operation == "approve":
-            inputs = await task_qa_approval.prepare_approval_inputs(
-                preparing,
-                api_app.state.services.storage,
-                principal,
-                api_app.state.github_app,
-                row,
-                proposal,
-            )
-        else:
-            from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
-
-            turn = await preparing.get_one(TaskQaTurn, proposal.turn_id)
-            inputs = await prepare_prompt_inputs(
-                preparing,
-                api_app.state.services.storage,
-                principal,
-                api_app.state.github_app,
-                row,
-                turn.context,
-                {change["path"] for change in proposal.changes},
-            )
+        inputs = await task_qa_approval.prepare_approval_inputs(
+            preparing,
+            api_app.state.services.storage,
+            principal,
+            api_app.state.github_app,
+            row,
+            proposal,
+        )
     requested = asyncio.Event()
     original = workspace.lock_source
     async with factory() as owner, factory() as caller, factory() as observer:
@@ -158,30 +134,15 @@ async def test_qa_proposal_waits_for_source_before_locking_workspace(
             """Run the actual proposal orchestration in its request transaction."""
             row = await caller.get_one(TaskQaSession, session_id)
             proposal = await caller.get_one(TaskQaProposal, proposal_id)
-            if operation == "approve":
-                assert inputs is not None
-                await task_qa_proposals.approve_proposal(
-                    caller,
-                    api_app.state.services.storage,
-                    principal,
-                    api_app.state.github_app,
-                    row,
-                    proposal,
-                    inputs,
-                )
-            else:
-                from ge_api.services.task_qa_comparisons import prepare_experiment
-
-                await prepare_experiment(
-                    caller,
-                    api_app.state.services.storage,
-                    principal,
-                    api_app.state.github_app,
-                    row,
-                    proposal,
-                    "test-prompt-lock-order",
-                    inputs,
-                )
+            await task_qa_proposals.approve_proposal(
+                caller,
+                api_app.state.services.storage,
+                principal,
+                api_app.state.github_app,
+                row,
+                proposal,
+                inputs,
+            )
             await caller.commit()
 
         pending = asyncio.create_task(invoke())

@@ -19,6 +19,9 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
 PROMPT_SUFFIXES = (".md", ".txt")
+NOT_TEXT = "Task QA edits .md and .txt prompt files only"
+CHANGED_UPSTREAM = "Changed upstream; review it in Prompts first"
+RETAINED = "Recover its retained edits in Prompts first"
 
 
 async def repository_benchmark(db: AsyncSession, row: TaskQaSession) -> UUID | None:
@@ -42,6 +45,7 @@ async def discover_prompt_files(
     """Keep executable prompt files paired with their exact configured source."""
     benchmark_id = await repository_benchmark(db, row)
     items: list[dict[str, Any]] = []
+    unavailable: list[dict[str, str]] = []
     if benchmark_id:
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
@@ -53,18 +57,35 @@ async def discover_prompt_files(
             github,
             prepared=prepared,
         )
-        if listing.rebase_conflict is not None:
-            raise HTTPException(
-                409, "Recover retained prompt edits in Prompts before using Task QA"
-            )
+        retained = (
+            {item.path for item in listing.rebase_conflict.instructions}
+            if listing.rebase_conflict is not None
+            else set()
+        )
         for skill in listing.skills:
             for file in skill.files:
-                if file.path.endswith(PROMPT_SUFFIXES) and not file.changed_upstream:
-                    items.append(
-                        {"path": file.path, "kind": "skill", "commit": listing.commit}
+                reason = (
+                    NOT_TEXT
+                    if not file.path.endswith(PROMPT_SUFFIXES)
+                    else CHANGED_UPSTREAM
+                    if file.changed_upstream
+                    else None
+                )
+                if reason is not None:
+                    unavailable.append(
+                        {"path": file.path, "kind": "skill", "reason": reason}
                     )
+                    continue
+                items.append(
+                    {"path": file.path, "kind": "skill", "commit": listing.commit}
+                )
         for task in listing.tasks:
             for path in task.instruction_paths:
+                if path in retained:
+                    unavailable.append(
+                        {"path": path, "kind": "instruction", "reason": RETAINED}
+                    )
+                    continue
                 items.append(
                     {
                         "path": path,
@@ -74,16 +95,22 @@ async def discover_prompt_files(
                         "commit": listing.commit,
                     }
                 )
+        tick_skills, tick_instructions, roots = workspace.tick_candidates(
+            listing.skills, listing.tasks
+        )
         return PromptDiscovery(
             items,
             source,
-            skill_roots=tuple(skill.path for skill in listing.skills),
+            skill_roots=tuple(roots),
             edited_paths=frozenset(
                 file.path
                 for skill in listing.skills
                 for file in skill.files
                 if file.edited
             ),
+            unavailable=tuple(unavailable),
+            tick_skills=tuple(tick_skills),
+            tick_instructions=tuple(tick_instructions),
         )
     else:
         tasks = [(UUID(value), value) for value in context.get("task_ids", [])]

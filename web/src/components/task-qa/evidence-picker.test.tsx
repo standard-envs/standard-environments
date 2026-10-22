@@ -31,50 +31,35 @@ vi.mock("@/data/task-qa-client", async (importOriginal) => ({
 
 vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
 
-/** Prompt refetches refresh untouched ticks without discarding staged evidence. */
-it.each([true, false])("follows Prompts selections while retaining local task choices (saved baseline: %s)", async (savedBaseline) => {
+/** Repository sessions show the Prompts ticks read-only, with why any cannot be edited. */
+it("lists the Prompts ticks read-only with unavailable reasons and a Prompts link", async () => {
+  vi.mocked(qaRequest).mockClear();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const context = { group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: savedBaseline ? ["first/SKILL.md"] : [], ...(savedBaseline ? { prompt_selection: ["first/SKILL.md"] } : {}) };
-  const row = { session_id: "sync", context_revision: 1, context } as unknown as QaSession;
-  const onSave = vi.fn();
-  const props = { row, taskIds: [], availableTasks: [{ id: "task", title: "Current task" }], disabled: false, saving: false, onSave, initiallyOpen: true };
-  const view = render(<QueryClientProvider client={queryClient}><EvidencePicker {...props} /></QueryClientProvider>);
-  fireEvent.click(screen.getByText("Tasks (0 selected)"));
-  fireEvent.click(screen.getByLabelText("Current task"));
-  view.rerender(<QueryClientProvider client={queryClient}><EvidencePicker {...props} row={{ ...row, context: { ...context, editable_paths: ["second/SKILL.md"], prompt_selection: ["second/SKILL.md"] } }} /></QueryClientProvider>);
-  await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
-  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["task"], editable_paths: ["second/SKILL.md"], prompt_selection: ["second/SKILL.md"] }));
-  queryClient.clear();
-});
-
-/** An explicit empty Prompts selection replaces untouched ticks at the same context revision. */
-it("applies an explicitly empty refreshed prompt selection with staged evidence", async () => {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const context = { group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: ["first/SKILL.md"], prompt_selection: ["first/SKILL.md"] };
-  const row = { session_id: "empty-prompts", context_revision: 1, context } as unknown as QaSession;
-  const onSave = vi.fn();
-  const props = { row, taskIds: [], availableTasks: [{ id: "task", title: "Current task" }], disabled: false, saving: false, onSave, initiallyOpen: true };
+  const context = {
+    group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: ["first/SKILL.md"],
+    unavailable_prompts: [{ path: "first/run.py", reason: "Task QA edits .md and .txt prompt files only" }],
+  };
+  const row = { session_id: "ticks", context_revision: 1, context, prompts_tab: true } as unknown as QaSession;
   try {
-    const view = render(<QueryClientProvider client={queryClient}><EvidencePicker {...props} /></QueryClientProvider>);
-    fireEvent.click(screen.getByText("Tasks (0 selected)"));
-    fireEvent.click(screen.getByLabelText("Current task"));
-    view.rerender(<QueryClientProvider client={queryClient}><EvidencePicker {...props} row={{ ...row, context: { ...context, editable_paths: [], prompt_selection: [] } }} /></QueryClientProvider>);
-    expect(screen.getByText("Prompt proposal access (0 files)")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["task"], editable_paths: [], prompt_selection: [] }));
+    render(<QueryClientProvider client={queryClient}><EvidencePicker
+      row={row} benchmarkId="bench" taskIds={[]} availableTasks={[]}
+      disabled={false} saving={false} onSave={vi.fn()} initiallyOpen
+    /></QueryClientProvider>);
+    fireEvent.click(screen.getByText("Prompt proposal access (1 files)"));
+    expect(screen.getByText("first/SKILL.md")).toBeInTheDocument();
+    expect(screen.queryByLabelText("first/SKILL.md")).not.toBeInTheDocument();
+    expect(screen.getByText("first/run.py · Task QA edits .md and .txt prompt files only")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Edit in Prompts" })).toHaveAttribute("href", "/benchmarks/custom/bench?view=prompts");
+    expect(vi.mocked(qaRequest).mock.calls.some(([path]) => String(path).endsWith("/prompts"))).toBe(false);
   } finally {
     queryClient.clear();
   }
 });
 
-/** Analyze updates carry both saved prompt permissions and their conflict baseline. */
-it("preserves prompt permissions and their baseline when updating from Analyze", async () => {
+/** An Analyze update that changes a collection's tasks drops its old file picks. */
+it("drops a collection's picks when Analyze changes its tasks", async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const editablePaths = ["first/SKILL.md"];
-  const promptSelection = ["first/SKILL.md", "shared/README.md"];
-  const context = { group_ids: [], task_ids: ["old-task"], job_ids: [], analysis_ids: [], editable_paths: editablePaths, prompt_selection: promptSelection };
+  const context = { group_ids: [], task_ids: ["old-task"], job_ids: [], analysis_ids: [], editable_paths: ["old-task/instruction.md"] };
   const row = { session_id: "analyze-prompts", context_revision: 1, context } as unknown as QaSession;
   const analyzeContext = {
     group_ids: ["new-run"], task_ids: ["new-task"], job_ids: [], analysis_ids: ["new-report"], editable_paths: [],
@@ -88,16 +73,15 @@ it("preserves prompt permissions and their baseline when updating from Analyze",
       disabled={false} saving={false} onSave={onSave} analyze={analyze} initiallyOpen
     /></QueryClientProvider>);
     fireEvent.click(screen.getByRole("button", { name: "Update from Analyze" }));
-    expect(onSave).toHaveBeenCalledWith({ ...analyzeContext, editable_paths: editablePaths, prompt_selection: promptSelection });
+    expect(onSave).toHaveBeenCalledWith({ ...analyzeContext, editable_paths: [] });
   } finally {
     queryClient.clear();
   }
 });
 
-/** Changing task evidence preserves the exact saved prompt edit permissions. */
-it("retains prompt permissions when selected tasks change", async () => {
-  const editablePaths = ["first/SKILL.md", "shared/README.md"];
-  const context = { group_ids: [], task_ids: ["old-task"], job_ids: [], analysis_ids: [], editable_paths: editablePaths, prompt_selection: editablePaths };
+/** Changing a collection's tasks drops picks that belonged to the old tasks. */
+it("drops a collection's picks when its selected tasks change", async () => {
+  const context = { group_ids: [], task_ids: ["old-task"], job_ids: [], analysis_ids: [], editable_paths: ["old-task/instruction.md"] };
   const row = { session_id: "task-scope", context_revision: 1, context } as unknown as QaSession;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onSave = vi.fn();
@@ -112,32 +96,9 @@ it("retains prompt permissions when selected tasks change", async () => {
     await user.click(screen.getByLabelText("New task"));
     await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Apply selection" }));
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["new-task"], editable_paths: editablePaths }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ task_ids: ["new-task"], editable_paths: [] }));
   } finally {
     queryClient.clear();
-  }
-});
-
-/** A local prompt edit carries its old baseline so the API can refuse conflicts. */
-it("retains staged prompt narrowing and its snapshot after Prompts changes", async () => {
-  const previous = vi.mocked(qaRequest).getMockImplementation()!;
-  vi.mocked(qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/prompts") ? [{ path: "first/SKILL.md" }] : previous(path, ...args));
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const context = { group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: ["first/SKILL.md"], prompt_selection: ["first/SKILL.md"] };
-  const row = { session_id: "narrow", context_revision: 1, context } as unknown as QaSession;
-  const onSave = vi.fn();
-  const props = { row, taskIds: [], availableTasks: [], disabled: false, saving: false, onSave, initiallyOpen: true };
-  try {
-    const view = render(<QueryClientProvider client={queryClient}><EvidencePicker {...props} /></QueryClientProvider>);
-    fireEvent.click(screen.getByText("Prompt proposal access (1 files)"));
-    fireEvent.click(await screen.findByLabelText("first/SKILL.md"));
-    view.rerender(<QueryClientProvider client={queryClient}><EvidencePicker {...props} row={{ ...row, context: { ...context, editable_paths: ["second/SKILL.md"], prompt_selection: ["second/SKILL.md"] } }} /></QueryClientProvider>);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ editable_paths: [], prompt_selection: ["first/SKILL.md"] }));
-  } finally {
-    queryClient.clear();
-    vi.mocked(qaRequest).mockImplementation(previous);
   }
 });
 

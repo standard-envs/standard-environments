@@ -521,6 +521,13 @@ export function Conversation({
                 >
                   Approve these prompt edits
                 </button>
+              ) : row?.prompts_tab ? (
+                <Link
+                  className="text-accent underline underline-offset-2"
+                  href={`/benchmarks/custom/${benchmarkId}?view=prompts`}
+                >
+                  Test these edits from Prompts
+                </Link>
               ) : !proposal.result.group_ids ? (
                 <button
                   className="button-primary"

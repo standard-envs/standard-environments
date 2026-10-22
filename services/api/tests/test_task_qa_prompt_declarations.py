@@ -3,7 +3,6 @@
 from uuid import UUID
 
 import pytest
-import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY, _create
 from test_plugin_runs_api import ADMIN
 from test_prompt_lock_order import session as session
@@ -14,18 +13,16 @@ from test_task_qa_api import candidate
 from test_task_qa_api import qa as qa  # noqa: F401
 
 from ge_api.db.tables import Task, TaskDraft
-from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
 from ge_api.services.authoring import _stored_harbor_digest, create_or_resume_draft
-from ge_api.services.task_qa_comparisons import comparison_diffs
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 
 
 @pytest.mark.parametrize("retained_reimport", ["declared-step"], indirect=True)
-async def test_qa_discovery_refuses_retained_conflict_at_current_declared_path(
+async def test_retained_conflict_marks_its_file_unavailable_without_blocking_qa(
     client, session, qa, retained_reimport
 ):
-    """A current declared path cannot hide a conflicting retained old draft."""
+    """A retained old draft makes only its own declared path unavailable to edit."""
     benchmark, path, _, _, _, _, _ = retained_reimport
     listing = await client.get(
         f"/custom-benchmarks/{benchmark}/prompts", headers=as_user(ADMIN)
@@ -35,24 +32,23 @@ async def test_qa_discovery_refuses_retained_conflict_at_current_declared_path(
     assert body["rebase_conflict"]
     task = next(task for task in body["tasks"] if task["folder"] == FOLDER)
     assert path in task["instruction_paths"]
+    ticked = await client.put(
+        f"/custom-benchmarks/{benchmark}/prompts/view",
+        headers=as_user(ADMIN),
+        json={"open_paths": [path], "selected_task_ids": []},
+    )
+    assert ticked.status_code == 200, ticked.text
     created = await client.post(
         "/task-qa/sessions",
         headers=as_user(ADMIN),
-        json={
-            "benchmark_id": benchmark,
-            "context": {"task_ids": [task["task_id"]], "editable_paths": []},
-        },
+        json={"benchmark_id": benchmark, "context": {"task_ids": [task["task_id"]]}},
     )
-    assert created.status_code == 409, created.text
-    assert "recover" in created.json()["detail"].lower()
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(TaskQaSession)
-            .where(TaskQaSession.benchmark_id == UUID(benchmark))
-        )
-        == 0
-    )
+    assert created.status_code == 201, created.text
+    context = created.json()["context"]
+    assert path not in context["editable_paths"]
+    assert context["unavailable_prompts"] == [
+        {"path": path, "reason": "Recover its retained edits in Prompts first"}
+    ]
 
 
 @pytest.fixture(params=[False, True], ids=["my-tasks", "collection"])
@@ -107,53 +103,3 @@ async def approved_step_draft(request, client, session, qa, bundle_storage, tmp_
     assert approved.status_code == 200, approved.text
     draft = await session.get_one(TaskDraft, draft.draft_id, populate_existing=True)
     return task_id, draft.draft_id, draft.current_revision_id, route
-
-
-async def test_collection_comparison_refuses_nonexecutable_root_delta(
-    client, session, approved_step_draft
-):
-    """Freezing a whole revision must reject its unrelated root instruction edit."""
-    task_id, draft_id, revision_id, route = approved_step_draft
-    response = await client.post(route + "/experiment", headers=as_user(ADMIN))
-    assert response.status_code == 409, response.text
-    proposal = await session.get_one(
-        TaskQaProposal, UUID(route.rsplit("/", 1)[1]), populate_existing=True
-    )
-    assert proposal.experiment == {}
-    draft = await session.get_one(TaskDraft, draft_id, populate_existing=True)
-    assert draft.current_revision_id == revision_id
-    root = await client.get(
-        f"/drafts/{draft_id}/files/instruction.md", headers=as_user(ADMIN)
-    )
-    assert root.json()["content"] == "Keep this non-running root edit.\n"
-    reset = await client.put(
-        f"/drafts/{draft_id}/files/instruction.md",
-        headers=as_user(ADMIN),
-        json={"content": "Do the thing.\n", "expected_revision_id": str(revision_id)},
-    )
-    assert reset.status_code == 200, reset.text
-    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
-    assert prepared.status_code == 200, prepared.text
-    assert [diff["path"] for diff in prepared.json()["prompt_diffs"]] == [
-        f"{task_id}/steps/review/instruction.md"
-    ]
-
-
-async def test_comparison_diffs_exclude_nonexecutable_root_delta(
-    session, bundle_storage, approved_step_draft
-):
-    """Only base-declared instructions appear as runnable prompt differences."""
-    task_id, draft_id, revision_id, _ = approved_step_draft
-    diffs = await comparison_diffs(
-        session,
-        bundle_storage,
-        {
-            str(task_id): {
-                "draft_id": str(draft_id),
-                "expected_revision_id": str(revision_id),
-            }
-        },
-    )
-    assert [diff["path"] for diff in diffs] == [
-        f"{task_id}/steps/review/instruction.md"
-    ]

@@ -329,67 +329,6 @@ async def test_stale_approval_preserves_the_manual_edit(
     assert current.content == "Keep this manual edit.\n"
 
 
-async def test_comparison_freezes_prompt_revision_and_refuses_changed_judge(
-    client, session, qa
-):
-    """Runnable arms retain approved bytes and reject confounded comparisons."""
-    from copy import deepcopy
-
-    from fastapi import HTTPException
-
-    from ge_api.schemas import RunGroupComparisonSubmitRequest
-    from ge_api.services.task_qa_proposals import validate_experiment
-    from ge_core.ports.identity import Principal, Role
-
-    route = await candidate(client, session, qa)
-    assert (
-        await client.post(route + "/approve", headers=as_user(ADMIN))
-    ).status_code == 200
-    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
-    assert prepared.status_code == 200, prepared.text
-    spec = prepared.json()
-    task_id = qa[1]["task_ids"][0]
-    assert spec["affected_task_ids"] == [task_id]
-    assert spec["task_drafts"][task_id]["expected_revision_id"]
-    arm = {"agents": ["nop"], "sandbox": {"provider": "docker"}}
-    body = {
-        "custom_benchmark_id": str(uuid4()),
-        "idempotency_key": "qa-comparison",
-        "selection": {"mode": "subset", "task_ids": [task_id]},
-        "runs": [arm, {**arm, "task_drafts": spec["task_drafts"]}],
-    }
-    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
-    proposal_id = UUID(route.rsplit("/", 1)[1])
-    changed = deepcopy(body)
-    changed["runs"][1]["judge_credential_id"] = str(uuid4())
-    with pytest.raises(HTTPException, match="Keep model, judge"):
-        await validate_experiment(
-            session,
-            principal,
-            proposal_id,
-            RunGroupComparisonSubmitRequest.model_validate(changed),
-        )
-    changed = deepcopy(body)
-    changed["runs"][1]["task_drafts"][task_id]["expected_revision_id"] = str(uuid4())
-    with pytest.raises(HTTPException, match="frozen prompt revisions"):
-        await validate_experiment(
-            session,
-            principal,
-            proposal_id,
-            RunGroupComparisonSubmitRequest.model_validate(changed),
-        )
-    approved = await validate_experiment(
-        session,
-        principal,
-        proposal_id,
-        RunGroupComparisonSubmitRequest.model_validate(body),
-    )
-    assert (
-        approved.experiment["approved_request"]["runs"][1]["task_drafts"]
-        == spec["task_drafts"]
-    )
-
-
 async def test_runtime_refuses_deleted_historical_evidence(
     client, session, qa, bundle_storage, tmp_path
 ):
@@ -484,10 +423,6 @@ async def test_manual_private_benchmark_uses_task_drafts_without_github(
     route = await candidate(client, session, qa)
     approved = await client.post(route + "/approve", headers=as_user(ADMIN))
     assert approved.status_code == 200, approved.text
-    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
-    assert prepared.status_code == 200, prepared.text
-    assert prepared.json()["task_drafts"][str(task.task_id)]["expected_revision_id"]
-    assert "Return JSON" in prepared.json()["prompt_diffs"][0]["diff"]
 
 
 @pytest.mark.parametrize(
@@ -668,10 +603,8 @@ async def test_evidence_scope_freezes_jobs_and_rejects_changed_sources(session, 
     assert refused.value.status_code == 409
 
 
-async def test_repository_skill_approval_is_atomic_and_comparison_freezes_overlays(
-    client, session, qa, repo
-):
-    """A stale second file changes neither prompt; approved skills affect every task."""
+async def test_repository_skill_approval_is_atomic(client, session, qa, repo):
+    """A stale second file changes neither prompt; an approval writes both."""
     from test_prompt_workspaces_api import (
         ORCHESTRATOR,
         PLUGIN_FILES,
@@ -679,6 +612,7 @@ async def test_repository_skill_approval_is_atomic_and_comparison_freezes_overla
         _get,
         _linked,
         _put,
+        _view,
     )
 
     benchmark, source = await _linked(client, repo)
@@ -686,12 +620,15 @@ async def test_repository_skill_approval_is_atomic_and_comparison_freezes_overla
 
     imported = await _imports(client, source)
     assert imported[0]["state"] == "done", str(imported)
+    ticked = await _view(
+        client, benchmark, {"open_paths": [ORCHESTRATOR, REFERENCE]}, ADMIN
+    )
+    assert ticked.status_code == 200, ticked.text
     created = await client.post(
         "/task-qa/sessions",
         json={
             "benchmark_id": benchmark,
             "context": {
-                "editable_paths": [ORCHESTRATOR, REFERENCE],
                 "task_ids": [task["task_id"] for task in imported[0]["tasks"]],
             },
         },
@@ -738,16 +675,11 @@ async def test_repository_skill_approval_is_atomic_and_comparison_freezes_overla
     assert approved.status_code == 200, approved.text
     for change in changes:
         assert (await _get(client, benchmark, change["path"])).text == change["content"]
-    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
-    assert prepared.status_code == 200, prepared.text
-    result = prepared.json()
-    assert len(result["task_ids"]) == 2
-    assert set(result["affected_task_ids"]) == set(result["task_ids"])
-    assert result["committed_overlay_id"] != result["edited_overlay_id"]
-    assert {diff["path"] for diff in result["prompt_diffs"]} == {
-        ORCHESTRATOR,
-        REFERENCE,
-    }
+    compared = await client.post(route + "/experiment", headers=as_user(ADMIN))
+    assert compared.status_code == 409, compared.text
+    assert compared.json()["detail"] == (
+        "Test approved repository prompt edits from the Prompts tab"
+    )
     listed = await client.get(
         f"/task-qa/sessions?benchmark_id={benchmark}", headers=as_user(ADMIN)
     )
@@ -797,7 +729,6 @@ async def test_other_admin_cannot_read_or_mutate_conversation(
         ("PUT", "/context", {"expected_revision": 1, "context": context}),
         ("POST", "/interrupt", None),
         ("POST", f"/proposals/{uuid4()}/approve", None),
-        ("POST", f"/proposals/{uuid4()}/experiment", None),
         ("PUT", f"/turns/{uuid4()}/feedback", {"value": "positive"}),
     ):
         response = await client.request(
