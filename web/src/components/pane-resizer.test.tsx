@@ -106,3 +106,11 @@ it("tells assistive technology the split is the default before any is saved", ()
 
   expect(screen.getByRole("separator", { name: "Resize panes" })).toHaveAttribute("aria-valuetext", "default split");
 });
+
+it("announces the range the pane floors allow, not 0 to 100", () => {
+  render(<Row />);
+
+  const separator = screen.getByRole("separator", { name: "Resize panes" });
+  expect(separator).toHaveAttribute("aria-valuemin", "36");
+  expect(separator).toHaveAttribute("aria-valuemax", "60");
+});

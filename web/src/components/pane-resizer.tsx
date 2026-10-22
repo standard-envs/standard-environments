@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 
 /** The narrowest each side may get by default; a row passes its own `minmax` column floors. */
 const DEFAULT_FLOORS = { left: 360, right: 400 };
@@ -64,6 +64,19 @@ export function PaneResizer({ rowRef, share, onShare, label, floors = DEFAULT_FL
   /** Each pane's minimum width in pixels, the floors of the row's grid columns. */
   floors?: { left: number; right: number };
 }) {
+  const [rowWidth, setRowWidth] = useState(0);
+  // Track the row's width so the announced range is the one the floors allow; passive, since the
+  // parent attaches the row ref after its children's layout effects run.
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    setRowWidth(row.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setRowWidth(row.getBoundingClientRect().width));
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [rowRef]);
+
   /** The share under *clientX*, measured against the row's current box. */
   function shareAt(clientX: number): number | null {
     const row = rowRef.current?.getBoundingClientRect();
@@ -85,8 +98,8 @@ export function PaneResizer({ rowRef, share, onShare, label, floors = DEFAULT_FL
       tabIndex={0}
       aria-label={label}
       aria-orientation="vertical"
-      aria-valuemin={0}
-      aria-valuemax={100}
+      aria-valuemin={Math.round(clampShare(0, rowWidth, floors))}
+      aria-valuemax={Math.round(clampShare(100, rowWidth, floors))}
       aria-valuenow={share === null ? undefined : Math.round(share)}
       aria-valuetext={share === null ? "default split" : undefined}
       title="Drag to resize the panes. Arrow keys resize; double-click or Enter resets."
