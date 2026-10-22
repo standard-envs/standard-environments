@@ -46,6 +46,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_provider
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
@@ -176,6 +177,8 @@ from ge_core.models.model_providers import (
     judge_billed_by_platform_gateway,
     litellm_byok_provider,
     litellm_byok_provider_for_model,
+    own_key_gateway_providers,
+    own_key_model,
 )
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
@@ -708,13 +711,13 @@ async def _litellm_byok_intent(
     judge_credential_id: UUID | None,
     replay_route: JobGatewayRoute | None = None,
 ) -> PlatformGatewayIntent | None:
-    """Freeze a user-funded route on the credential's ``LITELLM_BYOK`` row (460):
-    CheaperInference prices from its catalog, DeepSeek from the row."""
+    """Freeze a user-funded route on the credential's own-key row (460): priced by
+    its listing, else the row, else OpenRouter's price for the same model."""
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
     )
     row = litellm_byok_provider(credential.provider)
-    if row is None:
+    if row is None or row.upstream is None:
         return None
     name = provider_display_name(credential.provider)
     if (
@@ -733,11 +736,19 @@ async def _litellm_byok_intent(
             f"one {name} BYOK job must use one exact provider model"
         )
     selected_model = next(iter(canonical))
-    prefix = f"{row.harbor_model_prefix}/"
-    if not selected_model.startswith(prefix) or selected_model == prefix:
+    named_model = own_key_model(row, selected_model)
+    model_row = litellm_byok_provider_for_model(selected_model)
+    if named_model is None and model_row is not None and model_row is not row:
+        other = provider_display_name(model_row.credential_provider)
+        raise JobSubmissionRefused(
+            f"this {name} key cannot be combined with the {other} model "
+            f"{selected_model}"
+        )
+    if named_model is None:
         raise JobSubmissionRefused(f"{name} model route is invalid")
-    model_id = selected_model.removeprefix(prefix)
-    upstream_model = f"{row.litellm_provider or 'openai'}/{model_id}"
+    prefix = f"{row.harbor_model_prefix}/"
+    model_id = named_model.removeprefix(prefix)
+    upstream_model = f"{row.upstream.litellm_provider}/{model_id}"
     harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
         dict.fromkeys(agents)
     )
@@ -811,7 +822,7 @@ async def _litellm_byok_intent(
             model_default_reasoning_effort=replay_route.model_default_reasoning_effort,
         )
     admitted_ref = credential.secret_ref
-    catalog = await catalogs.catalog(
+    catalog = await catalogs.own_key_catalog(
         row.id,
         credential=credential_ref(credential),
         freshness=FreshnessRequirement.ADMISSION_FRESH,
@@ -823,6 +834,11 @@ async def _litellm_byok_intent(
     ):
         raise JobSubmissionRefused(
             f"{name} credential became unusable during admission"
+        )
+    if catalog.reason is not None and not catalog.models:
+        # A listing the key cannot read is the key's problem, not a missing price.
+        raise JobSubmissionRefused(
+            f"{name} could not list models for this key ({catalog.reason})"
         )
     match = next(
         (model for model in catalog.models if model.provider_model_id == model_id),
@@ -877,6 +893,41 @@ async def _litellm_byok_intent(
         model_supports_reasoning=catalog_reasoning(match)[0],
         model_default_reasoning_effort=catalog_reasoning(match)[1],
     )
+
+
+def _own_key_row_for(
+    target: ModelTarget,
+    key_provider: CredentialProvider | None = None,
+    *,
+    via_gateway: bool = False,
+) -> ModelProvider | None:
+    """The own-key row a target's model names, unless its harness takes that
+    provider's key natively, where the native route keeps the key (2026-10-22)."""
+    row = litellm_byok_provider_for_model(target.provider_model_id)
+    key_row = litellm_byok_provider(key_provider) if key_provider else None
+    listed_by_openrouter = (
+        row is None or row.upstream is None or row.upstream.openrouter_namespace
+    )
+    if (
+        via_gateway
+        and key_row is not None
+        and row is not key_row
+        and listed_by_openrouter
+        and own_key_model(key_row, target.provider_model_id) is not None
+    ):
+        # A gateway pick on an OpenRouter key names OpenRouter's bare id, for any
+        # provider OpenRouter lists; CheaperInference's ids stay its own.
+        row = key_row
+    if row is None:
+        return None
+    if key_provider is not None and key_provider is not row.credential_provider:
+        # A key never takes another provider's row: OpenRouter also lists
+        # `openai/`, `anthropic/` and `deepseek/` ids under its own namespace.
+        return None
+    definitions = {item.name: item for item in native_agent_definitions()}
+    if native_key_provider(definitions.get(target.harness)) is row.credential_provider:
+        return None
+    return row
 
 
 @dataclass(frozen=True, slots=True)
@@ -3192,15 +3243,28 @@ async def submit_task_job(
     )
     job_id = uuid4()
     gateway_intent = None
+    selected_key = (
+        await session.get(UserCredential, credential_id)
+        if credential_id is not None
+        else None
+    )
+    key_provider = selected_key.provider if selected_key is not None else None
     byok_row = next(
         (
             row
             for target in normalized_targets
-            if (row := litellm_byok_provider_for_model(target.provider_model_id))
+            if (
+                row := _own_key_row_for(
+                    target, key_provider, via_gateway=platform_gateway is not None
+                )
+            )
             is not None
         ),
         None,
     )
+    if byok_row is None and key_provider in gateway_only_credential_providers():
+        # A gateway-only key has no other use, so its own row judges the target.
+        byok_row = litellm_byok_provider(key_provider)
     byok_selected = credential_id is not None and byok_row is not None
     if byok_selected and not cheaperinference_byok_enabled:
         assert byok_row is not None
@@ -3228,7 +3292,8 @@ async def submit_task_job(
             )
         )
     if (
-        cheaperinference_byok_enabled
+        byok_selected
+        and cheaperinference_byok_enabled
         and platform_gateway is not None
         and harness_registry is not None
         and catalogs is not None
@@ -3552,7 +3617,7 @@ async def submit_task_job(
             )
             await session.refresh(route_credential)
             if (
-                route_credential.provider not in gateway_only_credential_providers()
+                route_credential.provider not in own_key_gateway_providers()
                 or credential_health(route_credential) not in RUNNABLE_HEALTH
                 or (
                     gateway_intent is not None

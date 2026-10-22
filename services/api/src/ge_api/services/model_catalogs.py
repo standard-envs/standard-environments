@@ -37,6 +37,7 @@ from ge_core.models.model_providers import (
     CatalogSource,
     ModelProvider,
     ModelSurface,
+    litellm_byok_provider,
 )
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -501,6 +502,10 @@ def provider_for_credential(
     """The live-HTTP-catalog row this credential can enumerate (424), or
     `None` when its provider has no such adapter. A direct HTTP adapter row
     wins over a CLI row sharing the credential provider (`openai` over `codex`)."""
+    own_key = litellm_byok_provider(credential.provider, service.providers.values())
+    if own_key is not None and credential.kind in own_key.catalog_credential_kinds:
+        # The launcher asks this listing only for own-key routes (2026-10-22).
+        return own_key
     matching = [
         provider
         for provider in service.providers.values()
@@ -547,8 +552,15 @@ async def credential_models_catalog(
         return await user_listed_catalog(session, provider, credential, version=None)
     for _ in range(_LISTING_FOLLOWS):
         listed = credential.secret_ref
-        catalog = await service.account_catalog(
-            provider.id, credential=credential_ref(credential), freshness=freshness
+        catalog = (
+            await service.own_key_catalog(
+                provider.id, credential=credential_ref(credential), freshness=freshness
+            )
+            if litellm_byok_provider(credential.provider, service.providers.values())
+            is provider
+            else await service.account_catalog(
+                provider.id, credential=credential_ref(credential), freshness=freshness
+            )
         )
         # Same revocation-safety window as `single_provider_catalog`: provider I/O
         # holds no DB lock, so health is re-read after the await, not before it.

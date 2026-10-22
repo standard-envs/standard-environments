@@ -458,9 +458,44 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
     const ambiguous = [{ harness: "aider", providerModelId: model }];
 
     expect(runTargetRefusal(roster, ambiguous)).toBe(
-      "Select a CheaperInference credential for this model.",
+      "Select a credential for this CheaperInference model.",
     );
     expect(resolveRunTargets(roster, ambiguous)).toEqual([]);
+  });
+
+  it("lets a native pick its own key lists through, though an own-key route has it", () => {
+    // OpenRouter lists `openai/gpt-4.1` as OpenAI's own-key route does.
+    const shared = "openai/gpt-4.1";
+    const both = roster.map((row) => ({
+      ...row,
+      modelCatalog: { state: "credential_derived" as const, choices: [shared], freshness: "fresh" as const },
+      modelRoutes: (row.modelRoutes ?? []).map((route) => ({
+        ...route,
+        provider: "openai" as const,
+        catalog: { ...route.catalog, choices: [shared] },
+      })),
+    }));
+
+    const pick = [{ harness: "aider", providerModelId: shared }];
+
+    expect(runTargetRefusal(both, pick)).toBeNull();
+    expect(resolveRunTargets(both, pick)).toHaveLength(1);
+  });
+
+  it("names the provider whose key the model needs", () => {
+    const anthropicModel = "anthropic/claude-haiku-5-5";
+    const anthropic = roster.map((row) => ({
+      ...row,
+      modelRoutes: (row.modelRoutes ?? []).map((route) => ({
+        ...route,
+        provider: "anthropic" as const,
+        catalog: { ...route.catalog, choices: [anthropicModel] },
+      })),
+    }));
+
+    expect(
+      runTargetRefusal(anthropic, [{ harness: "aider", providerModelId: anthropicModel }]),
+    ).toBe("Select a credential for this Anthropic model.");
   });
 
   it("accepts the same model after an offered credential is selected", () => {
@@ -495,7 +530,7 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
     ];
 
     expect(runTargetRefusal(truncated, unkeyed)).toBe(
-      "Select a CheaperInference credential for this model.",
+      "Select a credential for this CheaperInference model.",
     );
     expect(resolveRunTargets(truncated, unkeyed)).toEqual([]);
   });

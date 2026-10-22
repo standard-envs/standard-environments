@@ -11,7 +11,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GatewayLoginModel, JobGatewayRoute, UserCredential
-from ge_core.models.platform_gateway_providers import gateway_provider_for_model
+from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
 
@@ -35,14 +35,17 @@ def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
         "output_cost_per_token": route.output_cost_per_token,
         "cache_read_input_token_cost": route.cache_read_input_token_cost,
         "cache_creation_input_token_cost": route.cache_creation_input_token_cost,
-        "cache_markers": _cache_markers(route.model),
+        "cache_markers": _cache_markers(route),
     }
 
 
-def _cache_markers(model: str) -> bool:
-    """Whether the route's provider row says this model needs cache markers."""
-    provider = gateway_provider_for_model(model)
-    return provider.cache_control_points(model.partition("/")[2]) is not None
+def _cache_markers(route: JobGatewayRoute) -> bool:
+    """Whether the route provider's upstream row says this model needs cache markers."""
+    upstream = provider_upstream(route.provider) if route.provider else None
+    return (
+        upstream is not None
+        and upstream.cache_control_points(route.model.partition("/")[2]) is not None
+    )
 
 
 async def ensure_login_model(
@@ -73,7 +76,7 @@ async def ensure_login_model(
         output_cost_per_token=route.output_cost_per_token,
         cache_read_input_token_cost=route.cache_read_input_token_cost,
         cache_creation_input_token_cost=route.cache_creation_input_token_cost,
-        cache_markers=_cache_markers(route.model),
+        cache_markers=_cache_markers(route),
     )
     # Two runs of one login starting together must not both create the entry.
     await session.execute(
