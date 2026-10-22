@@ -45,6 +45,13 @@ describe("theme and header", () => {
       const html = readBuilt(keyed.out, "contact/index.html");
       assert.match(html, /class="cf-turnstile"[^>]* data-theme="dark"/);
       assert.doesNotMatch(html, /data-theme="auto"/);
+      const scripts = readdirSync(join(keyed.out, "_astro"))
+        .filter((file) => file.endsWith(".js"))
+        .map((file) => readFileSync(join(keyed.out, "_astro", file), "utf8"))
+        .join("\n");
+      const code = html + scripts;
+      assert.match(code, /dispatchEvent\(new CustomEvent\(["'`]ge-theme["'`]/, "the toggle announces no theme change");
+      assert.match(code, /addEventListener\(["'`]ge-theme["'`][\s\S]*?\.render\(/, "the spam check keeps its old theme after a toggle");
     } finally {
       delete process.env.TURNSTILE_SITE_KEY;
     }

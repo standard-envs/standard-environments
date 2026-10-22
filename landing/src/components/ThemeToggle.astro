@@ -18,7 +18,7 @@
     }
   }
 
-  /** Applies a choice to the document, the button and the browser bar's color, storing Light only. */
+  /** Applies a choice to the document, the button and the browser bar's color, stores Light only, and announces it as `ge-theme`. */
   function apply(button: HTMLButtonElement, choice: Choice) {
     const root = document.documentElement;
     const next: Choice = choice === "dark" ? "light" : "dark";
@@ -34,6 +34,7 @@
     button.dataset.next = next;
     const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (bar) bar.content = getComputedStyle(root).getPropertyValue("--bg").trim();
+    document.dispatchEvent(new CustomEvent("ge-theme", { detail: choice }));
   }
 
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-toggle]")) {

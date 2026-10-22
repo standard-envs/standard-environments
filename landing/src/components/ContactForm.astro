@@ -55,6 +55,18 @@ const hints: Record<string, string> = {
   const wanted = new URLSearchParams(location.search).get("type");
   form?.querySelector<HTMLInputElement>(`input[name="type"][value="${CSS.escape(wanted ?? "")}"]`)?.click();
 
+  type Turnstile = { remove(el: HTMLElement): void; render(el: HTMLElement, options: object): void };
+  /** Turnstile reads its theme once, so a header toggle re-renders the widget in the new theme. */
+  document.addEventListener("ge-theme", (event) => {
+    const widget = document.querySelector<HTMLElement>(".cf-turnstile");
+    const turnstile = (window as unknown as { turnstile?: Turnstile }).turnstile;
+    if (!widget || !turnstile) return;
+    const theme = (event as CustomEvent<string>).detail;
+    widget.dataset.theme = theme;
+    turnstile.remove(widget);
+    turnstile.render(widget, { sitekey: widget.dataset.sitekey, theme, size: "flexible" });
+  });
+
   /** Clears earlier field errors before a new attempt. */
   function clearErrors(f: HTMLFormElement) {
     for (const p of f.querySelectorAll(".fieldError")) p.textContent = "";
