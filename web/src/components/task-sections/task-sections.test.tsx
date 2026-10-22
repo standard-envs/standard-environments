@@ -262,6 +262,17 @@ describe("TaskFiles", () => {
     await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent("[task]"));
   });
 
+  it("links the whole file when the preview stops at the viewer's limit", async () => {
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskFile").mockResolvedValue({ path: "instruction.md", content: "x".repeat(10_001), digest: DIGEST, sizeBytes: 10_001, mode: "0644" });
+    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:whole-file");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    show(<TaskFiles task={task()} devUserId={USER} />);
+
+    expect(await screen.findByRole("link", { name: "Raw / download" })).toHaveAttribute("href", "blob:whole-file");
+    expect(await (created.mock.calls[0][0] as Blob).text()).toHaveLength(10_001);
+  });
+
   it("names the tree gap rather than showing an empty file list", async () => {
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(undefined);
     show(<TaskFiles task={task()} devUserId={USER} />);

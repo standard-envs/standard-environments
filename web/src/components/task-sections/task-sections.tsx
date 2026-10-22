@@ -158,6 +158,9 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
   // Like the harness page, open on the instruction when no file was named.
   const path = picked ?? (tree.paths.includes("instruction.md") ? "instruction.md" : tree.paths[0]);
   const preview = useTaskFile(task.id, path ?? null, devUserId);
+  // The viewer previews 10,000 characters; this link opens the whole file already read.
+  const rawUrl = useMemo(() => preview.data ? URL.createObjectURL(new Blob([preview.data.content], { type: "text/plain;charset=utf-8" })) : undefined, [preview.data]);
+  useEffect(() => () => { if (rawUrl) URL.revokeObjectURL(rawUrl); }, [rawUrl]);
   /** Copy the previewed file's text. */
   async function copy(value: string) {
     setCopied(false);
@@ -180,6 +183,7 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
             content={preview.data?.content}
             loading={Boolean(path) && preview.isPending}
             error={preview.error}
+            rawUrl={rawUrl}
             copied={copied}
             onCopy={copy}
           />
