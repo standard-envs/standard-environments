@@ -336,15 +336,13 @@ function statusLabel(status: GateCheck["status"]) {
   return status[0].toUpperCase() + status.slice(1);
 }
 
-/** One labelled figure in a section header. */
-
 /** Every run of this task the viewer may read, with outcome, cost and trace links. */
 export function TaskRunsSection({ task, devUserId }: { task: Task; devUserId: string }) {
   const runs = useTaskRuns(task.id, task.digest, devUserId, true);
   return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} /></div>;
 }
 
-/** The visible runs' summary figures, spread and table, or why they are unavailable. */
+/** The visible runs' header counts and table, or why they are unavailable. */
 function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRuns>; devUserId: string }) {
   if (runs.error) return <div className={styles.workspace}><EmptyCopy icon={<XCircle />} title="Runs unavailable" body={runs.error.message} /></div>;
   if (!runs.data) return <div className={styles.workspace}><ExplorerLoading /></div>;

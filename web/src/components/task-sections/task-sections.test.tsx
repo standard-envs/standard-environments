@@ -138,7 +138,7 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
   };
 }
 
-/** One analyzable API run with the given model. */
+/** One analyzable API run of the test job, launched by *submittedBy*. */
 function analyzable(submittedBy: string): TaskRuns {
   return {
     items: [
