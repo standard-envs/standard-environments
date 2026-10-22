@@ -1266,7 +1266,8 @@ describe("fetchTaskRuns", () => {
             finished_at: "2026-08-22T12:02:00Z",
             cost_usd: 0.36,
             can_analyze: true,
-            rewards: [{ dimension: "reward", value: 1, status: "scored", error: null }],
+            reward: 1,
+            reward_dimension: "reward",
           },
         ]),
       ),
@@ -1293,6 +1294,35 @@ describe("fetchTaskRuns", () => {
       canAnalyze: true,
       href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
     });
+  });
+
+  it("reads each listed run's score and job from the list projection, which sends no rewards", async () => {
+    // GET /trials?task_id= (TrialRead list projection) carries `reward` and `job_id`, never `rewards`.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: "7875f342-8b96-4d95-9e99-d9273939aa23",
+            job_id: "efcb7487-750b-4d3a-acb5-336c5d0268b5",
+            task_id: TASK_ID,
+            agent_name: "codex",
+            model_name: "gpt-6-luna",
+            exception_type: null,
+            started_at: "2026-10-21T12:00:00Z",
+            finished_at: "2026-10-21T12:05:00Z",
+            cost_usd: 0,
+            can_analyze: true,
+            reward: 0,
+            reward_dimension: "reward",
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, null);
+
+    expect(runs.items.find((run) => run.source === "api")).toMatchObject({ reward: 0, jobId: "efcb7487-750b-4d3a-acb5-336c5d0268b5" });
   });
 
   it("uses the API's retained-artifact eligibility for Analyze", async () => {
@@ -1380,9 +1410,8 @@ describe("fetchTaskRuns", () => {
             started_at: null,
             finished_at: null,
             cost_usd: null,
-            rewards: [
-              { dimension: "reward", value: null, status: "errored", error: "boom" },
-            ],
+            reward: null,
+            reward_dimension: null,
           },
         ]),
       ),

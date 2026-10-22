@@ -1478,6 +1478,8 @@ export interface TaskRun {
   readonly finishedAt: string | null;
   readonly source: RunSource;
   readonly canAnalyze: boolean;
+  /** The run (job) the trial belongs to, which GE analyze reads; null for a corpus trial. */
+  readonly jobId?: string | null;
   /** The route that reads this run's trajectory. */
   readonly href: string;
 }
@@ -1567,10 +1569,8 @@ export async function fetchTaskRuns(
       trialId: trial.trial_id,
       agent: trial.agent_name,
       model: trial.model_name,
-      reward:
-        trial.rewards.find(
-          (reward) => reward.dimension === "reward" && reward.status === "scored",
-        )?.value ?? null,
+      reward: trial.reward,
+      jobId: trial.job_id,
       stepCount: null,
       toolCallCount: null,
       durationMs: millisBetween(trial.started_at, trial.finished_at),
