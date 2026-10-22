@@ -2639,6 +2639,10 @@ class JobService:
             job.runner_image_started_at = datetime.now(UTC)
         deadline = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
         if datetime.now(UTC) >= deadline:
+            # Review (CodeRabbit, PR 1150): adapter reasons name exception types, never
+            # token values (registry.py `_bearer`/`_head`), and line-for-line the same
+            # reasons already reach last_error unscrubbed through the refusal above;
+            # scrubbing here only narrows that, so no opaque-credential path opens.
             stage = "inspection" if inspection_failed else "preparation"
             raise RunnerPreparationFailed(
                 f"runner image {stage} exceeded 45 minutes: "
