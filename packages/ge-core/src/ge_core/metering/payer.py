@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from ge_core.retry_policy import (
-    RETRY_POLICY_REGISTRY,
     RetryReason,
     SystemErrorKind,
     TerminalOutcomeKind,
+    failure_kind,
 )
 
 
@@ -88,7 +89,6 @@ PLATFORM_FAILURE_REASONS = frozenset(
 )
 
 _BY_REASON = {row.reason: row.payer for row in PAYER_ROWS}
-_KINDS = {str(kind): kind for kind in (*SystemErrorKind, *TerminalOutcomeKind)}
 
 
 def _check_complete() -> None:
@@ -111,7 +111,18 @@ def payer_for(outcome: AttemptOutcome, failure_reason: str | None = None) -> Pay
         return OUTCOME_PAYERS[outcome]
     if failure_reason in PLATFORM_FAILURE_REASONS:
         return Payer.PLATFORM
-    row = RETRY_POLICY_REGISTRY.get(failure_reason or "")
-    kind = row.kind if row is not None else _KINDS.get(failure_reason or "")
+    kind = failure_kind(failure_reason)
     # Not shown to be the platform's: the user pays, per the payer rule.
     return _BY_REASON[kind] if kind is not None else Payer.USER
+
+
+def failure_class(failure_reason: str | None) -> Literal["system", "agent"]:
+    """`system` when a system kind or platform reason explains the failure, else
+    `agent`; evaluation statistics leave system failures out of a model's rates."""
+    if failure_reason in PLATFORM_FAILURE_REASONS:
+        return "system"
+    return (
+        "system"
+        if isinstance(failure_kind(failure_reason), SystemErrorKind)
+        else "agent"
+    )

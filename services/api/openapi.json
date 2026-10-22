@@ -14019,6 +14019,32 @@
             "title": "Environment",
             "type": "string"
           },
+          "failure_class": {
+            "anyOf": [
+              {
+                "enum": [
+                  "system",
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Class"
+          },
+          "failure_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Kind"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -14030,6 +14056,18 @@
               }
             ],
             "title": "Finished At"
+          },
+          "graded_trial_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graded Trial Of"
           },
           "judge_model_quantization": {
             "anyOf": [
@@ -14128,6 +14166,30 @@
               }
             ],
             "title": "Model Sampling"
+          },
+          "retry_of_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Of Trial Id"
+          },
+          "source_agent_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Agent Job Id"
           },
           "started_at": {
             "anyOf": [
