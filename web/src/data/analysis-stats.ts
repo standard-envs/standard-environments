@@ -147,8 +147,10 @@ const groupBy = <T,>(items: readonly T[], key: (item: T) => string) =>
 
 /** Per-round pass rates and mean rewards over the given tasks (all of them when none are given). */
 function perRound(executions: readonly ExecutionMetrics[], passLine: number, tasks?: ReadonlySet<string>) {
-  const byRound = groupBy(rounds(executions).filter((r) => !tasks || tasks.has(r.e.task_id)), (r) => String(r.round));
-  const values = [...byRound.values()];
+  const byRound = [...groupBy(rounds(executions).filter((r) => !tasks || tasks.has(r.e.task_id)), (r) => String(r.round)).values()];
+  // Only tasks counted in every round, so a task dropped from one round cannot move that round's figure.
+  const common = new Set([...new Set(byRound.flat().map((r) => r.e.task_id))].filter((t) => byRound.every((rs) => rs.some((r) => r.e.task_id === t))));
+  const values = byRound.map((rs) => rs.filter((r) => common.has(r.e.task_id))).filter((rs) => rs.length);
   return { passRates: values.map((rs) => rs.filter((r) => r.reward >= passLine).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
 }
 

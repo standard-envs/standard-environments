@@ -813,6 +813,9 @@ classify the job's own `failure_reason`. `graded_trial_of` is a regrade's root t
   are separate rounds; an attempt with no recorded ordinal takes its order among the task's
   attempts. Each round is one observation, so an interval needs two rounds and is empty below that
   (the dashboard says "needs 2+ rounds"). Intervals are not clamped to [0, 1].
+- Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
+  tasks counted in every round; a task missing from one round (a system failure or an
+  ungraded attempt) is left out of them, and stays in the task rows and pass@k.
 - pass@k and pass^k use one k per configuration: its fewest counted runs on any task.
 - A comparison uses only the tasks both configurations counted attempts on.
 

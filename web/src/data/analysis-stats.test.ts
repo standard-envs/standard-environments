@@ -75,9 +75,10 @@ describe("summarize", () => {
     const [luna] = configurations;
     expect([luna.runs, luna.systemFailures, luna.agentFailures, luna.regrades]).toEqual([5, 1, 1, 1]);
     expect(luna.passAt1).toBeCloseTo((2 / 3 + 1 / 2) / 2, 9);
-    // Rounds 0 and 2 have both tasks; round 1 has only t1 (t2's system failure is left out).
+    // t2 has no counted attempt in round 1 (its system failure is left out), so per-round
+    // figures use t1 alone: rounds 0, 1 and 2 pass, miss, pass.
     expect(luna.passRate.n).toBe(3);
-    expect(luna.passRate.mean).toBeCloseTo((1 / 2 + 0 + 1) / 3, 9);
+    expect(luna.passRate.mean).toBeCloseTo(2 / 3, 9);
   });
 
   it("treats each exported run group of one configuration as its own round", () => {
@@ -90,6 +91,18 @@ describe("summarize", () => {
     expect(luna.passRate.n).toBe(3);
     expect(luna.reward.mean).toBeCloseTo((1 + 0.5 + 1) / 3, 9);
     expect(luna.reward.low).not.toBeNull();
+  });
+
+  it("averages each round over the tasks counted in every round, so a dropped hard task cannot lift a round", () => {
+    const rows = [
+      execution("luna", "easy", 0, 1), execution("luna", "easy", 1, 1), execution("luna", "easy", 2, 1),
+      execution("luna", "hard", 0, 0), execution("luna", "hard", 2, 0),
+      execution("luna", "hard", 1, null, { outcome: "failed", failure_class: "system" }),
+    ];
+    const [luna] = summarize(rows).configurations;
+    // Before: round 1 held only the easy task and read 1.0 against 0.5 elsewhere, an interval made of task mix.
+    expect(luna.passRate.n).toBe(3);
+    expect(luna.passRate.sd).toBe(0);
   });
 
   it("counts a retried slot once, by its current attempt", () => {
