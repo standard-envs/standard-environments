@@ -1,4 +1,4 @@
-"""Completion and consumption separately bound queued runner-probe freshness."""
+"""Queued jobs share a completed runner probe until it is twenty seconds old."""
 
 import asyncio
 from types import SimpleNamespace
@@ -66,7 +66,7 @@ async def test_abandoned_completed_probe_expires(
 async def test_normal_look_consumes_once_then_sharing_ttl_expires(
     preparation, probe_clock, exact
 ):
-    """A ten-second look consumes completion and later cache hits cannot extend it."""
+    """A ten-second look consumes completion; the verdict expires twenty seconds on."""
     service, _, runner, client, _, _ = preparation
     digest = client.runner_image_result.return_value
     reference = digest if exact else None
@@ -96,14 +96,15 @@ async def test_normal_look_consumes_once_then_sharing_ttl_expires(
         assert runner._probe_mock.await_count == 1
         assert key not in service._runner_probe_tasks
         expires_at = service._runner_probe_verdicts[key][0]
-        assert expires_at == probe_clock[0] + 1
-        probe_clock[0] += 0.75
+        assert expires_at == probe_clock[0] + 10
+        release.clear()
+        probe_clock[0] += 9.5
         assert await service._runner_image_reasons(
             runner, queued=True, reference=reference
         ) == ([], digest)
         assert service._runner_probe_verdicts[key][0] == expires_at
-        release.clear()
-        probe_clock[0] += 0.5
+        assert runner._probe_mock.await_count == 1
+        probe_clock[0] += 1
         reasons, verified = await service._runner_image_reasons(
             runner, queued=True, reference=reference
         )
@@ -147,7 +148,7 @@ async def test_unexpected_completed_probe_failure_still_propagates(
 async def test_late_completion_callback_cannot_republish_consumed_probe(
     preparation, probe_clock
 ):
-    """An immediately consumed task keeps its one-second TTL after its callback runs."""
+    """An immediately consumed task keeps its twenty-second TTL after its callback."""
     service, _, runner, client, _, _ = preparation
     digest = client.runner_image_result.return_value
     key = (id(runner), digest)
@@ -158,7 +159,46 @@ async def test_late_completion_callback_cannot_republish_consumed_probe(
     ) == ([], digest)
     assert service._runner_probe_tasks == {}
     expires_at = service._runner_probe_verdicts[key][0]
-    assert expires_at == probe_clock[0] + 1
+    assert expires_at == probe_clock[0] + 20
     await asyncio.sleep(0)
     assert service._runner_probe_tasks == {}
     assert service._runner_probe_verdicts[key][0] == expires_at
+
+
+@pytest.mark.parametrize("exact", [False, True])
+async def test_queued_jobs_share_a_completed_probe_for_its_whole_window(
+    preparation, probe_clock, exact
+):
+    """A second queued job reads a consumed verdict instead of restarting inspection."""
+    service, _, runner, client, _, _ = preparation
+    digest = client.runner_image_result.return_value
+    reference = digest if exact else None
+    key = (id(runner), reference)
+    release = asyncio.Event()
+
+    async def probe(*, refresh):
+        """Answer the shared inspection once the test releases it."""
+        await release.wait()
+        return None
+
+    runner._probe_mock.side_effect = probe
+    try:
+        await service._runner_image_reasons(runner, queued=True, reference=reference)
+        release.set()
+        await service._runner_probe_tasks[key]
+        await asyncio.sleep(0)
+        probe_clock[0] += 10
+        assert await service._runner_image_reasons(
+            runner, queued=True, reference=reference
+        ) == ([], digest)
+        release.clear()
+        probe_clock[0] += 2
+        assert await service._runner_image_reasons(
+            runner, queued=True, reference=reference
+        ) == ([], digest)
+        assert runner._probe_mock.await_count == 1
+    finally:
+        release.set()
+        await asyncio.gather(
+            *service._runner_probe_tasks.values(), return_exceptions=True
+        )

@@ -244,7 +244,10 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
             assert row.status is RunStatus.FAILED
             assert row.failure_reason == "runner_image_preparation_failed"
             assert row.failure_retryable is False
-            assert row.last_error == "runner image inspection exceeded 45 minutes"
+            assert row.last_error == (
+                "runner image inspection exceeded 45 minutes: "
+                "gcpbatch_probe_failed: ImageResolveError: registry unavailable"
+            )
             assert row.attempts == charged_attempt - 1
             assert row.runner_image_digest == first
             assert not h.batch.requests
