@@ -1,0 +1,7 @@
+- note: "okf/architectures/harness-library.md"
+  by: "claude/fix-harness-detail-scroll"
+  at: "2026-10-22T17:56:32Z"
+  kind: reread
+  status: pass
+  method: "Read the new scroll sentence against web/src/app/(app)/harnesses/source.tsx and library.tsx (root h-full overflow-y-auto) and AppShell's overflow-hidden main; the rest of the note was not re-read."
+  details: "Library and source pages own a scroll root because the shell clips its main area."
