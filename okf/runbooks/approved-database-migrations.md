@@ -70,9 +70,7 @@ After approval, GitHub exchanges its OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
 locked API environment, runs `scripts/migrate.py`, and requires
 `migrations_report.py` to report the repository head with zero pending
-migrations. Since 2026-10-22 `migrate.py` also projects the score changes a migration
-left in `score_refresh_queue`, one task family per transaction, and prints how many
-families it projected (`okf/runbooks/worker-loop.md`, Stored score projection). The `migrate` job queues alone (`production-migrate`) and an in-progress
+migrations. The `migrate` job queues alone (`production-migrate`) and an in-progress
 migration is never cancelled; a newer migration replacing a waiting one covers it. It no
 longer shares Deploy's queue, where a Deploy joining could cancel the newer merge's waiting
 Migrate (#532). Deploy refuses a release whose Alembic head is not the database's, and

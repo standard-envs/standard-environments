@@ -119,6 +119,7 @@ async def lifecycle(monkeypatch, tmp_path):
 
     state.comparison_consumer = AsyncMock(side_effect=prepare_comparison)
     state.trace_refresh = AsyncMock(return_value={})
+    state.project_queued = AsyncMock(return_value=0)
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
@@ -171,6 +172,9 @@ async def lifecycle(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         "ge_api.services.trace_metrics.refresh_stale_metrics", state.trace_refresh
+    )
+    monkeypatch.setattr(
+        "ge_api.services.score_projection.project_queued", state.project_queued
     )
     monkeypatch.setattr(
         "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
@@ -439,6 +443,29 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
             )
         else:
             lifecycle.trace_refresh.assert_not_called()
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_queued_scores_are_projected_once_per_control_start(
+    lifecycle, scope, starts
+):
+    """Only the control worker projects queue rows left by a migration or an older
+    release, once as it starts, with its own sessions."""
+    lifecycle.settings.serves = [scope]
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.sleep(0.05)
+        if starts:
+            lifecycle.project_queued.assert_awaited_once_with(lifecycle.sessionmaker)
+        else:
+            lifecycle.project_queued.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
     finally:
         if not running.done():
             running.cancel()

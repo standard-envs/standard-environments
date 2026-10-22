@@ -1136,16 +1136,19 @@ affects only the scores of rows it writes itself. On production (read-only, warm
 in the database, against 3.1 to 4.5 s to recompute one of the largest families (44 to 46
 trials); a savepoint release does not project, only the outer commit.
 
-Rows a migration leaves in the queue are projected by `scripts/migrate.py` right after
-`alembic upgrade`, one family per transaction, so production's migrate step drains them
-before the deploy. `ge-ingest score-projection-check [--family ORG/NAME]` compares every
+Queue rows another transaction left are projected once each time a `control` worker
+starts (`project_queued`, one family per commit; it logs how many families it projected and
+how many still fail): a migration's changes, writes an older release made between Migrate
+and Deploy, and failed projections, which a release with a fix then projects. The
+2026-10-22 migration carries each family the old loop marked failed into the queue, still
+failed, so it reads as stale until that pass. `ge-ingest score-projection-check [--family ORG/NAME]` compares every
 stored field with a fresh projection and skips families with queue rows (a migration's
 leftovers or a failed projection); it exits 1 on any difference or any skipped family.
 A `--family` that names no task is refused with exit 2 rather than reported clean. A
 change to what the projector reads or writes (its code, `TOOL_CLASSES`, `SHELL_TOOLS`,
 `COMMAND_CLASSES` or the metric registry) needs a re-projection: `--requeue` queues each
 family in its own transaction, whose commit projects it, or the migration that adds a
-column queues them for `scripts/migrate.py`. The runs table, every leaderboard and the
+column queues them for the start-up pass. The runs table, every leaderboard and the
 `round-registry` sweep read these tables; the sweep stays a sweep because round
 membership also turns on visibility inputs (task publicity, `owner_only`, drafts,
 skill2env approval) that queue no family. The projection reads each retry root job's

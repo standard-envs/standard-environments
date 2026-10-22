@@ -795,19 +795,9 @@ def status_read_first(statements: Sequence[str]) -> bool:
 async def drain_score_queue(session: AsyncSession) -> None:
     """Project every queued change and clear the queue, as a commit does, for tests
     whose session never commits."""
-    from ge_api.db.tables import ScoreRefreshQueue
-    from ge_api.services.score_projection import drain
+    from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 
-    queued = (
-        await session.execute(
-            sa.select(
-                ScoreRefreshQueue.queue_id,
-                ScoreRefreshQueue.task_org,
-                ScoreRefreshQueue.task_name,
-                ScoreRefreshQueue.job_id,
-            )
-        )
-    ).all()
+    queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
     await drain(session, queued)
 
 

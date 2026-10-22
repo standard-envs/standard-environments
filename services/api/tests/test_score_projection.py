@@ -9,12 +9,19 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
+from test_custom_benchmark_rounds_api import (
+    OWNER,
+    _benchmark,
+    _group,
+    _replaced_slot,
+    _trial,
+)
 
 from ge_api.db.tables import (
     Job,
     JobOutcome,
     JobSubmission,
+    RunGroupAttemptExecution,
     ScoreRefreshQueue,
     Trial,
     TrialGrade,
@@ -342,6 +349,66 @@ async def test_a_failed_projection_keeps_the_write_and_the_next_change_retries_i
     assert (await _outcome(session, second)).eligible
 
 
+async def test_the_start_up_pass_projects_rows_another_transaction_left(session, users):
+    """A queue row an older release or a migration left (another transaction's) is
+    projected by the control worker's start-up pass, which repairs the stored row."""
+    from ge_api.services.score_projection import project_queued
+
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(score_reward=0.1)
+    )
+    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name, xact_id=0))
+    await session.flush()
+    assert await project_queued(_sessions(session)) >= 1
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).score_reward == 0.5
+
+
+async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_engine):
+    """The old loop's failed families move into the queue, still failed, before its
+    state table goes, so they read as stale until the start-up pass projects them."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261022_in_transaction_scores.py"
+        )
+    )
+
+    def round_trip(connection):
+        """Downgrade, record a failed family the old way, upgrade again."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["downgrade"]()
+            connection.execute(
+                sa.text(
+                    "INSERT INTO score_refresh_state (task_org, task_name, attempts, "
+                    "failed_at, last_error) VALUES ('org', 'stale', 5, now(), 'boom'), "
+                    "('org', 'leased', 1, NULL, NULL)"
+                )
+            )
+            revision["upgrade"]()
+        return connection.execute(
+            sa.text(
+                "SELECT task_org, task_name, job_id, failed_at IS NOT NULL, last_error "
+                "FROM score_refresh_queue"
+            )
+        ).all()
+
+    async with isolated_engine.begin() as connection:
+        rows = await connection.run_sync(round_trip)
+    assert rows == [("org", "stale", None, True, "boom")]
+
+
 async def test_a_lock_conflict_is_retried_in_the_same_commit(
     session, users, monkeypatch
 ):
@@ -422,6 +489,27 @@ async def test_projecting_one_lineage_matches_projecting_the_family(session, use
             assert got == {key: want[key] for key in got}, table
         covered |= set(part.outcomes)
     assert covered == set(full.outcomes)
+
+
+async def test_a_group_replacement_projects_the_execution_it_superseded(session, users):
+    """A slot replacement names its predecessor only on its execution row; its lineage
+    takes that job too, so the superseded run's row matches the family projection."""
+    _benchmark_row, task, group = await _family(session)
+    graded = await _replaced_slot(session, group, task, errored=True, reward=0.6)
+    predecessor = await session.scalar(
+        sa.select(RunGroupAttemptExecution.predecessor_job_id).where(
+            RunGroupAttemptExecution.job_id == graded.job_id
+        )
+    )
+    scope = await lineage_jobs(session, [graded.job_id])
+    assert predecessor in scope
+    full = await compute_family(session, task.org, task.name)
+    part = await compute_family(session, task.org, task.name, scope)
+    superseded = {k for k, row in full.outcomes.items() if row["job_id"] == predecessor}
+    assert superseded
+    assert {k: part.outcomes[k] for k in superseded} == {
+        k: full.outcomes[k] for k in superseded
+    }
 
 
 async def test_two_commits_to_one_family_both_land(isolated_engine):

@@ -180,8 +180,8 @@ def _comparison_triggers(table: str) -> None:
 
 
 def upgrade() -> None:
-    """Queue rows carry their job and transaction; rows from before this revision
-    are left for `scripts/migrate.py` to project once after the upgrade."""
+    """Queue rows carry their job and transaction; rows from before this revision are
+    left for the control worker's start-up pass (`project_queued`) to project."""
     op.add_column(QUEUE_TABLE, sa.Column("job_id", sa.Uuid(), nullable=True))
     op.add_column(
         QUEUE_TABLE,
@@ -208,6 +208,12 @@ def upgrade() -> None:
             f"DROP TRIGGER comparison_read_dirty_{event.lower()} ON {STATE_TABLE}"
         )
     _comparison_triggers(QUEUE_TABLE)
+    # A family the old loop gave up on keeps its stale mark as a whole-family queue row.
+    op.execute(
+        f"INSERT INTO {QUEUE_TABLE} (task_org, task_name, failed_at, last_error) "
+        f"SELECT task_org, task_name, failed_at, last_error FROM {STATE_TABLE} "
+        "WHERE failed_at IS NOT NULL"
+    )
     op.drop_table(STATE_TABLE)
     op.drop_table("projection_versions")
 

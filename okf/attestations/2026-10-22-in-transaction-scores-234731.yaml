@@ -1,52 +1,45 @@
 - note: "okf/runbooks/worker-loop.md"
   by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:40Z"
+  at: "2026-10-22T18:42:15Z"
   kind: reread
   status: pass
-  method: "Re-read the changed sections against score_projection.py (project_on_commit, project_pending, drain, lineage_jobs, project_family), db/session.py, score_state.py, scripts/migrate.py, cli.py _run_score_projection_check, the 20261022 migration and services/worker main.py; other sections of these notes were not re-read."
-  details: "Score projection moved into the writing transaction (before_commit, flush first, lineage-scoped, transient retries, failed rows marked stale); worker loop, score_refresh_state and projection_versions removed; comparison triggers moved to score_refresh_queue; migrate.py projects leftover queue rows."
+  method: "Re-read the changed sections against score_projection.py (project_on_commit, project_pending, drain, project_queued, lineage_jobs, project_family), db/session.py, score_state.py, cli.py _run_score_projection_check, the 20261022 migration and services/worker main.py; other sections of these notes were not re-read."
+  details: "Score projection moved into the writing transaction (before_commit, flush first, lineage-scoped incl. slot replacements, transient retries, failed rows marked stale); worker score loop, score_refresh_state and projection_versions removed; comparison triggers moved to score_refresh_queue; the control worker projects leftover queue rows once per start (project_queued); the migration carries failed families into the queue."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:40Z"
+  at: "2026-10-22T18:42:15Z"
   kind: reread
   status: pass
-  method: "Re-read the changed sections against score_projection.py (project_on_commit, project_pending, drain, lineage_jobs, project_family), db/session.py, score_state.py, scripts/migrate.py, cli.py _run_score_projection_check, the 20261022 migration and services/worker main.py; other sections of these notes were not re-read."
-  details: "Score projection moved into the writing transaction (before_commit, flush first, lineage-scoped, transient retries, failed rows marked stale); worker loop, score_refresh_state and projection_versions removed; comparison triggers moved to score_refresh_queue; migrate.py projects leftover queue rows."
+  method: "Re-read the changed sections against score_projection.py (project_on_commit, project_pending, drain, project_queued, lineage_jobs, project_family), db/session.py, score_state.py, cli.py _run_score_projection_check, the 20261022 migration and services/worker main.py; other sections of these notes were not re-read."
+  details: "Score projection moved into the writing transaction (before_commit, flush first, lineage-scoped incl. slot replacements, transient retries, failed rows marked stale); worker score loop, score_refresh_state and projection_versions removed; comparison triggers moved to score_refresh_queue; the control worker projects leftover queue rows once per start (project_queued); the migration carries failed families into the queue."
 - note: "okf/architectures/zero-display-sync.md"
   by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:40Z"
+  at: "2026-10-22T18:42:15Z"
   kind: reread
   status: pass
-  method: "Re-read the changed sections against score_projection.py (project_on_commit, project_pending, drain, lineage_jobs, project_family), db/session.py, score_state.py, scripts/migrate.py, cli.py _run_score_projection_check, the 20261022 migration and services/worker main.py; other sections of these notes were not re-read."
-  details: "Score projection moved into the writing transaction (before_commit, flush first, lineage-scoped, transient retries, failed rows marked stale); worker loop, score_refresh_state and projection_versions removed; comparison triggers moved to score_refresh_queue; migrate.py projects leftover queue rows."
-- note: "okf/runbooks/approved-database-migrations.md"
-  by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:40Z"
-  kind: reread
-  status: pass
-  method: "Re-read the changed sections against score_projection.py (project_on_commit, project_pending, drain, lineage_jobs, project_family), db/session.py, score_state.py, scripts/migrate.py, cli.py _run_score_projection_check, the 20261022 migration and services/worker main.py; other sections of these notes were not re-read."
-  details: "Score projection moved into the writing transaction (before_commit, flush first, lineage-scoped, transient retries, failed rows marked stale); worker loop, score_refresh_state and projection_versions removed; comparison triggers moved to score_refresh_queue; migrate.py projects leftover queue rows."
+  method: "Re-read the changed sections against score_projection.py (project_on_commit, project_pending, drain, project_queued, lineage_jobs, project_family), db/session.py, score_state.py, cli.py _run_score_projection_check, the 20261022 migration and services/worker main.py; other sections of these notes were not re-read."
+  details: "Score projection moved into the writing transaction (before_commit, flush first, lineage-scoped incl. slot replacements, transient retries, failed rows marked stale); worker score loop, score_refresh_state and projection_versions removed; comparison triggers moved to score_refresh_queue; the control worker projects leftover queue rows once per start (project_queued); the migration carries failed families into the queue."
 - note: "okf/architectures/run-submission.md"
   by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:41Z"
+  at: "2026-10-22T18:42:16Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because ALEMBIC_HEAD in db/schema_revision.py moved to b9d4f27a6c31 and db/tables/__init__.py stopped exporting ScoreRefreshState and ProjectionVersion; searched each note for score_refresh_state, projection_versions, ProjectionVersion and ScoreRefreshState (no hits); the notes were not otherwise read."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:41Z"
+  at: "2026-10-22T18:42:16Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because ALEMBIC_HEAD in db/schema_revision.py moved to b9d4f27a6c31 and db/tables/__init__.py stopped exporting ScoreRefreshState and ProjectionVersion; searched each note for score_refresh_state, projection_versions, ProjectionVersion and ScoreRefreshState (no hits); the notes were not otherwise read."
 - note: "okf/architectures/task-qa.md"
   by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:41Z"
+  at: "2026-10-22T18:42:16Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because ALEMBIC_HEAD in db/schema_revision.py moved to b9d4f27a6c31 and db/tables/__init__.py stopped exporting ScoreRefreshState and ProjectionVersion; searched each note for score_refresh_state, projection_versions, ProjectionVersion and ScoreRefreshState (no hits); the notes were not otherwise read."
 - note: "okf/runbooks/workos-identity-lifecycle.md"
   by: "claude/in-transaction-scores"
-  at: "2026-10-22T16:04:41Z"
+  at: "2026-10-22T18:42:16Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because ALEMBIC_HEAD in db/schema_revision.py moved to b9d4f27a6c31 and db/tables/__init__.py stopped exporting ScoreRefreshState and ProjectionVersion; searched each note for score_refresh_state, projection_versions, ProjectionVersion and ScoreRefreshState (no hits); the notes were not otherwise read."

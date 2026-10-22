@@ -199,49 +199,6 @@ def schema_access(url: str) -> tuple[str, bool]:
         engine.dispose()
 
 
-async def _project_queued_scores(url: str) -> int:
-    """Project the score changes a migration left queued, one family per transaction,
-    so no family waits for its next change; returns how many families it projected."""
-    from sqlalchemy.ext.asyncio import AsyncSession
-
-    from ge_api.db.tables import ScoreRefreshQueue
-    from ge_api.services.score_projection import drain
-
-    parsed = make_url(url)
-    if parsed.drivername in ("postgresql", "postgresql+psycopg"):
-        parsed = parsed.set(drivername="postgresql+asyncpg")
-    engine = create_async_engine(parsed)
-    columns = (
-        ScoreRefreshQueue.queue_id,
-        ScoreRefreshQueue.task_org,
-        ScoreRefreshQueue.task_name,
-        ScoreRefreshQueue.job_id,
-    )
-    try:
-        async with AsyncSession(engine) as session:
-            families = (
-                await session.execute(
-                    sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-                    .where(ScoreRefreshQueue.failed_at.is_(None))
-                    .distinct()
-                )
-            ).all()
-        for org, name in families:
-            async with AsyncSession(engine) as session, session.begin():
-                queued = (
-                    await session.execute(
-                        sa.select(*columns).where(
-                            ScoreRefreshQueue.task_org == org,
-                            ScoreRefreshQueue.task_name == name,
-                        )
-                    )
-                ).all()
-                await drain(session, queued)
-        return len(families)
-    finally:
-        await engine.dispose()
-
-
 def _process_lines() -> list[str]:
     result = subprocess.run(
         ["ps", "-axo", "command"], check=False, capture_output=True, text=True
@@ -278,8 +235,6 @@ def main() -> int:
         completed = subprocess.run(command, env=env, check=False)
         if completed.returncode != 0:
             return completed.returncode
-    projected = asyncio.run(_project_queued_scores(url))
-    print(f"projected queued scores for {projected} task families")
     return 0
 
 

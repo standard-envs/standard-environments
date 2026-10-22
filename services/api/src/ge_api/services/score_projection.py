@@ -11,7 +11,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_session
+from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
 from sqlalchemy.orm import Session
 from sqlalchemy.util import await_only
 
@@ -532,13 +532,17 @@ async def project_family(
     return projection
 
 
-#: Every job one link away from `:jobs`, in both directions: regrades, agent retries,
-#: graded agent jobs, and the stored rows' roots, which outlive a deleted source.
+#: Every job one link away from `:jobs`, both ways: regrades, agent retries, slot
+#: replacements, graded agent jobs, and stored roots, which outlive a deleted source.
 _LINKS = """
 SELECT j.retry_of_job_id FROM job_submissions j WHERE j.job_id = ANY(:jobs)
 UNION SELECT j.job_id FROM job_submissions j WHERE j.retry_of_job_id = ANY(:jobs)
 UNION SELECT j.source_agent_job_id FROM job_submissions j WHERE j.job_id = ANY(:jobs)
 UNION SELECT j.job_id FROM job_submissions j WHERE j.source_agent_job_id = ANY(:jobs)
+UNION SELECT e.predecessor_job_id FROM run_group_attempt_executions e
+ WHERE e.job_id = ANY(:jobs) AND e.attempt_number > 0
+UNION SELECT e.job_id FROM run_group_attempt_executions e
+ WHERE e.predecessor_job_id = ANY(:jobs) AND e.attempt_number > 0
 UNION SELECT t.job_id FROM job_submissions j
  JOIN trials t ON t.trial_id = j.retry_of_trial_id WHERE j.job_id = ANY(:jobs)
 UNION SELECT j.job_id FROM trials t
@@ -598,12 +602,7 @@ async def project_pending(session: AsyncSession) -> None:
     )
     queued = (
         await session.execute(
-            sa.select(
-                ScoreRefreshQueue.queue_id,
-                ScoreRefreshQueue.task_org,
-                ScoreRefreshQueue.task_name,
-                ScoreRefreshQueue.job_id,
-            ).where(
+            sa.select(*QUEUE_COLUMNS).where(
                 sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).in_(
                     mine
                 )
@@ -614,9 +613,10 @@ async def project_pending(session: AsyncSession) -> None:
         await drain(session, queued)
 
 
-async def drain(session: AsyncSession, queued: Sequence[Any]) -> None:
+async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* queue rows per family and delete them, retrying lock conflicts;
-    a family that still fails keeps its rows, marked with the error."""
+    a family that still fails keeps its rows, marked; returns how many failed."""
+    failed = 0
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
@@ -645,6 +645,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> None:
                 error = exc
                 break
         if error is not None:
+            failed += 1
             logger.warning(
                 "score projection failed family=%s/%s type=%s error=%s",
                 org,
@@ -663,11 +664,50 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> None:
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
+    return failed
+
+
+#: The queue row columns a drain reads.
+QUEUE_COLUMNS = (
+    ScoreRefreshQueue.queue_id,
+    ScoreRefreshQueue.task_org,
+    ScoreRefreshQueue.task_name,
+    ScoreRefreshQueue.job_id,
+)
+
+
+async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Project every queue row a past transaction left (a migration's, an older
+    release's, or a failed projection), one family per commit; returns families done."""
+    async with sessions() as session:
+        families = (
+            await session.execute(
+                sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+                .distinct()
+                .order_by(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+            )
+        ).all()
+    failed = 0
+    for org, name in families:
+        async with sessions() as session, session.begin():
+            queued = (
+                await session.execute(
+                    sa.select(*QUEUE_COLUMNS).where(
+                        ScoreRefreshQueue.task_org == org,
+                        ScoreRefreshQueue.task_name == name,
+                    )
+                )
+            ).all()
+            failed += await drain(session, queued)
+    logger.info(
+        "projected queued scores families=%d failed=%d", len(families) - failed, failed
+    )
+    return len(families) - failed
 
 
 # No background drainer backs this up: after `project_pending`'s flush a queue row
 # outlives its commit only when its projection failed (marked stale, retried by the
-# family's next change) or a migration left it (`scripts/migrate.py` projects those).
+# family's next change) or a migration or older release left it (`project_queued`).
 def project_on_commit(sync_session: Session) -> None:
     """`before_commit` listener: project an async session's queued changes inside the
     transaction about to commit; a savepoint release fires it too and is skipped."""
