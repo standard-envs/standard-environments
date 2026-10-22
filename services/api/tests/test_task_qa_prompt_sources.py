@@ -177,15 +177,18 @@ async def test_repository_prompt_citation_survives_edit_without_proposal(
     benchmark, source = await _linked(client, repo)
     imported = await _imports(client, source)
     assert imported[0]["state"] == "done", str(imported)
+    ticked = await client.put(
+        f"/custom-benchmarks/{benchmark}/prompts/view",
+        headers=as_user(ADMIN),
+        json={"open_paths": [path], "selected_task_ids": []},
+    )
+    assert ticked.status_code == 200, ticked.text
     created = await client.post(
         "/task-qa/sessions",
         headers=as_user(ADMIN),
         json={
             "benchmark_id": benchmark,
-            "context": {
-                "task_ids": [task["task_id"] for task in imported[0]["tasks"]],
-                "editable_paths": [path],
-            },
+            "context": {"task_ids": [task["task_id"] for task in imported[0]["tasks"]]},
         },
     )
     assert created.status_code == 201, created.text
