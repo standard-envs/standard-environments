@@ -68,3 +68,31 @@
   status: unknown
   method: "Dependency-only: Searched each note for useWorkspace, the workspace trials query and key, fetchTaskRuns, inspector, TaskSetTable, taskHref, can_run and CustomBenchmarkTaskRead; none describes what changed. The notes were not re-read."
   details: "Named because openapi.json (CustomBenchmarkTaskRead.can_run), hooks.ts (workspace trials query removed), skill2env-task-history.tsx (its trials invalidation removed), benchmark-detail.tsx (row links) or task-qa.md changed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 5 passages against components/task-sections/task-sections.tsx (SectionHeader, TaskFiles, RunsTable, RunError, RunActions), task-sections.module.css, components/pane-resizer.tsx and data/dataset-client.ts fetchTaskRuns; task-sections.test.tsx, task-sections-layout.test.ts and dataset-client.test.ts cover them. The rest of the note was not re-read."
+  details: "Task page round 2 (2026-10-22): plain section headers, width-based reflow and the draggable split; Runs read reward from GET /trials, failed-before-grading runs read Failed with the attempt_failure code, the table scrolls sideways, rows offer GE and Harbor analyze; Files use the harness source browser with a whole-file Raw link."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:45Z"
+  kind: reread
+  status: pass
+  method: "Read the reuse sentence against harnesses/source-browser.tsx (SourceTree) and task-sections.tsx TaskFiles. The rest of the note was not re-read."
+  details: "The task page's Files section reuses the source browser with a whole-file Raw link."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:46Z"
+  kind: reread
+  status: pass
+  method: "Read the task-page paragraph against task-sections.tsx RunActions and components/analyze-control.tsx (onView, picked); the three GE analyze tests in task-sections.test.tsx cover it. The rest of the note was not re-read."
+  details: "Task page runs offer GE analyze on the run's job: launch for the submitter or an admin, earlier reports picked and opened with View analysis."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-observability.ts only dropped its local reward/reward_dimension schema extension, which now lives on trialWireSchema with the same types; searched the note for reward_dimension and trialSchema, neither describes it. The note was not re-read."
+  details: "Named because run-observability.ts changed; no metric or arithmetic changed."

@@ -216,8 +216,25 @@ scrolled to that section and `?file=<path>` opens Files with that file previewed
 the old `/tasks/{id}/inspect` route redirects there. The bundle download reads a
 fresh presigned URL from `GET /tasks/{id}` when pressed. A viewer whose read says
 `can_run: false` sees every section; only Run is disabled, on every lane.
+Each section heads itself with a plain label and its counts (for example
+`Files · 420 files · 85 MB`), and the sections reflow by their own width, so the
+draggable split between the definition and run panes (`components/pane-resizer.tsx`,
+saved per browser; the trial page has the same split) re-lays them out.
 
-The Files section presents a collapsible manifest tree beside an on-demand text
+The Runs section reads each run's outcome from `reward` on `GET /trials?task_id=`
+(before 2026-10-22 it read a `rewards` field that list never sends, so every run
+showed a dash). A run the platform failed before grading (`attempt_outcome: failed`)
+reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
+with the message in the tooltip; every lane and harness is shown the same way. The
+table scrolls sideways when it is wider than the pane. Each row offers GE analyze on
+the run's job and, where `can_analyze` allows, Harbor's Analyze, whose report opens
+under the table.
+
+The Files section shows the bundle in the harness library's source browser
+(`harnesses/source-browser.tsx`): path search, a paged tree, and a line-numbered
+preview with Copy, opening on `instruction.md`. Its Raw / download link opens the
+whole file the page already read, so a file past the viewer's 10,000-character
+preview stays readable in full. The manifest tree sits beside an on-demand text
 preview. Selecting a file authorizes through the visible task, resolves the path
 against its immutable layer manifest, and reads only that file's content-addressed
 GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
