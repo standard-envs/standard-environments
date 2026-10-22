@@ -109,7 +109,7 @@
 /* Figures and charts */
 .figure { margin: 2em 0 0; }
 .panels { display: grid; gap: 16px; }
-@media (min-width: 760px) { .panels:has(> .chart + .chart) { grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); } }
+@media (min-width: 760px) { .panels:has(> .chart ~ .chart) { grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); } }
 .figure figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .figure .source { display: block; margin-top: 4px; }
 .chart { min-width: 0; padding: 18px 18px 12px; border: 1px solid var(--rule); border-radius: 10px; font-size: 14px; line-height: 1.4; }
@@ -149,6 +149,23 @@
 .point[data-side="left"] .pointLabel { right: 12px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
 .legend .marker { width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
+.chartPlot { container-type: inline-size; }
+.plotBody { position: relative; }
+.plotBody svg { display: block; width: 100%; height: auto; }
+.plotNarrow { display: none; }
+@container (max-width: 520px) { .plotWide { display: none; } .plotNarrow { display: block; } }
+.plotBody [aria-label="x-grid"], .plotBody [aria-label="y-grid"] { stroke: var(--grid); stroke-opacity: 1; }
+.plotBody circle[aria-label] { cursor: default; }
+.plotBody circle[aria-label]:hover { fill: var(--fg); fill-opacity: .1; }
+.plotTip { position: absolute; z-index: 2; display: grid; gap: 2px; max-width: 17rem; padding: 7px 9px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); box-shadow: 0 4px 14px rgb(0 0 0 / .18); font-size: 12px; line-height: 1.35; pointer-events: none; font-variant-numeric: tabular-nums; }
+.plotTip[hidden] { display: none; }
+.plotTip span { color: var(--muted); }
+.plotTip b { color: var(--fg); font-weight: 600; }
+.plotLegend { margin: -6px 0 10px; }
+.plotLegend li { display: inline-flex; align-items: center; }
+.key { display: inline-block; margin-right: 6px; vertical-align: 1px; background: var(--mark); }
+.key-dot { width: 10px; height: 10px; border-radius: 50%; }
+.key-line { width: 14px; height: 2px; }
 .chartData { margin-top: 12px; font-size: 13px; }
 .chartData summary { color: var(--muted); cursor: pointer; }
 .chartData .tableWrap { margin-top: 10px; }

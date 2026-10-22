@@ -19,6 +19,8 @@
   --series-3: #199e70;
   --grid: #1c3044;
   --mark-muted: #5c7487;
+  /* Context marks beside the --series-1 accent in emphasis charts; validated as a pair (normal-vision and CVD ΔE >= 15). */
+  --mark-context: #6f7780;
   font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif;
   color: var(--fg);
   background: var(--bg);
@@ -45,6 +47,7 @@
     --series-3: #14936a;
     --grid: #dde5e8;
     --mark-muted: #748894;
+    --mark-context: #8a8f94;
   }
 }
 
@@ -67,4 +70,5 @@
   --series-3: #14936a;
   --grid: #dde5e8;
   --mark-muted: #748894;
+  --mark-context: #8a8f94;
 }

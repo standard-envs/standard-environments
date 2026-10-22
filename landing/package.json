@@ -14,7 +14,9 @@
     "@astrojs/mdx": "8.0.3",
     "@astrojs/rss": "4.0.19",
     "@astrojs/sitemap": "3.7.4",
+    "@observablehq/plot": "0.6.17",
     "astro": "7.3.6",
+    "linkedom": "0.18.13",
     "typescript": "6.0.3",
     "wrangler": "4.147.0"
   },

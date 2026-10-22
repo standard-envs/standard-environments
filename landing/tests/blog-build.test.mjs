@@ -197,14 +197,25 @@ describe("the first article", () => {
     assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
-  test("keeps its section headings, its tables and its three charts", () => {
+  test("keeps its section headings, its tables and its eleven figures", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Running and evaluating: which model is worth it?", "Round 2: on the platform", "The loop", "Reproduce it", "About General Environments"]) {
+    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Running and evaluating: which model is worth it?", "Round 2: on the platform", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
-    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 10);
-    assert.equal(count(page, '<figure class="figure"'), 3);
+    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 13);
+    assert.equal(count(page, '<figure class="figure"'), 11);
     assert.doesNotMatch(page, /Open items before publishing/);
+  });
+
+  test("Round 2's Plot charts ship as build-time SVG at both widths, with every log-axis tick labelled", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    assert.equal(count(page, '<div class="chart chartPlot"'), 9);
+    assert.equal(count(page, '<div class="plotWide"[^>]*><svg'), 9);
+    assert.equal(count(page, '<div class="plotNarrow"[^>]*><svg'), 9);
+    // Plot's log scale blanks the 0.5 and 5 tick labels on its own; charts.ts draws them as text.
+    const cost = page.slice(page.indexOf("Haiku and Luna hold the frontier"));
+    const wide = cost.slice(cost.indexOf('class="plotWide"'), cost.indexOf('class="plotNarrow"'));
+    for (const tick of ["$0.25", "$0.5", "$1", "$2", "$5", "$10", "$20", "$40"]) assert.ok(wide.includes(`>${tick}</text>`), tick);
   });
 
   test("chart values round half up, matching the article's tables", () => {
