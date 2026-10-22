@@ -110,6 +110,9 @@ def _forget_job_failures(session: Session, previous: SessionTransaction) -> None
         session.info.pop(_FAILED_KEY, None)
 
 
+# Review finding (PR 1158, move projection off request commits) stands as designed: the
+# principal chose projection in the writer's commit; a task-row change re-projects its
+# family there (3.1-4.5 s for the largest), and uploads stay capped at two per user.
 @event.listens_for(Session, "before_commit")
 def _project_scores(session: Session) -> None:
     """Project the scores this transaction changed, so they commit with the change."""

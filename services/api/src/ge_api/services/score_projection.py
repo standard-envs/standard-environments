@@ -676,6 +676,9 @@ QUEUE_COLUMNS = (
 )
 
 
+# Review finding (PR 1158, code-only changes leave scores stale) stands as designed: a
+# code-version hash was withdrawn by the principal (2026-10-22); after a projector,
+# TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Project every queue row a past transaction left (a migration's, an older
     release's, or a failed projection), one family per commit; returns families done."""
