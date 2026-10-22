@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync("src/components/task-sections/task-sections.module.css", "utf8");
+const component = readFileSync("src/components/task-sections/task-sections.tsx", "utf8");
 
 describe("task section layout", () => {
   it("reflows by the section's own width, which a resizable pane sets, not the window's", () => {
@@ -13,5 +14,11 @@ describe("task section layout", () => {
 
   it("scrolls the runs table sideways when its columns outgrow the section", () => {
     expect(css).toMatch(/\.runTableCard\s*\{[^}]*overflow-x: auto/);
+  });
+
+  it("styles only what the sections render: every class in the module is used", () => {
+    const classes = new Set([...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/\.([a-zA-Z][\w-]*)/g)].map((match) => match[1]));
+    const unused = [...classes].filter((name) => !component.includes(`styles.${name}`));
+    expect(unused).toEqual([]);
   });
 });
