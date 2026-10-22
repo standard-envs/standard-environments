@@ -217,6 +217,13 @@ describe("the first article", () => {
     for (const tick of ["$0.25", "$0.5", "$1", "$2", "$5", "$10", "$20", "$40"]) assert.ok(wide.includes(`>${tick}</text>`), tick);
   });
 
+  test("side notes render as labelled asides with their markdown", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const note = page.slice(page.indexOf('<aside class="postAside"'), page.indexOf("</aside>", page.indexOf('<aside class="postAside"')));
+    assert.match(note, /<p class="postAsideTitle"[^>]*>A perfect review<\/p>/);
+    assert.match(note, /<code>ge-d02<\/code>/);
+  });
+
   test("the math appendix is linked from the reading guide and Round 2, and its anchors resolve", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     for (const id of ["how-the-numbers-are-computed", "round-2-the-interval-on-each-configuration"]) {

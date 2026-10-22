@@ -109,6 +109,9 @@
 .footnotes { margin-top: 3em; padding-top: 1em; border-top: 1px solid var(--rule); color: var(--muted); font-size: 15px; }
 
 /* Figures and charts */
+.postAside { max-width: 50rem; margin-top: 1.6em; padding: 14px 18px; border: 1px solid var(--rule); border-left: 3px solid var(--lime); border-radius: 8px; font-size: 16px; line-height: 1.6; }
+.postAside > * + * { margin-top: .6em; }
+.postAsideTitle { color: var(--lime); font-size: 13px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; }
 .figure { margin: 2em 0 0; }
 .panels { display: grid; gap: 16px; }
 @media (min-width: 760px) { .panels:has(> .chart ~ .chart) { grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); } }

@@ -12,6 +12,7 @@ topics:
 ---
 import Chart from "../../../components/Chart.astro";
 import Figure from "../../../components/Figure.astro";
+import Aside from "../../../components/Aside.astro";
 import { fixed, signed } from "../../../lib/csv";
 import study1 from "./context-study1.csv?raw";
 import study2 from "./context-study2.csv?raw";
@@ -366,6 +367,12 @@ The runs in launch order, Eastern time.
   <PlotFigure data={lunaMaxRuns} title="One configuration, two runs five days apart" legend={[{ label: "Oct 15, run 13 (3 attempts)", color: colors.MUTED }, { label: "Oct 20, run 30 (2 attempts)", color: colors.ACCENT }]} spec={dumbbell({ col: "oct20", name: "Oct 20", color: colors.ACCENT }, { col: "oct15", name: "Oct 15", color: colors.MUTED }, "Recall")} />
 </Figure>
 
+<Aside title="A perfect review">
+  On Oct 20, one of Luna max's two attempts on `ge-d02` found all three golden issues. Five days earlier, its three attempts on the same case found none.
+
+  Perfect scores are rare here. Of 319 graded answer-key trials, 19 scored 1.00, and 18 of them were on `ge-x540`, the case almost every configuration solves. This is the only perfect score on any other case, and the only one in 28 trials on `ge-d02`. It came from a configuration that costs about $0.46 a trial.
+</Aside>
+
 - **Haiku is the best reviewer per trial, and good value.** 0.45 at $0.42 per 0.1 recall. Only Luna is cheaper per point, at every effort level, and every Luna setting scores lower.
 - **Price per token does not predict cost per bug.** grok-4.7-build-fast costs twice grok-4.7 at the same effort for the same recall. Gemini Flash, sold for cheap work, ran more turns than any other model and cost $6.65 per 0.1 recall. Argon at low effort cost $25.75.
 - **Effort is not free and not linear.** Luna goes 0.09, 0.17, 0.18, 0.30, 0.29 from low to max: the jump is between high and xhigh, and max buys nothing more.
@@ -590,6 +597,14 @@ Put together, the pieces form a loop that grades the review tool on its own bugs
 6. **Analysis says what to change next.** Each trial records the task digest, agent, model and judge, so results compare cleanly.
 
 Steps 1, 4 and 5 are proven. Today a person runs steps 2, 3 and 6. Making those automatic is the work in progress: the app writing the regenerated tasks into the same pull request as a prompt edit, and the platform rerunning the benchmark when the digest moves.
+
+<Aside title="Why the reviewer matters to me">
+  This article measures the model that reviews the code, not the one that writes it. On the writing side, my experience with `gpt-6-astra`, the model my Codex sessions plan and build with, has frankly been bad. One pull request can use up the whole usage window of a $200 Pro plan, and the work still arrives with a lot of regressions, even when I split it into pull requests of about a thousand lines.
+
+  That is not a measured result, and I have not benchmarked it here. It is the reason the review step is not optional in my workflow: the more code an agent writes per change, the more a reviewer has to catch before it merges.
+
+  Luna max did well as a reviewer, but I have not used it to write code in this repository yet. Whether it holds up as the builder is the subject of a follow-up article.
+</Aside>
 
 ## Reproduce it
 

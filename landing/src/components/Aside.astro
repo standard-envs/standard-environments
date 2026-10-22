@@ -1,0 +1,12 @@
+---
+/** A short side note in a post: a labelled aside for a result worth pausing on, set apart from the argument. */
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+---
+<aside class="postAside">
+  <p class="postAsideTitle">{title}</p>
+  <slot />
+</aside>
