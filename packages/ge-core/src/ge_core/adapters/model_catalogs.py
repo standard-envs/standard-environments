@@ -276,7 +276,10 @@ class ModelCatalogService:
         if (
             upstream is None
             or upstream.openrouter_namespace is None
-            or litellm_byok_provider(provider.credential_provider) is not provider
+            or litellm_byok_provider(
+                provider.credential_provider, self._providers.values()
+            )
+            is not provider
             or not any(_needs_price(model) for model in listed.models)
             or OPENROUTER_PROVIDER_ID not in self._sources
         ):

@@ -502,12 +502,8 @@ def provider_for_credential(
     """The live-HTTP-catalog row this credential can enumerate (424), or
     `None` when its provider has no such adapter. A direct HTTP adapter row
     wins over a CLI row sharing the credential provider (`openai` over `codex`)."""
-    own_key = litellm_byok_provider(credential.provider)
-    if (
-        own_key is not None
-        and credential.kind in own_key.catalog_credential_kinds
-        and service.providers.get(own_key.id) is own_key
-    ):
+    own_key = litellm_byok_provider(credential.provider, service.providers.values())
+    if own_key is not None and credential.kind in own_key.catalog_credential_kinds:
         # The launcher asks this listing only for own-key routes (2026-10-22).
         return own_key
     matching = [
@@ -560,7 +556,8 @@ async def credential_models_catalog(
             await service.own_key_catalog(
                 provider.id, credential=credential_ref(credential), freshness=freshness
             )
-            if litellm_byok_provider(credential.provider) is provider
+            if litellm_byok_provider(credential.provider, service.providers.values())
+            is provider
             else await service.account_catalog(
                 provider.id, credential=credential_ref(credential), freshness=freshness
             )

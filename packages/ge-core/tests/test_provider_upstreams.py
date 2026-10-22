@@ -224,6 +224,35 @@ async def test_an_expired_static_price_takes_openrouters_fresh_price() -> None:
     assert model.price == fresh and model.availability_reason is None
 
 
+async def test_own_key_pricing_follows_the_services_own_provider_rows() -> None:
+    """Review (PR 1152): the price fallback matched the module table by identity, so a
+    service built with its own copy of the Anthropic row skipped OpenRouter."""
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0.0000001"),
+        output_usd_per_token=Decimal("0.0000005"),
+        observed_at=datetime.now(UTC),
+    )
+    rows = {**MODEL_PROVIDERS, "anthropic": replace(MODEL_PROVIDERS["anthropic"])}
+    service = ModelCatalogService(
+        {
+            "anthropic": _Listing(
+                CredentialProvider.ANTHROPIC, (_model("claude-haiku-5-5", "anthropic"),)
+            ),
+            "openrouter": _Listing(
+                CredentialProvider.OPENROUTER,
+                (_model("anthropic/claude-haiku-5.5", "openrouter", price),),
+            ),
+        },
+        rows,
+    )
+
+    catalog = await service.own_key_catalog(
+        "anthropic", credential=None, freshness=FreshnessRequirement.ADMISSION_FRESH
+    )
+
+    assert catalog.models[0].price == price
+
+
 async def test_an_own_key_openrouter_route_lists_the_keys_own_account() -> None:
     """Live roster, 2026-10-22: OpenRouter's public catalog ignored the key, so the
     listing carried no credential and the roster dropped the route."""
