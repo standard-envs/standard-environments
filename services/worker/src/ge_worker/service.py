@@ -307,6 +307,8 @@ PREPARE_STEPS = {
 }
 #: How often a publish still running is looked at again.
 IMAGE_PUBLISH_LOOK_SECONDS = 10.0
+#: Every queued job shares a finished runner probe until it is this old.
+RUNNER_PROBE_VERDICT_SECONDS = 2 * IMAGE_PUBLISH_LOOK_SECONDS
 
 
 class GatewayUnreachableFromLane(RuntimeError):
@@ -2298,9 +2300,9 @@ class JobService:
         cached = self._runner_probe_verdicts.get(key)
         task = tasks.get(key)
         if cached is not None and cached[0] > now:
+            # Every queued job shares a verdict until it is twenty seconds old.
             if task is not None and task.done():
                 tasks.pop(key, None)
-                self._runner_probe_verdicts[key] = (now + 1.0, cached[1], cached[2])
             return list(cached[1]), cached[2]
         if cached is not None:
             self._runner_probe_verdicts.pop(key, None)
@@ -2318,7 +2320,7 @@ class JobService:
                     reasons, digest = completed.result()
                     self._runner_probe_verdicts[key] = (
                         asyncio.get_running_loop().time()
-                        + 2 * IMAGE_PUBLISH_LOOK_SECONDS,
+                        + RUNNER_PROBE_VERDICT_SECONDS,
                         list(reasons),
                         digest,
                     )
@@ -2330,7 +2332,7 @@ class JobService:
         tasks.pop(key, None)
         reasons, digest = task.result()
         self._runner_probe_verdicts[key] = (
-            asyncio.get_running_loop().time() + 1.0,
+            asyncio.get_running_loop().time() + RUNNER_PROBE_VERDICT_SECONDS,
             list(reasons),
             digest,
         )
@@ -2637,10 +2639,14 @@ class JobService:
             job.runner_image_started_at = datetime.now(UTC)
         deadline = job.runner_image_started_at + RUNNER_PREPARATION_DEADLINE
         if datetime.now(UTC) >= deadline:
+            # Review (CodeRabbit, PR 1150): no credential allowlist is needed; the
+            # registry reasons that reach here name exception types and HTTP statuses,
+            # never token values (registry.py `_bearer`/`_head`), and shape_scrub
+            # still masks anything token-shaped.
+            stage = "inspection" if inspection_failed else "preparation"
             raise RunnerPreparationFailed(
-                "runner image inspection exceeded 45 minutes"
-                if inspection_failed
-                else "runner image preparation exceeded 45 minutes"
+                f"runner image {stage} exceeded 45 minutes: "
+                + shape_scrub("; ".join(reasons))[:1000]
             )
         job.wait_reason = "runner_image"
         if inspection_failed or recovered:
@@ -2703,7 +2709,8 @@ class JobService:
             ):
                 if datetime.now(UTC) >= deadline:
                     raise RunnerPreparationFailed(
-                        "runner image preparation exceeded 45 minutes"
+                        "runner image preparation exceeded 45 minutes: "
+                        + shape_scrub("; ".join(reasons))[:1000]
                     ) from exc
                 job.runner_image_run_id = None
                 job.last_error = "Preparing runner image: restarting timed-out build"
@@ -2738,7 +2745,8 @@ class JobService:
         ):
             if datetime.now(UTC) >= deadline:
                 raise RunnerPreparationFailed(
-                    "runner image preparation exceeded 45 minutes"
+                    "runner image preparation exceeded 45 minutes: "
+                    + shape_scrub("; ".join(reasons))[:1000]
                 )
             job.last_error = "Preparing runner image: waiting for registry"
             await session.flush()

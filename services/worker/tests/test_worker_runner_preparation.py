@@ -214,8 +214,25 @@ async def test_probe_wait_has_a_finite_deadline(preparation):
     job.runner_image_started_at -= timedelta(minutes=46)
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: unavailable"
-    with pytest.raises(RunnerPreparationFailed, match="inspection exceeded"):
+    with pytest.raises(RunnerPreparationFailed) as failed:
         await service._prepare_runner_image(session, job)
+    assert str(failed.value) == (
+        "runner image inspection exceeded 45 minutes: "
+        "gcpbatch_probe_failed: unavailable"
+    )
+
+
+async def test_probe_deadline_scrubs_the_reason_it_reports(preparation):
+    """A credential in a probe failure never reaches the job's visible error."""
+    service, job, runner, _, session, _ = preparation
+    job.runner_image_started_at -= timedelta(minutes=46)
+    secret = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
+    runner._probe_mock.side_effect = None
+    runner._probe_mock.return_value = f"gcpbatch_probe_failed: token {secret}"
+    with pytest.raises(RunnerPreparationFailed) as failed:
+        await service._prepare_runner_image(session, job)
+    assert "inspection exceeded 45 minutes" in str(failed.value)
+    assert secret not in str(failed.value)
 
 
 @pytest.mark.parametrize(
@@ -552,7 +569,7 @@ def publication_visibility(preparation, preparation_clock, monkeypatch, request)
     digest = client.runner_image_result.return_value
 
     def set_reasons(after):
-        """Start the next scheduled look after the one-second probe cache expires."""
+        """Start the next scheduled look after clearing the shared probe verdict."""
         getattr(service, "_runner_probe_verdicts", {}).clear()
         before = "runner_image_behind_contract: old"
         runner._probe_mock.side_effect = [before, after[0] if after else None]
@@ -634,8 +651,12 @@ async def test_execution_timeout_cannot_restart_after_the_job_budget_expires(
 
     client.runner_image_result.side_effect = expired_result
     set_reasons([])
-    with pytest.raises(RunnerPreparationFailed, match="preparation exceeded"):
+    with pytest.raises(RunnerPreparationFailed) as failed:
         await service._prepare_runner_image(session, job)
+    assert str(failed.value) == (
+        "runner image preparation exceeded 45 minutes: "
+        "runner_image_behind_contract: old"
+    )
     assert job.runner_image_started_at == held_at
     assert job.runner_image_run_id == "exact"
     client.start_runner_image.assert_not_awaited()
@@ -841,7 +862,7 @@ async def test_rejected_candidate_never_changes_the_shared_runner(
 
 
 async def test_concurrent_queued_jobs_share_one_fresh_registry_probe(preparation):
-    """Queued rows share an in-flight readiness probe and a brief transient verdict."""
+    """Queued rows share an in-flight readiness probe and keep its verdict past 1 s."""
     import asyncio
     from copy import copy
 
@@ -874,7 +895,7 @@ async def test_concurrent_queued_jobs_share_one_fresh_registry_probe(preparation
     assert runner._probe_mock.await_count == 2
     await asyncio.sleep(1.05)
     assert await service._prepare_runner_image(session, copy(job)) == 10
-    assert runner._probe_mock.await_count == 3
+    assert runner._probe_mock.await_count == 2
 
 
 @pytest.mark.parametrize("reason", ["capacity", "studio_lane", "group_concurrency"])

@@ -1,0 +1,21 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-runner-probe-wait"
+  at: "2026-10-22T13:27:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the queued readiness-probe sentence against JobService._runner_image_reasons (no consumption shrink; verdicts expire 2*IMAGE_PUBLISH_LOOK_SECONDS after completion) and the two deadline raises in _prepare_runner_image; rest of note not re-read"
+  details: "Completed probes are shared for twenty seconds; the 45-minute failure names its last reasons"
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-runner-probe-wait"
+  at: "2026-10-22T13:27:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the queued image-read sentence against JobService._runner_image_reasons and _prepare_runner_image's deadline messages; rest of runbook not re-read"
+  details: "Completions shared twenty seconds; deadline failure names the last reasons"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-runner-probe-wait"
+  at: "2026-10-22T13:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test_worker_runner_preparation.py changed. Searched the note for probe, 45-minute, exceeded, pending and runner image: its probe passages describe Skill2Env's own image identity probe, not the worker's shared runner-image verdict. The note was not re-read."
+  details: "No statement here describes the queued runner-probe window"
