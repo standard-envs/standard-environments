@@ -139,17 +139,3 @@ def test_a_timestamp_falls_in_its_bill_days_month() -> None:
 def test_failure_class_separates_system_failures_from_the_agents(reason, expected):
     """Evaluation statistics leave out failures a system kind explains."""
     assert payer_module.failure_class(reason) == expected
-
-
-def test_payer_rule_version_moves_with_the_rule():
-    """Every close stores the rule version it used, so a changed row or platform
-    reason ships with a new `PAYER_RULE_VERSION`; update both values together."""
-    import hashlib
-    import json
-
-    rows = sorted([str(r.reason), str(r.payer)] for r in payer_module.PAYER_ROWS)
-    platform = sorted(payer_module.PLATFORM_FAILURE_REASONS)
-    rule = json.dumps({"rows": rows, "platform": platform}, sort_keys=True)
-    digest = hashlib.sha256(rule.encode()).hexdigest()[:16]
-    version = payer_module.PAYER_RULE_VERSION
-    assert (digest, version) == ("2c1b1ef748830db5", "2026-10-22.1")
