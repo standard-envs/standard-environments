@@ -922,6 +922,8 @@ def test_a_credential_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> Non
     class _Service:
         """An own-key listing that names the key it was read with."""
 
+        providers = MODEL_PROVIDERS
+
         async def own_key_catalog(self, provider_id, *, credential, freshness):
             """The listing for the key the caller passed."""
             return f"listing for {credential.secret_ref}"
