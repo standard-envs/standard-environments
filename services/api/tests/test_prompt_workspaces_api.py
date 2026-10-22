@@ -28,6 +28,7 @@ from prompt_workspace_helpers import (  # noqa: F401 -- shared helpers remain im
     _many_tasks,
     _picks,
     _put,
+    as_new_commit,
     committed,
 )
 from prompt_workspace_helpers import (
@@ -1107,6 +1108,7 @@ async def test_an_edit_the_listing_no_longer_shows_is_listed_for_discarding(
         assert saved.status_code == 200, saved.text
     remaining = {k: v for k, v in PLUGIN_FILES.items() if k != REFERENCE}
     repo.install(committed(repo, remaining, PROMPTS_MANIFEST))
+    await as_new_commit(session)
     picked = await _picks(
         client, benchmark_id, {"skills": [f"{SKILLS}/review-security"], "files": []}
     )

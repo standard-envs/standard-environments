@@ -1,6 +1,5 @@
 """Prompt resolution preserves retry identity and keeps network reads unlocked."""
 
-from contextlib import ExitStack
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,14 +22,12 @@ from ge_api.testing import as_user
 
 @pytest.mark.parametrize("operation", ["create", "update", "send"])
 @pytest.mark.parametrize(
-    "failure", ["no_archive", "corrupt_manifest", "oversized_manifest", "admission"]
+    "failure", ["no_archive", "corrupt_manifest", "oversized_manifest"]
 )
 async def test_prompt_discovery_failures_use_shared_conflict_response(
     client, session, bundle_storage, qa, repo, monkeypatch, operation, failure
 ):
     """Actual unavailable sources refuse QA mutations without admitting any work."""
-    from ge_api import prompt_listing_limits
-
     benchmark, _ = await _linked(client, repo)
     row = await conversation(client, benchmark)
     listing = await _listing(client, benchmark, ADMIN)
@@ -53,41 +50,31 @@ async def test_prompt_discovery_failures_use_shared_conflict_response(
         .where(TaskQaSession.benchmark_id == UUID(benchmark))
     )
     route = f"/task-qa/sessions/{row['session_id']}"
-    with ExitStack() as slots:
-        if failure == "admission":
-            for _ in range(prompt_listing_limits.MAX_LISTINGS_PER_USER):
-                slots.enter_context(prompt_listing_limits.listing_slot(ADMIN))
-        if operation == "create":
-            response = await client.post(
-                "/task-qa/sessions",
-                headers=as_user(ADMIN),
-                json={"benchmark_id": benchmark},
-            )
-        elif operation == "update":
-            response = await client.put(
-                route + "/context",
-                headers=as_user(ADMIN),
-                json={"expected_revision": row["context_revision"], "context": {}},
-            )
-        else:
-            response = await client.post(
-                route + "/messages",
-                headers=as_user(ADMIN),
-                json={
-                    "request_id": str(uuid4()),
-                    "message": "Read current prompts",
-                    "context_revision": row["context_revision"],
-                },
-            )
-    assert response.status_code == (429 if failure == "admission" else 409), (
-        response.text
-    )
-    expected = {"oversized_manifest": "manifest exceeds", "admission": "busy"}.get(
-        failure, "bundle"
-    )
+    if operation == "create":
+        response = await client.post(
+            "/task-qa/sessions",
+            headers=as_user(ADMIN),
+            json={"benchmark_id": benchmark},
+        )
+    elif operation == "update":
+        response = await client.put(
+            route + "/context",
+            headers=as_user(ADMIN),
+            json={"expected_revision": row["context_revision"], "context": {}},
+        )
+    else:
+        response = await client.post(
+            route + "/messages",
+            headers=as_user(ADMIN),
+            json={
+                "request_id": str(uuid4()),
+                "message": "Read current prompts",
+                "context_revision": row["context_revision"],
+            },
+        )
+    assert response.status_code == 409, response.text
+    expected = {"oversized_manifest": "manifest exceeds"}.get(failure, "bundle")
     assert expected in response.json()["detail"]
-    if failure == "admission":
-        assert response.headers["retry-after"] == "30"
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -108,44 +95,6 @@ async def test_prompt_discovery_failures_use_shared_conflict_response(
         )
         == 0
     )
-
-
-async def test_busy_prompt_discovery_preserves_completed_history(
-    client, session, qa, repo
-):
-    """Busy discovery retains history with an explicit error that clears on retry."""
-    from ge_api import prompt_listing_limits
-
-    benchmark, _ = await _linked(client, repo)
-    row = await conversation(client, benchmark)
-    route = f"/task-qa/sessions/{row['session_id']}"
-    response = await client.post(
-        route + "/messages",
-        headers=as_user(ADMIN),
-        json={
-            "request_id": str(uuid4()),
-            "message": "Discuss current prompts",
-            "context_revision": row["context_revision"],
-        },
-    )
-    assert response.status_code == 200, response.text
-    turn = await session.get_one(TaskQaTurn, UUID(response.json()["turn_id"]))
-    turn.status, turn.answer = "completed", "Retained answer"
-    await session.commit()
-    with ExitStack() as slots:
-        for _ in range(prompt_listing_limits.MAX_LISTINGS_PER_USER):
-            slots.enter_context(prompt_listing_limits.listing_slot(ADMIN))
-        busy = await client.get(route, headers=as_user(ADMIN))
-    assert busy.status_code == 200, busy.text
-    assert busy.json()["turns"][0]["answer"] == "Retained answer"
-    assert (
-        busy.json()["prompt_selection_error"] == "Prompt listing is busy; retry shortly"
-    )
-    retried = await client.get(route, headers=as_user(ADMIN))
-    assert retried.status_code == 200, retried.text
-    assert retried.json()["prompt_selection_error"] is None
-    assert retried.json()["turns"] == busy.json()["turns"]
-    assert retried.json()["cursor"] == busy.json()["cursor"]
 
 
 @pytest.mark.parametrize("intent", [None, "question", "refine"])

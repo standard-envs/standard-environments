@@ -11,13 +11,11 @@ from task_qa_prompt_concurrency_support import (
     saved_prompt_view as saved_prompt_view,
 )
 from task_qa_prompt_concurrency_support import session as session
-from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import ORCHESTRATOR, PLUGIN_FILES, _put
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import message, runtime
 from test_task_qa_api import qa as qa  # noqa: F401
 
-from ge_api import prompt_listing_limits
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.db.tables import PluginSettings, RepoBenchmark, RepoSource
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
@@ -28,7 +26,6 @@ from ge_api.services import task_qa_prompt_reads
 from ge_api.services.task_qa import digest
 from ge_api.settings import get_api_settings
 from ge_api.task_qa_schemas import QaPropose, QaToolCall
-from ge_api.testing import as_user
 
 
 @pytest.fixture
@@ -87,7 +84,6 @@ async def test_runtime_prompt_github_reads_have_no_transaction(
         def observed(request):
             """Inspect the real request session at every GitHub transport call."""
             transactions.append((request.url.path, db.in_transaction()))
-            assert prompt_listing_limits._listings_in_flight.get("dev-admin") == 1
             return original(request)
 
         monkeypatch.setattr(transport, "handler", observed)
@@ -355,87 +351,6 @@ async def test_runtime_source_revalidation_returns_workspace_conflict(
         if not pending.done():
             pending.cancel()
         await asyncio.gather(pending, return_exceptions=True)
-
-
-@pytest.mark.parametrize("collection", [False, True])
-@pytest.mark.parametrize("scope", ["user", "process"])
-@pytest.mark.parametrize(
-    "operation", ["prompts", "read_prompt", "prepare_proposal", "approve"]
-)
-async def test_local_prompt_operations_ignore_repository_listing_admission(
-    client, session, qa, monkeypatch, collection, scope, operation
-):
-    """Repository listing saturation cannot disable local task tools or approvals."""
-    from test_task_qa_prompt_sources import read_selected
-
-    row, context = qa
-    if collection:
-        from test_custom_benchmarks_api import _create
-
-        from ge_api.db.tables import CustomBenchmarkTask, Task
-
-        benchmark = await _create(client, user=ADMIN)
-        benchmark_id = UUID(benchmark["benchmark_id"])
-        task = await session.get_one(Task, UUID(context["task_ids"][0]))
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark_id,
-                ordinal=0,
-                task_id=task.task_id,
-                task_digest=task.digest,
-            )
-        )
-        stored = await session.get_one(TaskQaSession, UUID(row["session_id"]))
-        stored.benchmark_id = benchmark_id
-        await session.commit()
-    path = context["editable_paths"][0]
-    turn, route, headers, value = await read_selected(client, session, row, path)
-    proposal = {
-        "turn_id": turn["turn_id"],
-        "name": "prepare_proposal",
-        "arguments": {
-            "request_id": str(uuid4()),
-            "rationale": "Clarify local output",
-            "changes": [
-                {
-                    "path": path,
-                    "base_digest": value["digest"],
-                    "content": "Return a checked JSON result.\n",
-                }
-            ],
-        },
-    }
-    if operation == "approve":
-        candidate = await client.post(route + "/tools", headers=headers, json=proposal)
-        assert candidate.status_code == 200, candidate.text
-    held = (
-        {ADMIN: prompt_listing_limits.MAX_LISTINGS_PER_USER}
-        if scope == "user"
-        else {
-            "other-a": prompt_listing_limits.MAX_LISTINGS_PER_USER,
-            "other-b": prompt_listing_limits.MAX_LISTINGS_PER_USER,
-        }
-    )
-    monkeypatch.setattr(prompt_listing_limits, "_listings_in_flight", held)
-    if operation == "approve":
-        response = await client.post(
-            f"/task-qa/sessions/{row['session_id']}/proposals/{candidate.json()['proposal_id']}/approve",
-            headers=as_user(ADMIN),
-        )
-    else:
-        body = (
-            proposal
-            if operation == "prepare_proposal"
-            else {
-                "turn_id": turn["turn_id"],
-                "name": operation,
-                "arguments": {"path": path} if operation == "read_prompt" else {},
-            }
-        )
-        response = await client.post(route + "/tools", headers=headers, json=body)
-    assert response.status_code == 200, response.text
-    if operation == "approve":
-        assert response.json()["status"] == "approved"
 
 
 @pytest.mark.parametrize("name", ["prompts", "read_prompt"])

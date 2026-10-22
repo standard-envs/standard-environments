@@ -373,7 +373,9 @@ __all__ = [
     "PromptWorkspaceFile",
     "PromptWorkspaceView",
     "RepoBenchmark",
+    "RepoBlobObject",
     "RepoImport",
+    "RepoImportTree",
     "RepoImportTask",
     "RepoSource",
     "Skill2EnvGeneration",
@@ -417,8 +419,10 @@ from ge_api.db.tables.prompt_workspaces import (
 from ge_api.db.tables.repo_sources import (
     GithubInstallationGrant,
     RepoBenchmark,
+    RepoBlobObject,
     RepoImport,
     RepoImportTask,
+    RepoImportTree,
     RepoSource,
 )
 from ge_api.db.tables.score_projection import (

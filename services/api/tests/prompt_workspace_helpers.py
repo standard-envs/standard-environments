@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import COMMIT, REPO, FakeRepo, _import, _source, task_folder
 from test_repo_imports_api import repo as repo
@@ -143,3 +144,21 @@ async def _picks(client, benchmark_id: str, body: dict | None, user: str = OWNER
     if body is None:
         return await client.delete(url, headers=as_user(user))
     return await client.put(url, json=body, headers=as_user(user))
+
+
+async def as_new_commit(session) -> None:
+    """Drop the import's kept tree after `repo.install` rewrites files at `COMMIT`; in
+    production a changed tree is a new commit, so a new import with no kept tree."""
+    from ge_api.db.tables import RepoImportTree
+
+    await session.execute(sa.delete(RepoImportTree))
+    await session.commit()
+
+
+async def forget_kept_blobs(session) -> None:
+    """Drop every kept repository blob copy, so the next read fetches and verifies
+    from GitHub as a blob read for the first time does."""
+    from ge_api.db.tables import RepoBlobObject
+
+    await session.execute(sa.delete(RepoBlobObject))
+    await session.commit()

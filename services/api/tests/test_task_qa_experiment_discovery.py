@@ -74,7 +74,7 @@ async def test_experiment_remote_reads_release_locks_and_revalidate(
     monkeypatch.setattr(workspace, "build_overlays", build)
     async with factory() as db:
 
-        async def source_lock(session, benchmark_id):
+        async def source_lock(session, benchmark_id, *, shared=False):
             """Final admission must not retain the overlay's workspace cache lock."""
             if session is db and overlay_completed:
                 async with factory() as observer:
@@ -83,7 +83,7 @@ async def test_experiment_remote_reads_release_locks_and_revalidate(
                         .where(PromptWorkspace.benchmark_id == benchmark_id)
                         .with_for_update(nowait=True)
                     )
-            await original_lock(session, benchmark_id)
+            await original_lock(session, benchmark_id, shared=shared)
 
         monkeypatch.setattr(workspace, "lock_source", source_lock)
 
@@ -407,7 +407,7 @@ async def test_experiment_rejects_task_draft_changed_during_overlay_build(
     github = api_app.state.github_app
     services = api_app.state.services
     async with factory() as setup:
-        listing = await workspace.list_prompts(
+        listing, _ = await workspace.discover_prompts(
             setup, bundle_storage, principal, benchmark, github
         )
         task = listing.tasks[0]

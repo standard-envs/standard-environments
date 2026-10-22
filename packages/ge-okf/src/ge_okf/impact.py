@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -493,6 +494,14 @@ def check_impact(
         )
         removed_covering = tuple(sorted(set(base_covering) - set(covering)))
         added_covering = tuple(sorted(set(covering) - set(base_covering)))
+        # A deleted file (lexists: a dangling symlink still exists) leaves `covers:`
+        # with its notes, which must change with it; it then needs no mapping.
+        if (
+            removed_covering
+            and not os.path.lexists(workspace / source_path)
+            and set(base_covering) <= set(changed_concepts)
+        ):
+            continue
         coverage_rehomed = bool(
             removed_covering
             and added_covering

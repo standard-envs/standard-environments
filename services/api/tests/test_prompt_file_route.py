@@ -1,8 +1,6 @@
-"""Prompt file declaration and recovery work share listing admission."""
+"""Prompt file routes roll back canceled writes and commit before streaming."""
 
 import asyncio
-import threading
-from contextlib import ExitStack
 
 import pytest
 import sqlalchemy as sa
@@ -12,10 +10,9 @@ from test_prompt_lock_order import session as session
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_repo_sources_api import OWNER
 
-from ge_api import prompt_listing_limits as limits
 from ge_api.db.tables import DraftRevision, TaskDraft
 from ge_api.deps import get_session
-from ge_api.services import prompt_instruction_recovery, prompt_task_listing
+from ge_api.services import prompt_instruction_recovery
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.testing import as_user
 
@@ -45,119 +42,6 @@ async def file_request(
         return await client.delete(_files(benchmark, path), headers=as_user(OWNER))
 
     return request
-
-
-@pytest.mark.parametrize("operation", ["read", "save", "discard"])
-@pytest.mark.parametrize("capacity", ["owner", "process"])
-async def test_file_declaration_refuses_busy_listing_registry_before_storage(
-    file_request,
-    bundle_storage,
-    monkeypatch,
-    operation,
-    capacity,
-):
-    """Existing listing saturation rejects file work before manifest I/O."""
-    reads = []
-    original = bundle_storage.get_prefix
-
-    async def observe(*args):
-        """Record real bounded reads without changing transport behavior."""
-        reads.append(args)
-        return await original(*args)
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", observe)
-    with ExitStack() as held:
-        for index in range(
-            limits.MAX_LISTINGS_PER_USER
-            if capacity == "owner"
-            else limits.MAX_LISTINGS_PER_PROCESS
-        ):
-            held.enter_context(
-                limits.listing_slot(OWNER if capacity == "owner" else f"other-{index}")
-            )
-        response = await file_request(operation)
-        assert response.status_code == 429, response.text
-        assert response.headers["Retry-After"] == "30"
-        assert reads == []
-    assert not limits._listings_in_flight
-
-
-@pytest.mark.parametrize("operation", ["read", "save", "discard"])
-@pytest.mark.parametrize("outcome", ["failure", "cancel"])
-async def test_file_declaration_releases_admission_on_failure_or_cancel(
-    file_request,
-    monkeypatch,
-    operation,
-    outcome,
-):
-    """Declaration work owns a slot through failure and cancellation cleanup."""
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    observed = []
-
-    async def blocked(*args, **kwargs):
-        """Observe admission inside the actual declaration stage."""
-        observed.append(limits._listings_in_flight.get(OWNER, 0))
-        entered.set()
-        if outcome == "failure":
-            raise workspace.WorkspaceInvalid("Declaration refused")
-        await release.wait()
-
-    monkeypatch.setattr(workspace, "instruction_location", blocked)
-    request = asyncio.create_task(file_request(operation))
-    try:
-        await asyncio.wait_for(entered.wait(), 10)
-        if outcome == "failure":
-            response = await request
-            assert response.status_code == 422, response.text
-        else:
-            request.cancel()
-            await asyncio.sleep(0)
-            assert not request.done()
-            assert limits._listings_in_flight.get(OWNER) == 1
-            release.set()
-            with pytest.raises(asyncio.CancelledError):
-                await request
-        assert observed == [1]
-        assert not limits._listings_in_flight
-    finally:
-        release.set()
-        if not request.done():
-            request.cancel()
-            await asyncio.gather(request, return_exceptions=True)
-
-
-async def test_cancelled_file_read_retains_admission_until_declaration_worker_finishes(
-    file_request,
-    monkeypatch,
-):
-    """A canceled real declaration worker cannot release capacity while running."""
-    entered, release = threading.Event(), threading.Event()
-    original = prompt_task_listing.declared_instruction_paths
-
-    def blocked(*args, **kwargs):
-        """Block the real off-loop declaration worker, then preserve its result."""
-        entered.set()
-        assert release.wait(10)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(prompt_task_listing, "declared_instruction_paths", blocked)
-    request = asyncio.create_task(file_request("read"))
-    try:
-        assert await asyncio.to_thread(entered.wait, 10)
-        request.cancel()
-        await asyncio.sleep(0)
-        assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await request
-        assert not limits._listings_in_flight
-    finally:
-        release.set()
-        if not request.done():
-            request.cancel()
-            await asyncio.gather(request, return_exceptions=True)
 
 
 @pytest.mark.parametrize("operation", ["save", "discard"])
@@ -190,9 +74,6 @@ async def test_cancelled_file_write_rolls_back_completed_child_mutation(
     try:
         await asyncio.wait_for(entered.wait(), 10)
         request.cancel()
-        await asyncio.sleep(0)
-        assert not request.done()
-        assert limits._listings_in_flight.get(OWNER) == 1
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await request
@@ -206,7 +87,6 @@ async def test_cancelled_file_write_rolls_back_completed_child_mutation(
                 set(await check.scalars(sa.select(DraftRevision.revision_id)))
                 == revisions
             )
-        assert not limits._listings_in_flight
     finally:
         release.set()
         if not request.done():
@@ -219,7 +99,8 @@ async def test_cancelled_file_write_rolls_back_completed_child_mutation(
 async def test_file_route_commits_and_releases_preparation_before_streaming(
     client, session, users, repo, bundle_storage, api_app, monkeypatch, edited, ending
 ):
-    """The existing preparation quota ends before committed and CAS streams begin."""
+    """The route commits before the CAS stream begins; a first committed read copies
+    the GitHub blob into CAS and closes that response during preparation."""
     from uuid import UUID
 
     from prompt_workspace_helpers import ORCHESTRATOR, PLUGIN_FILES
@@ -262,8 +143,8 @@ async def test_file_route_commits_and_releases_preparation_before_streaming(
     )
     assert response.status_code == 200
     assert not session.in_transaction()
-    assert limits._listings_in_flight == {}
-    assert readers == [] and responses == []
+    assert readers == []
+    assert [r.is_closed for r in responses] == ([] if edited else [True])
     chunks = response.body_iterator
     try:
         if ending == "complete":
@@ -273,8 +154,5 @@ async def test_file_route_commits_and_releases_preparation_before_streaming(
         assert data == expected
     finally:
         await chunks.aclose()
-    assert limits._listings_in_flight == {}
-    if edited:
-        assert len(readers) == 1 and readers[0].closed
-    else:
-        assert len(responses) == 1 and responses[0].is_closed
+    assert len(readers) == 1 and readers[0].closed
+    assert len(responses) == (0 if edited else 1)

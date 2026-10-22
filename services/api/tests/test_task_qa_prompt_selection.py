@@ -46,7 +46,12 @@ async def test_initial_prompt_selection_uses_only_enabled_skill_root_entrypoints
     client, session, qa, repo, changed_upstream
 ):
     """Nested support SKILL.md files stay unchecked in default proposal permissions."""
-    from prompt_workspace_helpers import PLUGIN_FILES, PROMPTS_MANIFEST, committed
+    from prompt_workspace_helpers import (
+        PLUGIN_FILES,
+        PROMPTS_MANIFEST,
+        as_new_commit,
+        committed,
+    )
 
     nested = ORCHESTRATOR.removesuffix("SKILL.md") + "references/example/SKILL.md"
     manifest = PROMPTS_MANIFEST.replace(
@@ -60,6 +65,7 @@ async def test_initial_prompt_selection_uses_only_enabled_skill_root_entrypoints
         assert saved.status_code == 200, saved.text
         files = files | {ORCHESTRATOR: b"# New imported entrypoint\n"}
         repo.install(committed(repo, files, manifest))
+        await as_new_commit(session)
     listing = await _listing(client, benchmark, ADMIN)
     assert listing.status_code == 200, listing.text
     body = listing.json()

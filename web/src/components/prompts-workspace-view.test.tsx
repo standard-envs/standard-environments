@@ -8,7 +8,7 @@ import { fetchPromptListing, type PromptListing } from "@/data/prompt-workspaces
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 
 import { PromptsWorkspace } from "./prompts-workspace";
-import { openPromptEditor, createPromptWorkspaceTestFixture, OTHER_TASK, SKILL, twoTasks } from "./prompts-workspace.test-support";
+import { createPromptWorkspaceTestFixture, OTHER_TASK, SKILL, twoTasks } from "./prompts-workspace.test-support";
 
 const fixture = createPromptWorkspaceTestFixture();
 const { calls, views } = fixture.state;
@@ -89,7 +89,7 @@ it.each([
       <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
     </QueryClientProvider>,
   );
-  const editor = await openPromptEditor(SKILL);
+  const editor = await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
   await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
   await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
   await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([TASK]));
@@ -124,7 +124,7 @@ it.each([false, true])("keeps local ticks during a refetch and reconciles the ne
       <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
     </QueryClientProvider>,
   );
-  await openPromptEditor(SKILL);
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
   await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
   let arrive!: (response: Response) => void;
   stubListing(() => new Promise<Response>((resolve) => { arrive = resolve; }));
@@ -167,7 +167,7 @@ it("saves an earlier acknowledged choice again after adopting another tab's view
       <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
     </QueryClientProvider>,
   );
-  await openPromptEditor(SKILL);
+  await screen.findByRole("textbox", { name: `Edit ${SKILL}` });
   await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
   await waitFor(() => expect(views.get(BENCHMARK)).toEqual({
     open_paths: [SKILL], selected_task_ids: [TASK], saved: true,

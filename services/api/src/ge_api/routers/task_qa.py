@@ -26,7 +26,6 @@ from ge_api.deps import (
     UploadSlot,
 )
 from ge_api.plugin_inputs import run_reads
-from ge_api.prompt_listing_limits import LISTING_ADMISSION_RESPONSES
 from ge_api.refinement_schemas import (
     RefinementCreate,
     RefinementDecision,
@@ -165,9 +164,7 @@ async def runtime_event(
     return {"accepted": True}
 
 
-@router.post(
-    "/runtime/{session_id}/{generation}/tools", responses=LISTING_ADMISSION_RESPONSES
-)
+@router.post("/runtime/{session_id}/{generation}/tools")
 async def runtime_tool(
     session_id: UUID,
     generation: int,
@@ -489,9 +486,7 @@ async def read_cited_source(
 
 # Refinement routes share conversation authorization; orchestration lives in services.
 # CLAUDE.md's size guideline concerns PRs; splitting adds no contract boundary.
-@router.get(
-    "/sessions/{session_id}/refinement-targets", responses=LISTING_ADMISSION_RESPONSES
-)
+@router.get("/sessions/{session_id}/refinement-targets")
 async def refinement_targets(
     session_id: UUID,
     principal: CurrentUser,
@@ -655,9 +650,7 @@ async def refresh_refinements(
     return records
 
 
-@router.post(
-    "/sessions/{session_id}/refinements", responses=LISTING_ADMISSION_RESPONSES
-)
+@router.post("/sessions/{session_id}/refinements")
 async def prepare_refinement(
     session_id: UUID,
     body: RefinementCreate,
@@ -758,7 +751,6 @@ async def refinement_experiment(
 
 @router.post(
     "/sessions/{session_id}/refinements/{refinement_id}/decision",
-    responses=LISTING_ADMISSION_RESPONSES,
 )
 async def refinement_decision(
     session_id: UUID,

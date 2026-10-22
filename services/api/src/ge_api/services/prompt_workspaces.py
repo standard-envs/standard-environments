@@ -9,7 +9,6 @@ import zlib
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
-    Awaitable,
     Callable,
     Mapping,
     Sequence,
@@ -17,8 +16,7 @@ from collections.abc import (
 from contextlib import aclosing, nullcontext, suppress
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from functools import partial, wraps
-from typing import Concatenate
+from functools import partial
 from uuid import UUID
 
 import httpx
@@ -27,8 +25,6 @@ from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import prompt_listing_limits as listing_limits
-from ge_api.async_tasks import gather_without_cancelling
 from ge_api.db.tables import (
     DraftRevision,
     PromptWorkspace,
@@ -74,6 +70,7 @@ from ge_api.services.prompt_discovery import (
     WorkspaceNotFound,
     WorkspaceRefused,
     fetch_repo_read,
+    keep_import_tree,
     load_base,
     lock_source,
     lock_source_import,
@@ -104,6 +101,8 @@ from ge_api.services.prompt_task_listing import (
     workspace_drafts,
 )
 from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_task_draft
+from ge_api.services.repo_blobs import blob_sha as _blob_sha
+from ge_api.services.repo_blobs import committed_blob, kept_blobs
 from ge_api.services.repo_imports import name_import
 from ge_api.services.skill_overlays import store_skill_overlay
 from ge_api.services.task_tree import (
@@ -145,7 +144,6 @@ __all__ = [
     "build_overlays",
     "discard_prompt_file",
     "edit_instructions",
-    "list_prompts",
     "read_prompt_file",
     "save_prompt_file",
     "save_prompt_files",
@@ -178,10 +176,9 @@ async def open_repo(
     principal: Principal,
     *,
     prepared: RepoRead | None = None,
-    admitted: bool = False,
 ) -> RepoPrompts:
     """Bind authorized remote data to revalidated rows in the caller transaction."""
-    read = prepared or await read_repo(base, github, principal, admitted=admitted)
+    read = prepared or await read_repo(session, base, github, principal)
     revalidate_repo_read(base, read)
     if (base.source.full_name, base.source.default_branch) != (
         read.full_name,
@@ -202,6 +199,7 @@ async def open_repo(
             "this import's eval set cannot be told from its folders; import again"
         )
     report = named[0]
+    await keep_import_tree(session, read, path)
     if report.status == "invalid":
         raise WorkspaceRefused(
             f"ge.toml at {base.imported.commit_sha[:7]}: {report.reason}"
@@ -487,20 +485,6 @@ def _unlisted_read(
     )
 
 
-async def list_prompts(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    benchmark_id: UUID,
-    github: GithubApp,
-    *,
-    admitted: bool = False,
-) -> PromptListingRead:
-    """List repository prompts under one complete discovery admission."""
-    with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
-        return await _list_prompts(session, storage, principal, benchmark_id, github)
-
-
 async def list_prepared_prompts(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -510,7 +494,7 @@ async def list_prepared_prompts(
     *,
     prepared: RepoRead,
 ) -> PromptListingRead:
-    """Project detached reads while the router retains its discovery admission."""
+    """Project a repository read the router fetched outside its transaction."""
     return await _list_prompts(
         session, storage, principal, benchmark_id, github, prepared=prepared
     )
@@ -524,16 +508,14 @@ async def discover_prompts(
     github: GithubApp,
     *,
     prepared: RepoRead | None = None,
-    admitted: bool = False,
 ) -> tuple[PromptListingRead, PromptSourceIdentity]:
     """Return complete listings with the source identity held by their locks."""
-    with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
-        listing = await _list_prompts(
-            session, storage, principal, benchmark_id, github, prepared=prepared
-        )
-        identity = await read_prompt_source_identity(session, benchmark_id)
-        assert identity is not None
-        return listing, identity
+    listing = await _list_prompts(
+        session, storage, principal, benchmark_id, github, prepared=prepared
+    )
+    identity = await read_prompt_source_identity(session, benchmark_id)
+    assert identity is not None
+    return listing, identity
 
 
 async def _list_prompts(
@@ -545,13 +527,13 @@ async def _list_prompts(
     *,
     prepared: RepoRead | None = None,
 ) -> PromptListingRead:
-    """Collect a complete prompt selection under the caller's listing admission."""
+    """Collect a complete prompt selection from one repository read."""
     if prepared is None:
         prepared = await read_repo(
+            session,
             await load_base(session, principal, benchmark_id),
             github,
             principal,
-            admitted=True,
         )
     await lock_source(session, benchmark_id)
     await lock_source_import(session, benchmark_id)
@@ -688,10 +670,11 @@ async def _locked_base(
     *,
     writable: bool = True,
 ) -> WorkspaceBase:
-    """Authorize, then pin source and import before workspace or task mutation."""
+    """Authorize, then pin source and import before workspace or task mutation; a
+    read (not *writable*) shares the pins with other reads."""
     await load_base(session, principal, benchmark_id, writable=writable)
-    await lock_source(session, benchmark_id)
-    await lock_source_import(session, benchmark_id)
+    await lock_source(session, benchmark_id, shared=not writable)
+    await lock_source_import(session, benchmark_id, shared=not writable)
     return await load_base(
         session, principal, benchmark_id, writable=writable, refresh=True
     )
@@ -783,59 +766,12 @@ async def save_view(
     return PromptViewRead(**view.model_dump(), saved=True)
 
 
-def _blob_sha(data: bytes) -> str:
-    """Git's object id for a blob holding *data*."""
-    header = b"blob %d\0" % len(data)
-    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
-
-
 def _check_file_size(data: bytes) -> None:
     """Refuse oversized prompt bytes before any storage or database write."""
     if len(data) > MAX_FILE_BYTES:
         raise WorkspaceInvalid(f"a prompt file is at most {MAX_FILE_BYTES} bytes")
 
 
-async def _prepare_prompt_file[T](
-    principal: Principal,
-    prepare: Callable[[], Awaitable[T]],
-    *,
-    admitted: bool = False,
-) -> T:
-    """Drain owned file preparation under a new or reused admission."""
-    # admitted=True reuses a listing slot held by the trusted internal caller.
-    # HTTP inputs cannot set this flag; ordinary file requests acquire here.
-    # Repository comparison preparation holds one outer slot through reused calls.
-    with nullcontext() if admitted else listing_limits.listing_slot(principal.user_id):
-        (result,) = await gather_without_cancelling([prepare()])
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-
-def _admitted_prompt_file[T, **P](
-    operation: Callable[
-        Concatenate[AsyncSession, ObjectStorage, Principal, P], Awaitable[T]
-    ],
-) -> Callable[Concatenate[AsyncSession, ObjectStorage, Principal, P], Awaitable[T]]:
-    """Bound file preparation and drain owned work before releasing admission."""
-
-    @wraps(operation)
-    async def admitted(
-        session: AsyncSession,
-        storage: ObjectStorage,
-        principal: Principal,
-        *args: P.args,
-        **kwargs: P.kwargs,
-    ) -> T:
-        """Propagate cancellation after preparation drains; callers own commits."""
-        return await _prepare_prompt_file(
-            principal, partial(operation, session, storage, principal, *args, **kwargs)
-        )
-
-    return admitted
-
-
-@_admitted_prompt_file
 async def save_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -892,7 +828,7 @@ async def save_prompt_file(
             if saved_draft_id
             else None,
         )
-    repo = prepared or await open_repo(session, base, github, principal, admitted=True)
+    repo = prepared or await open_repo(session, base, github, principal)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
@@ -987,7 +923,6 @@ async def _forget_file(
             workspace.content_revision += 1
 
 
-@_admitted_prompt_file
 async def discard_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -1035,41 +970,7 @@ async def _once(data: bytes) -> AsyncGenerator[bytes]:
     yield data
 
 
-# Admission covers declaration/recovery preparation, not outbound stream lifetime.
-# The route commits before StreamingResponse consumes the returned transport.
 async def read_prompt_file(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    github: GithubApp,
-    benchmark_id: UUID,
-    path: str,
-    *,
-    recovery: PromptRecoveryPrecondition | None = None,
-    prepared: RepoPrompts | None = None,
-    committed_blobs: Mapping[str, StoredObject] | None = None,
-    admitted: bool = False,
-) -> AsyncGenerator[bytes]:
-    """Prepare an authorized prompt iterator, draining owned work on cancellation."""
-    return await _prepare_prompt_file(
-        principal,
-        partial(
-            _read_prompt_file,
-            session,
-            storage,
-            principal,
-            github,
-            benchmark_id,
-            path,
-            recovery=recovery,
-            prepared=prepared,
-            committed_blobs=committed_blobs,
-        ),
-        admitted=admitted,
-    )
-
-
-async def _read_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -1104,22 +1005,46 @@ async def _read_prompt_file(
             missing_as_empty=True,
         )
         return _once(text.encode())
-    repo = prepared or await open_repo(session, base, github, principal, admitted=True)
+    repo = prepared or await open_repo(session, base, github, principal)
     entry = repo.files().get(path)
     if entry is None:
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
+
+    async def committed_bytes() -> AsyncGenerator[bytes]:
+        """The committed file, copied into CAS on its first read."""
+        return await committed_blob(
+            session,
+            storage,
+            github,
+            repo.token,
+            base.source.full_name,
+            base.source.source_id,
+            entry,
+        )
+
+    # A first read of an unedited file copies its blob before the workspace row lock,
+    # so it holds up no other read of this benchmark.
+    edited = await session.scalar(
+        sa.select(PromptWorkspaceFile.path)
+        .join(PromptWorkspace)
+        .where(
+            PromptWorkspace.benchmark_id == base.benchmark.benchmark_id,
+            PromptWorkspaceFile.path == path,
+        )
+    )
+    early = None if committed_blobs is not None or edited else await committed_bytes()
     workspace = await synchronize_workspace(session, storage, principal, base)
     edit = (await _edited_files(session, workspace)).get(path)
     if edit is not None:
+        if early is not None:
+            await early.aclose()
         return stored_chunks(storage, edit.digest, edit.size_bytes)
-    if committed_blobs is not None:
-        if entry.sha not in committed_blobs:
-            raise WorkspaceRefused(
-                "Prepared prompt base is unavailable; retry the request"
-            )
-        stored = committed_blobs[entry.sha]
-        return stored_chunks(storage, stored.digest, stored.size_bytes)
-    return github.blob(repo.token, base.source.full_name, entry.sha)
+    if committed_blobs is None:
+        return early if early is not None else await committed_bytes()
+    if entry.sha not in committed_blobs:
+        raise WorkspaceRefused("Prepared prompt base is unavailable; retry the request")
+    stored = committed_blobs[entry.sha]
+    return stored_chunks(storage, stored.digest, stored.size_bytes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1196,17 +1121,21 @@ def _skill_members(
     full_name: str,
     folders: Mapping[str, list[TreeEntry]],
     edits: Mapping[str, PromptWorkspaceFile],
+    kept: Mapping[str, StoredObject],
 ) -> list[ArchiveMember]:
-    """Every file of the skill folders, an edited one read from the content store and
-    the rest from GitHub, laid out as the overlay's top-level skill folders."""
+    """Every skill file as the overlay's top-level folders: edits and kept blobs from
+    the content store, the rest from GitHub."""
     members: list[ArchiveMember] = []
     paths = {source: path for path, source in skill_source_paths(folders).items()}
     for files in folders.values():
         for entry in files:
             edit = edits.get(entry.path)
+            copy = kept.get(entry.sha)
             source = (
                 partial(stored_chunks, storage, edit.digest, edit.size_bytes)
                 if edit
+                else partial(stored_chunks, storage, copy.digest, copy.size_bytes)
+                if copy
                 else partial(github.blob, repo.token, full_name, entry.sha)
             )
             members.append(
@@ -1262,7 +1191,6 @@ async def build_overlays(
     key_prefix: str,
     preserve_transaction: bool = False,
     prepared: RepoRead | None = None,
-    admitted: bool = False,
 ) -> PromptOverlaysRead:
     """The committed and edited skill overlays; the edited one is the committed one
     when no skill file is edited, and a repository with no skills has neither."""
@@ -1277,9 +1205,7 @@ async def build_overlays(
         workspace = await synchronize_workspace(
             session, storage, principal, base, create=True
         )
-    repo = await open_repo(
-        session, base, github, principal, prepared=prepared, admitted=admitted
-    )
+    repo = await open_repo(session, base, github, principal, prepared=prepared)
     folders = skill_files(repo.tree, repo.prompts.skills)
     if not folders:
         return PromptOverlaysRead()
@@ -1297,11 +1223,16 @@ async def build_overlays(
     }
     owner_id, name = base.benchmark.owner_id, base.benchmark.name
     full_name, commit = base.source.full_name, base.imported.commit_sha
+    kept = await kept_blobs(
+        session,
+        base.source.source_id,
+        [entry.sha for files in folders.values() for entry in files],
+    )
     workspace_id, committed_id = workspace.workspace_id, None
     if workspace.committed_commit == commit:
         committed_id = workspace.committed_overlay_id
     if committed_id is None:
-        members = _skill_members(github, repo, storage, full_name, folders, {})
+        members = _skill_members(github, repo, storage, full_name, folders, {}, kept)
         row = await _build_overlay(
             session,
             storage,
@@ -1312,15 +1243,15 @@ async def build_overlays(
             preserve_transaction=preserve_transaction,
         )
         committed_id = row.overlay_id
-        workspace = await session.get_one(PromptWorkspace, workspace_id)
-        workspace.committed_overlay_id, workspace.committed_commit = (
+        refreshed = await session.get_one(PromptWorkspace, workspace_id)
+        refreshed.committed_overlay_id, refreshed.committed_commit = (
             committed_id,
             commit,
         )
         await session.flush()
     edited_id = committed_id
     if edits:
-        members = _skill_members(github, repo, storage, full_name, folders, edits)
+        members = _skill_members(github, repo, storage, full_name, folders, edits, kept)
         row = await _build_overlay(
             session,
             storage,
@@ -1604,11 +1535,6 @@ def _mirror_targets(
     return targets
 
 
-def _blob_id(data: bytes) -> str:
-    """Git's object id for a blob of *data*, as GitHub's trees list it."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-
-
 async def _stored_blob_id(storage: ObjectStorage, digest: str, size: int) -> str:
     """Git's blob id of a stored object, hashed as it streams."""
     git = hashlib.sha1(b"blob %d\0" % size)
@@ -1673,7 +1599,7 @@ async def push_pull_request(
                 )
     paths = sorted(edits) + list(texts)
     content: dict[str, str | None] = {
-        path: _blob_id(data) if data is not None else None
+        path: _blob_sha(data) if data is not None else None
         for path, data in texts.items()
     }
     for path, edit in edits.items():

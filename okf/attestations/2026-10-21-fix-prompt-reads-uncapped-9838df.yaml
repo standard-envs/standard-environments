@@ -1,0 +1,133 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the editor-loading paragraph, the request-limit and read-path paragraphs and the PUT picks/listing paragraphs against routers/prompt_workspaces.py, services/prompt_workspaces.py (read_prompt_file, _skill_members, open_repo), services/prompt_discovery.py, services/repo_blobs.py, prompts-workspace-editor.tsx and prompt-workspaces-hooks.ts; task_tree manifest batching paragraph read and left as is; rest of note not re-read"
+  details: "Removed the listing/file admission (429) text and the collapsed-card read queue; added the kept tree/manifest and CAS blob copies and always-open editors"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the prompt-read, repository discovery and comparison-preparation paragraphs against task_qa_prompt_reads.py, task_qa_prompt_discovery.py, task_qa_comparisons.py and routers/task_qa*.py; rest of note not re-read"
+  details: "Removed listing-slot and 429 text; Task QA committed bytes now come from repo_blobs CAS copies"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sources, Tokens and the manifest and access paragraphs against db/tables/repo_sources.py, the 20261021 migration and services/prompt_discovery.py (stored_tree, keep_import_tree, _fetch_repo_read); harness import paragraph not re-read"
+  details: "Added the kept prompt_tree/prompt_manifest columns and repo_blob_objects"
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:32:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the preparation paragraphs (lines 20-45) against task_qa_comparisons.py after its admitted=/listing_slot removal; they name no request limit and stay accurate; rest of note not re-read"
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:39:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the impact paragraph against impact.check_impact (the removed_covering branch and the new deleted-source case); test_deleted_source_may_leave_covers_with_its_note_edit red then green and test_deleted_governed_source_still_requires_concept_change and test_removing_coverage_does_not_disable_enforcement still pass; rest of note not re-read"
+  details: "A deleted source may drop its covers entry when every note that covered it changes in the same diff"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:57:09Z"
+  kind: reread
+  status: pass
+  method: "Round 2: re-read the read-path and lock paragraphs against _locked_base (shared when not writable), prompt_discovery.lock_source/lock_source_import (shared forms), load_base (kept tree row) and repo_blobs (blob_sha, 404 refusal); test_a_read_paused_on_github_does_not_hold_up_another_read red then green; rest of note not re-read"
+  details: "Kept tree moved to repo_import_trees; file reads take shared source locks"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:57:10Z"
+  kind: reread
+  status: pass
+  method: "Round 2: re-read the kept-tree paragraph against db/tables/repo_sources.py RepoImportTree and the 20261021 migration; rest not re-read"
+  details: "Tree and manifest kept in repo_import_trees, not on repo_imports"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T19:57:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the runtime schema constant sentence against db/schema_revision.py (ALEMBIC_HEAD e7a1c93b5d20) and alembic heads; rest of note not re-read"
+  details: "Head moves to the repo-prompt-cache revision"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed (17 prompt-read 429 responses removed) or test_migrations.py changed (repo_import_trees JSONB exception). Searched each for 429, 'listing is busy', prompt admission and repo_import; every 429 match concerns uploads, run concurrency, Skill2Env or API-key rates, none the prompt routes. Notes otherwise not read."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:24:24Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round: re-read the kept-tree and blob-copy paragraph against prompt_discovery (load_base without RepoImportTree; _repo_read_input loads it for prepare_repo_read/read_repo; keep_import_tree skips reads served from the kept row) and repo_blobs.committed_blob (BlobTooLarge refused, 413 via workspace_error and task_qa_proposals._prompt_content); test_loading_a_base_leaves_the_kept_tree_unread and test_a_blob_larger_than_the_prompt_cap_is_refused_and_not_kept red then green; rest of note not re-read"
+  details: "Kept tree loads only for repository reads; oversized GitHub bytes refused with 413"
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T20:58:13Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 3: re-read the deleted-source sentence against impact.check_impact (the deleted-with-notes branch now continues past the missing and unmapped checks, and tests deletion with os.path.lexists); test_deleted_required_source_may_leave_covers_with_its_note_edit and test_retargeted_dangling_symlink_keeps_its_coverage red then green, 54 impact tests pass; rest of note not re-read"
+  details: "Deleted source with its notes changed is not required-unmapped; a dangling symlink is not a deletion"
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:12:58Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 4: re-read the deleted-source sentence against impact.check_impact (the exemption now requires every merge-base covering note to change); test_deleted_source_still_needs_every_covering_note_changed red then green, 55 impact tests pass; rest of note not re-read"
+  details: "A note still covering a deleted source must change too"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:12:58Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 4: re-read the kept-tree and blob-copy sentences against prompt_discovery.keep_import_tree (keyed on the read and a manifest path, used by open_repo and task_qa_prompt_reads.prepare_prompt_inputs after its rollback) and repo_blobs.committed_blob; test_task_qa_keeps_the_import_tree_it_reads red then green; rest of note not re-read"
+  details: "Task QA keeps the tree it fetched; concurrent cold reads may both fetch one blob"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:45:29Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 6: re-read the kept-tree and blob-copy sentence against repo_blobs.committed_blob (entries over MAX_FILE_BYTES stream from GitHub uncopied) and prompt_discovery._repo_read_input; rest of note not re-read"
+  details: "Blob copies are limited to files of at most 2 MiB; larger tree entries stream uncopied"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-prompt-reads-uncapped"
+  at: "2026-10-21T21:57:01Z"
+  kind: reread
+  status: pass
+  method: "PR 1148 review round 7: re-read the blob-copy sentence against read_prompt_file (committed_blob now runs before synchronize_workspace's FOR UPDATE on the workspace row) and repo_blobs.committed_blob; test_a_cold_blob_fetch_does_not_hold_the_workspace_row red (5 s timeout) then green; rest of note not re-read"
+  details: "First-read blob copy runs before the workspace row lock; writer waits for fetches in flight"

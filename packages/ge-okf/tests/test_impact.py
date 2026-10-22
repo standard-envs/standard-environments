@@ -131,6 +131,86 @@ def test_deleted_governed_source_still_requires_concept_change(
     assert report.missing_updates[0].source_path == "services/api/src/service.py"
 
 
+def test_deleted_source_may_leave_covers_with_its_note_edit(repository: Path) -> None:
+    """Deleting a covered file and dropping its `covers:` entry passes together."""
+    _write_concept(repository, "covers:\n  - services/api/tests/test_old.py\n")
+    source = repository / "services/api/tests/test_old.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+    _write_concept(repository)
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current
+    assert report.missing_updates == ()
+
+
+def test_deleted_required_source_may_leave_covers_with_its_note_edit(
+    repository: Path,
+) -> None:
+    """A required path that is deleted with its notes edited is not left unmapped."""
+    policy = _policy(repository, ["services/**/*.py"])
+    _write_concept(repository, "covers:\n  - services/api/tests/test_old.py\n")
+    source = repository / "services/api/tests/test_old.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+    _write_concept(repository)
+
+    report = check_impact(
+        repository / "okf", base=base, workspace_root=repository, policy=policy
+    )
+
+    assert report.is_current
+    assert report.required_unmapped_paths == ()
+
+
+def test_deleted_source_still_needs_every_covering_note_changed(
+    repository: Path,
+) -> None:
+    """A second note still covering a deleted file must change with it too."""
+    _write_concept(repository, "covers:\n  - services/api/tests/test_old.py\n")
+    other = repository / "okf" / "architectures" / "other.md"
+    other.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Governs tests.\n"
+        "covers:\n  - services/api/tests/**/*.py\n---\n# Other\n",
+        encoding="utf-8",
+    )
+    source = repository / "services/api/tests/test_old.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n", encoding="utf-8")
+    base = _commit(repository, "baseline")
+
+    source.unlink()
+    _write_concept(repository)
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+
+
+def test_retargeted_dangling_symlink_keeps_its_coverage(repository: Path) -> None:
+    """A symlink with a missing target still exists, so its covers cannot be dropped."""
+    _write_concept(repository, "covers:\n  - services/api/link.py\n")
+    link = repository / "services/api/link.py"
+    link.parent.mkdir(parents=True)
+    link.symlink_to("missing-a.py")
+    base = _commit(repository, "baseline")
+
+    link.unlink()
+    link.symlink_to("missing-b.py")
+    _write_concept(repository)
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
+
+
 def test_renamed_governed_source_preserves_deleted_path(repository: Path) -> None:
     _write_concept(repository, "resource: services/api/src/service.py\n")
     source = repository / "services/api/src/service.py"

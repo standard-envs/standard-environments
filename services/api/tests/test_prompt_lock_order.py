@@ -5,7 +5,6 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import ORCHESTRATOR, PLUGIN_FILES, _linked, _put
@@ -13,8 +12,7 @@ from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import message, runtime
 from test_task_qa_api import qa as qa  # noqa: F401
 
-from ge_api import prompt_listing_limits
-from ge_api.db.tables import PromptWorkspace, RepoBenchmark, RepoSource
+from ge_api.db.tables import PromptWorkspace, RepoBenchmark, RepoImportTree, RepoSource
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptPicks
 from ge_api.routers import prompt_workspaces as routes
@@ -148,11 +146,11 @@ async def test_qa_proposal_waits_for_source_before_locking_workspace(
     async with factory() as owner, factory() as caller, factory() as observer:
         await original(owner, benchmark)
 
-        async def observed(db, target):
+        async def observed(db, target, *, shared=False):
             """Observe the exact source-lock request without replacing its lock."""
             if db is caller:
                 requested.set()
-            await original(db, target)
+            await original(db, target, shared=shared)
 
         monkeypatch.setattr(workspace, "lock_source", observed)
 
@@ -256,10 +254,10 @@ async def test_refinement_source_wait_does_not_hold_the_import_link(
 
 
 @pytest.mark.parametrize("operation", ["listing", "picks"])
-async def test_listing_keeps_admission_between_remote_and_database_phases(
+async def test_concurrent_listings_both_complete(
     isolated_engine, api_app, repository_proposal, monkeypatch, operation
 ):
-    """A second request cannot take the first listing's slot between its two phases."""
+    """A second request completes while the first is paused after its remote read."""
     benchmark, _, _, _ = repository_proposal
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
@@ -267,10 +265,9 @@ async def test_listing_keeps_admission_between_remote_and_database_phases(
     fetched, release = asyncio.Event(), asyncio.Event()
     original = routes.fetch_repo_read
     calls = 0
-    monkeypatch.setattr(prompt_listing_limits, "MAX_LISTINGS_PER_USER", 1)
 
     async def paused(*args, **kwargs):
-        """Pause after the real remote fetch, where admission used to be released."""
+        """Pause the first request after its real remote fetch."""
         nonlocal calls
         calls += 1
         first = calls == 1
@@ -305,16 +302,43 @@ async def test_listing_keeps_admission_between_remote_and_database_phases(
         pending = asyncio.create_task(listing(first_db))
         try:
             await asyncio.wait_for(fetched.wait(), timeout=5)
-            with pytest.raises(HTTPException) as refused:
-                await listing(second_db)
-            assert refused.value.status_code == 429
-            assert calls == 1
+            second = await asyncio.wait_for(listing(second_db), timeout=10)
+            assert calls == 2
         finally:
             release.set()
             result = await asyncio.wait_for(pending, timeout=10)
-            await second_db.rollback()
-        if operation == "listing":
-            assert result.skills and result.tasks
-        else:
-            assert result == PromptPicks(skills=[], files=[])
-    assert prompt_listing_limits._listings_in_flight == {}
+        for done in (result, second):
+            if operation == "listing":
+                assert done.skills and done.tasks
+            else:
+                assert done == PromptPicks(skills=[], files=[])
+
+
+async def test_task_qa_keeps_the_import_tree_it_reads(
+    session, isolated_engine, api_app, repository_proposal
+):
+    """Task QA discards its discovery writes but keeps the tree it fetched."""
+    from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
+
+    _, _, session_id, proposal_id = repository_proposal
+    await session.execute(sa.delete(RepoImportTree))
+    await session.commit()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as preparing:
+        row = await preparing.get_one(TaskQaSession, session_id)
+        proposal = await preparing.get_one(TaskQaProposal, proposal_id)
+        turn = await preparing.get_one(TaskQaTurn, proposal.turn_id)
+        await prepare_prompt_inputs(
+            preparing,
+            api_app.state.services.storage,
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            api_app.state.github_app,
+            row,
+            turn.context,
+            {change["path"] for change in proposal.changes},
+        )
+
+    kept = await session.scalar(sa.select(sa.func.count()).select_from(RepoImportTree))
+    assert kept == 1

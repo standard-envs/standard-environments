@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from difflib import unified_diff
@@ -26,6 +26,7 @@ from ge_api.services.authoring import (
     read_draft_revision_file,
     write_draft_file,
 )
+from ge_api.services.prompt_discovery import PROMPT_TOO_LARGE, BlobTooLarge
 from ge_api.services.task_qa import (
     append_event,
     authorize_context,
@@ -252,26 +253,33 @@ async def prompt_bytes(
     github: GithubApp | None,
     row: TaskQaSession,
     item: dict[str, Any],
-    *,
-    admitted: bool = False,
 ) -> bytes:
     """Read current workspace bytes for prompt tools and comparisons."""
     benchmark_id = await repository_benchmark(db, row)
     if benchmark_id:
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
-        chunks = await workspace.read_prompt_file(
-            db,
-            storage,
-            principal,
-            github,
-            benchmark_id,
-            item["path"],
-            admitted=admitted,
+        return await _workspace_prompt(
+            workspace.read_prompt_file(
+                db,
+                storage,
+                principal,
+                github,
+                benchmark_id,
+                item["path"],
+            )
         )
-        return await _prompt_content(chunks)
     _, value = await _collection_prompt_file(db, storage, principal, item)
     return value.content.encode()
+
+
+async def _workspace_prompt(read: Awaitable[AsyncGenerator[bytes]]) -> bytes:
+    """One workspace prompt read; GitHub bytes past the file cap are a 413."""
+    try:
+        chunks = await read
+    except BlobTooLarge as exc:
+        raise HTTPException(413, PROMPT_TOO_LARGE) from exc
+    return await _prompt_content(chunks)
 
 
 async def _prompt_content(chunks: AsyncGenerator[bytes]) -> bytes:
@@ -280,7 +288,7 @@ async def _prompt_content(chunks: AsyncGenerator[bytes]) -> bytes:
     async with aclosing(chunks) as source:
         async for chunk in source:
             if len(data) + len(chunk) > MAX_FILE_BYTES:
-                raise HTTPException(413, "Prompt exceeds 2 MiB")
+                raise HTTPException(413, PROMPT_TOO_LARGE)
             data.extend(chunk)
     return bytes(data)
 
@@ -294,28 +302,24 @@ async def _prepared_prompt_bytes(
     item: dict[str, Any],
     inputs: PromptInputs,
     repo: workspace.RepoPrompts | None,
-    *,
-    admitted: bool = False,
 ) -> bytes:
     """Read current edits under caller locks using verified detached bases."""
     benchmark_id = await repository_benchmark(db, row)
     if benchmark_id is None:
-        return await prompt_bytes(
-            db, storage, principal, github, row, item, admitted=admitted
-        )
+        return await prompt_bytes(db, storage, principal, github, row, item)
     assert github is not None and repo is not None
-    chunks = await workspace.read_prompt_file(
-        db,
-        storage,
-        principal,
-        github,
-        benchmark_id,
-        item["path"],
-        prepared=repo,
-        committed_blobs=inputs.committed_blobs,
-        admitted=admitted,
+    return await _workspace_prompt(
+        workspace.read_prompt_file(
+            db,
+            storage,
+            principal,
+            github,
+            benchmark_id,
+            item["path"],
+            prepared=repo,
+            committed_blobs=inputs.committed_blobs,
+        )
     )
-    return await _prompt_content(chunks)
 
 
 async def prompt_tool(
@@ -429,7 +433,7 @@ async def prompt_tool(
         if before == after:
             raise HTTPException(422, "A proposal must change the selected prompt")
         if len(after) > MAX_FILE_BYTES:
-            raise HTTPException(413, "Prompt exceeds 2 MiB")
+            raise HTTPException(413, PROMPT_TOO_LARGE)
         changes.append(
             {
                 **change.model_dump(),

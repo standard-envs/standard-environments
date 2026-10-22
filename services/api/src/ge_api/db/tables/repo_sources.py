@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at
+from ge_api.db.base import Base, created_at, digest_check
 from ge_core.github_app import FULL_NAME_PATTERN
 from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 
@@ -123,6 +125,49 @@ class RepoImport(Base):
     reason: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
     finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class RepoImportTree(Base):
+    """An import's commit tree and parsed `ge.toml`, kept on the first Prompts read so
+    later reads skip GitHub's tree calls; its own row, so import lists stay small."""
+
+    __tablename__ = "repo_import_trees"
+    __table_args__ = (
+        sa.CheckConstraint("jsonb_typeof(tree) = 'array'", name="tree_array"),
+        sa.CheckConstraint("jsonb_typeof(manifest) = 'object'", name="manifest_object"),
+    )
+
+    import_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("repo_imports.import_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: `[path, mode, kind, sha, size]` rows, stored whole and never queried into.
+    tree: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    manifest: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
+class RepoBlobObject(Base):
+    """A repository's git blob copied into CAS on first read; a blob sha names fixed
+    bytes, so later Prompts reads stream the CAS copy instead of calling GitHub."""
+
+    __tablename__ = "repo_blob_objects"
+    __table_args__ = (
+        sa.CheckConstraint("blob_sha ~ '^[0-9a-f]{40}$'", name="blob_sha_shape"),
+        sa.CheckConstraint("size_bytes >= 0", name="size_nonnegative"),
+        digest_check("digest"),
+    )
+
+    source_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("repo_sources.source_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    blob_sha: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    created_at: Mapped[datetime] = created_at()
 
 
 class RepoImportTask(Base):
