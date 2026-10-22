@@ -100,6 +100,8 @@ export function Workbench({
   /** `?file=`: the bundle file the Files section opens with. */
   initialFile?: string;
 }) {
+  // A `?file=` with no `?view=` still opens Files, where the file is.
+  const openView = initialView ?? (initialFile ? "files" : undefined);
   const router = useRouter();
   const queryClient = useQueryClient();
   const refreshedJobState = useRef<string | null>(null);
@@ -528,7 +530,7 @@ export function Workbench({
             </Button>
           </div>
           <div ref={definitionPane} data-testid="task-definition-scroll" className="min-h-0 flex-1 overflow-y-auto">
-            <TaskPageSection id="instruction" label="Instruction" root={definitionPane} focused={initialView === "instruction"}>
+            <TaskPageSection id="instruction" label="Instruction" root={definitionPane} focused={openView === "instruction"}>
               {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
               {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}
               <ModuleHost
@@ -540,7 +542,7 @@ export function Workbench({
               />
             </TaskPageSection>
             {workbenchLayout.slots.criteria ? (
-              <TaskPageSection id="criteria" label="Criteria" root={definitionPane} focused={initialView === "criteria"}>
+              <TaskPageSection id="criteria" label="Criteria" root={definitionPane} focused={openView === "criteria"}>
                 <ModuleHost
                   layout={workbenchLayout}
                   slot="criteria"
@@ -550,17 +552,17 @@ export function Workbench({
                 />
               </TaskPageSection>
             ) : null}
-            <TaskPageSection id="environment" label="Environment" root={definitionPane} focused={initialView === "environment"}>
+            <TaskPageSection id="environment" label="Environment" root={definitionPane} focused={openView === "environment"}>
               <TaskEnvironment task={task} />
             </TaskPageSection>
             {/* Keyed by the address so a new `?file=` reopens Files at that file and scrolls to it. */}
-            <TaskPageSection key={`${task.id}:${initialFile ?? ""}`} id="files" label="Files" root={definitionPane} lazy focused={initialView === "files"}>
+            <TaskPageSection key={`${task.id}:${initialFile ?? ""}`} id="files" label="Files" root={definitionPane} lazy focused={openView === "files"}>
               <TaskFiles task={task} devUserId={identity.userId} initialFile={initialFile} />
             </TaskPageSection>
-            <TaskPageSection id="runs" label="Runs" root={definitionPane} lazy focused={initialView === "runs"}>
+            <TaskPageSection id="runs" label="Runs" root={definitionPane} lazy focused={openView === "runs"}>
               <TaskRunsSection task={task} devUserId={identity.userId} />
             </TaskPageSection>
-            <TaskPageSection id="gate" label="Gate checks" root={definitionPane} focused={initialView === "gate"}>
+            <TaskPageSection id="gate" label="Gate checks" root={definitionPane} focused={openView === "gate"}>
               <TaskGateEvidence task={task} />
             </TaskPageSection>
           </div>
