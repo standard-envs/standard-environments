@@ -91,5 +91,5 @@ export function rowNames(): string[] {
   const table = screen.getByRole("table", { name: "Benchmark tasks" });
   return within(table)
     .queryAllByRole("link")
-    .map((link) => link.textContent?.match(/task-\d+-fork/)?.[0] ?? "");
+    .flatMap((link) => link.textContent?.match(/task-\d+-fork/)?.[0] ?? []);
 }

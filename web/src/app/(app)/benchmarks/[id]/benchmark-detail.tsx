@@ -601,7 +601,6 @@ function BenchmarkDetailForDataset({
           <fieldset disabled={launching} className="contents">
             <TaskSetTable
               rows={rows}
-              taskHref={(task) => `/tasks/${task.id}/inspect`}
               selection={{
                 isSelected: (id) => wholeBenchmarkSelected || selectedTaskIds.has(id),
                 isDisabled: (id) =>
@@ -636,7 +635,7 @@ function BenchmarkDetailForDataset({
               actions={({ task }) => (
                 <TaskRowActions
                   task={task}
-                  canWrite={capabilities.canWrite}
+                  canFork={capabilities.canWrite}
                   onFork={(forked) => setForking({ count: 1, resolve: async () => [forked] })}
                 />
               )}

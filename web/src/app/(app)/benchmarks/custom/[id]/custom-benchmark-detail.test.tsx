@@ -1933,3 +1933,51 @@ it("shares one live comparison subscription and renewal between header and leade
     }).toEqual({ subscriptions: 1, renewals: 1 });
   } finally { view.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
 });
+
+it("opens every member on its task page and offers Fork only where the viewer may run it", async () => {
+  serve([{ ...member(1), canRun: true }, { ...member(2), canRun: false }]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  const table = await screen.findByRole("table", { name: "Benchmark tasks" });
+  const opens = await within(table).findAllByRole("link", { name: "Open" });
+  expect(opens.map((link) => link.getAttribute("href"))).toEqual([
+    `/tasks/${member(1).task.id}`,
+    `/tasks/${member(2).task.id}`,
+  ]);
+  expect(within(table).getByRole("link", { name: /task-1-fork/ })).toHaveAttribute(
+    "href",
+    `/tasks/${member(1).task.id}`,
+  );
+  expect(screen.queryByRole("button", { name: "Fork dev-contributor/task-2-fork" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Fork dev-contributor/task-1-fork" }));
+  expect(await screen.findByRole("dialog", { name: "Fork tasks" })).toBeVisible();
+});
+
+it("gives a View grantee Open on every member and no Fork or editing controls", async () => {
+  serve([{ ...member(1), canRun: false }]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({ ownerId: "someone-else", canEdit: false, taskCount: 1 }),
+  );
+
+  renderDetail();
+  const table = await screen.findByRole("table", { name: "Benchmark tasks" });
+  expect(await within(table).findByRole("link", { name: "Open" })).toHaveAttribute(
+    "href",
+    `/tasks/${member(1).task.id}`,
+  );
+  expect(screen.queryByRole("button", { name: /^Fork / })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Actions for task-1-fork" })).toBeNull();
+});
+
+it("still opens members of an archived benchmark", async () => {
+  serve([{ ...member(1), canRun: true }], true);
+
+  renderDetail();
+  const table = await screen.findByRole("table", { name: "Benchmark tasks" });
+  expect(await within(table).findByRole("link", { name: "Open" })).toHaveAttribute(
+    "href",
+    `/tasks/${member(1).task.id}`,
+  );
+});

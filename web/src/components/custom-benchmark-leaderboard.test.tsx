@@ -57,6 +57,7 @@ it("keeps a configuration's task grades in a four-row scroll region", async () =
   fireEvent.click(await screen.findByText("Details", { selector: "summary" }));
   const grades = screen.getByRole("region", { name: `Task grades by round for ${CURRENT.slice(7, 19)}` });
   expect(within(grades).getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
+  expect(within(grades).getByRole("link", { name: "ge-d02" })).toHaveAttribute("href", `/tasks/${ID}`);
 });
 
 it("shows unranked coverage and excluded historical runs", async () => {

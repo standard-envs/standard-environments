@@ -7,6 +7,7 @@ import { StateChip } from "@/components/state-chip";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { CorpusTask } from "@/data/dataset-client";
+import { taskPageHref } from "@/lib/task-links";
 
 /** One extra column: its heading and how a row fills it. */
 export interface TaskSetColumn<Row> {
@@ -58,27 +59,22 @@ function blockedReason(task: CorpusTask): string | null {
   return readiness.reason ?? readiness.admission;
 }
 
-/** Inspect, Run and Fork for one task; Fork needs write capability. */
+/** Open and Fork for one task; Fork shows only where the page says it may be forked. */
 export function TaskRowActions({
   task,
-  canWrite,
+  canFork,
   onFork,
 }: {
   task: CorpusTask;
-  canWrite: boolean;
+  canFork: boolean;
   onFork: (task: CorpusTask) => void;
 }) {
   return (
     <span className="flex gap-1.5">
-      <Link href={`/tasks/${task.id}/inspect`}>
-        <Button size="sm">Inspect</Button>
+      <Link href={taskPageHref(task.id)}>
+        <Button size="sm">Open</Button>
       </Link>
-      <Link href={`/tasks/${task.id}`}>
-        <Button size="sm" variant="ghost">
-          Run
-        </Button>
-      </Link>
-      {canWrite ? (
+      {canFork ? (
         <Button
           size="sm"
           variant="ghost"
@@ -96,7 +92,6 @@ export function TaskRowActions({
  * Pages own the data, the selection state and the launcher; this only renders them. */
 export function TaskSetTable<Row extends { task: CorpusTask }>({
   rows,
-  taskHref,
   selection,
   leadingColumns = [],
   columns,
@@ -106,7 +101,6 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   scrollContained = false,
 }: {
   rows: readonly Row[];
-  taskHref: (task: CorpusTask) => string;
   selection?: TaskSetSelection;
   leadingColumns?: readonly TaskSetColumn<Row>[];
   columns: readonly TaskSetColumn<Row>[];
@@ -188,7 +182,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         onChange={() => selection.onToggle(task.id)}
                       />
                     ) : null}
-                    <Link href={taskHref(task)} className="block">
+                    <Link href={taskPageHref(task.id)} className="block">
                       <span className="font-mono text-[12px] text-faint">{task.org}/</span>
                       <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
                       <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>

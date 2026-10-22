@@ -1083,7 +1083,7 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByText("Task 1")).toBeInTheDocument();
   });
 
-  it("links each row to the read-only inspector and to the workbench for a run", async () => {
+  it("links each row, by name and by Open, to the one task page", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1),
@@ -1091,14 +1091,15 @@ describe("BenchmarkDetail", () => {
 
     renderDetail();
 
-    expect(await screen.findByRole("link", { name: "Inspect" })).toHaveAttribute(
-      "href",
-      "/tasks/00000001-ccea-4887-b7f7-d8e53cd0d2f3/inspect",
-    );
-    expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Open" })).toHaveAttribute(
       "href",
       "/tasks/00000001-ccea-4887-b7f7-d8e53cd0d2f3",
     );
+    expect(screen.getByRole("link", { name: /Task 1/ })).toHaveAttribute(
+      "href",
+      "/tasks/00000001-ccea-4887-b7f7-d8e53cd0d2f3",
+    );
+    expect(screen.queryByRole("link", { name: "Inspect" })).toBeNull();
   });
 
   it("shows individual graded runs with zero grades, metadata, and exact links", async () => {
@@ -1920,12 +1921,8 @@ describe("BenchmarkDetail imported-task attribution", () => {
     const row = task(1);
     expect(row.id).not.toBe(row.digest);
     expect(
-      await screen.findByRole("link", { name: "Inspect" }),
-    ).toHaveAttribute("href", `/tasks/${row.id}/inspect`);
-    expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute(
-      "href",
-      `/tasks/${row.id}`,
-    );
+      await screen.findByRole("link", { name: "Open" }),
+    ).toHaveAttribute("href", `/tasks/${row.id}`);
   });
 });
 

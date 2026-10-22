@@ -309,6 +309,24 @@ it("reads members in order with their run counts", async () => {
   expect(page.items[0].gradedTrialCount).toBe(5);
 });
 
+it("reads whether the caller may run or fork each member", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    json(200, {
+      items: [
+        { ordinal: 0, run_count: 0, graded_trial_count: 0, can_run: true, task: taskWire(1) },
+        { ordinal: 1, run_count: 0, graded_trial_count: 0, can_run: false, task: taskWire(2) },
+      ],
+      total: 2,
+      limit: 500,
+      offset: 0,
+    }),
+  ));
+
+  const page = await fetchCustomBenchmarkMembers(BENCHMARK_ID);
+
+  expect(page.items.map((item) => item.canRun)).toEqual([true, false]);
+});
+
 it("marks a chunk whose outcome is unknown so it is never blindly retried", async () => {
   const fetchMock = forkServer({ withBenchmark: true });
   fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
