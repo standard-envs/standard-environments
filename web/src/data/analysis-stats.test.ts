@@ -92,6 +92,18 @@ describe("summarize", () => {
     expect(luna.reward.low).not.toBeNull();
   });
 
+  it("counts a retried slot once, by its current attempt", () => {
+    // Production shape: an operator retry of runner_image_preparation_failed, which the payer rule
+    // calls the agent's; the failed attempt is no longer current in the run group's lineage.
+    const failed = execution("luna", "t1", 0, null, { outcome: "failed", failure_class: "agent" });
+    const retry = execution("luna", "t1", 0, 1);
+    const rows = [{ ...failed, execution_id: "first", lineage: { ...failed.lineage!, is_current: false } },
+      { ...retry, execution_id: "retry", lineage: { ...retry.lineage!, attempt_number: 1, is_current: true } }];
+    const { tasks, configurations } = summarize(rows);
+    expect([tasks[0].runs, tasks[0].passes, tasks[0].agentFailures, tasks[0].retried]).toEqual([1, 1, 0, 1]);
+    expect(configurations[0].passRate.mean).toBe(1);
+  });
+
   it("keeps run groups apart when a job's trials carry no repeat ordinal", () => {
     // Production shape: one job runs all of a task's samples, so its slots disagree and the ordinal is null.
     const rows = ["g1", "g2"].flatMap((group) => [0, 1].map((order) => {

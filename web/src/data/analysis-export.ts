@@ -193,6 +193,7 @@ export const TASK_SUMMARY_COLUMNS: Column<TaskSummary>[] = [
   { name: "runs", read: (t) => t.runs }, { name: "passes", read: (t) => t.passes }, { name: "mean_reward", read: (t) => t.meanReward }, { name: "sd_reward", read: (t) => t.sdReward },
   { name: "k", read: (t) => t.k }, { name: "pass_at_k", read: (t) => t.passAtK }, { name: "pass_hat_k", read: (t) => t.passHatK },
   { name: "agent_failures", read: (t) => t.agentFailures }, { name: "system_failures", read: (t) => t.systemFailures }, { name: "ungraded", read: (t) => t.ungraded }, { name: "regrades", read: (t) => t.regrades },
+  { name: "retried", read: (t) => t.retried },
 ];
 
 export const CONFIGURATION_SUMMARY_COLUMNS: Column<ConfigurationSummary>[] = [
@@ -203,6 +204,7 @@ export const CONFIGURATION_SUMMARY_COLUMNS: Column<ConfigurationSummary>[] = [
   { name: "retry_gain", read: (c) => (c.passAtK != null && c.passAt1 != null ? c.passAtK - c.passAt1 : null) },
   { name: "consistency_gap", read: (c) => (c.passAt1 != null && c.passHatK != null ? c.passAt1 - c.passHatK : null) },
   { name: "agent_failures", read: (c) => c.agentFailures }, { name: "system_failures", read: (c) => c.systemFailures }, { name: "ungraded", read: (c) => c.ungraded }, { name: "regrades", read: (c) => c.regrades },
+  { name: "retried", read: (c) => c.retried },
 ];
 
 export const COMPARISON_COLUMNS: Column<Comparison>[] = [
@@ -265,8 +267,8 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     filters: { run_filter: options.filter, include_criterion_text: options.includeCriterionText },
     statistics: {
       pass_line: options.passLine,
-      method: "Attempts with failure_class=system, ungraded attempts and regrades are left out of rates; agent failures count as reward 0. "
-        + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task);comparisons are Welch's t on the tasks both configurations ran. "
+      method: "Attempts with failure_class=system, ungraded attempts, regrades and attempts a retry replaced are left out of rates; agent failures count as reward 0. "
+        + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
         + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task.",
     },
     files: Object.fromEntries(files.map((f) => [f.name, { rows: f.rows, columns: f.columns }])),

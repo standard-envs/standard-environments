@@ -351,6 +351,8 @@ async def _regraded_trials(
 ) -> dict[UUID, UUID]:
     """Each regrade job's root trial: the original review it re-judged, however many
     regrades deep. A lineage the walk refuses (a cycle) is left out."""
+    # Per-job queries, not batched (review 2026-10-22): only regrade jobs walk, Cloud
+    # SQL held 26 that day, and batching would copy regrade_root_trial's walk.
     graded: dict[UUID, UUID] = {}
     for job_id, job in jobs.items():
         if job.retry_of_trial_id is None:
@@ -359,9 +361,12 @@ async def _regraded_trials(
         if source is None:
             continue
         try:
-            graded[job_id] = (await regrade_root_trial(session, source)).trial_id
+            root = await regrade_root_trial(session, source)
         except JobSubmissionRefused:
             continue
+        # A replacement that rewrote its original row in place is the slot's one record.
+        if root.job_id != job_id:
+            graded[job_id] = root.trial_id
     return graded
 
 

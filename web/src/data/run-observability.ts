@@ -173,7 +173,7 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   snapshot.jobs = { ...snapshot.jobs };
   const group = snapshot.group ? fromWire(groupWireSchema.parse(snapshot.group)) : { targets: [] };
   const rows = snapshot.lineage.map((row) => ({ jobId: row.job_id, taskId: row.task_id, targetOrdinal: row.target_ordinal,
-    taskOrdinal: row.task_ordinal, sampleOrdinal: row.sample_ordinal, attemptNumber: row.attempt_number, failureReason: row.failure_reason, reasonCode: row.reason_code }));
+    taskOrdinal: row.task_ordinal, sampleOrdinal: row.sample_ordinal, attemptNumber: row.attempt_number, failureReason: row.failure_reason, reasonCode: row.reason_code, isCurrent: row.is_current }));
   const joblessTrials = new Set<string>();
   // Completed-round members without jobs need grouping slots for the shared projector.
   // These slots supply no job configuration, timing or measurements and are never persisted.
@@ -189,7 +189,7 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   if (kind === "round") for (const [jobId, value] of Object.entries(snapshot.jobs)) {
     const job = jobSchema.parse(value);
     const trial = trialSchema.parse(snapshot.trials[job.trial_ids[0]]);
-    rows.push({ jobId, taskId: trial.task_id ?? "", targetOrdinal: 0, taskOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null });
+    rows.push({ jobId, taskId: trial.task_id ?? "", targetOrdinal: 0, taskOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null, isCurrent: true });
   }
   const records = { job: async (id: string) => snapshot.jobs[id], trial: async (id: string) => snapshot.trials[id], task: async (id: string) => snapshot.tasks[id] };
   const report = await projectRunObservability({ groupId, group, rows, records, kind }, signal);
@@ -214,7 +214,7 @@ function enrichTrace(entry: ExecutionMetrics, raw: unknown): ExecutionMetrics {
 export interface RunObservabilitySnapshot {
   groupId: string;
   group: Pick<RunGroup, "targets">;
-  rows: readonly Pick<RunGroupAttemptExecution, "jobId" | "taskId" | "targetOrdinal" | "taskOrdinal" | "sampleOrdinal" | "attemptNumber" | "failureReason" | "reasonCode">[];
+  rows: readonly Pick<RunGroupAttemptExecution, "jobId" | "taskId" | "targetOrdinal" | "taskOrdinal" | "sampleOrdinal" | "attemptNumber" | "failureReason" | "reasonCode" | "isCurrent">[];
   records: {
     job: (id: string) => Promise<unknown>;
     trial: (id: string) => Promise<unknown>;
@@ -249,7 +249,7 @@ export async function projectRunObservability({ groupId, group, rows, records, k
       configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
       requested: single ? requestedTarget(group, row, frozenConfiguration) : undefined,
       lineage: kind === "round" ? undefined : { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
-        sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber) },
+        sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber), is_current: agreed((s) => s.isCurrent) },
       // The launch target's credential route, when one target is unambiguous; a trial row reads its own.
       detail: { ...NO_DETAIL, credential_source: single ? target?.credentialSource ?? null : null, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null),
         ...failureOf(job, job.status === "failed"), graded_trial_of: job.graded_trial_of ?? null },

@@ -800,6 +800,10 @@ classify the job's own `failure_reason`. `graded_trial_of` is a regrade's root t
 - Any other failed attempt, one with no recorded reason included, is the agent's and
   counts as reward 0.
 - Ungraded attempts and regrades (`grading_kind=regrade`) are counted and left out of rates.
+  A grading replacement that rewrote its original trial row in place is the slot's only
+  record, so `graded_trial_of` stays empty for it and it counts.
+- An attempt a later retry replaced (its run-group lineage row is no longer current) is
+  counted in `retried` and left out of rates, so a retried slot counts once, by its current attempt.
 - A round is one run group's repeat ordinal, so exported run groups of one configuration
   are separate rounds; an attempt with no recorded ordinal takes its order among the task's
   attempts. Each round is one observation, so an interval needs two rounds and is empty below that

@@ -31,7 +31,9 @@ export const metricsReportSchema = z.object({
     /** The comparison row this execution was selected under; it keys the configuration ahead of `requested`. */
     comparison: z.record(z.string(), z.unknown()).optional(),
     /** Run-group slot position of the execution (task, target, repeat and retry ordinals). */
-    lineage: z.object({ run_group_id: z.string(), job_id: z.string(), task_ordinal: z.number().nullish(), target_ordinal: z.number().nullish(), sample_ordinal: z.number().nullish(), attempt_number: z.number().nullish() }).optional(),
+    lineage: z.object({ run_group_id: z.string(), job_id: z.string(), task_ordinal: z.number().nullish(), target_ordinal: z.number().nullish(), sample_ordinal: z.number().nullish(), attempt_number: z.number().nullish(),
+      /** False when a later retry replaced this attempt in its run group slot. */
+      is_current: z.boolean().nullish() }).optional(),
     /** Every recorded reward by dimension, including per-step `<step>/<key>` dimensions. */
     rewards: z.record(z.string(), z.number().nullable()).optional(),
     /** Per-step records from Harbor's step results; turns and tool calls come from the step trajectory. */

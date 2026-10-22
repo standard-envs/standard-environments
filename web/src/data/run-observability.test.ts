@@ -261,6 +261,14 @@ it("keeps the timed steps when another step never started, matching the Python e
   expect(execution.metrics.agent_execution_seconds).toEqual({ value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 });
 });
 
+it("marks an attempt a later retry replaced as no longer current", async () => {
+  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [{ jobId: JOB, taskId: TASK, targetOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, isCurrent: false }], nextCursor: null } as never);
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+    ? { trial_ids: [], status: "failed", failure_class: "agent" } : { org: "o", name: "t", digest: null }), { status: 200 })));
+  const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(execution.lineage).toMatchObject({ attempt_number: 0, is_current: false });
+});
+
 it("carries the job's failure class and a regrade's root trial onto each execution", async () => {
   const ROOT = "55555555-5555-4555-8555-555555555555";
   const trial = (outcome: string | null) => ({ trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,

@@ -18,14 +18,14 @@ export interface Estimate { mean: number | null; sd: number | null; se: number |
 /** One configuration's attempts on one task, with pass@k and pass^k at the configuration's common k. */
 export interface TaskSummary {
   configuration: string; taskId: string; taskName: string | null; runs: number; passes: number; meanReward: number | null; sdReward: number | null;
-  k: number; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number;
+  k: number; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
   rewardMeans: Record<string, number | null>;
 }
 
 /** One configuration across its rounds: per-round pass rate and mean reward with intervals, and pass@k/pass^k over tasks. */
 export interface ConfigurationSummary {
   configuration: string; tasks: number; runs: number; passRate: Estimate; reward: Estimate; k: number;
-  passAt1: number | null; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number;
+  passAt1: number | null; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
 }
 
 /** Candidate minus baseline on the tasks both ran, by Welch's t over rounds. */
@@ -114,10 +114,12 @@ export function passHatK(n: number, c: number, k: number): number {
   return Math.max(all, 0);
 }
 
-/** An attempt's role in the statistics: counted with its reward, left out with a reason, or a regrade. */
-type Role = { kind: "counted"; reward: number } | { kind: "system" | "ungraded" | "regrade" };
+/** An attempt's role in the statistics: counted with its reward, or left out with a reason. */
+type Role = { kind: "counted"; reward: number } | { kind: "system" | "ungraded" | "regrade" | "retried" };
 function roleOf(e: ExecutionMetrics): Role {
   if (e.detail?.graded_trial_of) return { kind: "regrade" };
+  // A slot a later retry replaced counts once, by its current attempt.
+  if (e.lineage?.is_current === false) return { kind: "retried" };
   if (e.outcome === "failed") return e.detail?.failure_class === "system" ? { kind: "system" } : { kind: "counted", reward: 0 };
   if (e.outcome === "scored" && e.reward != null) return { kind: "counted", reward: e.reward };
   return { kind: "ungraded" };
@@ -170,7 +172,7 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
         meanReward: mean(rs.map((r) => r.reward)), sdReward: sd(rs.map((r) => r.reward)), k: common,
         passAtK: rs.length && common ? passAtK(rs.length, passes, common) : null, passHatK: rs.length && common ? passHatK(rs.length, passes, common) : null,
         systemFailures: count(rows, "system"), agentFailures: rows.filter((e) => e.outcome === "failed" && roleOf(e).kind === "counted").length,
-        ungraded: count(rows, "ungraded"), regrades: count(rows, "regrade"),
+        ungraded: count(rows, "ungraded"), regrades: count(rows, "regrade"), retried: count(rows, "retried"),
         rewardMeans: Object.fromEntries(keys.map((d) => [d, mean(rows.filter((e) => roleOf(e).kind === "counted").flatMap((e) => (e.rewards?.[d] != null ? [e.rewards[d]!] : [])))])),
       };
     });
@@ -183,6 +185,7 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
       passHatK: mean(scored.flatMap((t) => (t.passHatK != null ? [t.passHatK] : []))),
       systemFailures: taskRows.reduce((s, t) => s + t.systemFailures, 0), agentFailures: taskRows.reduce((s, t) => s + t.agentFailures, 0),
       ungraded: taskRows.reduce((s, t) => s + t.ungraded, 0), regrades: taskRows.reduce((s, t) => s + t.regrades, 0),
+      retried: taskRows.reduce((s, t) => s + t.retried, 0),
     });
   }
   return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name) };
