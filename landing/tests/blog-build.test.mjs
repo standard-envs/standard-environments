@@ -199,7 +199,7 @@ describe("the first article", () => {
 
   test("keeps its section headings, its tables and its twelve figures", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Running and evaluating: which model is worth it?", "Round 2: on the platform", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
+    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
     assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 15);
@@ -207,7 +207,7 @@ describe("the first article", () => {
     assert.doesNotMatch(page, /Open items before publishing/);
   });
 
-  test("Round 2's Plot charts ship as build-time SVG at every card width, with every log-axis tick labelled", () => {
+  test("Part 2's Plot charts ship as build-time SVG at every card width, with every log-axis tick labelled", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     assert.equal(count(page, '<div class="chart chartPlot"'), 10);
     for (const width of [320, 560, 760, 960]) assert.equal(count(page, `<div class="plotRender w${width}"[^>]*><svg`), 10, `w${width}`);
@@ -224,9 +224,9 @@ describe("the first article", () => {
     assert.match(note, /<code>ge-d02<\/code>/);
   });
 
-  test("the math appendix is linked from the reading guide and Round 2, and its anchors resolve", () => {
+  test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    for (const id of ["how-the-numbers-are-computed", "round-2-the-interval-on-each-configuration"]) {
+    for (const id of ["how-the-numbers-are-computed", "part-2-the-interval-on-each-configuration"]) {
       assert.match(page, new RegExp(`id="${id}"`), id);
       assert.match(page, new RegExp(`href="#${id}"`), id);
     }

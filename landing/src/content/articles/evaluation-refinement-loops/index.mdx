@@ -1,6 +1,6 @@
 ---
 title: Incorporating Evaluations and Refinement Loops for Non-Regressive Agentic Workflows
-dek: A code review workflow, the evaluations that grade it, and the refinement loop that keeps it from regressing, built and measured in two rounds.
+dek: A code review workflow, the evaluations that grade it, and the refinement loop that keeps it from regressing, built and measured in two parts.
 published: 2026-10-13
 status: draft
 authors:
@@ -33,9 +33,9 @@ I'll walk through one example: a code review workflow, its evaluations and its r
 
 Building General Environments fast with minimal bugs meant running several code and security reviews on every change. A normal subscription to the review bots includes only a handful of reviews, and the overflow is billed by usage, which gets expensive fast. I am bootstrapped and cap my own monthly spend. After I blew through that cap, I decided a code review pipeline was mission critical for the business, so I built my own.
 
-This article builds that pipeline, then compares and evaluates it against the paid bots. It ran in two rounds. The first was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales. The second round ran on General Environments, the eval platform I built, and widened everything. It used more models: Luna at three effort levels, Sol, Sonnet, Haiku through Claude Code and through OpenRouter, a self-hosted Nemotron, and Antigravity. It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project.
+This article builds that pipeline, then compares and evaluates it against the paid bots. It ran in two parts. The first was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales. The second part ran on General Environments, the eval platform I built, and widened everything. It used more models: Luna at three effort levels, Sol, Sonnet, Haiku through Claude Code and through OpenRouter, a self-hosted Nemotron, and Antigravity. It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project.
 
-Running every eval on every model turned out to be expensive, so part of the work is finding the most economically viable set of tasks and models. The review action and the first round's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). The second round's tasks stay private, because they contain General Environments' code and the bots' comments on it; their numbers are reported here.
+Running every eval on every model turned out to be expensive, so part of the work is finding the most economically viable set of tasks and models. The review action and the first part's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). The second part's tasks stay private, because they contain General Environments' code and the bots' comments on it; their numbers are reported here.
 
 A note on the examples. Some of the most compelling ones come from General Environments itself: a fast-moving Python monorepo with real users, reviewed by six paid bots and my own pipeline on every pull request. GE is the business I'm building, so its repository stays closed. Its pull request numbers, results and eval runs appear here as they happened, but the links will not open for you. VoiceOver is the fully public twin: every case, key and score is in the repository, so you can check my work and rerun it.
 
@@ -192,7 +192,7 @@ An eval suite built once goes stale the first time the tool changes. The tasks s
 
 In GE all of this lives in `packages/plugins/code-review/`: `src/` for the plugin, `evals/` for the cases and `generator/` for the code that builds them. A small `ge.toml` file tells General Environments where the skills are, how to regenerate and where the tasks land. That is what lets the app take over: import the repository, and the platform knows how to run the benchmark.
 
-## Running and evaluating: which model is worth it?
+## Part 1: by hand
 
 A stronger model found about 1.7 times as many of the known bugs, at about 19 times the cost per task. Everything before this used `gpt-6-luna`, an affordable model. That was a cost decision, not a finding, so I ran the team tasks on a stronger model too.
 
@@ -251,9 +251,9 @@ The `-llm-judge` versions of the six ran on 2026-10-13, one trial each, with the
 - **Requests for tests are not defects.** Findings that only ask for more tests score low on validity. On vo-x7 the one known issue scores 5 on known issues and 5 on economic value, yet validity is 1 because the review's only other finding was a test request.
 - **These were new runs of the team,** not the same reviews the recall grader scored, so the two graders are not yet compared on identical findings.
 
-## Round 2: on the platform
+## Part 2: on the platform
 
-Round 2 moved everything onto General Environments and onto its own pull requests, with many more models. Two of the most useful results came from setups that went wrong.
+Part 2 moved everything onto General Environments and onto its own pull requests, with many more models. Two of the most useful results came from setups that went wrong.
 
 ### How the runs are named
 
@@ -302,7 +302,7 @@ The container mode of each version is recorded on the platform. What else change
 
 How to read it:
 
-- **The interval is over the ten cases.** Each case's trials are averaged, then the ten case means are resampled ([the math](#round-2-the-interval-on-each-configuration)). It is wide because the cases differ far more than the models do: `ge-x540` is solved by almost everyone, `ge-x632` by almost no one.
+- **The interval is over the ten cases.** Each case's trials are averaged, then the ten case means are resampled ([the math](#part-2-the-interval-on-each-configuration)). It is wide because the cases differ far more than the models do: `ge-x540` is solved by almost everyone, `ge-x632` by almost no one.
 - **Cost per 0.1 recall is the column that matters.** The advertised price per token says nothing about cost per bug found. A model that runs more turns, reads more files or writes more tokens can cost more per trial than a model with a higher price, and a model that finds nothing costs infinitely much per bug.
 - **Summed wall time is the time a run takes when its trials run one after another,** which is how GE's leaderboard reports it. grok-4.7-build-fast at xhigh took 11 hours 36 minutes for ten trials.
 
@@ -473,11 +473,11 @@ Each scale is rescaled to 0 to 1 and averaged over cases, the same way as the re
 
 - **On the key's own question, the judge is not lenient.** Its known-issues scale lands within 0.09 of answer-key recall for 13 of the 14 configurations. Grok 4.7 fast low is the exception, 0.15 below its recall. Two very different graders, a yes-or-no check per golden issue and a 1-to-5 rating of the whole review, roughly agree on how much of the key a review found.
 - **The lift comes from the other three scales, and they have a high floor.** Known issues spans 0.08 to 0.40 across configurations. Finding validity never drops below 0.60, severity and fixes below 0.42, or economic value below 0.31. Weighted, those lowest values alone add about 0.31 before a single known issue is found. That is why the weakest paid configuration still scores 0.35, and why the judge compresses the field.
-- **Validity rewards saying little.** A review with few findings has few findings to be wrong. Argon at low effort found 0.08 of the known issues and still scored 0.78 on validity, close to Haiku's 0.80. What drags validity down is a finding that does not hold up, such as a bare request for more tests, as vo-x7 showed in Round 1.
+- **Validity rewards saying little.** A review with few findings has few findings to be wrong. Argon at low effort found 0.08 of the known issues and still scored 0.78 on validity, close to Haiku's 0.80. What drags validity down is a finding that does not hold up, such as a bare request for more tests, as vo-x7 showed in Part 1.
 - **The scales separate configurations the total hides.** Grok 4.7 at xhigh ties Haiku on known issues (0.40 each) but scores 0.62 on validity against Haiku's 0.80: more of Grok's extra findings did not hold up in the code. Haiku's lead over Luna max comes mostly from economic value (0.72 against 0.55).
 - **Haiku also judged Haiku.** The judge on every trial was `claude-haiku-5-5`, so the top result is the one most exposed to a judge favouring its own family. Its known-issues lead agrees with the key, which does not depend on taste, but the softer scales do.
 
-What these numbers cannot say yet is how consistent the judge is. The platform exports a flip rate and a pairwise disagreement for each configuration, computed from regrades of the same trial. Only two trials were ever regraded, so every one of those columns is empty. Measuring them takes the same reviews judged several times, which is the next round's job.
+What these numbers cannot say yet is how consistent the judge is. The platform exports a flip rate and a pairwise disagreement for each configuration, computed from regrades of the same trial. Only two trials were ever regraded, so every one of those columns is empty. Measuring them takes the same reviews judged several times, which is the next part's job.
 
 ### The $80 caching trap
 
@@ -552,7 +552,7 @@ Those bugs became an exam. The action's first commit shipped 18 bugs that review
 
 ### Teaching it to remember
 
-The early action reviewed every push from scratch, so findings I had already answered came back reworded and drove extra rounds on GE #787 and #792. GE #796 taught it to read its own earlier threads first. A finding someone resolved or answered stays settled unless its lines change, and a fingerprint check stops a duplicate even when the model rewords one.
+The early action reviewed every push from scratch, so findings I had already answered came back reworded and drove extra review passes on GE #787 and #792. GE #796 taught it to read its own earlier threads first. A finding someone resolved or answered stays settled unless its lines change, and a fingerprint check stops a duplicate even when the model rewords one.
 
 \#796 itself became the case study: 26 review threads over 9 commits from 4 reviewers.
 
@@ -565,7 +565,7 @@ The early action reviewed every push from scratch, so findings I had already ans
 
 The feature worked on itself. My action raised six P2s on one commit, I answered and resolved them, and across the next five reviews, each reading the history first, none came back. Before #796, the same findings were reposted reworded on every push.
 
-Here is the honest counterpoint. On #796 my action found none of the 14 real defects the rounds turned up, while Codex's bot found 12. Today my action is good at not repeating itself and finds real bugs, but it is not yet the strongest finder. That is why the evals above matter.
+Here is the honest counterpoint. On #796 my action found none of the 14 real defects the review passes turned up, while Codex's bot found 12. Today my action is good at not repeating itself and finds real bugs, but it is not yet the strongest finder. That is why the evals above matter.
 
 ### See it on real pull requests
 
@@ -628,7 +628,7 @@ Every trial's numbers are in the repository: `research/results/team-evals-2026-1
 
 Every score in this article comes from a few formulas. They are here so you can check them, not so you have to read them first.
 
-### Round 1: recall, precision and F1
+### Part 1: recall, precision and F1
 
 A matcher pairs each finding with at most one key entry. A matched finding is a true positive (TP), an unmatched finding is a false positive (FP), and a key entry nothing matched is a false negative (FN). A second finding on an entry already matched counts as a false positive, so repeating a bug earns nothing.
 
@@ -641,26 +641,26 @@ A matcher pairs each finding with at most one key entry. A matched finding is a 
 
 A ratio with nothing to divide by scores 0. A case with no key entries and no findings scores 1 on all three.
 
-### Round 1: the sign test and the paired bootstrap
+### Part 1: the sign test and the paired bootstrap
 
 **Study 1's sign test** ignores ties and asks whether the wins and losses could be a coin flip. Plain beat vector on 5 pull requests and lost on 2, so p is the chance of a split at least that lopsided in 7 fair flips: `2 × (1 + 7 + 21) / 2⁷ = 58/128 = 0.45`.
 
 **Study 2's intervals** are a paired cluster bootstrap. For each case, take the arm's F1 minus plain's F1. Then draw six cases with replacement, average their differences, and repeat 10,000 times (seed 0). The 95% interval runs from the 2.5th to the 97.5th percentile of those 10,000 averages. Pairing matters: both arms reviewed the same cases, so the case-to-case difficulty cancels out of each difference. An interval that spans zero means the data cannot tell the arm from plain. The code is `paired_bootstrap` in `src/review_core/scoring/`. Running it on `research/results/scores.csv` reproduces both intervals to within 0.001, the rounding of the stored F1 scores.
 
-### Round 2: the two rewards
+### Part 2: the two rewards
 
 - **Answer-key recall (Group 1).** The judge checks each key entry as one yes-or-no criterion: does any finding state the same issue? Recall is the yes count over the number of entries.
 - **Judge reward (Group 2).** Each scale is scored 1 to 5 and rescaled to 0 to 1 as `(score − 1) / 4`. The reward is the weighted sum: `0.30 × known issues + 0.25 × validity + 0.15 × severity and fixes + 0.30 × economic value`. vo-x7 above scored 5, 1, 4 and 5, which gives `0.30 × 1 + 0.25 × 0 + 0.15 × 0.75 + 0.30 × 1 = 0.71`.
 
-### Round 2: the interval on each configuration
+### Part 2: the interval on each configuration
 
 A configuration's mean reward is the mean over the cases it ran, ten for most, where each case's trials are averaged first. That stops a configuration with 50 trials on easy cases from looking better than one with 10. The 95% interval resamples those case means: draw as many as there are cases, with replacement, average them, repeat 4,000 times (seed 7), and take the 2.5th and 97.5th percentiles. Because the cases differ so much in difficulty, these intervals are wide.
 
-### Round 2: Luna against Sol
+### Part 2: Luna against Sol
 
 The Luna-against-Sol comparison pairs by case. For each case `c`, take `d_c = Luna's mean − Sol's mean`. The estimate is the mean of the ten differences, `d̄`, and its 95% interval is `d̄ ± t × s / √10`. Here `s` is the standard deviation of the differences, and `t = 2.262` is the Student's t value for 9 degrees of freedom. On the two v4 runs, `d̄ = −0.005` and the interval is −0.18 to +0.17. The interval spans zero, so the two are indistinguishable on recall.
 
-### Round 2: cost, the frontier and the rank correlation
+### Part 2: cost, the frontier and the rank correlation
 
 - **Cost per 0.1 of reward** is `cost per trial / (10 × mean reward)`: what a tenth of the key, or a tenth of the judge's scale, costs on average. A configuration with a mean of 0 has no finite value.
 - **The cost-efficient frontier** holds every paid configuration that no other configuration beats on both counts, cheaper or equal per trial and higher in mean reward. Self-hosted Nemotron is left out because its $0 is my hardware, not a price.
