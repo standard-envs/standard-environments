@@ -553,7 +553,8 @@ export function Workbench({
             <TaskPageSection id="environment" label="Environment" root={definitionPane} focused={initialView === "environment"}>
               <TaskEnvironment task={task} />
             </TaskPageSection>
-            <TaskPageSection id="files" label="Files" root={definitionPane} lazy focused={initialView === "files"}>
+            {/* Keyed by the address so a new `?file=` reopens Files at that file and scrolls to it. */}
+            <TaskPageSection key={`${task.id}:${initialFile ?? ""}`} id="files" label="Files" root={definitionPane} lazy focused={initialView === "files"}>
               <TaskFiles task={task} devUserId={identity.userId} initialFile={initialFile} />
             </TaskPageSection>
             <TaskPageSection id="runs" label="Runs" root={definitionPane} lazy focused={initialView === "runs"}>

@@ -78,13 +78,16 @@ function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?:
   vi.spyOn(skillsApi, "fetchSkillTaskHistory").mockResolvedValue({ versions: [], runs: [] });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  /** The page at one address, under the same query client across rerenders. */
+  const page = (file?: string) => (
     <IdentityProvider initialIdentity={{ userId: VIEWER, displayName: "Viewer", role: "contributor", canReview: false }}>
       <QueryClientProvider client={client}>
-        <Workbench taskId={TASK_ID} initialView={options.view} initialFile={options.file} />
+        <Workbench taskId={TASK_ID} initialView={options.view} initialFile={file} />
       </QueryClientProvider>
-    </IdentityProvider>,
+    </IdentityProvider>
   );
+  const result = render(page(options.file));
+  return { ...result, openFile: (file: string) => result.rerender(page(file)) };
 }
 
 beforeEach(() => {
@@ -138,6 +141,16 @@ it("opens at a cited file in the Files section from ?view=files&file=", async ()
   expect(await within(files).findByLabelText("Preview a/b.md")).toHaveTextContent("# cited");
   expect(scrolledTo()).toEqual([files]);
   expect(datasetApi.fetchTaskFile).toHaveBeenCalledWith(TASK_ID, "a/b.md", expect.anything());
+});
+
+it("follows a new ?file= on the same page instead of keeping the first file open", async () => {
+  const { openFile } = renderTaskPage(TASK, { view: "files", file: "a/b.md" });
+  const files = await screen.findByRole("region", { name: "Files" });
+  await waitFor(() => expect(within(files).getByLabelText("Preview a/b.md")).toHaveTextContent("# cited"));
+
+  vi.mocked(datasetApi.fetchTaskFile).mockResolvedValue({ path: "c.md", content: "# second", digest: DIGEST, sizeBytes: 8, mode: "0644" });
+  openFile("c.md");
+  await waitFor(() => expect(within(screen.getByRole("region", { name: "Files" })).getByLabelText("Preview c.md")).toHaveTextContent("# second"));
 });
 
 it("scrolls to the named section from ?view=", async () => {
