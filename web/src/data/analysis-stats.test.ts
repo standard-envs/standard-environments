@@ -80,6 +80,18 @@ describe("summarize", () => {
     expect(luna.passRate.mean).toBeCloseTo((1 / 2 + 0 + 1) / 3, 9);
   });
 
+  it("treats each exported run group of one configuration as its own round", () => {
+    // Three run groups of one attempt each: every attempt has repeat ordinal 0 in its own group.
+    const rows = ["g1", "g2", "g3"].flatMap((group, at) => ["t1", "t2"].map((task) => {
+      const e = execution("luna", task, 0, [1, 0.5, 1][at]);
+      return { ...e, execution_id: `${group}-${task}`, lineage: { ...e.lineage!, run_group_id: group } };
+    }));
+    const [luna] = summarize(rows).configurations;
+    expect(luna.passRate.n).toBe(3);
+    expect(luna.reward.mean).toBeCloseTo((1 + 0.5 + 1) / 3, 9);
+    expect(luna.reward.low).not.toBeNull();
+  });
+
   it("compares configurations by Welch's t over rounds on the tasks both ran", () => {
     const rows = [0, 1, 2, 3, 4].flatMap((round) => [
       execution("luna", "t1", round, [0.5, 0.6, 0.55, 0.65, 0.6][round]), execution("sol", "t1", round, [0.7, 0.75, 0.8, 0.7, 0.75][round]),

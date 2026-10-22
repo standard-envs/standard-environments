@@ -266,7 +266,7 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     statistics: {
       pass_line: options.passLine,
       method: "Attempts with failure_class=system, ungraded attempts and regrades are left out of rates; agent failures count as reward 0. "
-        + "Intervals are 95% Student's t over rounds (repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
+        + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task);comparisons are Welch's t on the tasks both configurations ran. "
         + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task.",
     },
     files: Object.fromEntries(files.map((f) => [f.name, { rows: f.rows, columns: f.columns }])),

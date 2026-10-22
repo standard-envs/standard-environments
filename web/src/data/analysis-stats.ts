@@ -1,6 +1,6 @@
 import { configurationKey, type ExecutionMetrics } from "./observability";
 
-/** Full marks, the industry-standard pass line; partial credit stays in the mean reward. */
+/** An attempt passes only at full marks; partial credit still counts in the mean reward. */
 export const DEFAULT_PASS_LINE = 1;
 
 /** A typed pass line as a number; text that is not one yet (empty, "0.") keeps the default. */
@@ -123,8 +123,9 @@ function roleOf(e: ExecutionMetrics): Role {
   return { kind: "ungraded" };
 }
 
-/** Each counted attempt with its round: the recorded repeat ordinal, else its order among the task's attempts. */
-function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; round: number }[] {
+/** Each counted attempt with its round: one per run group and repeat ordinal, so several run groups of one
+ *  configuration are successive rounds; with no recorded ordinal, the attempt's order among its task's attempts. */
+function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; round: string }[] {
   const seen = new Map<string, number>();
   return [...executions]
     .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
@@ -133,7 +134,8 @@ function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics;
       if (role.kind !== "counted") return [];
       const order = seen.get(e.task_id) ?? 0;
       seen.set(e.task_id, order + 1);
-      return [{ e, reward: role.reward, round: e.lineage?.sample_ordinal ?? order }];
+      const ordinal = e.lineage?.sample_ordinal;
+      return [{ e, reward: role.reward, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];
     });
 }
 

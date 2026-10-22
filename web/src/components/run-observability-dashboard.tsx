@@ -105,7 +105,7 @@ function differenceText(label: string, d: Difference): string {
   return `${label}: ${sign}${format(d.delta)} (95% CI ${format(d.low)} to ${format(d.high)}) · ${d.excludesZero ? "beyond round-to-round noise" : "not distinguishable from noise"}`;
 }
 
-const RELIABILITY_METHOD = "Each round (repeat ordinal, else attempt order per task) is one observation: its pass rate and mean reward. Intervals are 95% Student's t over rounds. "
+const RELIABILITY_METHOD = "Each round (the run's repeat ordinal, else attempt order per task) is one observation: its pass rate and mean reward. Intervals are 95% Student's t over rounds. "
   + "pass@k and pass^k (Chen et al. 2021; Yao et al. 2025) use one k per configuration, its fewest counted runs on any task. "
   + "Agent failures count as reward 0; system failures (infrastructure, setup, task), ungraded attempts and regrades are counted but left out of rates.";
 
