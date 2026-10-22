@@ -36,12 +36,17 @@ const SECTIONS = ["Instruction", "Criteria", "Environment", "Files", "Runs", "Ga
 class FakeObserver {
   static instances: FakeObserver[] = [];
   readonly targets: Element[] = [];
+  /** Keep the callback and register this observer for the test to drive. */
   constructor(readonly callback: IntersectionObserverCallback, readonly options?: IntersectionObserverInit) {
     FakeObserver.instances.push(this);
   }
+  /** Record *target* so a test can report it near. */
   observe(target: Element) { this.targets.push(target); }
+  /** No-op: the fake keeps every target. */
   unobserve() {}
+  /** No-op: the fake keeps every target. */
   disconnect() {}
+  /** Nothing is queued; tests deliver entries through the callback. */
   takeRecords() { return []; }
 }
 
@@ -141,6 +146,14 @@ it("opens at a cited file in the Files section from ?view=files&file=", async ()
   expect(await within(files).findByLabelText("Preview a/b.md")).toHaveTextContent("# cited");
   expect(scrolledTo()).toEqual([files]);
   expect(datasetApi.fetchTaskFile).toHaveBeenCalledWith(TASK_ID, "a/b.md", expect.anything());
+});
+
+it("opens Files at a ?file= link that names no ?view=", async () => {
+  renderTaskPage(TASK, { file: "a/b.md" });
+
+  const files = await screen.findByRole("region", { name: "Files" });
+  await waitFor(() => expect(within(files).getByLabelText("Preview a/b.md")).toHaveTextContent("# cited"));
+  expect(scrolledTo()).toEqual([files]);
 });
 
 it("follows a new ?file= on the same page instead of keeping the first file open", async () => {

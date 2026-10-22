@@ -103,3 +103,17 @@
   status: pass
   method: "Read that sentence against task-sections.tsx RunsWorkspace and RunsTable (retainedRunCostsLabel, retainedCostLabel); 'shows retained partial cost estimates' in task-sections.test.tsx covers it. The rest of the note was not re-read."
   details: "Cost labels: the sentence names the task page's Runs section instead of the two removed task inspectors."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T20:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Files sentences against components/source-browser.tsx (onDownload), task-sections.tsx TaskFiles (saveBlob) and workbench.tsx (openView); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 1: the source browser moved to components/, Raw / download saves the file on press, and a bare ?file= opens Files."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T20:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Files sentences against components/source-browser.tsx (onDownload), task-sections.tsx TaskFiles (saveBlob) and workbench.tsx (openView); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 1: the source browser moved to components/, Raw / download saves the file on press, and a bare ?file= opens Files."

@@ -231,10 +231,10 @@ the run's job and, where `can_analyze` allows, Harbor's Analyze, whose report op
 under the table.
 
 The Files section shows the bundle in the harness library's source browser
-(`harnesses/source-browser.tsx`): path search, a paged tree, and a line-numbered
-preview with Copy, opening on `instruction.md`. Its Raw / download link opens the
-whole file the page already read, so a file past the viewer's 10,000-character
-preview stays readable in full. Selecting a file authorizes through the visible task, resolves the path
+(`components/source-browser.tsx`): path search, a paged tree, and a line-numbered
+preview with Copy, opening on `instruction.md`. A `?file=` with no `?view=` still
+opens Files. Its Raw / download button saves the whole file the page already read,
+so a file past the viewer's 10,000-character preview stays readable in full. Selecting a file authorizes through the visible task, resolves the path
 against its immutable layer manifest, and reads only that file's content-addressed
 GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
 UTF-8 text only; directories, binary files, missing blobs, and corrupt content
