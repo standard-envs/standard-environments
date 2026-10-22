@@ -92,6 +92,15 @@ describe("summarize", () => {
     expect(luna.reward.low).not.toBeNull();
   });
 
+  it("keeps run groups apart when a job's trials carry no repeat ordinal", () => {
+    // Production shape: one job runs all of a task's samples, so its slots disagree and the ordinal is null.
+    const rows = ["g1", "g2"].flatMap((group) => [0, 1].map((order) => {
+      const e = execution("luna", "t1", order, 1);
+      return { ...e, execution_id: `${group}-${order}`, lineage: { ...e.lineage!, run_group_id: group, sample_ordinal: null } };
+    }));
+    expect(summarize(rows).configurations[0].passRate.n).toBe(4);
+  });
+
   it("compares configurations by Welch's t over rounds on the tasks both ran", () => {
     const rows = [0, 1, 2, 3, 4].flatMap((round) => [
       execution("luna", "t1", round, [0.5, 0.6, 0.55, 0.65, 0.6][round]), execution("sol", "t1", round, [0.7, 0.75, 0.8, 0.7, 0.75][round]),
