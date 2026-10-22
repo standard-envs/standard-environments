@@ -2,6 +2,9 @@
 
 import { memo, useMemo, useState } from "react";
 import type { HarnessTree } from "@/data/harness-client";
+
+/** The part of a source tree the browser reads: every path and the sizes it knows. */
+type SourceTree = Pick<HarnessTree, "paths" | "sizes">;
 import type { ManifestEntry } from "@/data/dataset-client";
 import { FileTree } from "@/components/file-tree";
 import { SourceCode } from "@/components/source-code";
@@ -30,7 +33,7 @@ function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEn
 
 /** Search all paths while constructing and displaying only the current page. */
 const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
-  tree: HarnessTree;
+  tree: SourceTree;
   path?: string;
   onSelect: (path: string) => void;
 }) {
@@ -73,7 +76,7 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
 
 /** Keep source selection, preview and raw download together without expanding the full repository. */
 export function SourceBrowser({ tree, path, onSelect, content, loading, error, rawUrl, copied, onCopy }: {
-  tree: HarnessTree;
+  tree: SourceTree;
   path?: string;
   onSelect: (path: string) => void;
   content?: string;
@@ -86,7 +89,7 @@ export function SourceBrowser({ tree, path, onSelect, content, loading, error, r
   return (
     <div className="grid overflow-hidden rounded-lg border border-border lg:grid-cols-[300px_minmax(0,1fr)]">
       <SourcePaths tree={tree} path={path} onSelect={onSelect} />
-      <section className="min-w-0">
+      <section className="min-w-0" aria-label={path ? `Preview ${path}` : undefined}>
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs">
           <span className="mr-auto break-all font-mono">{path}</span>
           {content !== undefined && <button onClick={/** Copy the full source text. */ () => void onCopy(content)}>{copied ? "Copied" : "Copy"}</button>}

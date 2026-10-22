@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -90,6 +90,7 @@ function withCheck(id: GateCheck["id"], change: Partial<GateCheck>): readonly Ga
 }
 
 const MANIFEST: readonly ManifestEntry[] = [
+  { path: "instruction.md", directory: false, sizeBytes: 21, digest: DIGEST, mode: "0644" },
   { path: "task.toml", directory: false, sizeBytes: 512, digest: DIGEST, mode: "0644" },
 ];
 
@@ -236,21 +237,19 @@ describe("TaskEnvironment", () => {
 });
 
 describe("TaskFiles", () => {
-  it("fetches and renders a selected bundle file on demand", async () => {
+  it("opens on the instruction like the harness page, and fetches another file when picked", async () => {
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
-    const file = vi.spyOn(datasetApi, "fetchTaskFile").mockResolvedValue({
-      path: "task.toml",
-      content: TASK_TOML,
-      digest: DIGEST,
-      sizeBytes: 512,
-      mode: "0644",
-    });
+    const file = vi.spyOn(datasetApi, "fetchTaskFile").mockImplementation(async (_task, path) => (
+      path === "task.toml"
+        ? { path, content: TASK_TOML, digest: DIGEST, sizeBytes: 512, mode: "0644" }
+        : { path, content: "Reconcile every ledger entry.", digest: DIGEST, sizeBytes: 21, mode: "0644" }
+    ));
     show(<TaskFiles task={task()} devUserId={USER} />);
 
-    expect(await screen.findByText("Select a file to preview")).toBeInTheDocument();
-    expect(file).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByLabelText("Preview instruction.md")).toHaveTextContent("Reconcile every ledger entry."));
+    expect(file).not.toHaveBeenCalledWith(TASK_ID, "task.toml", expect.anything());
     await userEvent.click(screen.getByRole("button", { name: /task\.toml/ }));
-    expect(await screen.findByLabelText("Preview task.toml")).toHaveTextContent('docker_image = "ge-composed:abc123"');
+    await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent('docker_image = "ge-composed:abc123"'));
     expect(file).toHaveBeenCalledWith(TASK_ID, "task.toml", expect.anything());
   });
 
@@ -259,7 +258,7 @@ describe("TaskFiles", () => {
     vi.spyOn(datasetApi, "fetchTaskFile").mockResolvedValue({ path: "task.toml", content: "[task]", digest: DIGEST, sizeBytes: 6, mode: "0644" });
     show(<TaskFiles task={task()} devUserId={USER} initialFile="task.toml" />);
 
-    expect(await screen.findByLabelText("Preview task.toml")).toHaveTextContent("[task]");
+    await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent("[task]"));
   });
 
   it("names the tree gap rather than showing an empty file list", async () => {

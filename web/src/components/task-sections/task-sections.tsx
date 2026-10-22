@@ -9,21 +9,19 @@ import {
   CircleDollarSign,
   Clock3,
   Download,
-  FileCode2,
-  Search,
   ServerCog,
   ShieldCheck,
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
+import { SourceBrowser } from "@/app/(app)/harnesses/source-browser";
 import { AnalyzeControl } from "@/components/analyze-control";
-import { FileTree } from "@/components/file-tree";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
-import { fetchTaskBundleUrl, type ManifestEntry, type TaskRun, type TaskRuns } from "@/data/dataset-client";
+import { fetchTaskBundleUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
 import { useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
@@ -144,52 +142,50 @@ function SectionHeader({ label, detail }: { label: string; detail?: ReactNode })
   );
 }
 
-/** The bundle's manifest tree with an on-demand preview of one text file. */
+/** The bundle's files in the harness source browser, previewing one text file on demand. */
 export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUserId: string; initialFile?: string }) {
   const manifest = useTaskManifest(task.id, devUserId);
-  const [query, setQuery] = useState("");
-  const [selectedPath, setSelectedPath] = useState<string | null>(initialFile ?? null);
-  const normalized = query.trim().toLowerCase();
-  const matches = normalized && manifest.data ? manifest.data.filter((entry) => entry.path.toLowerCase().includes(normalized)) : [];
-  const files = manifest.data?.filter((entry) => !entry.directory) ?? [];
-  const bytes = files.reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0);
-  const selectedEntry = files.find((entry) => entry.path === selectedPath) ?? null;
-  const preview = useTaskFile(task.id, selectedPath, devUserId);
-  const selectFile = (entry: ManifestEntry) => setSelectedPath(entry.path);
+  const [picked, setPicked] = useState<string | undefined>(initialFile);
+  const [copied, setCopied] = useState(false);
+  const tree = useMemo(() => {
+    const files = manifest.data?.filter((entry) => !entry.directory) ?? [];
+    const sizes: Record<string, number> = {};
+    for (const entry of files) if (entry.sizeBytes !== null) sizes[entry.path] = entry.sizeBytes;
+    return { paths: files.map((entry) => entry.path), sizes };
+  }, [manifest.data]);
+  const bytes = Object.values(tree.sizes).reduce((sum, size) => sum + size, 0);
+  // Like the harness page, open on the instruction when no file was named.
+  const path = picked ?? (tree.paths.includes("instruction.md") ? "instruction.md" : tree.paths[0]);
+  const preview = useTaskFile(task.id, path ?? null, devUserId);
+  /** Copy the previewed file's text. */
+  async function copy(value: string) {
+    setCopied(false);
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      // The text stays selectable in the preview when the clipboard refuses.
+    }
+  }
   return (
     <div className={styles.root}>
-      <SectionHeader label="Files" detail={manifest.data ? `${files.length} files · ${formatBytes(bytes)}` : undefined} />
-      <div className={styles.workspace}>
-        <Card className={styles.explorer} variant="secondary">
-          <Card.Header className={styles.explorerToolbar}><div className={styles.searchBox}><Search size={16} /><input aria-label="Search bundle files" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search paths, extensions, or directories…" /></div></Card.Header>
-          <Card.Content className={styles.explorerBody}>{manifest.isPending ? <ExplorerLoading /> : manifest.data ? <div className={styles.fileBrowser}><div className={styles.fileIndex}>{normalized ? <SearchResults entries={matches} query={query} selectedPath={selectedPath} onSelectFile={selectFile} /> : <FileTree entries={manifest.data} selectedPath={selectedPath} onSelectFile={selectFile} compact />}</div><FilePreview entry={selectedEntry} preview={preview} taskId={task.id} archived={Boolean(task.archiveDigest)} /></div> : <UnavailablePanel endpoint={`GET /tasks/${task.id}/tree`}>The bundle manifest endpoint is unavailable. File paths, sizes, modes, and digests would appear here without downloading the archive.</UnavailablePanel>}</Card.Content>
-        </Card>
+      <SectionHeader label="Files" detail={manifest.data ? `${tree.paths.length} files · ${formatBytes(bytes)}` : undefined} />
+      <div className="px-3 pb-3.5">
+        {manifest.isPending ? <ExplorerLoading /> : manifest.data ? (
+          <SourceBrowser
+            tree={tree}
+            path={path}
+            onSelect={(next) => { setPicked(next); setCopied(false); }}
+            content={preview.data?.content}
+            loading={Boolean(path) && preview.isPending}
+            error={preview.error}
+            copied={copied}
+            onCopy={copy}
+          />
+        ) : <UnavailablePanel endpoint={`GET /tasks/${task.id}/tree`}>The bundle manifest endpoint is unavailable.</UnavailablePanel>}
       </div>
     </div>
   );
-}
-
-/** Manifest entries whose path matches the search, as a selectable table. */
-function SearchResults({ entries, query, selectedPath, onSelectFile }: { entries: readonly ManifestEntry[]; query: string; selectedPath: string | null; onSelectFile: (entry: ManifestEntry) => void }) {
-  if (!entries.length) return <EmptyCopy icon={<Search />} title={`No files match “${query}”`} body="Try a shorter filename, extension, or directory name." />;
-  return <table className={styles.nativeTable}><thead><tr><th>File</th><th>Size</th></tr></thead><tbody>{entries.map((entry) => <tr key={entry.path}><td>{entry.directory ? <><span className={styles.folderGlyph}>◆</span><code>{entry.path}/</code></> : <button type="button" aria-current={selectedPath === entry.path ? "true" : undefined} onClick={() => onSelectFile(entry)} className={styles.searchFileButton}><span className={styles.fileGlyph}>◇</span><code>{entry.path}</code></button>}</td><td>{entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}</td></tr>)}</tbody></table>;
-}
-
-/** The selected file's header, digest and text, or why it cannot be shown. */
-function FilePreview({ entry, preview, taskId, archived }: { entry: ManifestEntry | null; preview: ReturnType<typeof useTaskFile>; taskId: string; archived: boolean }) {
-  if (!entry) return <div className={styles.previewEmpty}><FileCode2 size={28} /><strong>Select a file to preview</strong></div>;
-  return <section className={styles.previewPane} aria-label={`Preview ${entry.path}`}>
-    <header className={styles.previewHeader}><div><FileCode2 size={15} /><span><strong>{entry.path}</strong><small>{fileKind(entry.path)} · {entry.mode ?? "—"} · {entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}</small></span></div>{archived ? <BundleDownload taskId={taskId} label="Download the bundle"><Download size={14} /> Bundle</BundleDownload> : null}</header>
-    <div className={styles.previewDigest} title={entry.digest ?? undefined}>{entry.digest ?? "No content digest"}</div>
-    {preview.isPending ? <ExplorerLoading /> : preview.error ? <div className={styles.previewError} role="alert"><XCircle size={18} /><div><strong>Preview unavailable</strong><span>{preview.error.message}</span></div></div> : preview.data ? <pre className={styles.fileContent}><code>{preview.data.content}</code></pre> : null}
-  </section>;
-}
-
-/** The file's extension in capitals, or TEXT when it has none. */
-function fileKind(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "text";
-  return extension.toUpperCase();
 }
 
 /** Placeholder rows shown while a read is in flight. */
