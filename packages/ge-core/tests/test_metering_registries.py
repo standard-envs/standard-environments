@@ -129,6 +129,9 @@ def test_a_timestamp_falls_in_its_bill_days_month() -> None:
         ("task_contract_failure", "system"),
         ("model_failure", "agent"),
         ("verifier_rejection", "agent"),
+        ("runner_image_preparation_failed", "system"),
+        ("run_result_missing", "system"),
+        ("agent_environment_error", "agent"),
         ("something_unrecorded", "agent"),  # no evidence it was the system's
         (None, "agent"),
     ],

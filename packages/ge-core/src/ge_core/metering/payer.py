@@ -85,6 +85,8 @@ PLATFORM_FAILURE_REASONS = frozenset(
         "runner_code_unavailable",
         "gpu_shape_mismatch",
         "terminal_result_processing_failed",
+        "runner_image_preparation_failed",
+        "run_result_missing",
     }
 )
 
