@@ -222,6 +222,19 @@ async def test_probe_wait_has_a_finite_deadline(preparation):
     )
 
 
+async def test_probe_deadline_scrubs_the_reason_it_reports(preparation):
+    """A credential in a probe failure never reaches the job's visible error."""
+    service, job, runner, _, session, _ = preparation
+    job.runner_image_started_at -= timedelta(minutes=46)
+    secret = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
+    runner._probe_mock.side_effect = None
+    runner._probe_mock.return_value = f"gcpbatch_probe_failed: token {secret}"
+    with pytest.raises(RunnerPreparationFailed) as failed:
+        await service._prepare_runner_image(session, job)
+    assert "inspection exceeded 45 minutes" in str(failed.value)
+    assert secret not in str(failed.value)
+
+
 @pytest.mark.parametrize(
     "wait_reason", ["capacity", "studio_lane", "group_concurrency"]
 )
@@ -556,7 +569,7 @@ def publication_visibility(preparation, preparation_clock, monkeypatch, request)
     digest = client.runner_image_result.return_value
 
     def set_reasons(after):
-        """Start the next scheduled look after the one-second probe cache expires."""
+        """Start the next scheduled look after clearing the shared probe verdict."""
         getattr(service, "_runner_probe_verdicts", {}).clear()
         before = "runner_image_behind_contract: old"
         runner._probe_mock.side_effect = [before, after[0] if after else None]

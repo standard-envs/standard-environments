@@ -307,6 +307,8 @@ PREPARE_STEPS = {
 }
 #: How often a publish still running is looked at again.
 IMAGE_PUBLISH_LOOK_SECONDS = 10.0
+#: Every queued job shares a finished runner probe until it is this old.
+RUNNER_PROBE_VERDICT_SECONDS = 2 * IMAGE_PUBLISH_LOOK_SECONDS
 
 
 class GatewayUnreachableFromLane(RuntimeError):
@@ -2318,7 +2320,7 @@ class JobService:
                     reasons, digest = completed.result()
                     self._runner_probe_verdicts[key] = (
                         asyncio.get_running_loop().time()
-                        + 2 * IMAGE_PUBLISH_LOOK_SECONDS,
+                        + RUNNER_PROBE_VERDICT_SECONDS,
                         list(reasons),
                         digest,
                     )
@@ -2330,7 +2332,7 @@ class JobService:
         tasks.pop(key, None)
         reasons, digest = task.result()
         self._runner_probe_verdicts[key] = (
-            asyncio.get_running_loop().time() + 2 * IMAGE_PUBLISH_LOOK_SECONDS,
+            asyncio.get_running_loop().time() + RUNNER_PROBE_VERDICT_SECONDS,
             list(reasons),
             digest,
         )
@@ -2640,7 +2642,7 @@ class JobService:
             stage = "inspection" if inspection_failed else "preparation"
             raise RunnerPreparationFailed(
                 f"runner image {stage} exceeded 45 minutes: "
-                + "; ".join(reasons)[:1000]
+                + shape_scrub("; ".join(reasons))[:1000]
             )
         job.wait_reason = "runner_image"
         if inspection_failed or recovered:
@@ -2739,7 +2741,7 @@ class JobService:
             if datetime.now(UTC) >= deadline:
                 raise RunnerPreparationFailed(
                     "runner image preparation exceeded 45 minutes: "
-                    + "; ".join(reasons)[:1000]
+                    + shape_scrub("; ".join(reasons))[:1000]
                 )
             job.last_error = "Preparing runner image: waiting for registry"
             await session.flush()
