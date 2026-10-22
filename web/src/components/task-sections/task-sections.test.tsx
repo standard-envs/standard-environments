@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GateCheck, Task } from "@/contracts";
 import type { ManifestEntry, TaskRuns } from "@/data/dataset-client";
+import * as analysesApi from "@/data/analyses-client";
 import * as datasetApi from "@/data/dataset-client";
-import * as trialStream from "@/data/trial-stream";
 
 import {
   TaskEnvironment,
@@ -16,7 +16,11 @@ import {
   TaskRunsSection,
 } from "./task-sections";
 
+const navigation = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
+
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const JOB_ID = "efcb7487-750b-4d3a-acb5-336c5d0268b5";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const USER = "dev-contributor";
 
@@ -133,27 +137,44 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
 }
 
 /** One analyzable API run with the given model. */
-function analyzable(model: string | null): TaskRuns {
+function analyzable(submittedBy: string): TaskRuns {
   return {
     items: [
       {
         trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
         agent: "codex",
-        model,
+        model: "gpt-5.4-mini",
         reward: 1,
         stepCount: null,
         toolCallCount: null,
         durationMs: 14_000,
-        costUsd: model ? 0.14 : null,
+        costUsd: 0.14,
         exceptionType: null,
         startedAt: "2026-08-22T12:00:00Z",
         finishedAt: "2026-08-22T12:00:14Z",
         source: "api",
         canAnalyze: true,
+        jobId: JOB_ID,
+        submittedBy,
         href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
       },
     ],
   };
+}
+
+/** A ready hosted GE analysis of the test run's job, as the analyses client maps one. */
+function analysis(analysisId: string, createdAt: string): analysesApi.Analysis {
+  return {
+    analysisId, targetKind: "jobs", roundId: null, roundRevision: null, currentRevision: null, stale: false,
+    groupId: null, jobIds: [JOB_ID], trialIds: [], status: "ready", agent: "codex", error: null,
+    canCancel: false, canDelete: false, tokens: null, fileCount: 4, producer: "run-analysis@0.3.0",
+    model: "gpt-6-luna", author: "Ada", createdAt,
+  };
+}
+
+/** Lets GE analyze launch, as the analyses launch options allow it by default. */
+function stubLaunchOptions() {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "run-analysis", version: "0.3.0", targets: ["round", "run_group", "jobs"], refusal: null });
 }
 
 /** Renders *element* under a fresh query client. */
@@ -169,6 +190,19 @@ beforeEach(() => {
 afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.restoreAllMocks();
+});
+
+it("heads each section with its plain label and counts, as the instruction and criteria headers do", async () => {
+  vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue([{ path: "a/b.md", directory: false, sizeBytes: 12, digest: DIGEST, mode: "0644" }]);
+  vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(runs());
+  show(<><TaskEnvironment task={task()} /><TaskFiles task={task()} devUserId={USER} /><TaskRunsSection task={task()} devUserId={USER} /><TaskGateEvidence task={task()} /></>);
+
+  expect(await screen.findByText("1 files · 12 B")).toBeVisible();
+  expect(await screen.findByText(/^2 runs · mean /)).toBeVisible();
+  for (const label of ["Environment", "Files", "Runs", "Gate checks"]) expect(screen.getByText(label, { selector: ".section-label" })).toBeVisible();
+  for (const copy of [/Explore every artifact/, /Compare every visible run/, /Validity gate/, /Recorded per check/, /manifest verified/, /Runtime profile/, /^0[1-4]$/]) {
+    expect(screen.queryByText(copy)).toBeNull();
+  }
 });
 
 describe("TaskEnvironment", () => {
@@ -196,7 +230,7 @@ describe("TaskEnvironment", () => {
   it("offers no download for a task indexed with no archive", () => {
     show(<TaskEnvironment task={task({ archiveDigest: null })} />);
 
-    expect(screen.getByText("Index only")).toBeInTheDocument();
+    expect(screen.getByText("Not stored")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Download task bundle" })).toBeNull();
   });
 });
@@ -311,21 +345,19 @@ describe("TaskGateEvidence", () => {
   it("says a gate has not run instead of drawing a null reward as zero", () => {
     show(<TaskGateEvidence task={task({ gateEvidence: null, gateOutcome: null })} />);
 
-    expect(screen.getByText("Awaiting first check")).toBeInTheDocument();
+    expect(screen.getByText("no check run yet")).toBeInTheDocument();
     expect(screen.queryByText(/Reward 0/)).toBeNull();
   });
 });
 
 describe("TaskRunsSection", () => {
-  it("lists each run with its trace state and links to its trace", async () => {
+  it("lists each run with its configuration and links to its trace", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(runs());
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
     expect(await screen.findByText("claude-code")).toBeInTheDocument();
     expect(screen.getByText(/claude-sonnet-5 · 16 steps · 21 calls/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open claude-code run" })).toHaveAttribute("href", "/bench/corpus-trial-1");
-    expect(screen.getByText("trajectory")).toBeInTheDocument();
-    expect(screen.getByText("metadata only")).toBeInTheDocument();
     expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
   });
 
@@ -350,20 +382,6 @@ describe("TaskRunsSection", () => {
     expect(within(row).getByText("Timeout")).toBeInTheDocument();
   });
 
-  it.each([
-    [[1, 0.6, 0], "Agents split"],
-    [[0.6, 0], "Agents split"],
-    [[0, 0], "All agents failed"],
-    [[1, 1], "All agents passed"],
-  ] as const)("names the spread of %j as %s", async (rewards, label) => {
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
-      items: rewards.map((reward, index) => ({ ...runs().items[0], trialId: `t${index}`, agent: `agent-${index}`, reward, href: `/bench/t${index}` })),
-    });
-    show(<TaskRunsSection task={task()} devUserId={USER} />);
-
-    expect(await screen.findByText(label)).toBeInTheDocument();
-  });
-
   it("colours a partial score distinctly from a pass and a failure", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [1, 0.6, 0].map((reward, index) => ({ ...runs().items[0], trialId: `t${index}`, agent: `agent-${index}`, reward, href: `/bench/t${index}` })),
@@ -374,45 +392,39 @@ describe("TaskRunsSection", () => {
     expect(classes.size).toBe(3);
   });
 
-  it.each([
-    ["gpt-5.4-mini", "Requires a configured credential compatible with codex and gpt-5.4-mini"],
-    ["self-hosted/unsloth/NVIDIA-Nemotron-3.5-GGUF", "Requires a configured credential compatible with codex and NVIDIA-Nemotron-3.5-GGUF"],
-  ])("offers Harbor analysis for a completed owned API run of %s", async (model, title) => {
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(model));
-    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+  it("offers GE analyze on the run's job to the person who launched it", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
+    const fetched = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    stubLaunchOptions();
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    expect(await screen.findByRole("button", { name: "Analyze" })).toHaveAttribute("title", title);
+    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+    expect(fetched).toHaveBeenCalledWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
+    expect(screen.queryByRole("button", { name: "Analyze" })).toBeNull();
   });
 
-  it("keeps Harbor analysis available for inline model repair", async () => {
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(null));
-    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+  it("shows another person's earlier GE analyses without offering a launch", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable("someone-else"));
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis("a1", "2026-10-21T10:00:00Z")]);
+    stubLaunchOptions();
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Analyze" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "View analysis" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
   });
 
-  it("offers a retained analysis report when no source model was retained", async () => {
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(null));
-    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue({
-      jobId: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
-      sourceTrialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
-      status: "succeeded",
-      agent: "codex",
-      model: "gpt-5.4-mini",
-      report: { summary: "Retained Beast analysis" },
-      error: null,
-    });
-    const startAnalysis = vi.spyOn(trialStream, "startTrialAnalysis").mockRejectedValue(new Error("must not launch"));
+  it("picks between earlier GE analyses and opens the chosen report", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+      analysis("a2", "2026-10-22T10:00:00Z"),
+      analysis("a1", "2026-10-21T10:00:00Z"),
+    ]);
+    stubLaunchOptions();
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
-    vi.spyOn(trialStream, "fetchTrialAnalysisHistory").mockResolvedValue({ items: [], total: 0 });
-    vi.spyOn(trialStream, "fetchTrialAnalysisReport").mockResolvedValue("Retained Beast analysis");
-    await userEvent.click(await screen.findByRole("button", { name: "History" }));
-    expect(await screen.findByRole("region", { name: "Harbor analysis" })).toHaveTextContent("Retained Beast analysis");
-    expect(startAnalysis).not.toHaveBeenCalled();
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Analysis to view" }), "a1");
+    await userEvent.click(screen.getByRole("button", { name: "View analysis" }));
+    expect(navigation.push).toHaveBeenCalledWith("/benchmarks/analyses/a1");
   });
 
   it("shows retained partial cost estimates", async () => {

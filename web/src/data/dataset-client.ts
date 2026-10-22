@@ -1480,6 +1480,8 @@ export interface TaskRun {
   readonly canAnalyze: boolean;
   /** The run (job) the trial belongs to, which GE analyze reads; null for a corpus trial. */
   readonly jobId?: string | null;
+  /** Who launched the run; GE analyze launches only for them or an admin. */
+  readonly submittedBy?: string | null;
   /** The route that reads this run's trajectory. */
   readonly href: string;
 }
@@ -1571,6 +1573,7 @@ export async function fetchTaskRuns(
       model: trial.model_name,
       reward: trial.reward,
       jobId: trial.job_id,
+      submittedBy: trial.submitted_by,
       stepCount: null,
       toolCallCount: null,
       durationMs: millisBetween(trial.started_at, trial.finished_at),
