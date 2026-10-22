@@ -70,6 +70,7 @@ export function tCritical(df: number, p = TAIL): number {
   return Math.sqrt(df * y);
 }
 
+/** The arithmetic mean, null for no values. */
 const mean = (values: readonly number[]) => (values.length ? values.reduce((s, v) => s + v, 0) / values.length : null);
 /** Sample standard deviation (n − 1), null below two values. */
 function sd(values: readonly number[]): number | null {
@@ -132,15 +133,17 @@ function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics;
   return [...executions]
     .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
     .flatMap((e) => {
-      const role = roleOf(e);
-      if (role.kind !== "counted") return [];
+      // Every attempt takes its place in the task's order, so leaving one out cannot shift the next.
       const order = seen.get(e.task_id) ?? 0;
       seen.set(e.task_id, order + 1);
+      const role = roleOf(e);
+      if (role.kind !== "counted") return [];
       const ordinal = e.lineage?.sample_ordinal;
       return [{ e, reward: role.reward, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];
     });
 }
 
+/** How many executions take this role in the statistics. */
 const count = (executions: readonly ExecutionMetrics[], kind: Role["kind"]) => executions.filter((e) => roleOf(e).kind === kind).length;
 /** Items by key, in first-seen order; each item is appended in place, once. */
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
@@ -153,11 +156,21 @@ function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
 }
 
 /** Per-round pass rates and mean rewards over the given tasks (all of them when none are given). */
+/** Counted attempts by round, restricted to the given tasks (all of them when none are given). */
+function byRound(executions: readonly ExecutionMetrics[], tasks?: ReadonlySet<string>) {
+  return [...groupBy(rounds(executions).filter((r) => !tasks || tasks.has(r.e.task_id)), (r) => r.round).values()];
+}
+
+/** The tasks counted in every round, so a task dropped from one round cannot move that round's figure. */
+function completeTasks(executions: readonly ExecutionMetrics[], tasks?: ReadonlySet<string>): Set<string> {
+  const groups = byRound(executions, tasks);
+  return new Set([...new Set(groups.flat().map((r) => r.e.task_id))].filter((t) => groups.every((rs) => rs.some((r) => r.e.task_id === t))));
+}
+
+/** Per-round pass rates and mean rewards over the tasks counted in every round (within `tasks` when given). */
 function perRound(executions: readonly ExecutionMetrics[], passLine: number, tasks?: ReadonlySet<string>) {
-  const byRound = [...groupBy(rounds(executions).filter((r) => !tasks || tasks.has(r.e.task_id)), (r) => String(r.round)).values()];
-  // Only tasks counted in every round, so a task dropped from one round cannot move that round's figure.
-  const common = new Set([...new Set(byRound.flat().map((r) => r.e.task_id))].filter((t) => byRound.every((rs) => rs.some((r) => r.e.task_id === t))));
-  const values = byRound.map((rs) => rs.filter((r) => common.has(r.e.task_id))).filter((rs) => rs.length);
+  const common = completeTasks(executions, tasks);
+  const values = byRound(executions, common).filter((rs) => rs.length);
   return { passRates: values.map((rs) => rs.filter((r) => r.reward >= passLine).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
 }
 
@@ -244,7 +257,10 @@ export function compare(baseline: readonly ExecutionMetrics[], candidate: readon
   const ran = (rows: readonly ExecutionMetrics[]) => new Set(rounds(rows).map((r) => r.e.task_id));
   const [a, b] = [ran(baseline), ran(candidate)];
   const shared = new Set([...a].filter((task) => b.has(task)));
-  const [x, y] = [perRound(baseline, passLine, shared), perRound(candidate, passLine, shared)];
+  // One task set, complete on both sides, so the comparison cannot pit one side's easy task against the other's hard one.
+  const [onA, onB] = [completeTasks(baseline, shared), completeTasks(candidate, shared)];
+  const common = new Set([...onA].filter((task) => onB.has(task)));
+  const [x, y] = [perRound(baseline, passLine, common), perRound(candidate, passLine, common)];
   return { sharedTasks: shared.size, passRate: welch(x.passRates, y.passRates), reward: welch(x.rewards, y.rewards) };
 }
 

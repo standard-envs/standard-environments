@@ -105,6 +105,33 @@ describe("summarize", () => {
     expect(luna.passRate.sd).toBe(0);
   });
 
+  it("keeps an attempt's place when an earlier attempt of its task is left out and no ordinal was recorded", () => {
+    /** An attempt with no recorded repeat ordinal, started at this minute. */
+    const unordered = (task: string, minute: number, reward: number | null, extra = {}) => {
+      const e = execution("luna", task, minute, reward, extra);
+      return { ...e, lineage: { ...e.lineage!, sample_ordinal: null } };
+    };
+    const rows = [
+      unordered("a", 0, 1), unordered("a", 1, 0),
+      unordered("b", 0, null, { outcome: "failed", failure_class: "system" }), unordered("b", 1, 1), unordered("b", 2, 0),
+    ];
+    // b's later attempts stay in rounds 1 and 2 rather than sliding into a's rounds 0 and 1, so no
+    // task is counted in every round and there is no per-round figure to pair up.
+    const [luna] = summarize(rows).configurations;
+    expect(luna.passRate.n).toBe(0);
+  });
+
+  it("compares both configurations on one task set complete in every round on both sides", () => {
+    // Baseline has easy in every round and hard only in round 0; candidate the reverse.
+    const rows = [
+      ...[0, 1, 2].map((r) => execution("luna", "easy", r, 1)), execution("luna", "hard", 0, 0),
+      ...[0, 1, 2].map((r) => execution("sol", "hard", r, 0)), execution("sol", "easy", 0, 1),
+    ];
+    const [comparison] = summarize(rows).comparisons;
+    // No task is complete on both sides, so there is nothing to compare rather than easy against hard.
+    expect(comparison.passRate.delta).toBeNull();
+  });
+
   it("counts a retried slot once, by its current attempt", () => {
     // Production shape: an operator retry of runner_image_preparation_failed, which the payer rule
     // calls the agent's; the failed attempt is no longer current in the run group's lineage.

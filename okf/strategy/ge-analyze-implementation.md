@@ -817,7 +817,8 @@ classify the job's own `failure_reason`. `graded_trial_of` is a regrade's root t
   tasks counted in every round; a task missing from one round (a system failure or an
   ungraded attempt) is left out of them, and stays in the task rows and pass@k.
 - pass@k and pass^k use one k per configuration: its fewest counted runs on any task.
-- A comparison uses only the tasks both configurations counted attempts on.
+- A comparison uses only the tasks counted in every round on both sides, the same set for
+  each, so it cannot set one side's easy task against the other's hard one.
 
 `configurationKey` keys an indexed execution on its requested target
 (`requestedTarget`, `run-observability.ts`): the launch target's harness, version,
