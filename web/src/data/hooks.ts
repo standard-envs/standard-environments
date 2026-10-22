@@ -26,7 +26,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { TrialSummary as TaskTrialSummary,
+import type {
   AgentRosterEntry,
   AgentVerdict,
   UnreadableAgent,
@@ -180,8 +180,6 @@ export const queryKeys = {
       query.offset ?? 0,
       query.limit ?? 0,
     ] as const,
-  taskInspection: (taskId: string, devUserId: string) =>
-    ["task", taskId, devUserId, "inspection"] as const,
   taskManifest: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "manifest"] as const,
   taskFile: (taskId: string, path: string | null, devUserId: string) =>
@@ -692,14 +690,6 @@ export function useAuthoringTaskSchema(devUserId: string) {
   });
 }
 
-export function useTaskInspection(taskId: string, devUserId: string) {
-  return useQuery({
-    queryKey: queryKeys.taskInspection(taskId, devUserId),
-    queryFn: ({ signal }) =>
-      datasetApi.fetchTaskInspection(taskId, signal),
-  });
-}
-
 export function useTaskManifest(taskId: string, devUserId: string) {
   return useQuery({
     queryKey: queryKeys.taskManifest(taskId, devUserId),
@@ -1173,46 +1163,6 @@ export function useWorkspace(
   const criteriaData = liveWorkspace
     ? visibleWorkspace?.criteria
     : criteria.data;
-  const trials = useQuery({
-    /* Identity-scoped fetch, identity-scoped key (Devin, PR 101). */
-    queryKey: [...queryKeys.trials(taskId), devUserId],
-    /* Live when an identity exists: the fixture list hid every real run a
-       task had (principal, 2026-08-26: "it doesn't even show as run"). */
-    queryFn: async () => {
-      if (!devUserId) return api.fetchTrials(taskId as string);
-      const runs = await datasetApi.fetchTaskRuns(taskId as string, null);
-      /* Newest-first, unstarted (null) rows explicitly on top — a ￿
-         localeCompare sentinel is locale-dependent (Devin, PR 101). */
-      const ordered = [...runs.items].sort((a, b) => {
-        if (!a.startedAt || !b.startedAt)
-          return Number(!b.startedAt) - Number(!a.startedAt);
-        return b.startedAt.localeCompare(a.startedAt);
-      });
-      return ordered.map(
-        (run): TaskTrialSummary => ({
-          id: run.trialId,
-          taskId: taskId as string,
-          agent: run.agent,
-          model: run.model ?? "runtime default",
-          /* "running" means not finished — never "reward missing": a
-             finished unscored trial rendered as perpetually running under
-             the reward heuristic (Devin, PR 101). */
-          status:
-            run.exceptionType || run.attemptOutcome === "failed"
-              ? "error"
-              : run.finishedAt
-                ? "complete"
-                : "running",
-          score: run.reward,
-          costUsd: run.costUsd,
-          // The run row carries the wire started_at; null while queued —
-          // never an empty string, which parses to NaN (Devin, PR 99/101).
-          startedAt: run.startedAt,
-        }),
-      );
-    },
-    enabled: Boolean(taskId),
-  });
   const recordedDetail = useQuery({
     ...trialDetailQuery(trialId ?? "", devUserId ?? ""),
     enabled: Boolean(trialId && devUserId && api.isApiTrialId(trialId)),
@@ -1400,7 +1350,6 @@ export function useWorkspace(
           ? { instruction: workspaceTask.instruction }
           : undefined,
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
-        trials: trials.data,
         transcript: withTranscriptContext(
           withRecordedVersion(liveTranscript.transcript, recordedTranscript ?? undefined) ??
             recordedTranscript ??
@@ -1415,7 +1364,6 @@ export function useWorkspace(
       authoringMode,
       taskData,
       criteriaData,
-      trials.data,
       recordedTranscript,
       liveTranscript.transcript,
       grade.data,

@@ -18,6 +18,13 @@ import { TaskTomlPanel } from "@/components/task-toml-panel";
 import { JobLogs } from "@/components/job-logs";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { RunFolder } from "@/components/run-folder";
+import {
+  TaskEnvironment,
+  TaskFiles,
+  TaskGateEvidence,
+  TaskPageSection,
+  TaskRunsSection,
+} from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 
 import { useRouter } from "next/navigation";
@@ -49,6 +56,7 @@ import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
+import type { TaskSection } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
@@ -64,10 +72,13 @@ function tracesQueryKey(trialId: string | undefined, devUserId: string) {
   return ["trial", trialId, "traces", devUserId] as const;
 }
 
-/** This task's address with *query*, keeping `?toml=1` when the address has it. */
+/** This task's address with *query*, keeping `?toml=1` and `?view=` when the address has them. */
 function sameTaskHref(taskId: string, query: Record<string, string> = {}): string {
   const params = new URLSearchParams(query);
-  if (new URL(window.location.href).searchParams.get("toml") === "1") params.set("toml", "1");
+  const current = new URL(window.location.href).searchParams;
+  if (current.get("toml") === "1") params.set("toml", "1");
+  const view = current.get("view");
+  if (view) params.set("view", view);
   const search = params.toString();
   return `/tasks/${taskId}${search ? `?${search}` : ""}`;
 }
@@ -76,11 +87,17 @@ export function Workbench({
   taskId,
   initialJobId,
   initialTomlOpen = false,
+  initialView,
+  initialFile,
 }: {
   taskId: string;
   initialJobId?: string;
   /** `?toml=1`: open with task.toml beside the run. */
   initialTomlOpen?: boolean;
+  /** `?view=`: the task section to open at. */
+  initialView?: TaskSection;
+  /** `?file=`: the bundle file the Files section opens with. */
+  initialFile?: string;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -199,6 +216,7 @@ export function Workbench({
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
+  const definitionPane = useRef<HTMLDivElement>(null);
   const [tomlOpen, setTomlOpen] = useState(initialTomlOpen);
   /** Shows or hides task.toml, keeping `?toml=1` in the address so a reload or link keeps it. */
   const toggleToml = useCallback((open: boolean) => {
@@ -241,6 +259,9 @@ export function Workbench({
     });
     void queryClient.invalidateQueries({
       queryKey: queryKeys.skill2envHistory(identity.userId, taskId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.taskRuns(taskId, identity.userId),
     });
     /* A retained trial ingested before the job's own status turns terminal
        can still have a partial archive; re-read once it does. */
@@ -322,6 +343,7 @@ export function Workbench({
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
+        <Chip title="task version">v{task.version}</Chip>
         <StateChip state={task.state} provenance={task.provenance} />
 
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
@@ -483,7 +505,7 @@ export function Workbench({
       </div>
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">
-        <section className="flex min-h-0 flex-col overflow-hidden">
+        <section aria-label="Task definition" className="flex min-h-0 flex-col overflow-hidden">
           <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
             <span className="section-label">Task definition</span>
             <div className="flex-1" />
@@ -498,16 +520,41 @@ export function Workbench({
               task.toml
             </Button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
-            {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}
-            <ModuleHost
-              layout={workbenchLayout}
-              slot="author"
-              resources={resources}
-              actions={actions}
-              capabilities={capabilities}
-            />
+          <div ref={definitionPane} data-testid="task-definition-scroll" className="min-h-0 flex-1 overflow-y-auto">
+            <TaskPageSection id="instruction" label="Instruction" root={definitionPane} focused={initialView === "instruction"}>
+              {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
+              {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}
+              <ModuleHost
+                layout={workbenchLayout}
+                slot="author"
+                resources={resources}
+                actions={actions}
+                capabilities={capabilities}
+              />
+            </TaskPageSection>
+            {workbenchLayout.slots.criteria ? (
+              <TaskPageSection id="criteria" label="Criteria" root={definitionPane} focused={initialView === "criteria"}>
+                <ModuleHost
+                  layout={workbenchLayout}
+                  slot="criteria"
+                  resources={resources}
+                  actions={actions}
+                  capabilities={capabilities}
+                />
+              </TaskPageSection>
+            ) : null}
+            <TaskPageSection id="environment" label="Environment" root={definitionPane} focused={initialView === "environment"}>
+              <TaskEnvironment task={task} />
+            </TaskPageSection>
+            <TaskPageSection id="files" label="Files" root={definitionPane} lazy focused={initialView === "files"}>
+              <TaskFiles task={task} devUserId={identity.userId} initialFile={initialFile} />
+            </TaskPageSection>
+            <TaskPageSection id="runs" label="Runs" root={definitionPane} lazy focused={initialView === "runs"}>
+              <TaskRunsSection task={task} devUserId={identity.userId} />
+            </TaskPageSection>
+            <TaskPageSection id="gate" label="Gate checks" root={definitionPane} focused={initialView === "gate"}>
+              <TaskGateEvidence task={task} />
+            </TaskPageSection>
           </div>
         </section>
 

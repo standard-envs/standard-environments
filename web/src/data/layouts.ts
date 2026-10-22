@@ -14,7 +14,7 @@
 
 import type { LayoutConfig } from "@/modules/types";
 
-/** The contributor workbench (SPEC §6.4 screen 1). Authoring left, run right. */
+/** The contributor workbench (SPEC §6.4 screen 1). Task sections left, run right. */
 export const workbenchLayout: LayoutConfig = {
   id: "workbench.default",
   name: "Contributor workbench",
@@ -27,6 +27,11 @@ export const workbenchLayout: LayoutConfig = {
           moduleId: "instruction-editor",
           config: { minRows: 7, showProvenanceHint: true },
         },
+      ],
+    },
+    criteria: {
+      presentation: "stack",
+      instances: [
         {
           instanceId: "wb-criteria",
           moduleId: "criteria-list",

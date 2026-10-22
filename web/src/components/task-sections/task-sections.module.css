@@ -1,9 +1,7 @@
 .root {
   --lab-line: color-mix(in oklch, var(--accent) 15%, var(--separator));
   --lab-glow: color-mix(in oklch, var(--accent) 26%, transparent);
-  height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden;
   color: var(--foreground); font-family: var(--font-sans);
-  background: radial-gradient(circle at 20% 0%, color-mix(in oklch, var(--accent) 8%, transparent), transparent 28rem), var(--background);
 }
 
 .hero { position: relative; isolation: isolate; min-height: 218px; padding: 18px 26px 0; overflow: hidden; border-bottom: 1px solid var(--lab-line); background: color-mix(in oklch, var(--surface) 94%, var(--accent)); }
@@ -89,8 +87,8 @@
 .bundleStrip small, .bundleStrip strong { display: block; }
 .bundleStrip small { color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .08em; }
 .bundleStrip strong { margin-top: 2px; font-size: 10.5px; }
-.bundleStrip a { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--accent); background: color-mix(in oklch, var(--accent) 11%, transparent); transition: transform 150ms ease, background 150ms ease; }
-.bundleStrip a:hover { transform: translateY(-2px); background: color-mix(in oklch, var(--accent) 18%, transparent); }
+.bundleStrip a, .bundleStrip button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--accent); background: color-mix(in oklch, var(--accent) 11%, transparent); transition: transform 150ms ease, background 150ms ease; }
+.bundleStrip a:hover, .bundleStrip button:hover { transform: translateY(-2px); background: color-mix(in oklch, var(--accent) 18%, transparent); }
 
 .workspace { width: min(1500px, 100%); margin: 0 auto; padding: 25px 28px 38px; }
 .workspaceHead { justify-content: space-between; gap: 28px; margin-bottom: 20px; }
@@ -117,13 +115,13 @@
 .searchFileButton code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .previewPane { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; background: color-mix(in oklch, var(--surface) 92%, black); }
 .previewHeader { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 58px; padding: 10px 14px; border-bottom: 1px solid var(--separator); }
-.previewHeader > div, .previewHeader a { display: flex; align-items: center; gap: 9px; }
+.previewHeader > div, .previewHeader a, .previewHeader button { display: flex; align-items: center; gap: 9px; }
 .previewHeader > div > svg { flex: 0 0 auto; color: var(--accent); }
 .previewHeader strong, .previewHeader small { display: block; }
 .previewHeader strong { overflow: hidden; max-width: min(52vw, 680px); font: 600 11.5px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .previewHeader small { margin-top: 3px; color: var(--muted); font: 9px var(--font-mono); letter-spacing: .05em; }
-.previewHeader a { flex: 0 0 auto; padding: 6px 8px; border: 1px solid var(--lab-line); border-radius: 7px; color: var(--muted); font: 9px var(--font-mono); transition: color 120ms ease, border-color 120ms ease; }
-.previewHeader a:hover { color: var(--accent); border-color: var(--accent); }
+.previewHeader a, .previewHeader button { flex: 0 0 auto; padding: 6px 8px; border: 1px solid var(--lab-line); border-radius: 7px; color: var(--muted); font: 9px var(--font-mono); transition: color 120ms ease, border-color 120ms ease; }
+.previewHeader a:hover, .previewHeader button:hover { color: var(--accent); border-color: var(--accent); }
 .previewDigest { overflow: hidden; padding: 7px 14px; border-bottom: 1px solid var(--separator); color: var(--muted); font: 500 9px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .fileContent { min-width: 0; min-height: 0; margin: 0; padding: 16px 18px 28px; overflow: auto; color: color-mix(in oklch, var(--foreground) 90%, var(--accent)); font: 11.5px/1.65 var(--font-mono); tab-size: 2; white-space: pre; }
 .previewEmpty { display: grid; place-items: center; align-content: center; gap: 9px; min-width: 0; min-height: 0; padding: 36px; color: var(--muted); text-align: center; background: radial-gradient(circle at 50% 45%, color-mix(in oklch, var(--accent) 8%, transparent), transparent 38%); }

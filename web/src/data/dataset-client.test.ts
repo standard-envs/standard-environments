@@ -17,7 +17,7 @@ import {
   fetchRoundCompletion,
   fetchDatasets,
   fetchTaxonomyFacets,
-  fetchTaskInspection,
+  fetchTaskBundleUrl,
   fetchTaskManifest,
   fetchTaskFile,
   fetchTaskRuns,
@@ -1031,137 +1031,20 @@ describe("fetchTaskFile", () => {
   });
 });
 
-describe("fetchTaskInspection", () => {
-  it("reads the task and its workspace without creating a draft", async () => {
-    const fetch = vi.fn().mockImplementation((url: string) =>
-      url.includes("/workspace")
-        ? Promise.resolve(
-            json({
-              task: taskWire(),
-              validity_gate: {
-                nop_reward: 0,
-                oracle_reward: 1,
-                nop_exceptions: 0,
-                oracle_exceptions: 0,
-                gate_error: null,
-                canary_present: true,
-                schema_valid: true,
-                quality_check_passed: true,
-                checked_at: "2026-08-22T12:00:00Z",
-                passed: true,
-                outcome: "passing",
-                rungs: [
-                  {
-                    rung: "nop",
-                    status: "pass",
-                    job_id: "11111111-1111-4111-8111-111111111111",
-                    trial_id: null,
-                  },
-                  {
-                    rung: "oracle",
-                    status: "pass",
-                    job_id: "22222222-2222-4222-8222-222222222222",
-                    trial_id: null,
-                  },
-                  {
-                    rung: "check",
-                    status: "pass",
-                    job_id: "33333333-3333-4333-8333-333333333333",
-                    trial_id: "44444444-4444-4444-8444-444444444444",
-                  },
-                ],
-                quality_report: {
-                  trial_id: "44444444-4444-4444-8444-444444444444",
-                  agent: "claude-code",
-                  model: "claude-sonnet-4-6",
-                  criteria: [
-                    {
-                      id: "taskgen_quality",
-                      outcome: "pass",
-                      explanation: "The task is self-contained.",
-                    },
-                  ],
-                },
-              },
-              instruction: "Reconcile the ledger.",
-              task_toml: '[environment]\ncpus = 2\n',
-              config: { environment: { cpus: 2 } },
-              verifier_modes: { task: "shared", steps: [] },
-              criteria: { aggregation: "weighted_mean", criteria: [] },
-              can_edit: false,
-              can_run: false,
-            }),
-          )
-        : Promise.resolve(json({ ...taskWire(), bundle_url: "https://gcs/bundle" })),
-    );
+describe("fetchTaskBundleUrl", () => {
+  it("reads a fresh presigned bundle URL from the task detail with a GET", async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ ...taskWire(), bundle_url: "https://gcs/bundle" }));
     vi.stubGlobal("fetch", fetch);
 
-    const inspection = await fetchTaskInspection(TASK_ID);
-    expect(inspection.canRun).toBe(false);
-
+    expect(await fetchTaskBundleUrl(TASK_ID)).toBe("https://gcs/bundle");
+    expect(String(fetch.mock.calls[0]?.[0])).toContain(`/tasks/${TASK_ID}`);
     expect(fetch.mock.calls.every((call) => call[1]?.method === "GET")).toBe(true);
-    expect(inspection).toMatchObject({
-      id: TASK_ID,
-      org: "mercor",
-      instruction: "Reconcile the ledger.",
-      config: { environment: { cpus: 2 } },
-      verifierModes: { task: "shared", steps: [] },
-      bundleUrl: "https://gcs/bundle",
-      canEdit: false,
-      criteria: { aggregation: "weighted_mean", criteria: [] },
-      gate: {
-        outcome: "passing",
-        passed: true,
-        nopReward: 0,
-        oracleReward: 1,
-        checks: [
-          { id: "schema", status: "pass" },
-          { id: "canary", kind: "info" },
-          { id: "nop", status: "pass", offerable: false },
-          { id: "oracle", status: "pass", offerable: false },
-          {
-            id: "check",
-            status: "pass",
-            trialId: "44444444-4444-4444-8444-444444444444",
-            report: {
-              criteria: [
-                {
-                  id: "taskgen_quality",
-                  outcome: "pass",
-                  explanation: "The task is self-contained.",
-                },
-              ],
-            },
-          },
-        ],
-      },
-    });
   });
 
-  it("surfaces a null gate rather than inventing a passing one", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((url: string) =>
-        url.includes("/workspace")
-          ? Promise.resolve(
-              json({
-                task: taskWire(),
-                validity_gate: null,
-                instruction: "",
-                task_toml: "",
-                config: {},
-                verifier_modes: { task: "shared", steps: [] },
-                criteria: { aggregation: "all_pass", criteria: [] },
-                can_edit: true,
-              }),
-            )
-          : Promise.resolve(json({ ...taskWire(), bundle_url: null })),
-      ),
-    );
+  it("says null when the task has no stored bundle", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ ...taskWire(), bundle_url: null })));
 
-    const inspection = await fetchTaskInspection(TASK_ID);
-    expect(inspection.gate).toBeNull();
-    expect(inspection.bundleUrl).toBeNull();
+    expect(await fetchTaskBundleUrl(TASK_ID)).toBeNull();
   });
 });
 

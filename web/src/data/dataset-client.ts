@@ -20,24 +20,12 @@ import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metr
 
 import { z } from "zod";
 
-import { jsonValue, verifierModesWireSchema } from "./authoring-client";
-
 import type {
   AttemptFailure,
-  CriteriaSet,
-  GateCheck,
-  JsonValue,
   TaskProvenance,
   TaskState,
-  VerifierModes,
 } from "@/contracts";
 
-import {
-  criteriaWireSchema,
-  gateChecks,
-  gateWireSchema,
-  mapCriteria,
-} from "./authoring-client";
 import {
   ApiRequestError,
   credentialSourceWireSchema,
@@ -1448,130 +1436,19 @@ export function taskFileFromWire(file: z.infer<typeof taskFileWireSchema>): Task
   };
 }
 
-export interface TaskGate {
-  readonly checks: readonly GateCheck[];
-  readonly outcome: string;
-  readonly passed: boolean;
-  readonly nopReward: number | null;
-  readonly oracleReward: number | null;
-  readonly canaryPresent: boolean;
-  readonly schemaValid: boolean;
-  readonly qualityCheckPassed: boolean;
-  readonly checkedAt: string | null;
-}
-
-export interface TaskInspection {
-  readonly id: string;
-  readonly org: string;
-  readonly name: string;
-  readonly version: number;
-  readonly title: string;
-  readonly summary: string | null;
-  readonly domain: string | null;
-  readonly category: string | null;
-  readonly difficulty: string | null;
-  readonly state: TaskState;
-  readonly tags: readonly string[];
-  readonly appSlugs: readonly string[];
-  readonly digest: string;
-  readonly archiveDigest: string | null;
-  readonly contributorId: string;
-  readonly createdAt: string;
-  readonly instruction: string;
-  readonly taskToml: string;
-  /** The parsed task.toml, as the workspace read states it; null when it no longer parses. */
-  readonly config: Readonly<Record<string, JsonValue>> | null;
-  readonly verifierModes: VerifierModes | null;
-  readonly criteria: CriteriaSet;
-  readonly gate: TaskGate | null;
-  /** Presigned object-storage URL for the bundle archive, from the API. */
-  readonly bundleUrl: string | null;
-  readonly canEdit: boolean;
-  readonly canSavePrivate?: boolean;
-  readonly canRun?: boolean;
-  readonly provenance: TaskProvenance;
-}
-
-const taskDetailWireSchema = taskReadWireSchema.extend({
+const taskBundleWireSchema = z.object({
   bundle_url: z.string().nullable().default(null),
 });
 
-const taskWorkspaceWireSchema = z.object({
-  validity_gate: gateWireSchema.nullable().default(null),
-  instruction: z.string(),
-  task_toml: z.string(),
-  config: z.record(z.string(), jsonValue).nullable().default(null),
-  verifier_modes: verifierModesWireSchema.nullable().default(null),
-  criteria: criteriaWireSchema.omit({ revision_id: true }),
-  can_edit: z.boolean(),
-  can_save_private: z.boolean().optional(),
-  can_run: z.boolean().optional(),
-});
-
-/**
- * Everything the read-only task page shows, in two parallel reads.
- *
- * Both are reads. This deliberately does not go through
- * `loadAuthoringWorkspace`, which `POST`s a draft and is gated by `may_edit` —
- * that call 404s for anyone browsing a benchmark task they do not own, which is
- * every user this surface exists for.
- */
-export async function fetchTaskInspection(
+/** A fresh presigned URL for the task's bundle archive, or null when none is stored. */
+export async function fetchTaskBundleUrl(
   taskId: string,
   signal?: AbortSignal,
-): Promise<TaskInspection> {
-  const encoded = encodeURIComponent(taskId);
-  const [detailPayload, workspacePayload] = await Promise.all([
-    datasetJson(`/tasks/${encoded}`, signal),
-    // The authoring router mounts with NO /authoring prefix -- the wrong
-    // prefix 404'd every task page (found in the live API log, 2026-08-26).
-    datasetJson(`/tasks/${encoded}/workspace`, signal),
-  ]);
-  const detail = taskDetailWireSchema.parse(detailPayload);
-  const workspace = taskWorkspaceWireSchema.parse(workspacePayload);
-  const gate = workspace.validity_gate;
-
-  return {
-    id: detail.task_id,
-    org: detail.org,
-    name: detail.name,
-    version: detail.version,
-    title: detail.title,
-    summary: detail.summary,
-    domain: detail.domain,
-    category: detail.category,
-    difficulty: detail.difficulty,
-    state: detail.state,
-    tags: detail.tags,
-    appSlugs: detail.app_slugs,
-    digest: detail.digest,
-    archiveDigest: detail.archive_digest,
-    contributorId: detail.contributor_id,
-    createdAt: detail.created_at,
-    instruction: workspace.instruction,
-    taskToml: workspace.task_toml,
-    config: workspace.config,
-    verifierModes: workspace.verifier_modes,
-    criteria: mapCriteria(workspace.criteria),
-    gate: gate
-      ? {
-          checks: gateChecks(gate),
-          outcome: gate.outcome,
-          passed: gate.passed,
-          nopReward: gate.nop_reward,
-          oracleReward: gate.oracle_reward,
-          canaryPresent: gate.canary_present,
-          schemaValid: gate.schema_valid,
-          qualityCheckPassed: gate.quality_check_passed,
-          checkedAt: gate.checked_at,
-        }
-      : null,
-    bundleUrl: detail.bundle_url,
-    canEdit: workspace.can_edit,
-    canSavePrivate: workspace.can_save_private,
-    canRun: workspace.can_run,
-    provenance: detail.provenance,
-  };
+): Promise<string | null> {
+  const detail = taskBundleWireSchema.parse(
+    await datasetJson(`/tasks/${encodeURIComponent(taskId)}`, signal),
+  );
+  return detail.bundle_url;
 }
 
 /* ── a task's runs ────────────────────────────────────────────────────── */

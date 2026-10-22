@@ -8,6 +8,7 @@ import type {
   GateCheck,
   JsonValue,
   Task,
+  TaskGateEvidence,
   TaskState,
   TaskVisibility,
 } from "@/contracts";
@@ -1325,6 +1326,13 @@ export async function loadAuthoringWorkspace(
  * Imported benchmark tasks refuse draft creation (correctly), which is why
  * the run page must never load through the authoring path.
  */
+/** The rung rewards and canary a gate row recorded, or null without one. */
+function gateEvidence(gate: z.infer<typeof gateWireSchema> | null | undefined): TaskGateEvidence | null {
+  return gate
+    ? { nopReward: gate.nop_reward, oracleReward: gate.oracle_reward, canaryPresent: gate.canary_present }
+    : null;
+}
+
 export async function loadTaskPreviewWorkspace(
   taskId: string,
 ): Promise<{ task: Task; criteria: CriteriaSet }> {
@@ -1362,6 +1370,7 @@ export async function loadTaskPreviewWorkspace(
       gate: gateChecks(wire.validity_gate ?? task.validity_gate),
       gateOutcome: (wire.validity_gate ?? task.validity_gate)?.outcome ?? null,
       gatePassed: (wire.validity_gate ?? task.validity_gate)?.passed ?? false,
+      gateEvidence: gateEvidence(wire.validity_gate ?? task.validity_gate),
       authorRunStatus: task.author_run_status,
       state: task.state,
       provenance: task.provenance,

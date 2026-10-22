@@ -173,8 +173,155 @@ it("loads a task with a read-only penalty whose taxonomy is awaiting backfill", 
   expect(workspace.task.domain).toBeNull();
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
   expect(workspace.task.canEdit).toBe(false);
+  // No gate row: the gate section waits for a first check instead of inventing one.
+  expect(workspace.task.gateEvidence).toBeNull();
   // A server that predates the continuation default leaves the toggle unknown.
   expect(workspace.task.continueUntilBudget).toBeNull();
+});
+
+it("carries the gate's rung rewards and canary for the task page's gate section", async () => {
+  const gate = {
+    task_id: TASK_ID,
+    digest: `sha256:${"a".repeat(64)}`,
+    nop_reward: 0,
+    oracle_reward: 0.5,
+    nop_exceptions: 0,
+    oracle_exceptions: 0,
+    gate_error: null,
+    canary_present: true,
+    schema_valid: true,
+    quality_check_passed: false,
+    schema_diagnostics: [],
+    checked_at: "2026-08-21T12:01:00Z",
+    passed: false,
+    outcome: "oracle_below_one",
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID,
+          org: "acme",
+          name: "ledger",
+          version: 1,
+          digest: `sha256:${"a".repeat(64)}`,
+          state: "accepted",
+          provenance: "contributed",
+          visibility: "private",
+          contributor_id: "dev-contributor",
+          title: "Ledger reconciliation",
+          domain: null,
+          task_format_version: "1.4",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-08-21T12:00:00Z",
+          validity_gate: gate,
+          author_run_status: "not_applicable",
+        },
+        validity_gate: gate,
+        instruction: "Reconcile the ledger.",
+        task_toml: '[task]\nname = "acme/ledger"\n',
+        config: { task: { name: "acme/ledger" } },
+        verifier_modes: { task: "shared", steps: [] },
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: false,
+      }),
+    ),
+  );
+
+  const { task } = await loadTaskPreviewWorkspace(TASK_ID);
+
+  expect(task.gateEvidence).toEqual({ nopReward: 0, oracleReward: 0.5, canaryPresent: true });
+});
+
+it("maps every gate rung and the retained quality report the task page shows", async () => {
+  const gate = {
+    nop_reward: 0,
+    oracle_reward: 1,
+    nop_exceptions: 0,
+    oracle_exceptions: 0,
+    gate_error: null,
+    canary_present: true,
+    schema_valid: true,
+    quality_check_passed: true,
+    checked_at: "2026-08-22T12:00:00Z",
+    passed: true,
+    outcome: "passing",
+    rungs: [
+      { rung: "nop", status: "pass", job_id: "11111111-1111-4111-8111-111111111111", trial_id: null },
+      { rung: "oracle", status: "pass", job_id: "22222222-2222-4222-8222-222222222222", trial_id: null },
+      {
+        rung: "check",
+        status: "pass",
+        job_id: "33333333-3333-4333-8333-333333333333",
+        trial_id: "44444444-4444-4444-8444-444444444444",
+      },
+    ],
+    quality_report: {
+      trial_id: "44444444-4444-4444-8444-444444444444",
+      agent: "claude-code",
+      model: "claude-sonnet-4-6",
+      criteria: [{ id: "taskgen_quality", outcome: "pass", explanation: "The task is self-contained." }],
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID,
+          org: "acme",
+          name: "ledger",
+          version: 1,
+          digest: `sha256:${"a".repeat(64)}`,
+          state: "accepted",
+          provenance: "contributed",
+          visibility: "private",
+          contributor_id: "dev-contributor",
+          title: "Ledger reconciliation",
+          domain: null,
+          task_format_version: "1.4",
+          profile_version: null,
+          app_slugs: [],
+          created_at: "2026-08-21T12:00:00Z",
+          validity_gate: null,
+          author_run_status: "not_applicable",
+        },
+        validity_gate: gate,
+        instruction: "Reconcile the ledger.",
+        task_toml: "[environment]\ncpus = 2\n",
+        config: { environment: { cpus: 2 } },
+        verifier_modes: { task: "shared", steps: [] },
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: false,
+        can_run: false,
+      }),
+    ),
+  );
+
+  const { task } = await loadTaskPreviewWorkspace(TASK_ID);
+
+  expect(task).toMatchObject({
+    canRun: false,
+    gateOutcome: "passing",
+    gatePassed: true,
+    gateEvidence: { nopReward: 0, oracleReward: 1, canaryPresent: true },
+    gate: [
+      { id: "schema", status: "pass" },
+      { id: "canary", kind: "info" },
+      { id: "nop", status: "pass", offerable: false },
+      { id: "oracle", status: "pass", offerable: false },
+      {
+        id: "check",
+        status: "pass",
+        trialId: "44444444-4444-4444-8444-444444444444",
+        report: {
+          criteria: [{ id: "taskgen_quality", outcome: "pass", explanation: "The task is self-contained." }],
+        },
+      },
+    ],
+  });
 });
 
 it("carries the task's continuation default to the launch toggle", async () => {

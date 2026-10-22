@@ -1,5 +1,8 @@
-import { TaskInspector } from "./task-inspector";
+import { redirect } from "next/navigation";
 
+import { taskPageHref } from "@/lib/task-links";
+
+/** Keep old inspect links working: the task page's Files section now shows the bundle. */
 export default async function TaskInspectPage({
   params,
   searchParams,
@@ -8,5 +11,6 @@ export default async function TaskInspectPage({
   searchParams: Promise<{ file?: string }>;
 }) {
   const { id } = await params;
-  return <TaskInspector taskId={id} initialFile={(await searchParams).file} />;
+  const { file } = await searchParams;
+  return redirect(taskPageHref(id, { view: "files", file }));
 }

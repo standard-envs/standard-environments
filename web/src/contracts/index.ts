@@ -801,6 +801,8 @@ export interface Task {
   readonly gateOutcome?: string | null;
   /** The server's `passed`, the same generated column Submit is gated on. */
   readonly gatePassed?: boolean;
+  /** The gate row's rung rewards and canary; null while no gate row exists. */
+  readonly gateEvidence?: TaskGateEvidence | null;
   /** Exact authored revision run state; original benchmark references are exempt. */
   readonly authorRunStatus?: AuthorRunStatus | null;
   readonly provenance: TaskProvenance;
@@ -818,6 +820,13 @@ export interface Task {
   readonly taskToml?: string;
   readonly config?: Readonly<Record<string, JsonValue>> | null;
   readonly verifierModes?: VerifierModes | null;
+}
+
+/** What the gate row recorded for its no-op and oracle rungs and the canary. */
+export interface TaskGateEvidence {
+  readonly nopReward: number | null;
+  readonly oracleReward: number | null;
+  readonly canaryPresent: boolean;
 }
 
 /** Harbor's resolved verifier mode for the task and each `[[steps]]` entry, by index. */
