@@ -155,7 +155,6 @@ function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
   return groups;
 }
 
-/** Per-round pass rates and mean rewards over the given tasks (all of them when none are given). */
 /** Counted attempts by round, restricted to the given tasks (all of them when none are given). */
 function byRound(executions: readonly ExecutionMetrics[], tasks?: ReadonlySet<string>) {
   return [...groupBy(rounds(executions).filter((r) => !tasks || tasks.has(r.e.task_id)), (r) => r.round).values()];

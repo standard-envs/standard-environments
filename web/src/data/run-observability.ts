@@ -248,6 +248,9 @@ export async function projectRunObservability({ groupId, group, rows, records, k
       model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
       configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
       requested: single ? requestedTarget(group, row, frozenConfiguration) : undefined,
+      // is_current agrees across a job's slots: both retry paths (operator and automatic) replace every
+      // slot of a source job together in one transaction, so no job keeps some slots current and others
+      // replaced (run_group_retries.py, retry_run_group_failures and schedule_automatic_run_group_retries).
       lineage: kind === "round" ? undefined : { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
         sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber), is_current: agreed((s) => s.isCurrent) },
       // The launch target's credential route, when one target is unambiguous; a trial row reads its own.
