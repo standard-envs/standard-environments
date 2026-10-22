@@ -24,7 +24,8 @@ describe("theme and header", () => {
     assert.doesNotMatch(css, /prefers-color-scheme/, "the device setting switches the theme");
     const html = readBuilt(site.out, "index.html");
     assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
-    assert.match(html, /class="themeLabel"/, "the toggle has no visible label");
+    assert.match(html, /data-theme-toggle[^>]* aria-label="Switch to light mode"/, "the icon toggle has no accessible name");
+    assert.doesNotMatch(html, /class="themeLabel"/, "the toggle shows a text label");
     const scripts = readAssets(site.out, ".js");
     assert.match(html + scripts, /meta\[name=(\\?["'])theme-color\1\]/, "the toggle leaves the browser bar's color behind");
   });
