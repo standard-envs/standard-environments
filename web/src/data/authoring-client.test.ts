@@ -149,6 +149,8 @@ it("loads a task with a read-only penalty whose taxonomy is awaiting backfill", 
           contributor_id: "dev-admin",
           title: "Nurse Practitioners",
           domain: null,
+          category: "clinical-notes",
+          tags: ["soap", "triage"],
           task_format_version: "1.4",
           profile_version: null,
           app_slugs: [],
@@ -171,6 +173,7 @@ it("loads a task with a read-only penalty whose taxonomy is awaiting backfill", 
 
   expect(workspace.criteria.criteria[0]).toMatchObject({ weight: -2, editable: false });
   expect(workspace.task.domain).toBeNull();
+  expect(workspace.task).toMatchObject({ category: "clinical-notes", tags: ["soap", "triage"] });
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
   expect(workspace.task.canEdit).toBe(false);
   // No gate row: the gate section waits for a first check instead of inventing one.

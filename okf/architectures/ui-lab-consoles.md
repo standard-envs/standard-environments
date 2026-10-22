@@ -207,7 +207,9 @@ sections, with no tabs: Instruction (the instruction editor, plus Skill2Env hist
 and task suggestions where they apply), Criteria (the layout's `criteria` slot),
 Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Gate
 checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
-the title and version beside the name. The sections come from `components/task-sections`, the
+the title, version, domain and category beside the name, and Instruction lists the task's
+tags. Instruction and criteria are read-only on this page for every viewer: its preview
+workspace would keep edits only in the browser, so editing goes through Edit to a draft. The sections come from `components/task-sections`, the
 former inspector's views, and read the same `GET /tasks/{id}/workspace` response the
 page already loads; its gate row also supplies the rung rewards and canary. Files
 and Runs read nothing until they scroll within 100px of the pane's bottom edge, and

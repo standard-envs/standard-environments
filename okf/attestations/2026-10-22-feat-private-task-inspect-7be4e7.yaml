@@ -131,3 +131,10 @@
   status: pass
   method: "Read the changed sentences against task-sections.tsx RunActions (finishedAt gate) and workbench.tsx's header (task.title); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
   details: "Review round 6: GE analyze launches only on a finished run; the task page header shows the title."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T23:33:02Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against workbench.tsx (definitionCapabilities passed to the author and criteria slots, the domain/category chips and the tag list) and authoring-client.ts's category/tags mapping; workbench-sections.test.tsx and authoring-client.test.ts cover them. The rest of the note was not re-read."
+  details: "Review round 9: taxonomy restored to the task page; its definition is read-only."

@@ -155,6 +155,21 @@ it("names the task by its title beside the slug", async () => {
   expect(screen.getByText("Reconcile the Q3 ledger")).toBeInTheDocument();
 });
 
+it("shows the task's domain, category and tags", async () => {
+  renderTaskPage({ ...TASK, category: "reconciliation", tags: ["ledger", "quarter-end"] });
+
+  expect(await screen.findByText("Domain · finance")).toBeInTheDocument();
+  expect(screen.getByText("Category · reconciliation")).toBeInTheDocument();
+  expect(screen.getByText("ledger")).toBeInTheDocument();
+  expect(screen.getByText("quarter-end")).toBeInTheDocument();
+});
+
+it("keeps the instruction read-only, since edits on this page would only reach the browser", async () => {
+  renderTaskPage();
+
+  expect(await screen.findByDisplayValue("Reconcile every ledger entry.")).toHaveAttribute("readonly");
+});
+
 it("opens Files at a ?file= link that names no ?view=", async () => {
   renderTaskPage(TASK, { file: "a/b.md" });
 

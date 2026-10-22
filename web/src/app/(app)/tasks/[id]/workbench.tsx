@@ -105,6 +105,9 @@ export function Workbench({
   const visibleInitialJobId = initialJobId && !deletedJobIds.has(initialJobId)
     ? initialJobId : undefined;
   const { capabilities, identity } = useIdentity();
+  /* The preview workspace saves instruction and criteria edits only to the in-memory
+     store, so this page shows them read-only; editing happens on /tasks/drafts/{id}. */
+  const definitionCapabilities = useMemo(() => ({ ...capabilities, canWrite: false }), [capabilities]);
   const setup = useRunSetupController(taskId, identity.userId, visibleInitialJobId);
   const executionLanes = useExecutionLanes(identity.userId);
   const lanes = executionLanes.data?.lanes ?? [];
@@ -347,6 +350,8 @@ export function Workbench({
         {task.title && task.title !== task.name ? <span className="truncate text-[13px] text-muted" title={task.title}>{task.title}</span> : null}
         <Chip title="task version">v{task.version}</Chip>
         <StateChip state={task.state} provenance={task.provenance} />
+        {task.domain ? <Chip tone="taxonomy">Domain · {task.domain}</Chip> : null}
+        {task.category ? <Chip tone="taxonomy">Category · {task.category}</Chip> : null}
 
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         {showAuthorRunStatus(task.authorRunStatus) ? (
@@ -535,8 +540,13 @@ export function Workbench({
                 slot="author"
                 resources={resources}
                 actions={actions}
-                capabilities={capabilities}
+                capabilities={definitionCapabilities}
               />
+              {task.tags?.length ? (
+                <div className="flex flex-wrap gap-1 px-3 pb-3">
+                  {task.tags.map((tag) => <Chip key={tag} tone="taxonomy">{tag}</Chip>)}
+                </div>
+              ) : null}
             </TaskPageSection>
             {workbenchLayout.slots.criteria ? (
               <TaskPageSection id="criteria" label="Criteria" root={definitionPane} focused={openView === "criteria"}>
@@ -545,7 +555,7 @@ export function Workbench({
                   slot="criteria"
                   resources={resources}
                   actions={actions}
-                  capabilities={capabilities}
+                  capabilities={definitionCapabilities}
                 />
               </TaskPageSection>
             ) : null}

@@ -784,6 +784,8 @@ export interface Task {
   readonly instruction: string;
   readonly domain: string | null;
   readonly category?: string | null;
+  /** The task's tags; optional because fixtures and draft reads carry none. */
+  readonly tags?: readonly string[];
   readonly state: TaskState;
   readonly harborVersion: string;
   readonly contributorId: string;
