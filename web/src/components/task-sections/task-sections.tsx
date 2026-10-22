@@ -384,7 +384,8 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
       {run.jobId ? (
         <AnalyzeControl
           target={{ kind: "jobs", jobIds: [run.jobId] }}
-          launchable={run.submittedBy === identity.userId || capabilities.isAdmin}
+          // A running job may already list a trial; analyze only what has finished.
+          launchable={run.finishedAt !== null && (run.submittedBy === identity.userId || capabilities.isAdmin)}
           picked={picked}
           onPick={setPicked}
           onView={(analysisId) => router.push(`/benchmarks/analyses/${analysisId}`)}

@@ -320,7 +320,7 @@ export interface CustomBenchmarkMember {
   readonly ordinal: number;
   readonly runCount: number;
   readonly gradedTrialCount?: number;
-  /** Whether the caller may run, and so fork, this member (`runnable_to`). */
+  /** Whether the caller may run this member (`runnable_to`); Fork also needs write access. */
   readonly canRun?: boolean;
   readonly task: CorpusTask;
 }

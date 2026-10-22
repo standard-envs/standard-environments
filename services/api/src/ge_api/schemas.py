@@ -2122,7 +2122,7 @@ class CustomBenchmarkOrder(BaseModel):
 
 class CustomBenchmarkTaskRead(BaseModel):
     """One member at its ordinal, with the caller's graded run count and whether
-    the caller may run or fork it (`runnable_to`)."""
+    the caller may run it (`runnable_to`); a fork also needs write access."""
 
     ordinal: int
     run_count: int

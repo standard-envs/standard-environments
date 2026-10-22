@@ -6733,7 +6733,7 @@
         "type": "object"
       },
       "CustomBenchmarkTaskRead": {
-        "description": "One member at its ordinal, with the caller's graded run count and whether\nthe caller may run or fork it (`runnable_to`).",
+        "description": "One member at its ordinal, with the caller's graded run count and whether\nthe caller may run it (`runnable_to`); a fork also needs write access.",
         "properties": {
           "can_run": {
             "default": false,

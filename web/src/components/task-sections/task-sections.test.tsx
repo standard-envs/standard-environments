@@ -429,6 +429,17 @@ describe("TaskRunsSection", () => {
     expect(fetched).toHaveBeenCalledWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
   });
 
+  it("offers no GE analyze launch until the run has finished", async () => {
+    const running = { ...analyzable(USER).items[0], finishedAt: null };
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [running] });
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis("a1", "2026-10-21T10:00:00Z")]);
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByRole("button", { name: "View analysis" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "GE analyze" })).toBeNull();
+  });
+
   it("shows another person's earlier GE analyses without offering a launch", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable("someone-else"));
     vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis("a1", "2026-10-21T10:00:00Z")]);

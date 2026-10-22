@@ -117,3 +117,17 @@
   status: pass
   method: "Read the changed Files sentences against components/source-browser.tsx (onDownload), task-sections.tsx TaskFiles (saveBlob) and workbench.tsx (openView); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
   details: "Review round 1: the source browser moved to components/, Raw / download saves the file on press, and a bare ?file= opens Files."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T21:27:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx RunActions (finishedAt gate) and workbench.tsx's header (task.title); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 6: GE analyze launches only on a finished run; the task page header shows the title."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T21:27:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx RunActions (finishedAt gate) and workbench.tsx's header (task.title); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 6: GE analyze launches only on a finished run; the task page header shows the title."

@@ -1,10 +1,11 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
-import type { HarnessTree } from "@/data/harness-client";
-
-/** The part of a source tree the browser reads: every path and the sizes it knows. */
-type SourceTree = Pick<HarnessTree, "paths" | "sizes">;
+/** A source tree as the browser reads it: every file path and the sizes it knows. */
+export interface SourceTree {
+  readonly paths: readonly string[];
+  readonly sizes: Readonly<Record<string, number>>;
+}
 import type { ManifestEntry } from "@/data/dataset-client";
 import { FileTree } from "@/components/file-tree";
 import { SourceCode } from "@/components/source-code";

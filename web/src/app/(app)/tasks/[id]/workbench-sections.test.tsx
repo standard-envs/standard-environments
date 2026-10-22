@@ -148,6 +148,13 @@ it("opens at a cited file in the Files section from ?view=files&file=", async ()
   expect(datasetApi.fetchTaskFile).toHaveBeenCalledWith(TASK_ID, "a/b.md", expect.anything());
 });
 
+it("names the task by its title beside the slug", async () => {
+  renderTaskPage();
+
+  expect(await screen.findByText("apex-0001")).toBeInTheDocument();
+  expect(screen.getByText("Reconcile the Q3 ledger")).toBeInTheDocument();
+});
+
 it("opens Files at a ?file= link that names no ?view=", async () => {
   renderTaskPage(TASK, { file: "a/b.md" });
 
