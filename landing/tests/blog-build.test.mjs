@@ -1,10 +1,8 @@
 // Index, topic pages, feed, article and lab-note pages, built from fixture content.
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, test } from "node:test";
-import { buildSite, readBuilt } from "./build-fixture.mjs";
+import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 /** Counts non-overlapping matches of a pattern in text. */
 const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
@@ -22,18 +20,12 @@ describe("theme and header", () => {
   });
 
   test("dark is the default and light applies only when chosen in the toggle", () => {
-    const css = readdirSync(join(site.out, "_astro"))
-      .filter((file) => file.endsWith(".css"))
-      .map((file) => readFileSync(join(site.out, "_astro", file), "utf8"))
-      .join("\n");
+    const css = readAssets(site.out, ".css");
     assert.doesNotMatch(css, /prefers-color-scheme/, "the device setting switches the theme");
     const html = readBuilt(site.out, "index.html");
     assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
     assert.match(html, /class="themeLabel"/, "the toggle has no visible label");
-    const scripts = readdirSync(join(site.out, "_astro"))
-      .filter((file) => file.endsWith(".js"))
-      .map((file) => readFileSync(join(site.out, "_astro", file), "utf8"))
-      .join("\n");
+    const scripts = readAssets(site.out, ".js");
     assert.match(html + scripts, /meta\[name=(\\?["'])theme-color\1\]/, "the toggle leaves the browser bar's color behind");
   });
 
@@ -45,10 +37,7 @@ describe("theme and header", () => {
       const html = readBuilt(keyed.out, "contact/index.html");
       assert.doesNotMatch(html, /data-theme="auto"/);
       assert.doesNotMatch(html, /class="cf-turnstile"/, "Turnstile renders the widget itself, so its ID is unknown");
-      const scripts = readdirSync(join(keyed.out, "_astro"))
-        .filter((file) => file.endsWith(".js"))
-        .map((file) => readFileSync(join(keyed.out, "_astro", file), "utf8"))
-        .join("\n");
+      const scripts = readAssets(keyed.out, ".js");
       const code = html + scripts;
       assert.match(code, /dispatchEvent\(new CustomEvent\(["'`]ge-theme["'`]/, "the toggle announces no theme change");
       const listener = code.match(/addEventListener\(["'`]ge-theme["'`],\s*([\w$]+)\)/)?.[1];
