@@ -1828,6 +1828,7 @@ class GcpBatchRunner:
             if settled is not None and is_zero_wave(settled.quota_paced):
                 # fpFEQ: the sweep just confirmed nothing fits anywhere; never
                 # create from this stale position on that answer.
+                zero_wave = True
                 break
             if position.zone is None:
                 return await self._create(
@@ -1952,7 +1953,12 @@ class GcpBatchRunner:
             else None
         )
         metric = binding.metric if binding is not None else None
-        if binding is not None and binding.eligible_now and not positions:
+        # A zero wave tried no position, so room found now is not a stockout.
+        if (
+            binding is not None
+            and binding.eligible_now
+            and (not positions or zero_wave)
+        ):
             metric = (
                 UNKNOWN_METRIC  # frL_R: capacity returned since the sweep; poll again
             )

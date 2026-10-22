@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/fix-zero-wave-refusal"
+  at: "2026-10-22T13:24:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for no_capacity, zero wave, wave, binding_metric and capacity refusal; only two-vm-gcp-batch line 139 (grader keeps its hold on a zero wave) matched, and this diff leaves the grader path unchanged. Not re-read otherwise."
+  details: "Agent placement on a zero wave now waits instead of refusing when its own quota read finds room; worker-loop.md states it. Nothing this note describes changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-zero-wave-refusal"
+  at: "2026-10-22T13:24:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for no_capacity, zero wave, wave, binding_metric and capacity refusal; only two-vm-gcp-batch line 139 (grader keeps its hold on a zero wave) matched, and this diff leaves the grader path unchanged. Not re-read otherwise."
+  details: "Agent placement on a zero wave now waits instead of refusing when its own quota read finds room; worker-loop.md states it. Nothing this note describes changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-zero-wave-refusal"
+  at: "2026-10-22T13:24:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for no_capacity, zero wave, wave, binding_metric and capacity refusal; only two-vm-gcp-batch line 139 (grader keeps its hold on a zero wave) matched, and this diff leaves the grader path unchanged. Not re-read otherwise."
+  details: "Agent placement on a zero wave now waits instead of refusing when its own quota read finds room; worker-loop.md states it. Nothing this note describes changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-zero-wave-refusal"
+  at: "2026-10-22T13:24:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for no_capacity, zero wave, wave, binding_metric and capacity refusal; only two-vm-gcp-batch line 139 (grader keeps its hold on a zero wave) matched, and this diff leaves the grader path unchanged. Not re-read otherwise."
+  details: "Agent placement on a zero wave now waits instead of refusing when its own quota read finds room; worker-loop.md states it. Nothing this note describes changed."
