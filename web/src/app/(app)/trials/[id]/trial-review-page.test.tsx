@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Transcript } from "@/contracts";
@@ -97,4 +97,18 @@ it("shows a retained partial cost without asserting a subscription", async () =>
   });
   expect((await screen.findAllByText("$0.5000 estimated · partial (6/8 trajectories)")).length).toBeGreaterThan(0);
   expect(screen.queryByText("subscription")).toBeNull();
+});
+
+it("lets the reader resize the transcript and grading panes, keeping the split per browser", async () => {
+  localStorage.removeItem("ge.trial-pane-share");
+  renderPage(TRIAL);
+  const separator = await screen.findByRole("separator", { name: "Resize the transcript and grading panes" });
+  const row = separator.parentElement!;
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ left: 0, width: 1200 } as DOMRect);
+  vi.spyOn(row.firstElementChild!, "getBoundingClientRect").mockReturnValue({ width: 600 } as DOMRect);
+
+  fireEvent.keyDown(separator, { key: "ArrowLeft" });
+
+  expect(row.style.getPropertyValue("--pane-left")).toBe("48%");
+  expect(localStorage.getItem("ge.trial-pane-share")).toBe("48");
 });

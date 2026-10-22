@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { Task } from "@/contracts";
@@ -155,4 +155,20 @@ it("shows every section to a viewer who may not run the task, with Run disabled"
   const runActions = screen.getAllByRole("button", { name: "▸ Run" });
   for (const run of runActions) expect(run).toBeDisabled();
   expect(runActions[0]).toHaveAttribute("title", "You do not have permission to run this task.");
+});
+
+it("lets the reader resize the definition and run panes, keeping the split per browser", async () => {
+  localStorage.removeItem("ge.task-pane-share");
+  renderTaskPage();
+  await screen.findByRole("region", { name: "Task definition" });
+  const separator = screen.getByRole("separator", { name: "Resize the task definition and run panes" });
+  const row = separator.parentElement!;
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ left: 0, width: 1200 } as DOMRect);
+  vi.spyOn(row.firstElementChild!, "getBoundingClientRect").mockReturnValue({ width: 600 } as DOMRect);
+
+  fireEvent.keyDown(separator, { key: "ArrowRight" });
+
+  expect(row.style.getPropertyValue("--pane-left")).toBe("52%");
+  expect(localStorage.getItem("ge.task-pane-share")).toBe("52");
+  expect(row.className).toContain("var(--pane-left,1fr)");
 });

@@ -17,7 +17,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { TranscriptReadContext, usePreparedDisplay } from "@/data/prepared-display-hooks";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
@@ -53,6 +53,7 @@ import { useIdentity } from "@/lib/identity";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
+import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
@@ -105,6 +106,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const apiTrial = isApiTrialId(trialId);
   const association = useTrialAssociation(trialId, identity.userId, apiTrial);
   const associatedTaskId = apiTrial ? association.data?.taskId ?? undefined : TASK_ID;
+  const paneRow = useRef<HTMLDivElement>(null);
+  const panes = usePaneShare("ge.trial-pane-share");
 
   const intents = useMemo(
     () => ({
@@ -229,7 +232,11 @@ export function TrialReview({ trialId }: { trialId: string }) {
       </div>
 
       <div id="harbor-analysis-panel" className="max-h-[60vh] overflow-auto" />
-      <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
+      <div
+        ref={paneRow}
+        style={panes.style}
+        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,var(--pane-left,1fr))_1px_minmax(380px,1fr)]"
+      >
         <OutputLinkBoundary
           className="min-h-0 overflow-auto"
           rows={traces.data}
@@ -277,7 +284,13 @@ export function TrialReview({ trialId }: { trialId: string }) {
             </>
           ) : null}
         </OutputLinkBoundary>
-        <div className="hidden bg-border lg:block" />
+        <PaneResizer
+          rowRef={paneRow}
+          share={panes.share}
+          onShare={panes.setShare}
+          label="Resize the transcript and grading panes"
+          floors={{ left: 360, right: 380 }}
+        />
         <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0">
           {apiTrial ? (
             verifierData ? (

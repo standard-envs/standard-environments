@@ -26,6 +26,7 @@ import {
   TaskRunsSection,
 } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
+import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -217,6 +218,8 @@ export function Workbench({
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
   const definitionPane = useRef<HTMLDivElement>(null);
+  const paneRow = useRef<HTMLDivElement>(null);
+  const panes = usePaneShare("ge.task-pane-share");
   const [tomlOpen, setTomlOpen] = useState(initialTomlOpen);
   /** Shows or hides task.toml, keeping `?toml=1` in the address so a reload or link keeps it. */
   const toggleToml = useCallback((open: boolean) => {
@@ -504,7 +507,11 @@ export function Workbench({
         )}
       </div>
 
-      <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">
+      <div
+        ref={paneRow}
+        style={panes.style}
+        className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,var(--pane-left,1fr))_1px_minmax(400px,1.1fr)]"
+      >
         <section aria-label="Task definition" className="flex min-h-0 flex-col overflow-hidden">
           <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
             <span className="section-label">Task definition</span>
@@ -558,7 +565,7 @@ export function Workbench({
           </div>
         </section>
 
-        <div className="hidden bg-border lg:block" />
+        <PaneResizer rowRef={paneRow} share={panes.share} onShare={panes.setShare} label="Resize the task definition and run panes" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
           {/* A finished run of this task can be analyzed on its own. */}
