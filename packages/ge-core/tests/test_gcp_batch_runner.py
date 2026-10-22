@@ -2677,7 +2677,7 @@ async def test_a_confirmed_zero_wave_vetoes_creation_at_the_stale_position(
 ) -> None:
     """fpFEQ: the observer's own group-wide sweep just confirmed nothing fits
     anywhere; the runner must not create from this position even though the
-    zone here is physically free, or the group queues with no capacity."""
+    zone here is physically free, and waits for the next poll's sweep."""
     h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
     obs = RecordingObserver()
     obs.zero_wave_answer = SettledPlacement(
@@ -2695,8 +2695,7 @@ async def test_a_confirmed_zero_wave_vetoes_creation_at_the_stale_position(
     handle = await h.launch(spec, obs)
     assert h.batch.requests == []
     assert h.reservations.attempts == []  # type: ignore[attr-defined]
-    assert handle.status is RunStatus.FAILED
-    assert handle.failure_reason == "placement_no_capacity"
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
 
 
 async def test_the_total_budget_survives_a_candidate_change(tmp_path: Path) -> None:
@@ -5882,6 +5881,33 @@ async def test_a_follow_to_a_candidate_that_gained_room_mid_poll_relists_it(
     )
     assert _inserts(h)[-1] == ("us-east1-b", N2)
     assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+
+
+async def test_a_zero_wave_with_quota_back_since_the_sweep_waits_instead_of_refusing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A job told zero wave tried no position, so its own read finding room since
+    the group's sweep means wait for the next poll, never a no-capacity refusal."""
+    h = _production_three(tmp_path, {("us-east1-b", N2)})
+    obs = RecordingObserver()
+    # The `_persist_waiting` shape the observer writes on a global exhaustion.
+    obs.zero_wave_answer = SettledPlacement(
+        0,
+        N2,
+        {
+            "metric": "CPUS_ALL_REGIONS",
+            "headroom": 0.0,
+            "limit": 256.0,
+            "wave_size": 0,
+            "group_size": 92,
+        },
+    )
+    with caplog.at_level("WARNING"):
+        handle = await h.launch(h.spec(machine_type=N2), observer=obs)
+    assert h.batch.requests == [] and _inserts(h) == []
+    assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+    # The wait names its real cause, not a failed read (review residual risk).
+    assert any("capacity returned since" in r.message for r in caplog.records)
 
 
 async def test_stockout_and_held_reports_carry_zone_and_machine_type(

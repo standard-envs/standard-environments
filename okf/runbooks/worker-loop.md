@@ -478,7 +478,11 @@ creates an unbound Batch job to wait SCHEDULED (ticket 183, removing
 like the stall-mover above, and a genuine regional exhaustion refuses
 promptly with `placement_no_capacity`, retryable, naming the binding metric
 (`ge_core.gcp_batch.placement.binding_metric`). That refusal now follows only a
-full pass whose re-ranked answer offered nothing untried. A reservation insert
+full pass whose re-ranked answer offered nothing untried. A job the group's
+decision told "zero wave" tried no position, so when its own `binding_metric`
+read then finds quota and an offered zone, it waits for the next poll instead of
+refusing, since a group can flip between zero and paced waves as VMs finish.
+A reservation insert
 that fails with `QUOTA_EXCEEDED` (every observed one names `CPUS_ALL_REGIONS`)
 or `INTERNAL_ERROR` is classified by `_probe`'s `_INSERT_FAILURE_MARKS`
 registry. It ends the pass and waits for the next poll
