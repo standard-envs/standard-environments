@@ -28,8 +28,10 @@ export interface QaContext {
   group_ids: string[];
   job_ids: string[];
   analysis_ids: string[];
+  /** Repository sessions: the Prompts ticks Task QA may edit. Collections: the picked files. */
   editable_paths: string[];
-  prompt_selection?: string[] | null;
+  /** Ticked files Task QA cannot edit, each with the reason; server-computed. */
+  unavailable_prompts?: { path: string; reason: string }[];
 }
 
 /** Send explicit request fields; server-owned snapshots never return as client provenance. */
@@ -37,7 +39,6 @@ export function qaContextRequest(context: QaContext): QaContext {
   return {
     task_ids: context.task_ids, group_ids: context.group_ids, job_ids: context.job_ids,
     analysis_ids: context.analysis_ids, editable_paths: context.editable_paths,
-    ...(context.prompt_selection === undefined ? {} : { prompt_selection: context.prompt_selection }),
     selected_jobs: context.selected_jobs, trial_ids: context.trial_ids,
     evidence_filter: context.evidence_filter,
     ...(context.analyze_selection === undefined ? {} : { analyze_selection: context.analyze_selection }),
@@ -65,6 +66,8 @@ export interface QaProposal {
 }
 export interface QaSession {
   prompt_selection_error?: string | null;
+  /** True when prompt files come from the benchmark's Prompts tab ticks. */
+  prompts_tab?: boolean;
   session_id: string;
   title: string;
   context: QaContext;

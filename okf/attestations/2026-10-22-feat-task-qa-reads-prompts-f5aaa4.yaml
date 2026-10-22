@@ -1,0 +1,77 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:03:28Z"
+  kind: reread
+  status: pass
+  method: "PR 3: re-read the prompt-permission, discovery and comparison paragraphs against task_qa_proposals.prompt_context/with_prompt_paths/approve_proposal, task_qa_prompt_discovery.discover_prompt_files, task_qa_comparisons.prepare_experiment, routers/task_qa_sessions.read_session and the evidence picker; rest of note not re-read"
+  details: "Task QA edits the Prompts ticks it can edit, never writes the view, lists unavailable ticks with reasons, has no file cap; rebase conflicts no longer block chat; comparison is collection-only"
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:03:28Z"
+  kind: reread
+  status: pass
+  method: "PR 3: re-read the preparation paragraphs against task_qa_comparisons.prepare_experiment (repository refusal after the retained-experiment return, collection path only) and the restored collection tests; rest of note not re-read"
+  details: "Comparison preparation is collection-only; repository proposals are refused with a pointer to Prompts"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:03:29Z"
+  kind: reread
+  status: pass
+  method: "PR 3: re-read the view/ticks paragraph and the QA comparison sentence against prompt_workspaces.tick_candidates/effective_prompt_paths/lock_view and task_qa_proposals.prompt_context; rest of note not re-read"
+  details: "Task QA reads the ticks and never writes the view; Apply holds the view lock; repository QA edits are tested from the Prompts launcher"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:04:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: PR 3 changes openapi.json only in QaContext (drops prompt_selection and the 200-item limit on editable_paths). Searched this note for prompt_selection, QaContext, editable_paths, MAX_EDITABLE, task-qa and Task QA; read the Task QA lines found (run-outcome-classification refinement-report privacy; run-submission controlled-comparison reruns), both still true. The rest of the note was not re-read."
+  details: "openapi.json dependency only; no statement here describes QaContext"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:04:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: PR 3 changes openapi.json only in QaContext (drops prompt_selection and the 200-item limit on editable_paths). Searched this note for prompt_selection, QaContext, editable_paths, MAX_EDITABLE, task-qa and Task QA; read the Task QA lines found (run-outcome-classification refinement-report privacy; run-submission controlled-comparison reruns), both still true. The rest of the note was not re-read."
+  details: "openapi.json dependency only; no statement here describes QaContext"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:04:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: PR 3 changes openapi.json only in QaContext (drops prompt_selection and the 200-item limit on editable_paths). Searched this note for prompt_selection, QaContext, editable_paths, MAX_EDITABLE, task-qa and Task QA; read the Task QA lines found (run-outcome-classification refinement-report privacy; run-submission controlled-comparison reruns), both still true. The rest of the note was not re-read."
+  details: "openapi.json dependency only; no statement here describes QaContext"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:04:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: PR 3 changes openapi.json only in QaContext (drops prompt_selection and the 200-item limit on editable_paths). Searched this note for prompt_selection, QaContext, editable_paths, MAX_EDITABLE, task-qa and Task QA; read the Task QA lines found (run-outcome-classification refinement-report privacy; run-submission controlled-comparison reruns), both still true. The rest of the note was not re-read."
+  details: "openapi.json dependency only; no statement here describes QaContext"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:04:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: PR 3 changes openapi.json only in QaContext (drops prompt_selection and the 200-item limit on editable_paths). Searched this note for prompt_selection, QaContext, editable_paths, MAX_EDITABLE, task-qa and Task QA; read the Task QA lines found (run-outcome-classification refinement-report privacy; run-submission controlled-comparison reruns), both still true. The rest of the note was not re-read."
+  details: "openapi.json dependency only; no statement here describes QaContext"
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:04:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: PR 3 changes openapi.json only in QaContext (drops prompt_selection and the 200-item limit on editable_paths). Searched this note for prompt_selection, QaContext, editable_paths, MAX_EDITABLE, task-qa and Task QA; read the Task QA lines found (run-outcome-classification refinement-report privacy; run-submission controlled-comparison reruns), both still true. The rest of the note was not re-read."
+  details: "openapi.json dependency only; no statement here describes QaContext"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:13:53Z"
+  kind: reread
+  status: pass
+  method: "Review fix: re-read the comparison paragraphs after removing the stale repository-preparation sentence, against task_qa_comparisons.prepare_experiment (no key_prefix, collection-only) and task_qa_proposals.apply_refusal; rest of note not re-read"
+  details: "Repository comparison preparation text removed; collection comparison and refusal described"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:26:13Z"
+  kind: reread
+  status: pass
+  method: "Review fix: re-read the unavailable_prompts sentence against task_qa_proposals.prompt_context (every tick outside eligible, NOT_PROMPT fallback); rest of note not re-read"
+  details: "Ticked templates and other non-prompt files now come back with a reason"

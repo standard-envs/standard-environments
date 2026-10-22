@@ -283,10 +283,7 @@ async def test_repository_prompt_selection_enumerates_eligible_files_once(
             headers=as_user(ADMIN),
             json={
                 "expected_revision": row["context_revision"],
-                "context": {
-                    "editable_paths": [ORCHESTRATOR],
-                    "prompt_selection": row["context"]["prompt_selection"],
-                },
+                "context": {"editable_paths": [ORCHESTRATOR]},
             },
         )
         assert response.status_code == 200, response.text
@@ -294,16 +291,12 @@ async def test_repository_prompt_selection_enumerates_eligible_files_once(
 
 
 @pytest.mark.parametrize("operation", ["create", "update"])
-async def test_task_prompt_validation_cannot_be_bypassed_with_a_client_baseline(
+async def test_collection_cannot_pick_a_non_prompt_task_file(
     client, session, qa, operation
 ):
-    """A client-supplied baseline cannot authorize a non-prompt task file."""
+    """A collection's picker refuses a task file that is not an instruction."""
     row, context = qa
-    invalid = {
-        **context,
-        "editable_paths": ["not-an-instruction.py"],
-        "prompt_selection": ["not-an-instruction.py"],
-    }
+    invalid = {**context, "editable_paths": ["not-an-instruction.py"]}
     response = await (
         client.post(
             "/task-qa/sessions", headers=as_user(ADMIN), json={"context": invalid}
@@ -316,6 +309,9 @@ async def test_task_prompt_validation_cannot_be_bypassed_with_a_client_baseline(
         )
     )
     assert response.status_code == 422, response.text
+    assert response.json()["detail"] == (
+        "One or more selected files are not executable prompt text"
+    )
 
 
 @pytest.mark.parametrize("operation", ["restore", "send"])

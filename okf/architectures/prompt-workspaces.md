@@ -107,11 +107,10 @@ current task instructions when no eligible root entrypoint exists. Support files
 including nested `SKILL.md` files, start unchecked and remain available to select.
 Refinement targets use these same actual skill roots for their default paths; saved
 selections still permit explicitly selected support files.
-An explicitly saved empty view remains empty. Task QA proposal access shares these
-per-user benchmark ticks. Its Apply selection changes only eligible prompt paths,
-preserving open templates and bulk task selection. Both save routes serialize on
-the same per-user benchmark transaction lock. Successful Prompts saves refresh
-open Task QA conversations, and QA Apply refreshes Prompts and refinement targets.
+An explicitly saved empty view remains empty. Task QA edits exactly these per-user
+benchmark ticks and never writes the view; its Apply holds the same per-user view
+lock, so an untick here waits until an Apply that read the ticks commits. Successful
+Prompts saves refresh open Task QA conversations and refinement targets.
 Mounted editors reconcile refreshed saved ticks after local saves settle and keep
 unsaved text mounted independently of proposal permissions.
 Every ticked file, restored defaults and saved selections included, opens its editor
@@ -467,11 +466,8 @@ The listing's `other_changes` keeps its existing non-root file contract, so edit
 step instructions remain visible there until they are reset.
 Rebasing onto a newer import carries edits only to instruction paths still present;
 removed step instructions are dropped instead of blocking workspace synchronization.
-Approved QA comparisons freeze exact draft revisions and edited skill CAS references
-before overlay streaming releases locks. After revalidating conversation and source
-identity, preparation relocks referenced drafts and refuses changed revisions without
-caching a result. Competing preparations retain the first saved comparison and approved
-launch request. The [comparison protocol](task-qa-comparisons.md) describes this lifecycle
+Approved repository QA edits are tested from this tab's run launcher; Task QA's own
+comparison is for My Tasks and ordinary collections. The [comparison protocol](task-qa-comparisons.md) describes this lifecycle
 and its per-task input lifetime; no aggregate transfer/cache allowance is introduced.
 Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
 and sanitized 502 transport errors; neither router imports the other.

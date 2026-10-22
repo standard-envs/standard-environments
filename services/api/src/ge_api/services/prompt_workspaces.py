@@ -48,6 +48,7 @@ from ge_api.prompt_workspace_schemas import (
     PromptRebaseConflictRead,
     PromptRecoveryPrecondition,
     PromptSkillRead,
+    PromptTaskRead,
     PromptTreeEntry,
     PromptTreeRead,
     PromptViewRead,
@@ -571,16 +572,9 @@ async def _list_prompts(
         session, storage, principal, members, drafts, budget=budget
     )
     view = await read_view(session, principal, benchmark_id)
+    skill_paths, instruction_paths, roots = tick_candidates(skills, tasks)
     view.open_paths = effective_prompt_paths(
-        view,
-        [
-            file.path
-            for skill in skills
-            for file in skill.files
-            if not file.changed_upstream
-        ],
-        [path for task in tasks for path in task.instruction_paths],
-        skill_roots=[skill.path for skill in skills],
+        view, skill_paths, instruction_paths, skill_roots=roots
     )
     listing = PromptListingRead(
         picked=repo.picked,
@@ -677,6 +671,22 @@ async def _locked_base(
     await lock_source_import(session, benchmark_id, shared=not writable)
     return await load_base(
         session, principal, benchmark_id, writable=writable, refresh=True
+    )
+
+
+def tick_candidates(
+    skills: Sequence[PromptSkillRead], tasks: Sequence[PromptTaskRead]
+) -> tuple[list[str], list[str], list[str]]:
+    """Skill files, instruction files and skill roots a Prompts view ticks from."""
+    return (
+        [
+            file.path
+            for skill in skills
+            for file in skill.files
+            if not file.changed_upstream
+        ],
+        [path for task in tasks for path in task.instruction_paths],
+        [skill.path for skill in skills],
     )
 
 

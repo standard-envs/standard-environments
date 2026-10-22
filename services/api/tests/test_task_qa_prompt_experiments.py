@@ -3,9 +3,7 @@
 from uuid import UUID, uuid4
 
 import pytest
-from prompt_workspace_helpers import _linked, _listing
 from test_plugin_runs_api import ADMIN
-from test_prompt_workspaces_api import _view
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
 from test_task_qa_prompt_sources import read_selected
@@ -40,39 +38,20 @@ def _declare_step(root):
         instruction.write_text(f"Original {path}.\n")
 
 
-@pytest.mark.parametrize("lane", ["collection", "repository"])
 @pytest.mark.parametrize("unrelated", [UNDECLARED, "instruction.md", None])
 async def test_experiment_freezes_only_declared_instruction_edits(
-    client, session, bundle_storage, tmp_path, qa, repo, lane, unrelated
+    client, session, bundle_storage, tmp_path, qa, unrelated
 ):
-    """Both lanes refuse stray step or unused root edits beside an approved step."""
-    if lane == "repository":
-        for root in repo.folders.values():
-            _declare_step(root)
-        repo.install()
-        benchmark, _ = await _linked(client, repo, manifest=None)
-        listing = await _listing(client, benchmark, ADMIN)
-        assert listing.status_code == 200, listing.text
-        task = next(
-            task
-            for task in listing.json()["tasks"]
-            if task["folder"] == "evals/tasks/alpha"
-        )
-        task_id = UUID(task["task_id"])
-        selected = f"{task['folder']}/{DECLARED}"
-        saved = await _view(client, benchmark, {"open_paths": [selected]}, ADMIN)
-        assert saved.status_code == 200, saved.text
-        body = {"benchmark_id": benchmark}
-    else:
-        task_id = UUID(qa[1]["task_ids"][0])
-        task = await session.get_one(Task, task_id)
-        root = tmp_path / "widget"
-        _declare_step(root)
-        task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
-        task.digest = await _stored_harbor_digest(bundle_storage, task.archive_digest)
-        await session.commit()
-        selected = f"{task_id}/{DECLARED}"
-        body = {"context": {"task_ids": [str(task_id)], "editable_paths": [selected]}}
+    """A collection comparison refuses stray step or unused root edits."""
+    task_id = UUID(qa[1]["task_ids"][0])
+    task = await session.get_one(Task, task_id)
+    root = tmp_path / "widget"
+    _declare_step(root)
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
+    task.digest = await _stored_harbor_digest(bundle_storage, task.archive_digest)
+    await session.commit()
+    selected = f"{task_id}/{DECLARED}"
+    body = {"context": {"task_ids": [str(task_id)], "editable_paths": [selected]}}
     created = await client.post("/task-qa/sessions", headers=as_user(ADMIN), json=body)
     assert created.status_code == 201, created.text
     row = created.json()
@@ -119,12 +98,9 @@ async def test_experiment_freezes_only_declared_instruction_edits(
         response.text
     )
     if unrelated is not None:
-        expected = (
-            "Remove unrelated skill or unlisted edits before this prompt comparison"
-            if lane == "repository"
-            else "This draft also changes code or grading; use a prompt-only draft"
+        assert response.json()["detail"] == (
+            "This draft also changes code or grading; use a prompt-only draft"
         )
-        assert response.json()["detail"] == expected
         proposal = await session.get_one(
             TaskQaProposal, proposal_id, populate_existing=True
         )

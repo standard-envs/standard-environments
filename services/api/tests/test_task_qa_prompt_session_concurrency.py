@@ -210,7 +210,6 @@ async def test_picked_prompts_change_after_discovery_requires_reload(
                         expected_revision=row["context_revision"],
                         context=QaContext(
                             editable_paths=row["context"]["editable_paths"],
-                            prompt_selection=row["context"]["prompt_selection"],
                         ),
                     ),
                     *args,
@@ -372,69 +371,6 @@ async def test_prompt_revocation_waits_for_approval_permission_read_and_apply(
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_qa_reads_view_after_concurrent_prompts_transaction_commits(
-    isolated_engine, bundle_storage, api_app, saved_prompt_view, monkeypatch
-):
-    """QA's partial save retains a concurrent Prompts template and bulk-task change."""
-    benchmark, row, task_id, principal = saved_prompt_view
-    factory = async_sessionmaker(
-        isolated_engine, expire_on_commit=False, autoflush=False
-    )
-    qa_waiting = asyncio.Event()
-    original_lock = workspace.lock_view
-    async with factory() as prompts_db, factory() as qa_db:
-        stored = await qa_db.get_one(TaskQaSession, UUID(row["session_id"]))
-        discovery = await task_qa_proposals.discover_prompt_files(
-            qa_db,
-            bundle_storage,
-            principal,
-            api_app.state.github_app,
-            stored,
-            row["context"],
-        )
-
-        async def observed_lock(db, *args):
-            """Signal QA's real lock attempt so the Prompts commit overlaps it."""
-            if db is qa_db:
-                qa_waiting.set()
-            await original_lock(db, *args)
-
-        async def save_qa():
-            """Merge narrowed QA prompts only after the current view is serialized."""
-            await task_qa_proposals.prompt_context(
-                qa_db,
-                bundle_storage,
-                principal,
-                api_app.state.github_app,
-                stored,
-                {"editable_paths": [REFERENCE], "prompt_selection": [ORCHESTRATOR]},
-                mode="update",
-                discovery=discovery,
-            )
-            await qa_db.commit()
-
-        await workspace.save_view(
-            prompts_db,
-            principal,
-            benchmark,
-            PromptViewWrite(open_paths=[ORCHESTRATOR], selected_task_ids=[task_id]),
-        )
-        monkeypatch.setattr(workspace, "lock_view", observed_lock)
-        pending = asyncio.create_task(save_qa())
-        try:
-            await asyncio.wait_for(qa_waiting.wait(), timeout=5)
-            await prompts_db.commit()
-            await asyncio.wait_for(pending, timeout=5)
-            async with factory() as db:
-                view = await workspace.read_view(db, principal, benchmark)
-                assert view.open_paths == [REFERENCE]
-                assert view.selected_task_ids == [task_id]
-        finally:
-            if not pending.done():
-                pending.cancel()
-            await asyncio.gather(pending, return_exceptions=True)
-
-
 async def _completed_projection_proposal(client, session, row):
     """Create the real approval candidate and finish its turn before racing locks."""
     turn, route, headers, value = await read_selected(
@@ -576,7 +512,6 @@ async def test_prompt_projection_releases_workspace_before_session_lock(
                         expected_revision=row["context_revision"],
                         context=QaContext(
                             editable_paths=row["context"]["editable_paths"],
-                            prompt_selection=row["context"]["prompt_selection"],
                         ),
                     ),
                     principal,

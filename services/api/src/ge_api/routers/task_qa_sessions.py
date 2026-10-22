@@ -178,6 +178,7 @@ async def start_session(
     from ge_api.services.task_qa_proposals import (
         prepare_prompt_discovery,
         prompt_context,
+        with_prompt_paths,
     )
 
     await validate_execution_capacity(
@@ -202,15 +203,11 @@ async def start_session(
         github,
         candidate,
         context,
-        mode="update" if context.get("editable_paths") else "snapshot",
+        lock=True,
         discovery=discovery,
     )
     row = await create_session(db, principal, body)
-    row.context = {
-        **row.context,
-        "editable_paths": projected["editable_paths"],
-        "prompt_selection": projected.get("prompt_selection"),
-    }
+    row.context = with_prompt_paths(row.context, projected)
     await db.commit()
     return _session(row)
 
@@ -224,9 +221,11 @@ async def read_session(
     storage: Storage,
 ) -> dict[str, Any]:
     """Restore a conversation after navigation, reconnect or runtime shutdown."""
+    from ge_api.services.task_qa_prompt_discovery import repository_benchmark
     from ge_api.services.task_qa_proposals import (
         prepare_prompt_discovery,
         prompt_context,
+        with_prompt_paths,
     )
 
     row = await owned_session(db, principal, session_id)
@@ -245,7 +244,7 @@ async def read_session(
                 github,
                 row,
                 row.context,
-                mode="read",
+                lock=False,
                 discovery=discovery,
             )
     except WORKSPACE_FAILURES as exc:
@@ -263,16 +262,8 @@ async def read_session(
         raise HTTPException(404, "Task QA conversation not found")
     row = await session_for(db, principal, session_id)
     context = row.context
-    if (
-        projected is not None
-        and projected.get("prompt_selection") is not None
-        and row.context_revision == projected_revision
-    ):
-        context = {
-            **context,
-            "editable_paths": projected["editable_paths"],
-            "prompt_selection": projected["prompt_selection"],
-        }
+    if projected is not None and row.context_revision == projected_revision:
+        context = with_prompt_paths(context, projected)
     turns = await db.scalars(
         sa.select(TaskQaTurn)
         .where(TaskQaTurn.session_id == session_id)
@@ -287,6 +278,7 @@ async def read_session(
     return {
         **_session(row),
         "context": context,
+        "prompts_tab": await repository_benchmark(db, row) is not None,
         "prompt_selection_error": prompt_selection_error,
         "turns": [_turn(turn, errors.get(turn.turn_id)) for turn in turns],
         "proposals": [
@@ -352,7 +344,7 @@ async def update_context(
         github,
         row,
         context,
-        mode="update",
+        lock=True,
         discovery=discovery,
     )
     row.context, row.context_revision = context, row.context_revision + 1
@@ -405,7 +397,7 @@ async def send_message(
         github,
         row,
         row.context,
-        mode="snapshot",
+        lock=True,
         discovery=discovery,
     )
     return _turn(await submit_message(db, principal, row, body, context=context))
@@ -638,6 +630,7 @@ async def experiment(
     from ge_api.services import prompt_workspaces as workspace
     from ge_api.services.task_qa_approval import approval_state
     from ge_api.services.task_qa_comparisons import prepare_experiment
+    from ge_api.services.task_qa_prompt_discovery import repository_benchmark
     from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
 
     row = await session_for(db, principal, session_id)
@@ -645,7 +638,12 @@ async def experiment(
     if proposal is None or proposal.session_id != session_id:
         raise HTTPException(404, "Proposal not found")
     inputs = None
-    if proposal.status == "approved" and not proposal.experiment:
+    # prepare_experiment refuses repository proposals, so they skip source reads.
+    if (
+        proposal.status == "approved"
+        and not proposal.experiment
+        and await repository_benchmark(db, row) is None
+    ):
         turn = await db.get(TaskQaTurn, proposal.turn_id)
         if turn is None or turn.session_id != session_id:
             raise HTTPException(404, "Proposal turn not found in this conversation")
@@ -683,6 +681,5 @@ async def experiment(
         github,
         row,
         proposal,
-        services.settings.identity.api_key_prefix,
         inputs,
     )

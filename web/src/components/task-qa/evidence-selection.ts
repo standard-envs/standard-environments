@@ -81,7 +81,7 @@ export function clearRunEvidence(context: QaContext): QaContext {
 export function taskScope(context: QaContext, taskIds: string[]) {
   const unchanged = new Set(context.task_ids).size === new Set(taskIds).size &&
     taskIds.every((id) => context.task_ids.includes(id));
-  return { task_ids: taskIds, editable_paths: unchanged || context.prompt_selection != null ? context.editable_paths : [] };
+  return { task_ids: taskIds, editable_paths: unchanged ? context.editable_paths : [] };
 }
 
 /** Measure execution work independently of the number of containing runs. */

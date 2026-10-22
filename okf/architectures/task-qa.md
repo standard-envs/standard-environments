@@ -265,29 +265,29 @@ non-executable paths remain available in Prompts without granting QA proposal ac
 
 Session creation, restoration, Apply, and Send discover repository files before
 taking conversation write locks. GitHub reads run without an open database transaction.
-The final transaction validates the same source/import and normalized picked roots,
-then locks the shared view before projecting current permissions. Source changes
-require a reload. Apply carries `prompt_selection` as its baseline: editing stale
-prompt ticks returns 409, while an evidence-only Apply preserves newer Prompts ticks.
-Both `editable_paths` and the client `prompt_selection` baseline are limited to
-200 paths, including contexts without repository prompts.
-Legacy Apply requests without `prompt_selection` use the stored conversation
-baseline, falling back to its stored editable paths for older conversations.
-When refreshed ticks differ from a touched draft, Reload prompt selection replaces
-only the staged prompt choices and baseline, preserving other staged evidence for Apply.
-Send snapshots current permissions into its turn without rewriting older turns.
-Message retries compare content, context revision and optional intent before discovery;
-the default intent is `question` and accepted retries do not repeat source reads.
+The final transaction validates the same source/import and normalized picked roots.
+A repository session's editable files are the caller's Prompts ticks that Task QA can
+edit, read fresh on every load, context update, Send and Apply
+(`task_qa_proposals.prompt_context`); Task QA never writes the Prompts view, and paths
+a client names in `editable_paths` for a repository session are ignored. Ticks it
+cannot edit come back as `unavailable_prompts` with a reason: not a `.md`/`.txt`
+file, changed upstream, a retained instruction awaiting recovery in Prompts, or
+(`NOT_PROMPT`) a template or other listed file that is not an executable prompt.
+Task QA sets no limit on the number of files. Send snapshots current permissions into
+its turn without rewriting older turns. Message retries compare content, context
+revision and optional intent before discovery; the default intent is `question` and
+accepted retries do not repeat source reads.
 
-QA permits at most 200 selected executable prompt files. A larger Prompts selection
-returns 409 with narrowing guidance and preserves the complete saved view. Discovery
-failure leaves retained history readable with `prompt_selection_error`; the composer
-shows that failure, disables Send, and offers Retry prompt selection. My Tasks and
-ordinary collections retain explicit task-based prompt permissions and validate paths
-against their executable declarations even when the client supplies a baseline.
-Approval rechecks the current shared selection and holds source/import and view locks
-through byte validation and apply, including repository reads, so revocation or an
-import switch cannot commit between the permission check and writing the candidate.
+Discovery failure leaves retained history readable with `prompt_selection_error`; the
+composer shows that failure, disables Send, and offers Retry prompt selection. The
+evidence picker lists a repository session's ticks read-only with Edit in Prompts
+(`prompts_tab` on the session read). My Tasks and ordinary collections have no Prompts
+tab, so they keep picking instruction files in Task QA; the API validates those paths
+against their executable declarations, and changing their tasks clears the picks.
+Approval rechecks the current ticks and holds source/import and view locks through
+byte validation and apply, including repository reads, so an untick or an import
+switch cannot commit between the permission check and writing the candidate. A file
+unticked since the proposal refuses with 409 naming it.
 The session/history/proposal routes live in `routers/task_qa_sessions.py`; runtime,
 evidence and refinement routes retain their existing router and public paths.
 Open questions can be sent with no selected evidence. The composer and message API
@@ -664,19 +664,18 @@ compatibility does not grant QA selection or proposal permission. Repository
 discovery shares the Prompts listing and its explicit 404/409 failures. Committed
 skill bytes come from the repository blob copies in CAS (`services/repo_blobs.py`):
 a blob not yet copied is fetched once, checked against its git sha and kept.
-Repository discovery refuses with 409 while Prompts reports a retained rebase
-conflict; recover the old edits before selecting current QA prompts. Prompt discovery
+While Prompts reports a retained rebase conflict, only the conflicted instruction files
+are unavailable to Task QA; chat and every other file stay usable. Prompt discovery
 has no aggregate task-count, manifest/configuration-transfer or instruction-output
 threshold. Repository listings release full manifest/configuration inputs between
 batches, while My Tasks and ordinary collections read and release one task's inputs
 at a time. Existing per-object integrity, schema and size checks remain. Complete
 picker metadata still grows with the selected tasks and instructions.
 
-Repository comparison preparation runs after authorization and cached-result lookup,
-through approved-byte checks, listing, overlay construction, difference reads and
-result creation, retaining file-worker cancellation draining; ordinary overlays keep
-their commit-before-stream behavior.
-Configure comparison freezes exact draft revisions, skill overlays and task IDs.
+Configure comparison runs for My Tasks and ordinary collections only: it freezes exact
+draft revisions and task IDs. Approved repository edits land in Prompts, so the card
+links to Prompts and its run launcher, and the route refuses repository proposals with
+409 "Test approved repository prompt edits from the Prompts tab".
 The [comparison preparation protocol](task-qa-comparisons.md) describes proposing-turn
 scope, detached reads, per-task input lifetime, draft/source revalidation and retained
 concurrent retries. Both lanes admit only changes to instructions declared by the

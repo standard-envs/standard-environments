@@ -26,6 +26,7 @@ from ge_api.db.tables import PromptWorkspaceDraft
 from ge_api.db.tables.prompt_workspaces import PromptWorkspace, PromptWorkspaceFile
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services.prompt_workspaces import WorkspaceRefused
+from ge_api.services.task_qa_proposals import NOT_PROMPT
 from ge_api.services.task_tree import TaskTreeUnavailable
 from ge_api.testing import as_user
 
@@ -82,46 +83,6 @@ async def test_initial_prompt_selection_uses_only_enabled_skill_root_entrypoints
     assert row["context"]["editable_paths"] == expected
 
 
-@pytest.mark.parametrize("stored_baseline", [False, True])
-@pytest.mark.parametrize("operation", ["stale_edit", "evidence_update", "legacy_edit"])
-async def test_legacy_prompt_apply_uses_the_stored_conversation_baseline(
-    client, session, qa, repo, stored_baseline, operation
-):
-    """Legacy edits retain their snapshot fence and evidence-only saves follow ticks."""
-    benchmark, _ = await _linked(client, repo)
-    row = await conversation(client, benchmark)
-    original = row["context"]["editable_paths"]
-    if not stored_baseline:
-        stored = await session.get_one(TaskQaSession, UUID(row["session_id"]))
-        context = dict(stored.context)
-        context.pop("prompt_selection", None)
-        stored.context = context
-        await session.commit()
-    if operation != "legacy_edit":
-        saved = await _view(client, benchmark, {"open_paths": [REFERENCE]}, ADMIN)
-        assert saved.status_code == 200, saved.text
-    paths = original if operation == "evidence_update" else [REFERENCE]
-    if operation == "stale_edit":
-        paths = [ORCHESTRATOR]
-    response = await client.put(
-        f"/task-qa/sessions/{row['session_id']}/context",
-        headers=as_user(ADMIN),
-        json={
-            "expected_revision": row["context_revision"],
-            "context": {"editable_paths": paths},
-        },
-    )
-    assert response.status_code == (409 if operation == "stale_edit" else 200), (
-        response.text
-    )
-    assert (await _listing(client, benchmark, ADMIN)).json()["view"]["open_paths"] == [
-        REFERENCE
-    ]
-    if operation != "stale_edit":
-        assert response.json()["context"]["editable_paths"] == [REFERENCE]
-        assert response.json()["context"]["prompt_selection"] == [REFERENCE]
-
-
 @pytest.mark.parametrize("selected", [[ORCHESTRATOR, SECURITY], []])
 async def test_prompt_view_restores_existing_and_new_conversations(
     client, session, qa, repo, selected
@@ -145,48 +106,6 @@ async def test_prompt_view_restores_existing_and_new_conversations(
     assert listing["view"]["saved"] is False  # The benchmark owner's view is separate.
 
 
-async def test_apply_prompt_narrowing_preserves_other_prompts_view_fields(
-    client, session, qa, repo
-):
-    """QA narrowing persists across chats without closing templates or bulk tasks."""
-    benchmark, _ = await _linked(client, repo)
-    listing = (await _listing(client, benchmark, ADMIN)).json()
-    task_id = listing["tasks"][0]["task_id"]
-    response = await _view(
-        client,
-        benchmark,
-        {
-            "open_paths": [ORCHESTRATOR, REFERENCE, TEMPLATE],
-            "selected_task_ids": [task_id],
-        },
-        ADMIN,
-    )
-    assert response.status_code == 200, response.text
-    row = await conversation(client, benchmark)
-    assert row["context"]["editable_paths"] == [ORCHESTRATOR, REFERENCE]
-    route = f"/task-qa/sessions/{row['session_id']}"
-    for selected in ([REFERENCE], []):
-        updated = await client.put(
-            route + "/context",
-            headers=as_user(ADMIN),
-            json={
-                "expected_revision": row["context_revision"],
-                "context": {
-                    "editable_paths": selected,
-                    "prompt_selection": row["context"]["prompt_selection"],
-                },
-            },
-        )
-        assert updated.status_code == 200, updated.text
-        row = updated.json()
-        view = (await _listing(client, benchmark, ADMIN)).json()["view"]
-        assert view["open_paths"] == [TEMPLATE, *selected]
-        assert view["selected_task_ids"] == [task_id]
-        assert (await conversation(client, benchmark))["context"][
-            "editable_paths"
-        ] == selected
-
-
 async def test_qa_selects_executable_steps_from_the_shared_prompt_listing(
     client, session, qa, repo
 ):
@@ -205,20 +124,9 @@ async def test_qa_selects_executable_steps_from_the_shared_prompt_listing(
     eligible = await client.get(route + "/prompts", headers=as_user(ADMIN))
     assert eligible.status_code == 200, eligible.text
     assert any(item["path"] == path for item in eligible.json())
-    updated = await client.put(
-        route + "/context",
-        headers=as_user(ADMIN),
-        json={
-            "expected_revision": row["context_revision"],
-            "context": {
-                "editable_paths": [path],
-                "prompt_selection": row["context"]["prompt_selection"],
-            },
-        },
-    )
-    assert updated.status_code == 200, updated.text
+    ticked = await _view(client, benchmark, {"open_paths": [path]}, ADMIN)
+    assert ticked.status_code == 200, ticked.text
     listing = (await _listing(client, benchmark, ADMIN)).json()
-    assert listing["view"]["open_paths"] == [path]
     assert path in listing["tasks"][0]["instruction_paths"]
     restored = await client.get(route, headers=as_user(ADMIN))
     assert restored.json()["context"]["editable_paths"] == [path]
@@ -387,11 +295,11 @@ async def test_prompt_context_uses_explicit_empty_listing(
         None,
         row,
         {"editable_paths": []},
-        mode="read",
+        lock=False,
         discovery=task_qa_proposals.PromptDiscovery([]),
     )
     assert context["editable_paths"] == []
-    assert context["prompt_selection"] == []
+    assert context["unavailable_prompts"] == []
 
 
 @pytest.mark.parametrize(
@@ -436,40 +344,6 @@ async def test_read_failure_rolls_back_flushed_workspace_draft_deletion(
     retained = await session.get(PromptWorkspaceDraft, identity, populate_existing=True)
     assert retained is not None
     assert retained.draft_id == draft_id
-
-
-async def test_stale_evidence_apply_preserves_new_prompt_ticks_and_fences_prompt_edits(
-    client, session, qa, repo
-):
-    """Evidence saves follow current Prompts; stale edits cannot undo them."""
-    benchmark, _ = await _linked(client, repo)
-    row = await conversation(client, benchmark)
-    route = f"/task-qa/sessions/{row['session_id']}/context"
-    changed = await _view(client, benchmark, {"open_paths": [REFERENCE]}, ADMIN)
-    assert changed.status_code == 200, changed.text
-    original = row["context"]["prompt_selection"]
-    update = await client.put(
-        route,
-        headers=as_user(ADMIN),
-        json={
-            "expected_revision": row["context_revision"],
-            "context": {"editable_paths": original, "prompt_selection": original},
-        },
-    )
-    assert update.status_code == 200, update.text
-    assert update.json()["context"]["editable_paths"] == [REFERENCE]
-    conflict = await client.put(
-        route,
-        headers=as_user(ADMIN),
-        json={
-            "expected_revision": update.json()["context_revision"],
-            "context": {"editable_paths": [ORCHESTRATOR], "prompt_selection": original},
-        },
-    )
-    assert conflict.status_code == 409, conflict.text
-    assert (await _listing(client, benchmark, ADMIN)).json()["view"]["open_paths"] == [
-        REFERENCE
-    ]
 
 
 async def test_benchmarks_without_skill_entrypoints_start_with_current_instructions(
@@ -563,18 +437,14 @@ async def test_read_resolves_prompt_io_before_lock_and_preserves_racing_context(
             )
 
     async def resolve(
-        db, storage, principal, github, stored, context, *, mode, discovery
+        db, storage, principal, github, stored, context, *, lock, discovery
     ):
         """A context update lands while prompt sources are being resolved."""
         order.append("resolve")
-        assert mode == "read"
+        assert lock is False
         if source_error:
             raise HTTPException(503, "Prompt source unavailable")
-        return {
-            **context,
-            "editable_paths": ["latest/SKILL.md"],
-            "prompt_selection": ["latest/SKILL.md"],
-        }
+        return {**context, "editable_paths": ["latest/SKILL.md"]}
 
     monkeypatch.setattr("ge_api.services.task_qa_proposals.prompt_context", resolve)
     sa.event.listen(engine.sync_engine, "before_cursor_execute", record_lock)
@@ -637,31 +507,63 @@ async def test_refinement_targets_use_actual_enabled_skill_roots(
     )
 
 
-@pytest.mark.parametrize("operation", ["create", "update"])
-@pytest.mark.parametrize("count", [200, 201])
-async def test_nonrepository_prompt_selection_baseline_has_the_path_limit(
-    client, session, qa, operation, count
-):
-    """Empty editable paths cannot bypass the baseline's existing 200-path cap."""
+async def test_context_update_never_writes_the_prompts_view(client, session, qa, repo):
+    """Task QA reads the Prompts ticks; paths named in a context update are ignored."""
+    benchmark, _ = await _linked(client, repo)
+    ticked = await _view(client, benchmark, {"open_paths": [REFERENCE]}, ADMIN)
+    assert ticked.status_code == 200, ticked.text
+    row = await conversation(client, benchmark)
+    assert row["context"]["editable_paths"] == [REFERENCE]
+    updated = await client.put(
+        f"/task-qa/sessions/{row['session_id']}/context",
+        headers=as_user(ADMIN),
+        json={
+            "expected_revision": row["context_revision"],
+            "context": {"editable_paths": [ORCHESTRATOR]},
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["context"]["editable_paths"] == [REFERENCE]
+    view = (await _listing(client, benchmark, ADMIN)).json()["view"]
+    assert view["open_paths"] == [REFERENCE]
+
+
+def test_collection_picks_have_no_file_count_cap() -> None:
+    """A collection may pick any number of instruction files; no count is refused."""
+    from ge_api.task_qa_schemas import QaContext
+
+    paths = [f"task-{index}/instruction.md" for index in range(300)]
+    assert QaContext(editable_paths=paths).editable_paths == paths
+
+
+def test_apply_refusal_names_why_a_ticked_file_is_unavailable() -> None:
+    """A ticked file Task QA cannot edit gets its reason, not a request to tick it."""
+    from ge_api.services.task_qa_proposals import apply_refusal
+
     context = {
-        "editable_paths": [],
-        "prompt_selection": [f"file-{i}.md" for i in range(count)],
+        "editable_paths": [REFERENCE],
+        "unavailable_prompts": [{"path": ORCHESTRATOR, "reason": "Changed upstream"}],
     }
-    if operation == "create":
-        response = await client.post(
-            "/task-qa/sessions", headers=as_user(ADMIN), json={"context": context}
-        )
-        accepted = 201
-    else:
-        created = await client.post(
-            "/task-qa/sessions", headers=as_user(ADMIN), json={"context": {}}
-        )
-        assert created.status_code == 201, created.text
-        row = created.json()
-        response = await client.put(
-            f"/task-qa/sessions/{row['session_id']}/context",
-            headers=as_user(ADMIN),
-            json={"expected_revision": row["context_revision"], "context": context},
-        )
-        accepted = 200
-    assert response.status_code == (accepted if count == 200 else 422), response.text
+    assert apply_refusal(ORCHESTRATOR, context) == (
+        f"{ORCHESTRATOR} cannot be edited in Task QA: Changed upstream"
+    )
+    assert apply_refusal(SECURITY, context) == (
+        f"{SECURITY} is not ticked in Prompts; tick it to apply"
+    )
+
+
+async def test_ticked_template_is_listed_as_unavailable(client, session, qa, repo):
+    """A ticked file Task QA cannot edit always comes back with a reason."""
+    benchmark, _ = await _linked(client, repo)
+    saved = await _view(
+        client, benchmark, {"open_paths": [TEMPLATE, ORCHESTRATOR]}, ADMIN
+    )
+    assert saved.status_code == 200, saved.text
+    context = (await conversation(client, benchmark))["context"]
+    assert context["editable_paths"] == [ORCHESTRATOR]
+    assert context["unavailable_prompts"] == [
+        {
+            "path": TEMPLATE,
+            "reason": NOT_PROMPT,
+        }
+    ]
