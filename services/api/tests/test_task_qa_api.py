@@ -742,6 +742,7 @@ async def test_other_admin_cannot_read_or_mutate_conversation(
         ("PUT", "/context", {"expected_revision": 1, "context": context}),
         ("POST", "/interrupt", None),
         ("POST", f"/proposals/{uuid4()}/approve", None),
+        ("POST", f"/proposals/{uuid4()}/experiment", None),
         ("PUT", f"/turns/{uuid4()}/feedback", {"value": "positive"}),
     ):
         response = await client.request(
