@@ -6,6 +6,8 @@ export const DEFAULT_PASS_LINE = 1;
 /** A typed pass line as a number; text that is not one yet (empty, "0.") keeps the default. */
 export function parsePassLine(text: string): number {
   const value = Number.parseFloat(text);
+  // Not clamped to 0–1: nothing bounds a stored reward (a verifier may write any number), so a line above
+  // 1 can be a real threshold; the manifest records the line used, and the field's 0–1 only sets the spinner.
   return Number.isFinite(value) ? value : DEFAULT_PASS_LINE;
 }
 
@@ -133,10 +135,12 @@ function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics;
   return [...executions]
     .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
     .flatMap((e) => {
-      // Every attempt takes its place in the task's order, so leaving one out cannot shift the next.
+      // A regrade or a replaced attempt shares its slot with another row, so it takes no place of its own;
+      // any other attempt keeps its place, so leaving it out cannot shift the next.
+      const role = roleOf(e);
+      if (role.kind === "regrade" || role.kind === "retried") return [];
       const order = seen.get(e.task_id) ?? 0;
       seen.set(e.task_id, order + 1);
-      const role = roleOf(e);
       if (role.kind !== "counted") return [];
       const ordinal = e.lineage?.sample_ordinal;
       return [{ e, reward: role.reward, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];

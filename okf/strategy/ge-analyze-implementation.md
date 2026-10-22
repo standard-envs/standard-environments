@@ -811,7 +811,8 @@ classify the job's own `failure_reason`. `graded_trial_of` is a regrade's root t
   counted in `retried` and left out of rates, so a retried slot counts once, by its current attempt.
 - A round is one run group's repeat ordinal, so exported run groups of one configuration
   are separate rounds; an attempt with no recorded ordinal takes its order among the task's
-  attempts. Each round is one observation, so an interval needs two rounds and is empty below that
+  attempts, where a regrade or a replaced attempt takes no place (its slot belongs to the row
+  that replaced it) and a left-out system failure or ungraded attempt keeps its place. Each round is one observation, so an interval needs two rounds and is empty below that
   (the dashboard says "needs 2+ rounds"). Intervals are not clamped to [0, 1].
 - Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
   tasks counted in every round; a task missing from one round (a system failure or an

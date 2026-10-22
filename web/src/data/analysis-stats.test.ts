@@ -121,6 +121,20 @@ describe("summarize", () => {
     expect(luna.passRate.n).toBe(0);
   });
 
+  it("gives a replacement its replaced attempt's place when no ordinal was recorded", () => {
+    /** An attempt with no recorded repeat ordinal, started at this minute. */
+    const unordered = (task: string, minute: number, reward: number | null, current = true) => {
+      const e = execution("luna", task, minute, reward);
+      return { ...e, lineage: { ...e.lineage!, sample_ordinal: null, is_current: current } };
+    };
+    // a's first job (minutes 0-1) was retried; its replacement (minutes 2-3) holds rounds 0 and 1.
+    const rows = [unordered("a", 0, 0, false), unordered("a", 1, 0, false), unordered("a", 2, 1), unordered("a", 3, 0),
+      unordered("b", 0, 1), unordered("b", 1, 1)];
+    const [luna] = summarize(rows).configurations;
+    expect(luna.passRate.n).toBe(2);
+    expect(luna.passRate.mean).toBeCloseTo((1 + 0.5) / 2, 9);
+  });
+
   it("compares both configurations on one task set complete in every round on both sides", () => {
     // Baseline has easy in every round and hard only in round 0; candidate the reverse.
     const rows = [
