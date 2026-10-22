@@ -36,7 +36,7 @@ class AttemptOutcome(StrEnum):
 
 
 #: Bumped whenever a row below changes; every close stores the version it used.
-PAYER_RULE_VERSION = "2026-10-18.1"
+PAYER_RULE_VERSION = "2026-10-22.1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +86,8 @@ PLATFORM_FAILURE_REASONS = frozenset(
         "gpu_shape_mismatch",
         "terminal_result_processing_failed",
         "runner_image_preparation_failed",
+        # A Harbor run job that ended with no trial at all (service.py); an agent crash
+        # still leaves a trial, recorded as agent_environment_error, the user's to pay.
         "run_result_missing",
     }
 )
