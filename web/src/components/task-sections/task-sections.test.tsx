@@ -222,12 +222,15 @@ describe("TaskEnvironment", () => {
   it("reads the bundle URL only when the download is pressed", async () => {
     const bundle = vi.spyOn(datasetApi, "fetchTaskBundleUrl").mockResolvedValue("https://storage.invalid/bundle.tar.gz");
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const followed = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     show(<TaskEnvironment task={task()} />);
 
     expect(bundle).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Download task bundle" }));
     expect(bundle).toHaveBeenCalledWith(TASK_ID);
-    expect(open).toHaveBeenCalledWith("https://storage.invalid/bundle.tar.gz", "_blank", "noopener,noreferrer");
+    // A link, not a popup: window.open after the await can be blocked once the click's activation lapses.
+    expect(open).not.toHaveBeenCalled();
+    expect((followed.mock.contexts[0] as HTMLAnchorElement).href).toBe("https://storage.invalid/bundle.tar.gz");
   });
 
   it("offers no download for a task indexed with no archive", () => {

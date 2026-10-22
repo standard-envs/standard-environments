@@ -111,13 +111,17 @@ export function TaskEnvironment({ task }: { task: Task }) {
 /** A download that asks for a fresh presigned bundle URL only when pressed. */
 function BundleDownload({ taskId, label, children }: { taskId: string; label: string; children: React.ReactNode }) {
   const [state, setState] = useState<"idle" | "loading" | "absent" | "failed">("idle");
-  /** Read a fresh presigned URL and open it, or say why there is none. */
+  /** Read a fresh presigned URL and follow it, or say why there is none. */
   const download = async () => {
     setState("loading");
     try {
       const url = await fetchTaskBundleUrl(taskId);
       if (!url) return setState("absent");
-      window.open(url, "_blank", "noopener,noreferrer");
+      // A followed link, not window.open: a popup after the await is blocked once the click's activation lapses.
+      const link = document.createElement("a");
+      link.href = url;
+      link.rel = "noopener";
+      link.click();
       setState("idle");
     } catch {
       setState("failed");
