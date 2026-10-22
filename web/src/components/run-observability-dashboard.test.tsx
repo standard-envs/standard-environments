@@ -538,3 +538,35 @@ it("shows each run group once per bar, baseline first, with no date ordering or 
   expect(screen.queryByRole("heading", { name: /history|^Mean reward by run/ })).not.toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/submission order|by run date/);
 });
+
+it("shows reliability across rounds with intervals, pass@k and failures by class, and Welch's change on paired runs", async () => {
+  const user = userEvent.setup();
+  /** One task's attempt in a recorded round, in the shape the run snapshot projects. */
+  const attempt = (run: string, round: number, reward: number | null, extra: Partial<ExecutionMetrics> = {}): ExecutionMetrics => ({
+    ...row(`${run}-${round}`, reward), lineage: { run_group_id: run, job_id: `${run}-${round}`, task_ordinal: 0, target_ordinal: 0, sample_ordinal: round, attempt_number: 0 }, ...extra });
+  const report = (executions: ExecutionMetrics[]) => ({ schema: 1 as const, extractor_version: 1 as const, scope: "test", executions });
+  const runs: ObservedRun[] = [
+    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: report([.5, .6, .55, .65, .6].map((r, i) => attempt("baseline", i, r))) },
+    { id: "candidate", label: "Model B", date: "2026-10-12T12:00:00Z", report: report([
+      ...[.7, .75, .8, .7, 1].map((r, i) => attempt("candidate", i, r)),
+      attempt("candidate", 5, null, { outcome: "failed", detail: { failure_kind: "capacity_unavailable", failure_class: "system" } as ExecutionMetrics["detail"] }),
+    ]) },
+  ];
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const panel = screen.getByRole("heading", { name: /^Reliability across rounds/ }).closest("section")!;
+  // Rows follow run order after the header: baseline, then candidate.
+  const candidate = within(panel).getAllByRole("row")[2];
+  const cells = within(candidate).getAllByRole("cell").map((c) => c.textContent);
+  // Five counted rounds; the capacity failure is counted apart and left out of the rates.
+  expect(cells[1]).toBe("5");
+  expect(cells[2]).toMatch(/^0\.79 \(0\.\d+ to 0\.\d+\)$/);
+  expect(cells[4]).toBe("1 · 0 (k=5)");
+  expect(cells[5]).toBe("0 · 1");
+  const paired = screen.getByRole("heading", { name: /→/ }).closest("section")!;
+  expect(within(paired).getByText(/^Mean reward change: \+0\.21 \(95% CI .* to .*\) · beyond round-to-round noise$/)).toBeInTheDocument();
+  // The field can be cleared and retyped; at 0.75 three candidate rounds pass and no baseline round does.
+  await user.clear(within(panel).getByRole("spinbutton", { name: "Pass line" }));
+  await user.type(within(panel).getByRole("spinbutton", { name: "Pass line" }), "0.75");
+  expect(within(paired).getByText(/^Pass rate change \(pass line 0\.75\): \+0\.6 /)).toBeInTheDocument();
+});

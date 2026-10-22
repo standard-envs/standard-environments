@@ -1,4 +1,6 @@
+import { summarize, type Comparison, type ConfigurationSummary, type Difference, type Estimate, type TaskSummary } from "./analysis-stats";
 import { completeValue, type ExecutionMetrics, type MetricsReport } from "./observability";
+import { configurationLabels } from "./observability-labels";
 import { REQUESTED_FIELDS } from "./requested-target";
 
 /** Bumped whenever a column is renamed, removed or changes meaning; adding a column does not change it. */
@@ -66,6 +68,11 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "error_type", read: (e) => e.findings.error_type },
   { name: "error_message", read: (e) => e.findings.weaknesses?.[0] },
   { name: "failure_reason", read: (e) => e.detail?.failure_reason },
+  { name: "failure_kind", read: (e) => e.detail?.failure_kind },
+  // `system` failures (infrastructure, setup, task) are left out of the summary rates; `agent` ones count.
+  { name: "failure_class", read: (e) => e.detail?.failure_class },
+  { name: "grading_kind", read: (e) => (e.trial_id ? (e.detail?.graded_trial_of ? "regrade" : "original") : null) },
+  { name: "graded_trial_of", read: (e) => e.detail?.graded_trial_of },
   // The requested target, one column per field the configuration key reads, so a new field needs no edit here.
   // A row with no requested target (a job spanning several targets) shows what its job and trial recorded.
   ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: (e) => (e.requested ? requested(name)(e) : asCell((OBSERVED[name] ?? observedSetting(name))(e))) })),
@@ -164,7 +171,44 @@ export interface ExportOptions {
   /** The run picker's filter text, recorded so the selection can be reproduced. */
   filter: string;
   includeCriterionText: boolean;
+  /** The reward at or above which an attempt passes, for pass@k and pass^k. */
+  passLine: number;
 }
+
+/** An estimate's mean, SD, SE and 95% interval as `<prefix>_mean` … `<prefix>_ci_high` columns. */
+function estimateColumns<C>(prefix: string, read: (row: C) => Estimate): Column<C>[] {
+  return (["mean", "sd", "se", "low", "high"] as const).map((key) => ({ name: `${prefix}_${key === "low" || key === "high" ? `ci_${key}` : key}`, read: (row: C) => read(row)[key] }));
+}
+
+/** A difference's delta, SE, Welch degrees of freedom, 95% interval and whether it excludes 0. */
+function differenceColumns(prefix: string, read: (row: Comparison) => Difference): Column<Comparison>[] {
+  return [
+    { name: `${prefix}_delta`, read: (r) => read(r).delta }, { name: `${prefix}_se`, read: (r) => read(r).se }, { name: `${prefix}_df`, read: (r) => read(r).df },
+    { name: `${prefix}_ci_low`, read: (r) => read(r).low }, { name: `${prefix}_ci_high`, read: (r) => read(r).high }, { name: `${prefix}_excludes_zero`, read: (r) => read(r).excludesZero },
+  ];
+}
+
+export const TASK_SUMMARY_COLUMNS: Column<TaskSummary>[] = [
+  { name: "configuration", read: (t) => t.configuration }, { name: "task_id", read: (t) => t.taskId }, { name: "task_name", read: (t) => t.taskName },
+  { name: "runs", read: (t) => t.runs }, { name: "passes", read: (t) => t.passes }, { name: "mean_reward", read: (t) => t.meanReward }, { name: "sd_reward", read: (t) => t.sdReward },
+  { name: "k", read: (t) => t.k }, { name: "pass_at_k", read: (t) => t.passAtK }, { name: "pass_hat_k", read: (t) => t.passHatK },
+  { name: "agent_failures", read: (t) => t.agentFailures }, { name: "system_failures", read: (t) => t.systemFailures }, { name: "ungraded", read: (t) => t.ungraded }, { name: "regrades", read: (t) => t.regrades },
+];
+
+export const CONFIGURATION_SUMMARY_COLUMNS: Column<ConfigurationSummary>[] = [
+  { name: "configuration", read: (c) => c.configuration }, { name: "tasks", read: (c) => c.tasks }, { name: "runs", read: (c) => c.runs }, { name: "rounds", read: (c) => c.passRate.n },
+  ...estimateColumns<ConfigurationSummary>("pass_rate", (c) => c.passRate), ...estimateColumns<ConfigurationSummary>("reward", (c) => c.reward),
+  { name: "k", read: (c) => c.k }, { name: "pass_at_1", read: (c) => c.passAt1 }, { name: "pass_at_k", read: (c) => c.passAtK }, { name: "pass_hat_k", read: (c) => c.passHatK },
+  // Large: retries rescue tasks. Large consistency gap: success depends on chance.
+  { name: "retry_gain", read: (c) => (c.passAtK != null && c.passAt1 != null ? c.passAtK - c.passAt1 : null) },
+  { name: "consistency_gap", read: (c) => (c.passAt1 != null && c.passHatK != null ? c.passAt1 - c.passHatK : null) },
+  { name: "agent_failures", read: (c) => c.agentFailures }, { name: "system_failures", read: (c) => c.systemFailures }, { name: "ungraded", read: (c) => c.ungraded }, { name: "regrades", read: (c) => c.regrades },
+];
+
+export const COMPARISON_COLUMNS: Column<Comparison>[] = [
+  { name: "baseline", read: (c) => c.baseline }, { name: "candidate", read: (c) => c.candidate }, { name: "shared_tasks", read: (c) => c.sharedTasks },
+  ...differenceColumns("pass_rate", (c) => c.passRate), ...differenceColumns("reward", (c) => c.reward),
+];
 
 /** Slot position of an execution: run order, then task, target, repeat and retry, so rows come out in a stable order. */
 function position(e: ExecutionMetrics, runs: readonly string[]): number[] {
@@ -205,14 +249,26 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
   const executionColumns = [...EXECUTION_COLUMNS, ...rewardColumns(executions, (e) => Object.keys(e.rewards ?? {}).filter((k) => isTrialReward(e, k)), (e, key) => e.rewards?.[key])];
   const stepColumns = [...STEP_COLUMNS, ...rewardColumns(stepRows, ({ step }) => Object.keys(step.rewards), ({ step }, key) => step.rewards[key])];
   const criterionColumns = options.includeCriterionText ? [...CRITERION_COLUMNS, CRITERION_TEXT] : CRITERION_COLUMNS;
+  const stats = summarize(executions, options.passLine, configurationLabels({ executions }));
+  const taskColumns = [...TASK_SUMMARY_COLUMNS, ...[...new Set(stats.tasks.flatMap((t) => Object.keys(t.rewardMeans)))].sort()
+    .map((key): Column<TaskSummary> => ({ name: `mean.${key}`, read: (t) => t.rewardMeans[key] }))];
   const files = [
     { name: "executions.csv", columns: executionColumns.map((c) => c.name), rows: executions.length, content: csv(executionColumns, executions) },
     { name: "steps.csv", columns: stepColumns.map((c) => c.name), rows: stepRows.length, content: csv(stepColumns, stepRows) },
     { name: "criteria.csv", columns: criterionColumns.map((c) => c.name), rows: criterionRows.length, content: csv(criterionColumns, criterionRows) },
+    { name: "summary_tasks.csv", columns: taskColumns.map((c) => c.name), rows: stats.tasks.length, content: csv(taskColumns, stats.tasks) },
+    { name: "summary_configurations.csv", columns: CONFIGURATION_SUMMARY_COLUMNS.map((c) => c.name), rows: stats.configurations.length, content: csv(CONFIGURATION_SUMMARY_COLUMNS, stats.configurations) },
+    { name: "comparisons.csv", columns: COMPARISON_COLUMNS.map((c) => c.name), rows: stats.comparisons.length, content: csv(COMPARISON_COLUMNS, stats.comparisons) },
   ];
   const manifest = {
     column_version: EXPORT_COLUMN_VERSION, exported_at: options.exportedAt, run_group_ids: options.runIds,
     filters: { run_filter: options.filter, include_criterion_text: options.includeCriterionText },
+    statistics: {
+      pass_line: options.passLine,
+      method: "Attempts with failure_class=system, ungraded attempts and regrades are left out of rates; agent failures count as reward 0. "
+        + "Intervals are 95% Student's t over rounds (repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
+        + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task.",
+    },
     files: Object.fromEntries(files.map((f) => [f.name, { rows: f.rows, columns: f.columns }])),
   };
   return [...files.map(({ name, content }) => ({ name, content })), { name: "manifest.json", content: `${JSON.stringify(manifest, null, 2)}\n` }];

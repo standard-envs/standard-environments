@@ -403,7 +403,7 @@ it("exports only the ticked model rows of a custom benchmark, adding criterion t
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
   revoke!();
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:export");
-  expect(vi.mocked(buildExport).mock.results[0].value.map((f: { name: string }) => f.name)).toEqual(["executions.csv", "steps.csv", "criteria.csv", "manifest.json"]);
+  expect(vi.mocked(buildExport).mock.results[0].value.map((f: { name: string }) => f.name)).toEqual(["executions.csv", "steps.csv", "criteria.csv", "summary_tasks.csv", "summary_configurations.csv", "comparisons.csv", "manifest.json"]);
   await user.click(screen.getByRole("checkbox", { name: "Include criterion text" }));
   await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
   await waitFor(() => expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ includeCriterionText: true })));

@@ -260,3 +260,20 @@ it("keeps the timed steps when another step never started, matching the Python e
   const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
   expect(execution.metrics.agent_execution_seconds).toEqual({ value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 });
 });
+
+it("carries the job's failure class and a regrade's root trial onto each execution", async () => {
+  const ROOT = "55555555-5555-4555-8555-555555555555";
+  const trial = (outcome: string | null) => ({ trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
+    started_at: null, finished_at: null, cost_usd: null, n_input_tokens: null, n_output_tokens: null, reward: null, attempt_outcome: outcome });
+  const read = (job: object, outcome: string | null) => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? job : trial(outcome)), { status: 200 })));
+    return fetchRunObservability("group", new AbortController().signal);
+  };
+  const system = await read({ trial_ids: [TRIAL], status: "failed", failure_kind: "capacity_unavailable", failure_class: "system" }, "failed");
+  expect(system.executions[0].detail).toMatchObject({ failure_kind: "capacity_unavailable", failure_class: "system", graded_trial_of: null });
+  // A failed trial whose job records no failure reason is the agent's: nothing shows it was the system.
+  const agent = await read({ trial_ids: [TRIAL], status: "failed", graded_trial_of: ROOT }, "failed");
+  expect(agent.executions[0].detail).toMatchObject({ failure_kind: null, failure_class: "agent", graded_trial_of: ROOT });
+  const passed = await read({ trial_ids: [TRIAL], status: "succeeded", graded_trial_of: ROOT }, null);
+  expect(passed.executions[0].detail).toMatchObject({ failure_class: null, graded_trial_of: ROOT });
+});

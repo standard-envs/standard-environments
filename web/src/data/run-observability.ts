@@ -49,7 +49,8 @@ function measured(value: number | null, source: string) {
 const configurationFields = ["agent_name", "reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
 const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
-  started_at: z.string().nullish(), finished_at: z.string().nullish() })
+  started_at: z.string().nullish(), finished_at: z.string().nullish(),
+  failure_kind: z.string().nullish(), failure_class: z.enum(["system", "agent"]).nullish(), graded_trial_of: z.string().nullish() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
@@ -145,7 +146,13 @@ function requestedTarget(group: Pick<RunGroup, "targets">, row: Pick<RunGroupAtt
 type Detail = NonNullable<ExecutionMetrics["detail"]>;
 const NO_DETAIL: Detail = { credential_source: null, reported_agent: null, reported_agent_version: null, resolved_model: null, estimated_cost_usd: null,
   estimate_coverage: null, pricing_basis: null, setup_seconds: null, agent_setup_seconds: null, verifier_seconds: null,
-  gateway_requests: null, gateway_failed_requests: null, failure_reason: null, reward_dimension: null };
+  gateway_requests: null, gateway_failed_requests: null, failure_reason: null, reward_dimension: null,
+  failure_kind: null, failure_class: null, graded_trial_of: null };
+
+/** A failed execution's kind and class: the job's recorded failure, else the agent's (nothing shows it was the system). */
+function failureOf(job: z.infer<typeof jobSchema>, failed: boolean): Pick<Detail, "failure_kind" | "failure_class"> {
+  return failed ? { failure_kind: job.failure_kind ?? null, failure_class: job.failure_class ?? "agent" } : { failure_kind: null, failure_class: null };
+}
 
 /** Load an authorized run-group or round snapshot and enrich its indexed executions with warm traces. */
 export async function fetchRunObservability(groupId: string, signal: AbortSignal, kind: "run_group" | "round" = "run_group"): Promise<MetricsReport> {
@@ -244,7 +251,8 @@ export async function projectRunObservability({ groupId, group, rows, records, k
       lineage: kind === "round" ? undefined : { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
         sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber) },
       // The launch target's credential route, when one target is unambiguous; a trial row reads its own.
-      detail: { ...NO_DETAIL, credential_source: single ? target?.credentialSource ?? null : null, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null) },
+      detail: { ...NO_DETAIL, credential_source: single ? target?.credentialSource ?? null : null, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null),
+        ...failureOf(job, job.status === "failed"), graded_trial_of: job.graded_trial_of ?? null },
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
     if (!job.trial_ids.length) {
@@ -288,7 +296,8 @@ export async function projectRunObservability({ groupId, group, rows, records, k
           ...(payload.gateway_scope === "job" && new Set(job.trial_ids).size > 1
             ? { gateway_requests: null, gateway_failed_requests: null }
             : { gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests }),
-          failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null },
+          failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null,
+          ...failureOf(job, failed), graded_trial_of: job.graded_trial_of ?? null },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),

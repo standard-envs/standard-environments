@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { estimate, passAtK, passHatK, summarize, tCritical, welch } from "./analysis-stats";
+import { metricsReportSchema, type ExecutionMetrics } from "./observability";
+
+// Reference values from scipy 1.14.1 (stats.t.ppf, stats.ttest_ind(equal_var=False)).
+describe("Student's t", () => {
+  it.each([[1, 12.706205], [2, 4.302653], [4, 2.776445], [9, 2.262157], [30, 2.042272], [1000, 1.962339], [7.3, 2.345067]])(
+    "matches the 95%% two-sided critical value at df %s", (df, expected) => {
+      expect(tCritical(df)).toBeCloseTo(expected, 3);
+    });
+
+  it("gives a 95% interval over three rounds with t at df 2", () => {
+    const result = estimate([0.8, 0.84, 0.88]);
+    expect(result.mean).toBeCloseTo(0.84, 9);
+    expect(result.low).toBeCloseTo(0.740634, 4);
+    expect(result.high).toBeCloseTo(0.939366, 4);
+    expect(estimate([0.5])).toMatchObject({ mean: 0.5, low: null, high: null });
+  });
+
+  it("matches scipy's Welch test on unequal variances", () => {
+    const result = welch([0.5, 0.6, 0.55, 0.65, 0.6], [0.7, 0.75, 0.8, 0.7, 0.75]);
+    expect(result.delta).toBeCloseTo(0.16, 9);
+    expect(result.df).toBeCloseTo(7.33945, 3);
+    expect(result.low).toBeCloseTo(0.085919, 3);
+    expect(result.high).toBeCloseTo(0.234081, 3);
+    expect(result.excludesZero).toBe(true);
+  });
+});
+
+describe("pass@k and pass^k", () => {
+  it.each([
+    // n, c, k, pass@k, pass^k
+    [5, 0, 5, 0, 0],
+    [5, 2, 5, 1, 0],
+    [5, 5, 5, 1, 1],
+    [10, 3, 2, 1 - 21 / 45, 3 / 45],
+    [5, 3, 1, 0.6, 0.6],
+  ])("n=%s c=%s k=%s", (n, c, k, at, hat) => {
+    expect(passAtK(n, c, k)).toBeCloseTo(at, 9);
+    expect(passHatK(n, c, k)).toBeCloseTo(hat, 9);
+  });
+});
+
+/** An execution in the shape the run snapshot projects: one requested target, a repeat ordinal and a recorded reward. */
+function execution(model: string, task: string, round: number, reward: number | null, extra: { outcome?: string; failure_class?: "system" | "agent"; graded_trial_of?: string } = {}): ExecutionMetrics {
+  return metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
+    execution_id: `${model}-${task}-${round}-${extra.graded_trial_of ?? ""}`, trial_id: `${model}-${task}-${round}`, task_id: task, task_name: task,
+    capability: null, harness: "codex", model, outcome: extra.outcome ?? (reward == null ? "ungraded" : "scored"), reward,
+    requested: { harness: "codex", model }, lineage: { run_group_id: "g", job_id: `j-${model}-${task}-${round}`, task_ordinal: 0, target_ordinal: 0, sample_ordinal: round, attempt_number: 0 },
+    rewards: reward == null ? {} : { reward, recall: reward }, started_at: `2026-10-22T00:0${round}:00Z`,
+    detail: { credential_source: null, reported_agent: null, reported_agent_version: null, resolved_model: null, estimated_cost_usd: null, estimate_coverage: null, pricing_basis: null,
+      setup_seconds: null, agent_setup_seconds: null, verifier_seconds: null, gateway_requests: null, gateway_failed_requests: null, failure_reason: null,
+      failure_class: extra.failure_class ?? null, graded_trial_of: extra.graded_trial_of ?? null },
+    trace_status: "unavailable", metrics: {}, tools: {}, findings: {},
+  }] }).executions[0];
+}
+
+describe("summarize", () => {
+  it("counts agent failures as misses and leaves system failures, ungraded runs and regrades out", () => {
+    const rows = [
+      execution("luna", "t1", 0, 1), execution("luna", "t1", 1, 0.5), execution("luna", "t1", 2, 1),
+      execution("luna", "t2", 0, 0, { outcome: "failed", failure_class: "agent" }),
+      execution("luna", "t2", 1, null, { outcome: "failed", failure_class: "system" }),
+      execution("luna", "t2", 2, 1), execution("luna", "t2", 3, null),
+      execution("luna", "t1", 0, 0, { graded_trial_of: "luna-t1-0" }),
+    ];
+    const { tasks, configurations } = summarize(rows);
+    const t1 = tasks.find((t) => t.taskId === "t1")!, t2 = tasks.find((t) => t.taskId === "t2")!;
+    expect([t1.runs, t1.passes, t1.regrades]).toEqual([3, 2, 1]);
+    expect([t2.runs, t2.passes, t2.agentFailures, t2.systemFailures, t2.ungraded]).toEqual([2, 1, 1, 1, 1]);
+    // One k per configuration: the fewest counted runs on any task.
+    expect(t1.k).toBe(2);
+    expect(t1.passHatK).toBeCloseTo(1 / 3, 9);
+    expect(t2.passAtK).toBe(1);
+    const [luna] = configurations;
+    expect([luna.runs, luna.systemFailures, luna.agentFailures, luna.regrades]).toEqual([5, 1, 1, 1]);
+    expect(luna.passAt1).toBeCloseTo((2 / 3 + 1 / 2) / 2, 9);
+    // Rounds 0 and 2 have both tasks; round 1 has only t1 (t2's system failure is left out).
+    expect(luna.passRate.n).toBe(3);
+    expect(luna.passRate.mean).toBeCloseTo((1 / 2 + 0 + 1) / 3, 9);
+  });
+
+  it("compares configurations by Welch's t over rounds on the tasks both ran", () => {
+    const rows = [0, 1, 2, 3, 4].flatMap((round) => [
+      execution("luna", "t1", round, [0.5, 0.6, 0.55, 0.65, 0.6][round]), execution("sol", "t1", round, [0.7, 0.75, 0.8, 0.7, 0.75][round]),
+      execution("sol", "only-sol", round, 1),
+    ]);
+    const { comparisons } = summarize(rows, 1, new Map());
+    expect(comparisons).toHaveLength(1);
+    expect(comparisons[0].sharedTasks).toBe(1);
+    expect(comparisons[0].reward.delta).toBeCloseTo(0.16, 9);
+    expect(comparisons[0].reward.low).toBeCloseTo(0.085919, 3);
+    expect(comparisons[0].passRate.delta).toBe(0);
+  });
+});

@@ -56,6 +56,10 @@ export const metricsReportSchema = z.object({
       // The dimension `reward` was read from (the trial read's reward_dimension): `reward` when the verifier wrote one,
       // otherwise the dimension chosen in its place; null only when nothing scored.
       reward_dimension: z.string().nullable().optional(),
+      // A failure's recorded kind, and whether a system kind explains it (`system`) or the agent.
+      failure_kind: z.string().nullable().optional(), failure_class: z.enum(["system", "agent"]).nullable().optional(),
+      /** A regrade's root trial: the original review this execution re-judged. */
+      graded_trial_of: z.string().nullable().optional(),
     }).optional(),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),
