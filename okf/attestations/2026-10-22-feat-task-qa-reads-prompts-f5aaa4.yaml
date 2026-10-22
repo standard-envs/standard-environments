@@ -68,3 +68,10 @@
   status: pass
   method: "Review fix: re-read the comparison paragraphs after removing the stale repository-preparation sentence, against task_qa_comparisons.prepare_experiment (no key_prefix, collection-only) and task_qa_proposals.apply_refusal; rest of note not re-read"
   details: "Repository comparison preparation text removed; collection comparison and refusal described"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-task-qa-reads-prompts"
+  at: "2026-10-22T11:26:13Z"
+  kind: reread
+  status: pass
+  method: "Review fix: re-read the unavailable_prompts sentence against task_qa_proposals.prompt_context (every tick outside eligible, NOT_PROMPT fallback); rest of note not re-read"
+  details: "Ticked templates and other non-prompt files now come back with a reason"

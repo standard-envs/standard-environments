@@ -271,7 +271,8 @@ edit, read fresh on every load, context update, Send and Apply
 (`task_qa_proposals.prompt_context`); Task QA never writes the Prompts view, and paths
 a client names in `editable_paths` for a repository session are ignored. Ticks it
 cannot edit come back as `unavailable_prompts` with a reason: not a `.md`/`.txt`
-file, changed upstream, or a retained instruction awaiting recovery in Prompts.
+file, changed upstream, a retained instruction awaiting recovery in Prompts, or
+(`NOT_PROMPT`) a template or other listed file that is not an executable prompt.
 Task QA sets no limit on the number of files. Send snapshots current permissions into
 its turn without rewriting older turns. Message retries compare content, context
 revision and optional intent before discovery; the default intent is `question` and
