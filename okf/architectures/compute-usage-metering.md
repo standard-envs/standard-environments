@@ -116,11 +116,15 @@ marked `report_unavailable` too.
 
 `packages/ge-core/src/ge_core/metering/payer.py` maps an outcome to a payer:
 completed, failed and cancelled are the user's, preempted and never-started the
-platform's. A failure reason is read through `RETRY_POLICY_REGISTRY`: platform error
+platform's. A failure reason is read through `failure_kind` (ge-core `retry_policy`:
+its `RETRY_POLICY_REGISTRY` row's kind, else the kind of that name): platform error
 kinds and `PLATFORM_FAILURE_REASONS` (stale runner image, missing runner code, GPU
-shape gap, the worker's own result processing) are the platform's; anything unknown is
+shape gap, the worker's own result processing, a runner image it could not prepare, a
+finished run with no result) are the platform's; anything unknown is
 the user's. An attempt with no user is the platform's. Reservation holds and Cloud
-Build are platform lines.
+Build are platform lines. `failure_class` applies the same reasons to evaluation
+statistics: a system error kind or platform reason is `system` and stays out of a
+model's rates (GE Analyze's export and Compare runs), anything else is `agent`.
 
 ## The bill
 

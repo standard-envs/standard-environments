@@ -188,7 +188,7 @@ Formal JSON and TOML contracts, data models, and specification standards:
 ### 7. [Diagrams](diagrams/)
 Drawings of the system, kept beside the notes they are drawn from:
 - [Platform architecture](diagrams/ge-okf-architecture.png), rendered from its Excalidraw source [`ge-okf-architecture.excalidraw`](diagrams/ge-okf-architecture.excalidraw).
-  It shows where each part runs, the dataset, submission, model-access and storage paths, and the twelve ADRs, with a caption on every component saying what it does (redrawn 2026-10-03).
+  It shows where each part runs, the dataset, submission, model-access and storage paths, the thirteen ADRs and the features added since 2026-10-03, with a caption on every component saying what it does (redrawn 2026-10-03, refreshed 2026-10-22).
 - [Interactive knowledge graph](diagrams/graph.html), a dated page written by `uv run ge-okf graph okf/ -o okf/diagrams --format html`. Open it from disk: pan, zoom, search, filter by domain and relation, and click a node for its record and edges.
 
 ### 8. [Strategy](strategy/)

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
+    native_key_provider,
     resolves_openrouter_model,
     routes_openrouter_model,
 )
@@ -76,6 +77,7 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
     litellm_byok_provider,
 )
+from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -231,9 +233,12 @@ def _platform_gateway_catalog(
     )
 
 
-def gateway_selection_id(model: str) -> str:
-    """Keep the historical bare OpenRouter id; other providers stay qualified."""
-    return model.removeprefix("openrouter/")
+def _own_key_choices(catalog: AgentModelCatalogRead) -> AgentModelCatalogRead:
+    """An own-key route names its models by gateway selection id, so OpenRouter's
+    stay bare as on its other routes and the launch ids it offers are admissible."""
+    return catalog.model_copy(
+        update={"choices": [gateway_selection_id(c) for c in catalog.choices]}
+    )
 
 
 def _routing_facts(
@@ -513,7 +518,7 @@ async def list_agent_roster(
         ]
         credential_catalogs = await asyncio.gather(
             *(
-                catalogs.catalog(
+                catalogs.own_key_catalog(
                     row.id,
                     credential=credential_ref(credential),
                     freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
@@ -691,6 +696,8 @@ async def list_agent_roster(
                     or not cheaper.models
                 ):
                     continue
+                if cheaper_credential.provider is native_key_provider(definition):
+                    continue  # this harness takes that provider's key natively
                 model_routes.append(
                     AgentModelRouteRead(
                         funding_route="byo_api_key",
@@ -698,15 +705,17 @@ async def list_agent_roster(
                         credential_id=cheaper_credential.credential_id,
                         credential_label=cheaper_credential.label,
                         gateway="litellm",
-                        catalog=_live_catalog(
-                            cheaper,
-                            list(cheaper.models),
-                            state=ModelCatalogState.GATEWAY_PROVEN,
-                            # This account catalog repeats for every proven
-                            # harness in the legacy list envelope. Choices
-                            # preserve selection without multiplying full
-                            # price/capability objects across every row.
-                            include_models=False,
+                        catalog=_own_key_choices(
+                            _live_catalog(
+                                cheaper,
+                                list(cheaper.models),
+                                state=ModelCatalogState.GATEWAY_PROVEN,
+                                # This account catalog repeats for every proven
+                                # harness in the legacy list envelope. Choices
+                                # preserve selection without multiplying full
+                                # price/capability objects across every row.
+                                include_models=False,
+                            )
                         ),
                     )
                 )

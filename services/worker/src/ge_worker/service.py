@@ -417,9 +417,9 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
     if route is None or route.provider is None or route.upstream_model is None:
         return None
     row = litellm_byok_provider(route.provider)
-    if row is None:
+    if row is None or row.upstream is None:
         return None
-    model_id = route.upstream_model.removeprefix(f"{row.litellm_provider or 'openai'}/")
+    model_id = route.upstream_model.removeprefix(f"{row.upstream.litellm_provider}/")
     return row.harbor_model_name(model_id), route.provider.value
 
 
@@ -746,14 +746,14 @@ class JobService:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
             if row.credential_id is not None:
-                if byok_row is None or byok_row.api_base is None:
+                if byok_row is None or byok_row.upstream is None:
                     raise RuntimeError("own-key gateway route names no provider")
                 # The login's entry is written only when its key or price changed.
                 await ensure_login_model(
                     session,
                     lifecycle,
                     route=row,
-                    api_base=byok_row.api_base,
+                    api_base=byok_row.upstream.api_base,
                     api_key=await resolve_gateway_api_key(
                         session,
                         self._services.secrets,

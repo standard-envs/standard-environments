@@ -1,6 +1,6 @@
 // Builds the site for a test case into ~/.cache/ge-landing-tests/<case>/ and reads its output.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,4 +26,14 @@ export function buildSite(name, content = null) {
 export function readBuilt(out, path) {
   const file = join(out, path);
   return existsSync(file) ? readFileSync(file, "utf8") : null;
+}
+
+/** Joins every built `_astro/` asset ending in `ext` (".css" or ".js") into one string. */
+export function readAssets(out, ext) {
+  const dir = join(out, "_astro");
+  if (!existsSync(dir)) return "";
+  return readdirSync(dir)
+    .filter((file) => file.endsWith(ext))
+    .map((file) => readFileSync(join(dir, file), "utf8"))
+    .join("\n");
 }

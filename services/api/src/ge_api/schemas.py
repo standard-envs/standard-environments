@@ -4577,6 +4577,13 @@ class ObservedJobRead(BaseModel):
     draft_revision_id: UUID | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    # The recorded failure's kind, and whether a system kind explains it or the agent.
+    failure_kind: str | None = None
+    failure_class: Literal["system", "agent"] | None = None
+    retry_of_trial_id: UUID | None = None
+    source_agent_job_id: UUID | None = None
+    # A regrade's root trial: the original review this job re-judged.
+    graded_trial_of: UUID | None = None
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_sampling: dict[str, float | int | str] | None = None

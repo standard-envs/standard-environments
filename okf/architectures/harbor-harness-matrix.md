@@ -139,6 +139,15 @@ judge dropdown does not offer it. Its static prices include DeepSeek's peak cach
 rate (`ProviderPrice.input_cache_read_usd_per_million`, read 2026-10-18), which reaches
 both the catalog route price and the gateway registration.
 
+**Own-key upstreams (2026-10-22):** a stored Anthropic, OpenAI or OpenRouter API key
+adds a `byo_api_key` route the same way, from its `PROVIDER_UPSTREAMS` row, to every
+gateway-proven harness except one that takes that provider's key itself (claude-code
+for Anthropic, codex and qwen-coder for OpenAI, the archipelago family for OpenRouter);
+those keep their native route. `GateKind.EXPLICIT_OPENAI_HANDOFF` rows now also record
+every provider a `provider in {...}` test in the agent's source names, so opencode's
+row accepts `anthropic`, `google` and `openai` rather than OpenAI alone; no other
+handoff row's source has such a test.
+
 CheaperInference adds a credential-bound `byo_api_key` route without adding a
 new Harbor credential channel. The API advertises the provider only while the
 rollout switch is enabled. With the switch off, it refuses both a new key and a

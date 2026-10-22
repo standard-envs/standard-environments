@@ -543,6 +543,16 @@ def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
     assert rederived["cursor-cli"] != PINNED_HARNESS_PROVIDER_SUPPORT["cursor-cli"]
 
 
+def test_an_explicit_handoff_records_every_provider_its_source_configures() -> None:
+    """Own-key plan 2026-10-22: opencode configures anthropic and google besides
+    openai, so its row accepts all three instead of OpenAI alone."""
+    with local_litellm_model_cost_map():
+        rederived = provider_support.rederive_harness_provider_support()
+
+    assert rederived["opencode"].accepted_providers == {"anthropic", "google", "openai"}
+    assert rederived["mini-swe-agent"].accepted_providers == {"openai"}
+
+
 def test_codex_leaves_the_gateway_workflow_if_its_provider_turns_openai(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

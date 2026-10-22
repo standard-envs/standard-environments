@@ -39,7 +39,11 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRewardRead,
 )
-from ge_api.services.jobs import judge_selectors_for_jobs
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    judge_selectors_for_jobs,
+    regrade_root_trial,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
@@ -53,8 +57,10 @@ from ge_api.services.trace_metrics import (
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
+from ge_core.retry_policy import failure_kind
 
 MAX_SNAPSHOT_ENTRIES = 50_000
 MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
@@ -335,14 +341,45 @@ def _project_trial(
     return detail.model_dump(mode="json")
 
 
+def _text(value: UUID | None) -> str | None:
+    """A UUID as JSON text, or null."""
+    return str(value) if value is not None else None
+
+
+async def _regraded_trials(
+    session: AsyncSession, jobs: dict[UUID, JobSubmission]
+) -> dict[UUID, UUID]:
+    """Each regrade job's root trial: the original review it re-judged, however many
+    regrades deep. A lineage the walk refuses (a cycle) is left out."""
+    # Per-job queries, not batched: only regrade jobs walk, and batching would copy
+    # regrade_root_trial's walk.
+    graded: dict[UUID, UUID] = {}
+    for job_id, job in jobs.items():
+        if job.retry_of_trial_id is None:
+            continue
+        source = await session.get(Trial, job.retry_of_trial_id)
+        if source is None:
+            continue
+        try:
+            root = await regrade_root_trial(session, source)
+        except JobSubmissionRefused:
+            continue
+        # A replacement that rewrote its original row in place is the slot's one record.
+        if root.job_id != job_id:
+            graded[job_id] = root.trial_id
+    return graded
+
+
 def _project_jobs(
     jobs: dict[UUID, JobSubmission],
     trials: list[Trial],
     drafts: dict[UUID, UUID],
     routes: dict[UUID, JobGatewayRoute],
     principal: Principal,
+    graded: dict[UUID, UUID],
 ) -> dict[str, Any]:
-    """Project job timing and frozen configuration with public argument fingerprints."""
+    """Project job timing, frozen configuration with public argument fingerprints, the
+    failure's kind and class, and for a regrade the trial whose review it re-judged."""
     trial_ids_by_job: dict[UUID, list[str]] = defaultdict(list)
     for trial in trials:
         if trial.job_id is not None:
@@ -358,6 +395,15 @@ def _project_jobs(
             "draft_revision_id": str(drafts[job_id]) if job_id in drafts else None,
             "started_at": job.started_at,
             "finished_at": job.finished_at,
+            "failure_kind": (
+                str(kind) if (kind := failure_kind(job.failure_reason)) else None
+            ),
+            "failure_class": (
+                failure_class(job.failure_reason) if job.failure_reason else None
+            ),
+            "retry_of_trial_id": _text(job.retry_of_trial_id),
+            "source_agent_job_id": _text(job.source_agent_job_id),
+            "graded_trial_of": _text(graded.get(job_id)),
             **{
                 field: getattr(route, field, None)
                 for field in (
@@ -488,7 +534,9 @@ async def indexed_snapshot(
         )
         for trial in trials
     }
-    job_reads = _project_jobs(jobs, trials, drafts, routes, principal)
+    job_reads = _project_jobs(
+        jobs, trials, drafts, routes, principal, await _regraded_trials(session, jobs)
+    )
     projections = await _cached_projections(session, principal, trials, jobs)
     snapshot = {
         "projections": projections,
