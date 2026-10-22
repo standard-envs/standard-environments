@@ -630,6 +630,7 @@ async def experiment(
     from ge_api.services import prompt_workspaces as workspace
     from ge_api.services.task_qa_approval import approval_state
     from ge_api.services.task_qa_comparisons import prepare_experiment
+    from ge_api.services.task_qa_prompt_discovery import repository_benchmark
     from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
 
     row = await session_for(db, principal, session_id)
@@ -637,7 +638,12 @@ async def experiment(
     if proposal is None or proposal.session_id != session_id:
         raise HTTPException(404, "Proposal not found")
     inputs = None
-    if proposal.status == "approved" and not proposal.experiment:
+    # prepare_experiment refuses repository proposals, so they skip source reads.
+    if (
+        proposal.status == "approved"
+        and not proposal.experiment
+        and await repository_benchmark(db, row) is None
+    ):
         turn = await db.get(TaskQaTurn, proposal.turn_id)
         if turn is None or turn.session_id != session_id:
             raise HTTPException(404, "Proposal turn not found in this conversation")

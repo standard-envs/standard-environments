@@ -607,7 +607,9 @@ async def test_evidence_scope_freezes_jobs_and_rejects_changed_sources(session, 
     assert refused.value.status_code == 409
 
 
-async def test_repository_skill_approval_is_atomic(client, session, qa, repo):
+async def test_repository_skill_approval_is_atomic(
+    client, session, qa, repo, monkeypatch
+):
     """A stale second file changes neither prompt; an approval writes both."""
     from test_prompt_workspaces_api import (
         ORCHESTRATOR,
@@ -679,6 +681,13 @@ async def test_repository_skill_approval_is_atomic(client, session, qa, repo):
     assert approved.status_code == 200, approved.text
     for change in changes:
         assert (await _get(client, benchmark, change["path"])).text == change["content"]
+    from ge_api.services import task_qa_prompt_reads
+
+    async def unread(*args: object, **kwargs: object) -> None:
+        """Fail if the refused repository comparison reads prompt sources."""
+        raise AssertionError("repository comparison read prompt sources")
+
+    monkeypatch.setattr(task_qa_prompt_reads, "prepare_prompt_inputs", unread)
     compared = await client.post(route + "/experiment", headers=as_user(ADMIN))
     assert compared.status_code == 409, compared.text
     assert compared.json()["detail"] == (
