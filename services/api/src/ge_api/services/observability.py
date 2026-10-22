@@ -351,8 +351,8 @@ async def _regraded_trials(
 ) -> dict[UUID, UUID]:
     """Each regrade job's root trial: the original review it re-judged, however many
     regrades deep. A lineage the walk refuses (a cycle) is left out."""
-    # Per-job queries, not batched (review 2026-10-22): only regrade jobs walk, Cloud
-    # SQL held 26 that day, and batching would copy regrade_root_trial's walk.
+    # Per-job queries, not batched: only regrade jobs walk, and batching would copy
+    # regrade_root_trial's walk.
     graded: dict[UUID, UUID] = {}
     for job_id, job in jobs.items():
         if job.retry_of_trial_id is None:

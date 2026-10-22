@@ -142,8 +142,15 @@ function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics;
 }
 
 const count = (executions: readonly ExecutionMetrics[], kind: Role["kind"]) => executions.filter((e) => roleOf(e).kind === kind).length;
-const groupBy = <T,>(items: readonly T[], key: (item: T) => string) =>
-  items.reduce((map, item) => map.set(key(item), [...(map.get(key(item)) ?? []), item]), new Map<string, T[]>());
+/** Items by key, in first-seen order; each item is appended in place, once. */
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const k = key(item), bucket = groups.get(k);
+    if (bucket) bucket.push(item); else groups.set(k, [item]);
+  }
+  return groups;
+}
 
 /** Per-round pass rates and mean rewards over the given tasks (all of them when none are given). */
 function perRound(executions: readonly ExecutionMetrics[], passLine: number, tasks?: ReadonlySet<string>) {

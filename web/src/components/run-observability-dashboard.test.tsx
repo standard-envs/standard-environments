@@ -544,6 +544,7 @@ it("shows reliability across rounds with intervals, pass@k and failures by class
   /** One task's attempt in a recorded round, in the shape the run snapshot projects. */
   const attempt = (run: string, round: number, reward: number | null, extra: Partial<ExecutionMetrics> = {}): ExecutionMetrics => ({
     ...row(`${run}-${round}`, reward), lineage: { run_group_id: run, job_id: `${run}-${round}`, task_ordinal: 0, target_ordinal: 0, sample_ordinal: round, attempt_number: 0 }, ...extra });
+  /** A version-1 metrics report holding these executions. */
   const report = (executions: ExecutionMetrics[]) => ({ schema: 1 as const, extractor_version: 1 as const, scope: "test", executions });
   const runs: ObservedRun[] = [
     { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: report([.5, .6, .55, .65, .6].map((r, i) => attempt("baseline", i, r))) },

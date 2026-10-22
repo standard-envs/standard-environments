@@ -708,7 +708,7 @@ raw retained artifacts that do not override the projected outcome.
 Private (custom) benchmarks have an Export CSV action beside Refresh in the Metrics
 workspace; public dataset leaderboards have none. It exports the runs ticked in the
 run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
-`executions.csv`, `steps.csv`, `criteria.csv`, the three summary files below and
+`executions.csv`, `steps.csv`, `criteria.csv`, the four summary files below and
 `manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
 `statistics` pass line and method text, and each file's columns and row count).
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
@@ -775,7 +775,7 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
 
 `web/src/data/analysis-stats.ts` computes the statistics from the exported executions,
 grouped by `configurationKey`, with no dependency; it computes Student's t quantiles
-itself. The export writes three summary files:
+itself. The export writes four summary files:
 
 - `summary_tasks.csv`, one row per configuration and task: runs, passes, mean and SD
   reward, pass@k, pass^k, failures by class and per-key reward means.

@@ -271,8 +271,10 @@ it("marks an attempt a later retry replaced as no longer current", async () => {
 
 it("carries the job's failure class and a regrade's root trial onto each execution", async () => {
   const ROOT = "55555555-5555-4555-8555-555555555555";
+  /** The trial read for TRIAL with this attempt outcome and no recorded usage. */
   const trial = (outcome: string | null) => ({ trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
     started_at: null, finished_at: null, cost_usd: null, n_input_tokens: null, n_output_tokens: null, reward: null, attempt_outcome: outcome });
+  /** Serve this job read and trial outcome, then read the run's metrics. */
   const read = (job: object, outcome: string | null) => {
     vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? job : trial(outcome)), { status: 200 })));
     return fetchRunObservability("group", new AbortController().signal);
