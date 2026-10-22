@@ -24,6 +24,7 @@ import group2 from "./group2-configs.csv?raw";
 import lunaSolCases from "./group1-luna-sol.csv?raw";
 import lunaMaxRuns from "./group1-luna-max-runs.csv?raw";
 import judgeKey from "./judge-vs-key.csv?raw";
+import judgeScales from "./judge-scales.csv?raw";
 
 Most companies are bringing AI into their organizations in one form or another. The pattern is becoming clear: instead of building one agent and making it the entire application, teams build agentic apps around a deterministic workflow that delivers a specific business outcome. Building an evaluation and refinement loop into those apps is what keeps them from regressing.
 
@@ -435,6 +436,41 @@ Sol did not run in Group 2, so the Luna-against-Sol comparison exists only on th
 <Figure caption="Each configuration's answer-key recall (Group 1) against its judge reward (Group 2). Every point sits above the line where the two would agree; the vertical stroke is the judge's lift over the key." source="GE Analyze exports, Groups 1 and 2">
   <PlotFigure data={judgeKey} title="The judge scores every configuration above its recall, and lifts the weakest most" spec={judgeVsKey({ "Haiku high": [8, 4, "start"], "Terra xhigh": [-8, -9, "end"], "Luna max": [-8, 4, "end"], "Flash high": [8, 4, "start"], "Argon low": [8, 4, "start"], "Grok 4.7 fast xhigh": [8, 4, "start"], "Nemotron 30B": [8, 4, "start"], "Luna low": [8, 4, "start"] }, ["Haiku high", "Flash high", "Argon low", "Nemotron 30B"])} />
 </Figure>
+
+#### What the judge actually rewards
+
+The judge's reward is a weighted sum of four scales, and the platform keeps each one per trial. Splitting the reward back into its scales shows where the lift over the key comes from.
+
+| Configuration | Answer-key recall | Known issues (0.30) | Finding validity (0.25) | Severity and fixes (0.15) | Economic value (0.30) | Judge reward |
+| --- | --- | --- | --- | --- | --- | --- |
+| Haiku high | 0.45 | 0.40 | 0.80 | 0.60 | 0.72 | 0.63 |
+| Terra xhigh | 0.30 | 0.38 | 0.84 | 0.68 | 0.62 | 0.61 |
+| Luna max | 0.29 | 0.37 | 0.78 | 0.57 | 0.55 | 0.56 |
+| Argon high | 0.22 | 0.20 | 0.82 | 0.57 | 0.57 | 0.53 |
+| Grok 4.7 xhigh | 0.34 | 0.40 | 0.62 | 0.45 | 0.60 | 0.52 |
+| Grok 4.7 fast xhigh | 0.37 | 0.30 | 0.60 | 0.47 | 0.60 | 0.49 |
+| Flash high | 0.12 | 0.12 | 0.75 | 0.50 | 0.62 | 0.49 |
+| Luna xhigh | 0.30 | 0.23 | 0.73 | 0.56 | 0.47 | 0.48 |
+| Grok 4.7 low | 0.28 | 0.25 | 0.75 | 0.50 | 0.45 | 0.47 |
+| Luna high | 0.18 | 0.21 | 0.77 | 0.61 | 0.41 | 0.47 |
+| Luna medium | 0.17 | 0.13 | 0.76 | 0.61 | 0.39 | 0.43 |
+| Grok 4.7 fast low | 0.28 | 0.12 | 0.65 | 0.42 | 0.47 | 0.41 |
+| Luna low | 0.09 | 0.16 | 0.72 | 0.62 | 0.36 | 0.40 |
+| Argon low | 0.04 | 0.08 | 0.78 | 0.50 | 0.31 | 0.35 |
+
+Each scale is rescaled to 0 to 1 and averaged over cases, the same way as the reward. For 11 configurations the weighted scales reproduce the reward exactly. Luna low, Luna medium and Argon low each have trials that scored 0 with no scale scores (four, one and one), so their scale means sit slightly above their reward. Nemotron's trials carry no scale scores at all, so it is left out.
+
+<Figure caption="The judge's own known-issues scale against answer-key recall for the same configuration. The two graders ask the same question and mostly agree." source="GE Analyze exports, Groups 1 and 2">
+  <PlotFigure data={judgeScales} title="On the question the key asks, the judge agrees with the key" legend={[{ label: "Judge: known issues scale", color: colors.ACCENT }, { label: "Answer key: recall", color: colors.MUTED }]} spec={dumbbell({ col: "known_issues", name: "Judge known issues", color: colors.ACCENT }, { col: "key", name: "Key recall", color: colors.MUTED }, "Score", { label: "config", xLabel: "Score, 0 to 1 →", xMax: 0.6, wideMargin: 140 })} />
+</Figure>
+
+- **On the key's own question, the judge is not lenient.** Its known-issues scale lands within 0.09 of answer-key recall for 13 of the 14 configurations. Grok 4.7 fast low is the exception, 0.15 below its recall. Two very different graders, a yes-or-no check per golden issue and a 1-to-5 rating of the whole review, roughly agree on how much of the key a review found.
+- **The lift comes from the other three scales, and they have a high floor.** Known issues spans 0.08 to 0.40 across configurations. Finding validity never drops below 0.60, severity and fixes below 0.42, or economic value below 0.31. Weighted, those lowest values alone add about 0.31 before a single known issue is found. That is why the weakest paid configuration still scores 0.35, and why the judge compresses the field.
+- **Validity rewards saying little.** A review with few findings has few findings to be wrong. Argon at low effort found 0.08 of the known issues and still scored 0.78 on validity, close to Haiku's 0.80. What drags validity down is a finding that does not hold up, such as a bare request for more tests, as vo-x7 showed in Round 1.
+- **The scales separate configurations the total hides.** Grok 4.7 at xhigh ties Haiku on known issues (0.40 each) but scores 0.62 on validity against Haiku's 0.80: more of Grok's extra findings did not hold up in the code. Haiku's lead over Luna max comes mostly from economic value (0.72 against 0.55).
+- **Haiku also judged Haiku.** The judge on every trial was `claude-haiku-5-5`, so the top result is the one most exposed to a judge favouring its own family. Its known-issues lead agrees with the key, which does not depend on taste, but the softer scales do.
+
+What these numbers cannot say yet is how consistent the judge is. The platform exports a flip rate and a pairwise disagreement for each configuration, computed from regrades of the same trial. Only two trials were ever regraded, so every one of those columns is empty. Measuring them takes the same reviews judged several times, which is the next round's job.
 
 ### The $80 caching trap
 

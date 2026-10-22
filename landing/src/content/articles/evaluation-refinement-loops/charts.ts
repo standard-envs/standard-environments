@@ -121,24 +121,29 @@ export function perPoint(metric: string): PlotSpec {
   };
 }
 
-/** Two values per case joined by a rule: `a` and `b` are column names, colors follow the legend. */
-export function dumbbell(a: { col: string; name: string; color: string }, b: { col: string; name: string; color: string }, metric: string): PlotSpec {
+/** Two values per row joined by a rule: `a` and `b` are column names, colors follow the legend, `label` names each row. */
+export function dumbbell(
+  a: { col: string; name: string; color: string },
+  b: { col: string; name: string; color: string },
+  metric: string,
+  { label = "case", xLabel = `${metric} on the case →`, xMax = 1, wideMargin = 72 } = {},
+): PlotSpec {
   return (rows, Plot, { narrow }) => {
     const both = rows.filter((r) => r[a.col] !== "" && r[b.col] !== "");
-    const tip = (r: Row) => `${r.case} · ${a.name} ${fixed(Number(r[a.col]))} · ${b.name} ${fixed(Number(r[b.col]))}`;
+    const tip = (r: Row) => `${r[label]} · ${a.name} ${fixed(Number(r[a.col]))} · ${b.name} ${fixed(Number(r[b.col]))}`;
     return {
       height: both.length * (narrow ? 28 : 30) + 50,
-      marginLeft: narrow ? 64 : 72,
+      marginLeft: narrow ? Math.min(wideMargin, 118) : wideMargin,
       marginRight: 16,
       marginBottom: 34,
-      x: { domain: [0, 1], ticks: 5, grid: true, tickFormat: (d: number) => d.toFixed(1), label: `${metric} on the case →` },
-      y: { domain: both.map((r) => r.case), label: null, tickSize: 0 },
+      x: { domain: [0, xMax], ticks: 5, grid: true, tickFormat: (d: number) => d.toFixed(1), label: xLabel },
+      y: { domain: both.map((r) => r[label]), label: null, tickSize: 0 },
       marks: [
-        Plot.ruleY(both, { y: "case", x1: a.col, x2: b.col, stroke: MUTED, strokeWidth: 2 }),
-        Plot.dot(both, { y: "case", x: b.col, r: 5, fill: b.color, stroke: SURFACE, strokeWidth: 2 }),
-        Plot.dot(both, { y: "case", x: a.col, r: 5, fill: a.color, stroke: SURFACE, strokeWidth: 2 }),
-        Plot.dot(both, { y: "case", x: a.col, r: 12, fill: INK, fillOpacity: 0, ariaLabel: tip }),
-        Plot.dot(both, { y: "case", x: b.col, r: 12, fill: INK, fillOpacity: 0, ariaLabel: tip }),
+        Plot.ruleY(both, { y: label, x1: a.col, x2: b.col, stroke: MUTED, strokeWidth: 2 }),
+        Plot.dot(both, { y: label, x: b.col, r: 5, fill: b.color, stroke: SURFACE, strokeWidth: 2 }),
+        Plot.dot(both, { y: label, x: a.col, r: 5, fill: a.color, stroke: SURFACE, strokeWidth: 2 }),
+        Plot.dot(both, { y: label, x: a.col, r: 12, fill: INK, fillOpacity: 0, ariaLabel: tip }),
+        Plot.dot(both, { y: label, x: b.col, r: 12, fill: INK, fillOpacity: 0, ariaLabel: tip }),
       ],
     };
   };
