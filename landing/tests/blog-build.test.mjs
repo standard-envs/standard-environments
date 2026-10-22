@@ -43,15 +43,19 @@ describe("theme and header", () => {
       const keyed = buildSite("theme-turnstile", "mixed");
       assert.equal(keyed.status, 0, keyed.log);
       const html = readBuilt(keyed.out, "contact/index.html");
-      assert.match(html, /class="cf-turnstile"[^>]* data-theme="dark"/);
       assert.doesNotMatch(html, /data-theme="auto"/);
+      assert.doesNotMatch(html, /class="cf-turnstile"/, "Turnstile renders the widget itself, so its ID is unknown");
       const scripts = readdirSync(join(keyed.out, "_astro"))
         .filter((file) => file.endsWith(".js"))
         .map((file) => readFileSync(join(keyed.out, "_astro", file), "utf8"))
         .join("\n");
       const code = html + scripts;
       assert.match(code, /dispatchEvent\(new CustomEvent\(["'`]ge-theme["'`]/, "the toggle announces no theme change");
-      assert.match(code, /addEventListener\(["'`]ge-theme["'`][\s\S]*?\.render\(/, "the spam check keeps its old theme after a toggle");
+      const listener = code.match(/addEventListener\(["'`]ge-theme["'`],\s*([\w$]+)\)/)?.[1];
+      assert.ok(listener, "nothing listens for a theme change");
+      const body = code.match(new RegExp(`function ${listener.replace("$", "\\$")}\\(\\)\\{[^}]*`))?.[0] ?? "";
+      assert.match(body, /\.render\(/, "the spam check keeps its old theme after a toggle");
+      assert.match(code, /render=explicit/, "the form does not render the spam check itself");
     } finally {
       delete process.env.TURNSTILE_SITE_KEY;
     }
