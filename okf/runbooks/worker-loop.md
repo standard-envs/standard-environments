@@ -481,8 +481,8 @@ promptly with `placement_no_capacity`, retryable, naming the binding metric
 full pass whose re-ranked answer offered nothing untried. A job the group's
 decision told "zero wave" tried no position, so when its own `binding_metric`
 read then finds quota and an offered zone, it waits for the next poll instead of
-refusing (2026-10-22: 59 jobs were refused this way while group `e1d5a2d5`
-flipped between zero and paced waves). A reservation insert
+refusing, since a group can flip between zero and paced waves as VMs finish.
+A reservation insert
 that fails with `QUOTA_EXCEEDED` (every observed one names `CPUS_ALL_REGIONS`)
 or `INTERNAL_ERROR` is classified by `_probe`'s `_INSERT_FAILURE_MARKS`
 registry. It ends the pass and waits for the next poll

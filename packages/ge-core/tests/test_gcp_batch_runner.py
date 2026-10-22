@@ -5886,8 +5886,8 @@ async def test_a_follow_to_a_candidate_that_gained_room_mid_poll_relists_it(
 async def test_a_zero_wave_with_quota_back_since_the_sweep_waits_instead_of_refusing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Worker log 2026-10-22 08:28: group e1d5a2d5 flipped between zero and paced
-    waves; a job told zero wave, whose own read then found room, was refused."""
+    """A job told zero wave tried no position, so its own read finding room since
+    the group's sweep means wait for the next poll, never a no-capacity refusal."""
     h = _production_three(tmp_path, {("us-east1-b", N2)})
     obs = RecordingObserver()
     # The `_persist_waiting` shape the observer writes on a global exhaustion.
