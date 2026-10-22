@@ -64,7 +64,9 @@
 .toc a[aria-current] { border-left-color: var(--lime); color: var(--fg); }
 
 @media (min-width: 1180px) {
-  .post.hasToc { grid-template-columns: minmax(0, 46rem) 15rem; grid-template-areas: "head head" "body toc" "end ."; }
+  /* The body takes every column the page offers and the contents rail sits at the far right; reading lines stay capped below. */
+  .post.hasToc { grid-template-columns: minmax(0, 1fr) 15rem; grid-template-areas: "head head" "body toc" "end ."; }
+  .post.hasToc .prose > :is(p, ul, ol, blockquote, h2, h3, h4) { max-width: 50rem; }
   .tocRail { position: relative; }
   .toc { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; margin: 0; padding: 0; border: 0; }
 }
@@ -152,8 +154,11 @@
 .chartPlot { container-type: inline-size; }
 .plotBody { position: relative; }
 .plotBody svg { display: block; width: 100%; height: auto; }
-.plotNarrow { display: none; }
-@container (max-width: 520px) { .plotWide { display: none; } .plotNarrow { display: block; } }
+.plotRender { display: none; }
+@container (max-width: 439px) { .plotRender.w320 { display: block; } }
+@container (min-width: 440px) and (max-width: 659px) { .plotRender.w560 { display: block; } }
+@container (min-width: 660px) and (max-width: 859px) { .plotRender.w760 { display: block; } }
+@container (min-width: 860px) { .plotRender.w960 { display: block; } }
 .plotBody [aria-label="x-grid"], .plotBody [aria-label="y-grid"] { stroke: var(--grid); stroke-opacity: 1; }
 .plotBody circle[aria-label] { cursor: default; }
 .plotBody circle[aria-label]:hover { fill: var(--fg); fill-opacity: .1; }

@@ -20,7 +20,7 @@ const { columns, rows } = parseCsv(data);
 /** Renders the chart to SVG markup on the server; colors are CSS variables, so one render serves both themes. */
 function render(width: number): string {
   const { document } = parseHTML("<!doctype html><html><body></body></html>");
-  const narrow = width < 500;
+  const narrow = width < 600;
   const options = spec(rows, Plot, { width, narrow });
   return Plot.plot({
     width,
@@ -31,9 +31,10 @@ function render(width: number): string {
   }).outerHTML;
 }
 
-// The narrow render is drawn near a phone card's real width (about 300px), so its text is not scaled down to unreadable.
-const wide = render(680);
-const narrow = render(320);
+// One render per card width band (phone, paired panels, tablet, wide desktop); CSS shows the one nearest the card's
+// real width, so SVG text stays near its drawn 12px instead of scaling with the page.
+const WIDTHS = [320, 560, 760, 960];
+const renders = WIDTHS.map((width) => ({ width, svg: render(width) }));
 ---
 <div class="chart chartPlot">
   <p class="chartTitle">{title}</p>
@@ -43,8 +44,7 @@ const narrow = render(320);
     </ul>
   )}
   <div class="plotBody" role="img" aria-label={title}>
-    <div class="plotWide" set:html={wide} />
-    <div class="plotNarrow" set:html={narrow} />
+    {renders.map((r) => <div class={`plotRender w${r.width}`} set:html={r.svg} />)}
     <div class="plotTip" hidden></div>
   </div>
   <details class="chartData">
