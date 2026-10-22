@@ -474,6 +474,15 @@ describe("TaskRunsSection", () => {
     expect(within(row).getByText("agent_environment_error")).toHaveAttribute("title", "step security: ApiOverloadedError: Command failed (exit 3)");
   });
 
+  it("names the platform's failure code over the exception when a run has both", async () => {
+    const failed = { ...runs().items[1], trialId: "verifier-1", agent: "codex", reward: null, exceptionType: "RewardFileNotFoundError", attemptOutcome: "failed" as const, attemptFailure: { phase: "verifier" as const, code: "judge_credential_unusable", message: "the judge credential was refused", retryable: false }, href: "/trials/verifier-1" };
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [failed] });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const row = (await screen.findByRole("link", { name: "Open codex run" })).closest("tr")!;
+    expect(within(row).getByText("judge_credential_unusable")).toHaveAttribute("title", "RewardFileNotFoundError: the judge credential was refused");
+  });
+
   it("shows retained partial cost estimates", async () => {
     const fixture = runs();
     const items = [...fixture.items];

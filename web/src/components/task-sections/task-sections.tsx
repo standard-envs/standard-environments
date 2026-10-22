@@ -37,6 +37,8 @@ import styles from "./task-sections.module.css";
 /** True once *target* comes within 100px of *root*'s viewport, or at once when *now* is set. */
 function useSeenOnce(root: RefObject<HTMLElement | null>, target: RefObject<HTMLElement | null>, now: boolean): boolean {
   // Without IntersectionObserver nothing can say when a section is near, so it counts as seen.
+  // No hydration mismatch: the server never renders a section, since the workbench shows
+  // "loading workspace…" until its client-side workspace read returns (workbench.tsx).
   const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     if (now || seen || !target.current) return;
@@ -363,11 +365,12 @@ function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
   return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : rewardClass(run.reward)}>{run.attemptOutcome === "failed" ? "Failed" : run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
 }
 
-/** Why a run errored: its exception, or the platform's failure code with the message in the tooltip. */
+/** Why a run errored: the platform's failure code when it classified one, else the exception; the tooltip has both. */
 function RunError({ run }: { run: TaskRun }) {
-  const label = run.exceptionType ?? run.attemptFailure?.code;
+  const label = run.attemptFailure?.code ?? run.exceptionType;
   if (!label) return null;
-  return <Chip color="warning" size="sm"><Chip.Label title={run.attemptFailure?.message ?? undefined}>{label}</Chip.Label></Chip>;
+  const detail = [run.exceptionType, run.attemptFailure?.message].filter(Boolean).join(": ");
+  return <Chip color="warning" size="sm"><Chip.Label title={detail || undefined}>{label}</Chip.Label></Chip>;
 }
 
 /** A run's GE and Harbor analyze controls, GE's earlier reports to pick from, and its trace link. */

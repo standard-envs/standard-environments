@@ -1320,12 +1320,6 @@ export async function loadAuthoringWorkspace(
   };
 }
 
-/**
- * The read-only live workspace for one immutable task — everything the run
- * surface needs from a single GET, no draft created and none required.
- * Imported benchmark tasks refuse draft creation (correctly), which is why
- * the run page must never load through the authoring path.
- */
 /** The rung rewards and canary a gate row recorded, or null without one. */
 function gateEvidence(gate: z.infer<typeof gateWireSchema> | null | undefined): TaskGateEvidence | null {
   return gate
@@ -1333,6 +1327,12 @@ function gateEvidence(gate: z.infer<typeof gateWireSchema> | null | undefined): 
     : null;
 }
 
+/**
+ * The read-only live workspace for one immutable task — everything the run
+ * surface needs from a single GET, no draft created and none required.
+ * Imported benchmark tasks refuse draft creation (correctly), which is why
+ * the run page must never load through the authoring path.
+ */
 export async function loadTaskPreviewWorkspace(
   taskId: string,
 ): Promise<{ task: Task; criteria: CriteriaSet }> {
