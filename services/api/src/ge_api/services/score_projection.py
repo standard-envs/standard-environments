@@ -168,8 +168,8 @@ async def _round_trials(
         )
     )
     if jobs is not None:
-        # A few seeded trials read fastest by index: 0.21 s against 0.88 s with
-        # nested loops off (production, 2026-10-22), so the switch below is skipped.
+        # Scoped reads keep nested loops on: one job read in 0.21 s, against 0.88 s
+        # with them off (production, 2026-10-22); the switch below is family-wide only.
         return {row.trial_id: row for row in (await session.execute(statement)).all()}
     # Its lineage CTEs have no index; under a stale low row estimate (a new big family)
     # nested loops rescan them per row and never finish, so a family read hash-joins.
@@ -800,7 +800,7 @@ async def projection_differences(
 async def families_with_runs(
     session: AsyncSession, families: Sequence[tuple[str, str]] | None = None
 ) -> list[tuple[str, str]]:
-    """These families, or every family with a run: what a re-projection covers."""
+    """The given families, or every family with a run when none are given."""
     tasks = sa.select(Task.org, Task.name).distinct()
     if families is not None:
         tasks = tasks.where(sa.tuple_(Task.org, Task.name).in_(families))
@@ -819,8 +819,8 @@ async def families_with_runs(
 async def requeue_families(
     session: AsyncSession, families: Sequence[tuple[str, str]]
 ) -> int:
-    """Queue whole *families* for re-projection after a `TOOL_CLASSES` or registry edit,
-    which changes no source row; the commit projects them, so keep it to one family."""
+    """Queue whole *families* for re-projection after a `TOOL_CLASSES` or registry
+    edit, which changes no source row; the commit projects them, one family a commit."""
     if families:
         await session.execute(
             sa.insert(ScoreRefreshQueue),

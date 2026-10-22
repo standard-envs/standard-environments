@@ -112,8 +112,8 @@ OLD_QUEUE = (
     .replace("SELECT DISTINCT org, name, job_id", "SELECT DISTINCT org, name")
 )
 
-# Comparison pages were dirtied by a state row's update (a failed attempt) or delete
-# (a finished projection); the queue row now carries both, and is deleted on success.
+# Comparison pages were dirtied by updating a state row (a failed attempt) or deleting
+# it (a finished projection); a queue row is now marked on failure, deleted on success.
 QUEUE_TABLE = "score_refresh_queue"
 STATE_TABLE = "score_refresh_state"
 COMPARISON_EVENTS = ("UPDATE", "DELETE")
@@ -198,7 +198,7 @@ def upgrade() -> None:
     )
     op.add_column(QUEUE_TABLE, sa.Column("last_error", sa.Text(), nullable=True))
     op.create_index("ix_score_refresh_queue_xact", QUEUE_TABLE, ["xact_id"])
-    # A commit walks a change's lineage down through stored rows as well as up.
+    # `lineage_jobs` finds stored rows by their root trial and root agent job.
     for column in LINEAGE_COLUMNS:
         op.create_index(f"ix_trial_outcomes_{column}", "trial_outcomes", [column])
     op.execute(QUEUE)

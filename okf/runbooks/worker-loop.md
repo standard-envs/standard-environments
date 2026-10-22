@@ -1121,7 +1121,7 @@ per changed task family and job, stamped with the writing transaction's `txid_cu
 a `tasks` change names no job, since it touches the whole family. An UPDATE appends only
 when a column the projection reads changed, so lease and progress writes add nothing. A
 `before_commit` listener on SQLAlchemy's `Session` (`ge_api/db/session.py`, calling
-`project_on_commit`) projects those rows before the commit. Per family, in key order,
+`project_on_commit`) flushes pending writes, then projects those rows before the commit. Per family, in key order,
 `lineage_jobs` walks the changed jobs' regrade, agent-retry and stored lineage, and
 `project_family` replaces only those jobs' `trial_outcomes`, `trial_grades`,
 `job_outcomes` and `trial_metric_values` under a per-family advisory lock, then deletes
@@ -1130,9 +1130,11 @@ deadlock or serialization failure is retried at once, up to three tries. Any oth
 rolls back only the projection's savepoint, is logged with the family, and marks its rows
 `failed_at` and `last_error`; the write still commits, readers show the family's scores
 as stale, and the next commit touching that family retries them. There is no worker
-loop, lease or code-version table (removed 2026-10-22), so a worker on older code can
-only write scores for its own writes. On production (read-only, 2026-10-22) one job's
-lineage read in 0.21 s median against 1.27 s for its whole 45-trial family.
+loop, lease or code-version table (removed 2026-10-22), so a process on older code
+affects only the scores of rows it writes itself. On production (read-only, warm,
+2026-10-22) projecting one job's lineage took 0.39 to 0.64 s median, 0.10 to 0.18 s of it
+in the database, against 3.1 to 4.5 s to recompute one of the largest families (44 to 46
+trials); a savepoint release does not project, only the outer commit.
 
 Rows a migration leaves in the queue are projected by `scripts/migrate.py` right after
 `alembic upgrade`, one family per transaction, so production's migrate step drains them
