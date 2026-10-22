@@ -361,7 +361,9 @@ function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRun
 
 /** One row per visible run with its outcome, configuration, error, duration, cost and actions. */
 function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
-  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : rewardClass(run.reward)}>{run.attemptOutcome === "failed" ? "Failed" : run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
+  // Every row's Harbor analysis portals into one panel, so only the last one opened shows.
+  const [harborTrial, setHarborTrial] = useState<string | null>(null);
+  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : rewardClass(run.reward)}>{run.attemptOutcome === "failed" ? "Failed" : run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} harborShown={harborTrial === null ? undefined : harborTrial === run.trialId} onHarborShow={() => setHarborTrial(run.trialId)} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
 }
 
 /** Why a run errored: the platform's failure code when it classified one, else the exception; the tooltip has both. */
@@ -373,7 +375,7 @@ function RunError({ run }: { run: TaskRun }) {
 }
 
 /** A run's GE and Harbor analyze controls, GE's earlier reports to pick from, and its trace link. */
-function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {
+function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRun; devUserId: string; harborShown?: boolean; onHarborShow: () => void }) {
   const router = useRouter();
   const { identity, capabilities } = useIdentity();
   const [picked, setPicked] = useState<string>();
@@ -396,9 +398,11 @@ function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {
           agent={run.agent}
           model={run.model}
           title={run.model ? `Requires a configured credential compatible with ${run.agent} and ${displayModelName(run.model)}` : undefined}
+          shown={harborShown}
+          onShow={onHarborShow}
         />
       ) : null}
-      <Link href={run.href} aria-label={`Open ${run.agent} run`}>
+      <Link href={run.href} aria-label={`Open ${run.agent} run`} className={styles.traceLink}>
         <ArrowUpRight size={16} />
       </Link>
     </div>

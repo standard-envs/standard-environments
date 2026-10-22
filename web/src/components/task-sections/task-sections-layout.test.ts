@@ -21,4 +21,14 @@ describe("task section layout", () => {
     const unused = [...classes].filter((name) => !component.includes(`styles.${name}`));
     expect(unused).toEqual([]);
   });
+
+  it("declares only custom properties the module reads", () => {
+    const declared = [...css.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]);
+    expect(declared.filter((name) => !css.includes(`var(${name}`))).toEqual([]);
+  });
+
+  it("sizes only the trace link as a square, not every link in the actions cell", () => {
+    expect(css).not.toMatch(/\.runTable td:last-child a\b/);
+    expect(css).toMatch(/\.traceLink\s*\{[^}]*width: 29px/);
+  });
 });

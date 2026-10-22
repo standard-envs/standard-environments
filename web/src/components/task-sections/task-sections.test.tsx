@@ -474,6 +474,22 @@ describe("TaskRunsSection", () => {
     expect(within(row).getByText("agent_environment_error")).toHaveAttribute("title", "step security: ApiOverloadedError: Command failed (exit 3)");
   });
 
+  it("shows one Harbor analysis at a time across run rows", async () => {
+    const first = analyzable(USER).items[0];
+    const second = { ...first, trialId: "7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f", agent: "claude-code", href: "/trials/7c2d4e10-1d3f-4a52-9a1e-1b0a0c0d0e0f" };
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [first, second] });
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    vi.spyOn(trialStream, "fetchTrialAnalysisHistory").mockResolvedValue({ items: [], total: 0 });
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const [one, two] = await screen.findAllByRole("button", { name: /^History/ });
+    await userEvent.click(one);
+    await userEvent.click(two);
+    expect(screen.getAllByRole("region", { name: "Harbor analysis" })).toHaveLength(1);
+  });
+
   it("names the platform's failure code over the exception when a run has both", async () => {
     const failed = { ...runs().items[1], trialId: "verifier-1", agent: "codex", reward: null, exceptionType: "RewardFileNotFoundError", attemptOutcome: "failed" as const, attemptFailure: { phase: "verifier" as const, code: "judge_credential_unusable", message: "the judge credential was refused", retryable: false }, href: "/trials/verifier-1" };
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [failed] });
