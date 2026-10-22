@@ -288,6 +288,19 @@ async def test_a_commit_projects_its_changes_and_clears_the_queue(session, users
     assert (await _outcome(session, trial)).eligible
 
 
+async def test_a_change_left_unflushed_until_commit_is_projected(session, users):
+    """App sessions do not autoflush, and the commit's own flush runs after
+    `before_commit`; the projection flushes first so a pending change is not missed."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    async with _sessions(session)() as writer, writer.begin():
+        reward = await writer.get(TrialReward, (trial.trial_id, "reward"))
+        reward.value = 0.9
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).score_reward == 0.9
+
+
 async def test_a_savepoint_release_waits_for_the_commit(session, users):
     """Releasing a savepoint fires `before_commit` too; only the outer commit projects,
     so a writer that nests savepoints projects its changes once."""

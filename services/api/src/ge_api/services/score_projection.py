@@ -588,6 +588,8 @@ async def project_changes(
 async def project_pending(session: AsyncSession) -> None:
     """Project the changes this transaction queued, with any earlier rows left for the
     same families; a failure marks its rows instead of failing the caller's commit."""
+    # `before_commit` runs before the commit's own flush, so pending writes go first.
+    await session.flush()
     xact = await session.scalar(sa.select(sa.func.txid_current_if_assigned()))
     if xact is None:
         return
@@ -663,6 +665,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> None:
             )
 
 
+# No background drainer backs this up: after `project_pending`'s flush a queue row
+# outlives its commit only when its projection failed (marked stale, retried by the
+# family's next change) or a migration left it (`scripts/migrate.py` projects those).
 def project_on_commit(sync_session: Session) -> None:
     """`before_commit` listener: project an async session's queued changes inside the
     transaction about to commit; a savepoint release fires it too and is skipped."""
