@@ -665,7 +665,7 @@ identity-map instance never lazy-refreshes under asyncpg (PR 238). Harbor Analyz
 platform model identity and re-admitting BYOK credentials. It keeps the agent route
 without inheriting judge access. A missing retained model still requires an explicit model.
 
-The shared trial and task-inspector control launches with server defaults and opens
+The control shared by the trial page and the task page's Runs section launches with server defaults and opens
 progress, errors, and history inline. A default request returns an active attempt;
 terminal attempts permit a new analysis. Explicit conflicting targets keep the API's
 existing conflict response. The default target is the last analysis, then the source trial.
