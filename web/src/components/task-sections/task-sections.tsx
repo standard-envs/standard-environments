@@ -19,6 +19,7 @@ import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } 
 
 import { SourceBrowser } from "@/app/(app)/harnesses/source-browser";
 import { AnalyzeControl } from "@/components/analyze-control";
+import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
 import { fetchTaskBundleUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
@@ -336,11 +337,11 @@ function statusLabel(status: GateCheck["status"]) {
 /** Every run of this task the viewer may read, with outcome, cost and trace links. */
 export function TaskRunsSection({ task, devUserId }: { task: Task; devUserId: string }) {
   const runs = useTaskRuns(task.id, task.digest, devUserId, true);
-  return <div className={styles.root}><RunsWorkspace runs={runs} /></div>;
+  return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} /></div>;
 }
 
 /** The visible runs' summary figures, spread and table, or why they are unavailable. */
-function RunsWorkspace({ runs }: { runs: ReturnType<typeof useTaskRuns> }) {
+function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRuns>; devUserId: string }) {
   if (runs.error) return <div className={styles.workspace}><EmptyCopy icon={<XCircle />} title="Runs unavailable" body={runs.error.message} /></div>;
   if (!runs.data) return <div className={styles.workspace}><ExplorerLoading /></div>;
   const totalCost = retainedRunCostsLabel(runs.data.items);
@@ -348,16 +349,23 @@ function RunsWorkspace({ runs }: { runs: ReturnType<typeof useTaskRuns> }) {
   const meanDuration = durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null;
   const count = runs.data.items.length;
   const detail = count ? `${count} ${count === 1 ? "run" : "runs"} · mean ${meanDuration === null ? "—" : formatDuration(meanDuration)} · ${totalCost}` : undefined;
-  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div></>;
+  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} devUserId={devUserId} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div></>;
 }
 
 /** One row per visible run with its outcome, configuration, error, duration, cost and actions. */
-function RunsTable({ runs }: { runs: TaskRuns }) {
-  return <Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={rewardClass(run.reward)}>{run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td>{run.exceptionType ? <Chip color="warning" size="sm"><Chip.Label>{run.exceptionType}</Chip.Label></Chip> : null}</td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} /></td></tr>)}</tbody></table></Card.Content></Card>;
+function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
+  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : rewardClass(run.reward)}>{run.attemptOutcome === "failed" ? "Failed" : run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
 }
 
-/** A run's GE analyze, with its earlier reports to pick from, and its trace link. */
-function RunActions({ run }: { run: TaskRun }) {
+/** Why a run errored: its exception, or the platform's failure code with the message in the tooltip. */
+function RunError({ run }: { run: TaskRun }) {
+  const label = run.exceptionType ?? run.attemptFailure?.code;
+  if (!label) return null;
+  return <Chip color="warning" size="sm"><Chip.Label title={run.attemptFailure?.message ?? undefined}>{label}</Chip.Label></Chip>;
+}
+
+/** A run's GE and Harbor analyze controls, GE's earlier reports to pick from, and its trace link. */
+function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {
   const router = useRouter();
   const { identity, capabilities } = useIdentity();
   const [picked, setPicked] = useState<string>();
@@ -370,6 +378,16 @@ function RunActions({ run }: { run: TaskRun }) {
           picked={picked}
           onPick={setPicked}
           onView={(analysisId) => router.push(`/benchmarks/analyses/${analysisId}`)}
+        />
+      ) : null}
+      {run.canAnalyze ? (
+        <TrialAnalysisControl
+          panelTargetId="harbor-task-analysis-panel"
+          trialId={run.trialId}
+          devUserId={devUserId}
+          agent={run.agent}
+          model={run.model}
+          title={run.model ? `Requires a configured credential compatible with ${run.agent} and ${displayModelName(run.model)}` : undefined}
         />
       ) : null}
       <Link href={run.href} aria-label={`Open ${run.agent} run`}>

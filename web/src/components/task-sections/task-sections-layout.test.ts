@@ -10,4 +10,8 @@ describe("task section layout", () => {
     expect(css).toMatch(/@container task-section \(max-width: 1050px\)/);
     expect(css).toMatch(/@container task-section \(max-width: 760px\)/);
   });
+
+  it("scrolls the runs table sideways when its columns outgrow the section", () => {
+    expect(css).toMatch(/\.runTableCard\s*\{[^}]*overflow-x: auto/);
+  });
 });

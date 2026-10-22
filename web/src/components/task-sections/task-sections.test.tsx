@@ -8,6 +8,7 @@ import type { GateCheck, Task } from "@/contracts";
 import type { ManifestEntry, TaskRuns } from "@/data/dataset-client";
 import * as analysesApi from "@/data/analyses-client";
 import * as datasetApi from "@/data/dataset-client";
+import * as trialStream from "@/data/trial-stream";
 
 import {
   TaskEnvironment,
@@ -399,7 +400,6 @@ describe("TaskRunsSection", () => {
 
     expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
     expect(fetched).toHaveBeenCalledWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
-    expect(screen.queryByRole("button", { name: "Analyze" })).toBeNull();
   });
 
   it("shows another person's earlier GE analyses without offering a launch", async () => {
@@ -424,6 +424,27 @@ describe("TaskRunsSection", () => {
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Analysis to view" }), "a1");
     await userEvent.click(screen.getByRole("button", { name: "View analysis" }));
     expect(navigation.push).toHaveBeenCalledWith("/benchmarks/analyses/a1");
+  });
+
+  it("keeps Harbor analyze beside GE analyze, with the credential it needs", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
+    vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+    stubLaunchOptions();
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByRole("button", { name: "GE analyze" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Analyze" })).toHaveAttribute("title", "Requires a configured credential compatible with codex and gpt-5.4-mini");
+  });
+
+  it("names why an attempt failed before grading instead of an empty error", async () => {
+    const failed = { ...runs().items[1], trialId: "failed-1", agent: "antigravity-cli", model: "gpt-oss-120b", reward: null, exceptionType: null, attemptOutcome: "failed" as const, attemptFailure: { phase: "agent" as const, code: "agent_environment_error", message: "step security: ApiOverloadedError: Command failed (exit 3)", retryable: false }, href: "/trials/failed-1" };
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [failed] });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const row = (await screen.findByRole("link", { name: "Open antigravity-cli run" })).closest("tr")!;
+    expect(within(row).getByText("Failed")).toBeInTheDocument();
+    expect(within(row).getByText("agent_environment_error")).toHaveAttribute("title", "step security: ApiOverloadedError: Command failed (exit 3)");
   });
 
   it("shows retained partial cost estimates", async () => {
