@@ -1,0 +1,7 @@
+- note: "okf/README.md"
+  by: "claude/okf-diagram-refresh"
+  at: "2026-10-22T15:44:49Z"
+  kind: reread
+  status: pass
+  method: "Read only the Diagrams entry against okf/diagrams/ge-okf-architecture.excalidraw: the decisions row has thirteen ADR labels and the drawing has a section of features added since 2026-10-03; the rendered PNG was read in full and in crops. The rest of the index was not re-read."
+  details: "Diagram refresh (2026-10-22): the Diagrams entry says the drawing shows thirteen ADRs and the features added since 2026-10-03, and gives the refresh date."
