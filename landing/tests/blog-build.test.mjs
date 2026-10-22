@@ -1,6 +1,8 @@
 // Index, topic pages, feed, article and lab-note pages, built from fixture content.
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
 
@@ -17,6 +19,17 @@ describe("theme and header", () => {
     const css = html.search(/<link rel="stylesheet"|<style/);
     assert.ok(script > 0 && script < html.indexOf("</head>"), "theme script missing from head");
     assert.ok(css === -1 || script < css, "stylesheet loads before the theme script");
+  });
+
+  test("dark is the default and light applies only when chosen in the toggle", () => {
+    const css = readdirSync(join(site.out, "_astro"))
+      .filter((file) => file.endsWith(".css"))
+      .map((file) => readFileSync(join(site.out, "_astro", file), "utf8"))
+      .join("\n");
+    assert.doesNotMatch(css, /prefers-color-scheme/, "the device setting switches the theme");
+    const html = readBuilt(site.out, "index.html");
+    assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
+    assert.match(html, /class="themeLabel"/, "the toggle has no visible label");
   });
 
   test("section links work from the landing page and from blog pages", () => {
