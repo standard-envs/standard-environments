@@ -662,7 +662,13 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 - **Native path wins.** A harness that takes provider P's key itself (claude-code for
   Anthropic, codex and qwen-coder for OpenAI, the archipelago family for OpenRouter) gets no
   own-key gateway route for P: the roster skips it and launch (`_own_key_row_for`) keeps the
-  native route. Every other gateway-proven harness offers a route per saved upstream key.
+  native route. Every other gateway-proven harness offers a route per saved upstream key;
+  its choices are gateway selection ids, so an OpenRouter key's route offers bare ids.
+- **Listings.** An OpenRouter key's route lists that key's own account
+  (`account_catalog`), since OpenRouter's public catalog ignores a key. The Anthropic,
+  OpenAI, CheaperInference and OpenAI-compatible adapters take their endpoint from the
+  upstream row (`_UpstreamListingCatalog`), which now names `/v1/models` and `/models` for
+  Anthropic and OpenAI.
 - **Prices.** The provider's own listing first, then the row's `static_prices`, then
   OpenRouter's catalog price for the same model (`ModelCatalogService.own_key_catalog`, which
   only the launch's own-key admission and the roster's own-key routes call; a native listing

@@ -47,17 +47,18 @@ class ProviderUpstream:
     #: LiteLLM's provider prefix for ``litellm_params.model``.
     litellm_provider: str
     api_base: str
-    #: Appended to ``api_base`` for an OpenAI-shaped model listing; ``None`` when
-    #: the provider's catalog row has its own listing adapter.
+    #: Appended to ``api_base`` for the provider's model listing; ``None`` when the
+    #: gateway cannot list it (an own-key row then gets no listing adapter).
     catalog_path: str | None = None
     #: Model-id globs whose upstream reads its prompt cache only when the request
     #: marks it (probes 2026-10-18 and 2026-10-22); the rest cache on their own.
     cache_marker_models: tuple[str, ...] = ()
-    #: OpenRouter's author namespace for this provider's models, the last-resort
-    #: price source for a listing that carries none (principal, 2026-10-22).
+    #: OpenRouter's author namespace for this provider's models: the last-resort price
+    #: source, and an id an OpenRouter key's gateway pick may name (2026-10-22).
     openrouter_namespace: str | None = None
 
     def __post_init__(self) -> None:
+        """Refuse a non-HTTPS endpoint or a relative listing path."""
         if not self.api_base.startswith("https://"):
             raise ValueError("a provider upstream must use HTTPS")
         if self.catalog_path is not None and not self.catalog_path.startswith("/"):
@@ -96,6 +97,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 CredentialProvider.ANTHROPIC,
                 litellm_provider="anthropic",
                 api_base="https://api.anthropic.com",
+                catalog_path="/v1/models",
                 cache_marker_models=("claude-*",),
                 openrouter_namespace="anthropic",
             ),
@@ -103,6 +105,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 CredentialProvider.OPENAI,
                 litellm_provider="openai",
                 api_base="https://api.openai.com/v1",
+                catalog_path="/models",
                 openrouter_namespace="openai",
             ),
             ProviderUpstream(
@@ -126,6 +129,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 litellm_provider="deepseek",
                 api_base="https://api.deepseek.com",
                 catalog_path="/models",
+                openrouter_namespace="deepseek",
             ),
         )
     }

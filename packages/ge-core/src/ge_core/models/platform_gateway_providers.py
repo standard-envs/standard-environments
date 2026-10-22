@@ -70,11 +70,6 @@ class PlatformGatewayProvider:
         assert self.upstream.catalog_path is not None
         return self.upstream.catalog_path
 
-    @property
-    def cache_marker_models(self) -> tuple[str, ...]:
-        """Model-id globs whose upstream reads its cache only when marked."""
-        return self.upstream.cache_marker_models
-
     def cache_control_points(
         self, provider_model_id: str
     ) -> list[dict[str, object]] | None:

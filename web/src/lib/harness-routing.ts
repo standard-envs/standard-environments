@@ -277,6 +277,14 @@ export function agentOffersModel(
   )
     return true;
   if (agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId)) return true;
+  return nativeCatalogOffers(agent, providerModelId);
+}
+
+/** Whether the agent's own (native) catalog lists this model, freshly when it has rows. */
+export function nativeCatalogOffers(
+  agent: AgentRosterEntry,
+  providerModelId: string,
+): boolean {
   const models = agent.modelCatalog.models;
   if (models) {
     return (

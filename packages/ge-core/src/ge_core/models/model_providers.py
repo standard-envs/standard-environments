@@ -22,6 +22,7 @@ from ge_core.models.model_shapes import (
     AGY_EFFORT_VALUES,
     GROK_EFFORT_VALUES,
     agy_model_efforts,
+    gateway_selection_id,
     is_agy_model_id,
     is_cheaperinference_judge_route,
     is_cheaperinference_model_id,
@@ -55,6 +56,7 @@ __all__ = [
     "litellm_byok_provider",
     "litellm_byok_provider_for_model",
     "own_key_gateway_providers",
+    "own_key_model",
     "provider_for_harness",
     "providers_for_surface",
 ]
@@ -647,6 +649,16 @@ def litellm_byok_provider_for_model(
         if _is_own_key_row(row) and model.startswith(f"{row.harbor_model_prefix}/"):
             return row
     return None
+
+
+def own_key_model(row: ModelProvider, model: str) -> str | None:
+    """The canonical ``<prefix>/<id>`` a launch names on this own-key row, or None;
+    a gateway pick may name it by its selection id (OpenRouter's bare id)."""
+    prefix = f"{row.harbor_model_prefix}/"
+    if model.startswith(prefix) and model != prefix:
+        return model
+    canonical = f"{prefix}{model}"
+    return canonical if gateway_selection_id(canonical) == model else None
 
 
 def own_key_gateway_providers(

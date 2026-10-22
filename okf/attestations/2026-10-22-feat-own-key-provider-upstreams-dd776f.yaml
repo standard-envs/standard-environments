@@ -76,3 +76,24 @@
   status: pass
   method: "Read against model_catalogs.own_key_catalog, jobs._own_key_row_for (key_provider, DeliveryMode.LITELLM_BYOK) and its two callers; the 14 OpenRouter-key launch tests that failed before the fix pass, and test_an_unpriced_own_key_listing_takes_openrouters_price asserts a native listing stays unpriced. The rest of each body was not re-read."
   details: "Own-key upstreams, self-review fix (2026-10-22): the price fallback is ModelCatalogService.own_key_catalog, called only by own-key admission and the roster; the selected key decides ids OpenRouter shares with OpenAI and Anthropic."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat-own-key-provider-upstreams"
+  at: "2026-10-22T14:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read each revised passage against harbor_roster.native_key_provider, jobs._own_key_row_for/_litellm_byok_intent, model_providers.own_key_model, model_shapes.gateway_selection_id, agents._own_key_choices, model_catalogs.own_key_catalog, provider_http_catalogs._UpstreamListingCatalog and run-setup.tsx. Red-then-green: test_a_native_api_key_launch_stays_native_with_own_key_routing_on, test_an_openrouter_key_keeps_deepseek_ids_on_its_own_route[False], test_an_openrouter_key_launches_goose_on_its_own_key_route, the native-pick vitest case. The rest of each body was not re-read."
+  details: "Own-key upstreams, review round (2026-10-22): native_key_provider is the one native rule; the own-key intent runs only when byok_selected; a key never takes another provider's row; gateway-only keys keep their row's refusals; OpenRouter own-key routes offer bare selection ids (own_key_model maps them) and list the key's account; listing adapters take their endpoint from the upstream row; the launcher's own-key prompt names the provider and spares a native pick its key lists."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-own-key-provider-upstreams"
+  at: "2026-10-22T14:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read each revised passage against harbor_roster.native_key_provider, jobs._own_key_row_for/_litellm_byok_intent, model_providers.own_key_model, model_shapes.gateway_selection_id, agents._own_key_choices, model_catalogs.own_key_catalog, provider_http_catalogs._UpstreamListingCatalog and run-setup.tsx. Red-then-green: test_a_native_api_key_launch_stays_native_with_own_key_routing_on, test_an_openrouter_key_keeps_deepseek_ids_on_its_own_route[False], test_an_openrouter_key_launches_goose_on_its_own_key_route, the native-pick vitest case. The rest of each body was not re-read."
+  details: "Own-key upstreams, review round (2026-10-22): native_key_provider is the one native rule; the own-key intent runs only when byok_selected; a key never takes another provider's row; gateway-only keys keep their row's refusals; OpenRouter own-key routes offer bare selection ids (own_key_model maps them) and list the key's account; listing adapters take their endpoint from the upstream row; the launcher's own-key prompt names the provider and spares a native pick its key lists."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-own-key-provider-upstreams"
+  at: "2026-10-22T14:41:43Z"
+  kind: reread
+  status: pass
+  method: "Read each revised passage against harbor_roster.native_key_provider, jobs._own_key_row_for/_litellm_byok_intent, model_providers.own_key_model, model_shapes.gateway_selection_id, agents._own_key_choices, model_catalogs.own_key_catalog, provider_http_catalogs._UpstreamListingCatalog and run-setup.tsx. Red-then-green: test_a_native_api_key_launch_stays_native_with_own_key_routing_on, test_an_openrouter_key_keeps_deepseek_ids_on_its_own_route[False], test_an_openrouter_key_launches_goose_on_its_own_key_route, the native-pick vitest case. The rest of each body was not re-read."
+  details: "Own-key upstreams, review round (2026-10-22): native_key_provider is the one native rule; the own-key intent runs only when byok_selected; a key never takes another provider's row; gateway-only keys keep their row's refusals; OpenRouter own-key routes offer bare selection ids (own_key_model maps them) and list the key's account; listing adapters take their endpoint from the upstream row; the launcher's own-key prompt names the provider and spares a native pick its key lists."

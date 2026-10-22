@@ -10,6 +10,7 @@ import re
 from uuid import UUID
 
 __all__ = [
+    "gateway_selection_id",
     "login_deployment_alias",
     "AGY_EFFORT_BASE_PATTERN",
     "AGY_EFFORT_SUFFIX_PATTERN",
@@ -234,3 +235,8 @@ def is_deepseek_model_id(value: str) -> bool:
 def is_grok_model_id(value: str) -> bool:
     """Admissible grok model id from the sign-in's live `/v1/models` catalog."""
     return bool(_GROK_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def gateway_selection_id(model: str) -> str:
+    """Keep the historical bare OpenRouter id; other providers stay qualified."""
+    return model.removeprefix("openrouter/")

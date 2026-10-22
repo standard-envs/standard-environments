@@ -2384,12 +2384,19 @@ intent: each has an own-key row reading its endpoint and LiteLLM provider from
 Launch (`_own_key_row_for`) skips the own-key row when the target's harness takes that
 provider's key natively, so a claude-code target with an Anthropic key, a codex or
 qwen-coder target with an OpenAI key and an archipelago target with an OpenRouter key
-keep their native route. The selected key decides an id two namespaces share: OpenRouter
-lists `openai/<model>` and `anthropic/<model>`, so such an id with an OpenRouter key stays
-on the direct OpenRouter route, while a gateway-only id (CheaperInference, DeepSeek) belongs
-to its row alone. A key whose provider differs from a gateway-only model's row is
-refused with "a <key provider> key cannot be combined with the <model provider> model
-<model>", on every lane. Anthropic and OpenAI list no prices, so a listed model takes
+keep their native route (`native_key_provider` in `harbor_roster.py`, the one rule the
+roster also reads). The own-key intent runs only when that selection says so
+(`byok_selected`), so a native key sent with `gateway: "litellm"` (a run group's shared
+choice) is refused as on main, never frozen onto the gateway. A key never takes another
+provider's row: OpenRouter lists `openai/`, `anthropic/` and `deepseek/` ids too, so such an
+id with an OpenRouter key and no gateway stays on the direct OpenRouter route. On a gateway
+pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
+(`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
+it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
+OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own. A gateway-only key (CheaperInference,
+DeepSeek) is judged by its own row whatever the target, so another provider's model is
+refused with "this <key provider> key cannot be combined with the <model provider> model
+<model>", and an unprefixed one as "<provider> model route is invalid", on every lane. Anthropic and OpenAI list no prices, so a listed model takes
 OpenRouter's price for the same model; one with no unique match is refused as unpriced.
 
 ## Provider-named route picks — 2026-09-16 (PR 412)

@@ -42,6 +42,7 @@ def _ids(name: str) -> list[str]:
 def test_every_upstream_provider_funds_an_own_key_route(
     provider: CredentialProvider,
 ) -> None:
+    """Each upstream provider has one own-key row, found by provider and prefix."""
     row = litellm_byok_provider(provider)
     assert row is not None and row.upstream is PROVIDER_UPSTREAMS[provider]
     assert provider in own_key_gateway_providers()
@@ -56,11 +57,12 @@ def test_anthropic_and_openai_keys_fund_own_key_routes() -> None:
 
 
 def test_the_platform_table_reads_its_upstream_rows() -> None:
+    """The operator-funded table states no endpoint or marker of its own."""
     for provider_id, platform in PLATFORM_GATEWAY_PROVIDERS.items():
         upstream = PROVIDER_UPSTREAMS[CredentialProvider(provider_id)]
         assert platform.api_base == upstream.api_base
         assert platform.upstream_model_prefix == upstream.litellm_provider
-        assert platform.cache_marker_models == upstream.cache_marker_models
+        assert platform.catalog_path == upstream.catalog_path
 
 
 def test_only_unmarked_caching_upstreams_get_markers() -> None:
@@ -74,6 +76,7 @@ def test_only_unmarked_caching_upstreams_get_markers() -> None:
 
 
 def test_every_recorded_anthropic_model_matches_one_openrouter_price() -> None:
+    """Every id in the recorded Anthropic listing finds exactly one OpenRouter price."""
     upstream = PROVIDER_UPSTREAMS[CredentialProvider.ANTHROPIC]
     openrouter = frozenset(_ids("openrouter-models-2026-10-22.json"))
     matched = {
@@ -86,6 +89,7 @@ def test_every_recorded_anthropic_model_matches_one_openrouter_price() -> None:
 
 
 def test_an_ambiguous_or_foreign_openrouter_id_prices_nothing() -> None:
+    """Two candidate ids, or one outside the namespace, price nothing."""
     upstream = PROVIDER_UPSTREAMS[CredentialProvider.ANTHROPIC]
     twins = frozenset({"anthropic/claude-x-1.5", "anthropic/claude-x-1-5"})
     assert upstream.openrouter_match("claude-x-1-5", twins) is None
@@ -96,10 +100,12 @@ class _Listing:
     """A catalog source answering with fixed models."""
 
     def __init__(self, provider: CredentialProvider, models: tuple[CatalogModel, ...]):
+        """Answer for `provider` with these models."""
         self._provider = provider
         self._models = models
 
     async def list_models(self, credential, freshness) -> ModelCatalog:
+        """The fixed catalog this fake answers with."""
         now = datetime.now(UTC)
         return ModelCatalog(
             provider=self._provider,
@@ -114,6 +120,7 @@ class _Listing:
 
 
 def _model(model_id: str, prefix: str, price: ModelPrice | None = None) -> CatalogModel:
+    """One listed model under `prefix`, priced when `price` is given."""
     return CatalogModel(
         provider_model_id=model_id,
         harbor_model_name=f"{prefix}/{model_id}",
@@ -123,6 +130,7 @@ def _model(model_id: str, prefix: str, price: ModelPrice | None = None) -> Catal
 
 
 async def test_an_unpriced_own_key_listing_takes_openrouters_price() -> None:
+    """An own-key listing takes OpenRouter's price; a native one stays unpriced."""
     price = ModelPrice(
         input_usd_per_token=Decimal("0.0000001"),
         output_usd_per_token=Decimal("0.0000005"),
@@ -159,3 +167,53 @@ async def test_an_unpriced_own_key_listing_takes_openrouters_price() -> None:
     assert by_id["claude-unlisted-9"].price is None
     # A native listing never reaches for OpenRouter: its prices go unused there.
     assert all(model.price is None for model in native.models)
+
+
+async def test_an_own_key_openrouter_route_lists_the_keys_own_account() -> None:
+    """Live roster, 2026-10-22: OpenRouter's public catalog ignored the key, so the
+    listing carried no credential and the roster dropped the route."""
+    from uuid import uuid4
+
+    from ge_core.adapters.model_catalogs import GatewayCatalogSource
+    from ge_core.models.credential import CredentialHealth, CredentialKind
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import ModelCredentialRef
+
+    key = ModelCredentialRef(
+        credential_id=uuid4(),
+        secret_ref="secret://key",
+        owner_id="dev-admin",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        health=CredentialHealth.UNKNOWN,
+        source=CredentialSource.BYO_API_KEY,
+    )
+
+    class _Gateway:
+        """OpenRouter's catalog, scoped to the key when one is forced."""
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            """One model, carrying the key it was listed with."""
+            now = datetime.now(UTC)
+            return ModelCatalog(
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=None if credential is None else credential.credential_id,
+                endpoint="https://openrouter.ai/api/v1/models",
+                freshness=CatalogFreshness.FRESH,
+                models=(_model("anthropic/claude-haiku-5.5", "openrouter"),),
+                observed_at=now,
+                fresh_until=None,
+                stale_until=None,
+            )
+
+    row = MODEL_PROVIDERS["openrouter"]
+    assert row.catalog_public
+    service = ModelCatalogService(
+        {"openrouter": GatewayCatalogSource(row, _Gateway())}, MODEL_PROVIDERS
+    )
+
+    catalog = await service.own_key_catalog(
+        "openrouter", credential=key, freshness=FreshnessRequirement.ADMISSION_FRESH
+    )
+
+    assert catalog.credential_id == key.credential_id

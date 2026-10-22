@@ -380,11 +380,22 @@ class _CachedHttpCatalog:
         )
 
 
-class AnthropicModelsCatalog(_CachedHttpCatalog):
+class _UpstreamListingCatalog(_CachedHttpCatalog):
+    """An adapter whose endpoint is its provider's upstream listing, stated once in
+    `PROVIDER_UPSTREAMS` (2026-10-22)."""
+
+    @property
+    def ENDPOINT(self) -> str:  # type: ignore[override]
+        """The upstream's `api_base` plus its listing path."""
+        upstream = self._provider.upstream
+        assert upstream is not None and upstream.catalog_path is not None
+        return f"{upstream.api_base}{upstream.catalog_path}"
+
+
+class AnthropicModelsCatalog(_UpstreamListingCatalog):
     """`GET /v1/models` -- x-api-key or (192) an OAuth Bearer token, paginated
     by `has_more`/`after_id`."""
 
-    ENDPOINT = "https://api.anthropic.com/v1/models"
     _ANTHROPIC_VERSION = "2023-06-01"
     #: Matches `ge_core.credentials.live_probe.ANTHROPIC_OAUTH_BETA` -- the
     #: header the OAuth access token needs to authenticate this endpoint.
@@ -505,11 +516,10 @@ class GrokModelsCatalog(_CachedHttpCatalog):
         return tuple(models)
 
 
-class OpenAIModelsCatalog(_CachedHttpCatalog):
+class OpenAIModelsCatalog(_UpstreamListingCatalog):
     """`GET /v1/models` carries no capability field: chat families are admitted by
     prefix, and the non-chat products that share those prefixes by marker."""
 
-    ENDPOINT = "https://api.openai.com/v1/models"
     _CHAT_PREFIXES: tuple[str, ...] = ("gpt-", "o1", "o3", "o4", "chatgpt-")
     _NON_CHAT_MARKERS = (
         "embedding",
@@ -569,17 +579,11 @@ def _entry_strings(value: object) -> tuple[str, ...]:
     return tuple(item for item in value if isinstance(item, str))
 
 
-class OpenAICompatibleModelsCatalog(_CachedHttpCatalog):
+class OpenAICompatibleModelsCatalog(_UpstreamListingCatalog):
     """`GET <upstream api_base><catalog_path>` in OpenAI's list shape (460),
     reading DeepSeek's recorded extras when present; the row prices each model."""
 
     _PREFER_SUPPLIED_CREDENTIAL = True
-
-    @property
-    def ENDPOINT(self) -> str:  # type: ignore[override]
-        upstream = self._provider.upstream
-        assert upstream is not None and upstream.catalog_path is not None
-        return f"{upstream.api_base}{upstream.catalog_path}"
 
     def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
         return all(
@@ -678,8 +682,7 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
 
 
-class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
-    ENDPOINT = "https://api.cheaperinference.com/v1/models"
+class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
     _PREFER_SUPPLIED_CREDENTIAL = True
 
     def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:

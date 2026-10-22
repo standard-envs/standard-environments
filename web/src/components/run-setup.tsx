@@ -38,6 +38,7 @@ import { providerLabel } from "@/lib/credential-catalog";
 import {
   agentOffersAnyByokModel,
   byokModelProvider,
+  nativeCatalogOffers,
   agentOffersGatewayModel,
   agentOffersByokModel,
   agentOffersSelfHostedModel,
@@ -400,8 +401,15 @@ export function runTargetRefusal(
       return `Choose a credential for ${agent.name}.`;
     }
     const byokProvider = byokModelProvider(agent, target.providerModelId);
+    // OpenRouter lists `openai/` and `anthropic/` ids too: a native pick its own key
+    // lists is not an own-key model left without a key.
+    const nativePick =
+      !target.gateway &&
+      target.providerModelId !== undefined &&
+      nativeCatalogOffers(agent, target.providerModelId);
     if (
       byokProvider !== undefined &&
+      !nativePick &&
       !agentOffersGatewayModel(agent, target.providerModelId, target.gateway) &&
       !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
     ) {

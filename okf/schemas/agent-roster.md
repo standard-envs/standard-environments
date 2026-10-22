@@ -117,7 +117,11 @@ key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
-OpenRouter one; their native route keeps the key.
+OpenRouter one; their native route keeps the key. Choices are gateway selection ids, so an OpenRouter key's route offers bare ids. The
+launcher (`runTargetRefusal` in `web/src/components/run-setup.tsx`) answers a model only an
+own-key route offers, picked without its key, with "Select a credential for this <provider>
+model.", on every lane, except a native pick that the selected key's own catalog lists, since
+OpenRouter shares `openai/` and `anthropic/` ids with those routes.
 When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.

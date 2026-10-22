@@ -46,6 +46,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_provider
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
@@ -170,13 +171,14 @@ from ge_core.models.job_env import judge_provider_for_selector
 from ge_core.models.load_settings import LoadSettingValues, configuration_settings
 from ge_core.models.model_providers import (
     CatalogSource,
-    DeliveryMode,
     ModelProvider,
     ModelSurface,
+    gateway_only_credential_providers,
     judge_billed_by_platform_gateway,
     litellm_byok_provider,
     litellm_byok_provider_for_model,
     own_key_gateway_providers,
+    own_key_model,
 )
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
@@ -734,16 +736,18 @@ async def _litellm_byok_intent(
             f"one {name} BYOK job must use one exact provider model"
         )
     selected_model = next(iter(canonical))
+    named_model = own_key_model(row, selected_model)
     model_row = litellm_byok_provider_for_model(selected_model)
-    if model_row is not None and model_row is not row:
+    if named_model is None and model_row is not None and model_row is not row:
         other = provider_display_name(model_row.credential_provider)
         raise JobSubmissionRefused(
-            f"a {name} key cannot be combined with the {other} model {selected_model}"
+            f"this {name} key cannot be combined with the {other} model "
+            f"{selected_model}"
         )
-    prefix = f"{row.harbor_model_prefix}/"
-    if not selected_model.startswith(prefix) or selected_model == prefix:
+    if named_model is None:
         raise JobSubmissionRefused(f"{name} model route is invalid")
-    model_id = selected_model.removeprefix(prefix)
+    prefix = f"{row.harbor_model_prefix}/"
+    model_id = named_model.removeprefix(prefix)
     upstream_model = f"{row.upstream.litellm_provider}/{model_id}"
     harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
         dict.fromkeys(agents)
@@ -887,26 +891,36 @@ async def _litellm_byok_intent(
 
 
 def _own_key_row_for(
-    target: ModelTarget, key_provider: CredentialProvider | None = None
+    target: ModelTarget,
+    key_provider: CredentialProvider | None = None,
+    *,
+    via_gateway: bool = False,
 ) -> ModelProvider | None:
     """The own-key row a target's model names, unless its harness takes that
     provider's key natively, where the native route keeps the key (2026-10-22)."""
     row = litellm_byok_provider_for_model(target.provider_model_id)
+    key_row = litellm_byok_provider(key_provider) if key_provider else None
+    listed_by_openrouter = (
+        row is None or row.upstream is None or row.upstream.openrouter_namespace
+    )
+    if (
+        via_gateway
+        and key_row is not None
+        and row is not key_row
+        and listed_by_openrouter
+        and own_key_model(key_row, target.provider_model_id) is not None
+    ):
+        # A gateway pick on an OpenRouter key names OpenRouter's bare id, for any
+        # provider OpenRouter lists; CheaperInference's ids stay its own.
+        row = key_row
     if row is None:
         return None
-    if (
-        key_provider is not None
-        and key_provider is not row.credential_provider
-        and row.delivery is not DeliveryMode.LITELLM_BYOK
-    ):
-        # Only gateway-only ids are one provider's; `openai/<model>` with an
-        # OpenRouter key is OpenRouter's own namespace, not the OpenAI row's.
+    if key_provider is not None and key_provider is not row.credential_provider:
+        # A key never takes another provider's row: OpenRouter also lists
+        # `openai/`, `anthropic/` and `deepseek/` ids under its own namespace.
         return None
-    try:
-        (native,) = credential_requirements_for_agents([target.harness])
-    except CredentialUnusable:
-        native = None  # an unmapped harness is refused by the launch's own checks
-    if native is not None and native[0] is row.credential_provider:
+    definitions = {item.name: item for item in native_agent_definitions()}
+    if native_key_provider(definitions.get(target.harness)) is row.credential_provider:
         return None
     return row
 
@@ -3234,10 +3248,18 @@ async def submit_task_job(
         (
             row
             for target in normalized_targets
-            if (row := _own_key_row_for(target, key_provider)) is not None
+            if (
+                row := _own_key_row_for(
+                    target, key_provider, via_gateway=platform_gateway is not None
+                )
+            )
+            is not None
         ),
         None,
     )
+    if byok_row is None and key_provider in gateway_only_credential_providers():
+        # A gateway-only key has no other use, so its own row judges the target.
+        byok_row = litellm_byok_provider(key_provider)
     byok_selected = credential_id is not None and byok_row is not None
     if byok_selected and not cheaperinference_byok_enabled:
         assert byok_row is not None
@@ -3265,7 +3287,8 @@ async def submit_task_job(
             )
         )
     if (
-        cheaperinference_byok_enabled
+        byok_selected
+        and cheaperinference_byok_enabled
         and platform_gateway is not None
         and harness_registry is not None
         and catalogs is not None

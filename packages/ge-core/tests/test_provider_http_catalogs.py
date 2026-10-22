@@ -495,6 +495,7 @@ def test_every_litellm_byok_row_has_an_http_catalog_adapter() -> None:
 def test_a_byok_row_without_a_catalog_path_gets_no_listing_adapter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """An upstream row with no listing path gives its own-key row no listing adapter."""
     import dataclasses
 
     from ge_core.adapters.provider_http_catalogs import http_catalog_adapter

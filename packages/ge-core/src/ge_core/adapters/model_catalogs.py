@@ -260,9 +260,16 @@ class ModelCatalogService:
     ) -> ModelCatalog:
         """An own-key route's listing: a model the listing leaves unpriced takes
         OpenRouter's price for the same model, the last resort (2026-10-22)."""
-        listed = await self.catalog(
-            provider_id, credential=credential, freshness=freshness
-        )
+        # A public catalog ignores the key; the route lists that key's own account.
+        source = self._sources.get(provider_id)
+        if credential is not None and hasattr(source, "list_account_models"):
+            listed = await self.account_catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
+        else:
+            listed = await self.catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
         provider = self._providers[provider_id]
         upstream = provider.upstream
         if (

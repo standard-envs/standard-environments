@@ -638,6 +638,7 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
     }
 
     async def retained_registry() -> HarnessRegistryView:
+        """A fresh registry where goose and claude-code are gateway-proven."""
         return HarnessRegistryView.from_snapshot(
             {
                 "freshness": "fresh",
@@ -650,10 +651,14 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
         )
 
     class _PlatformCatalog:
+        """A gateway with no operator-funded models."""
+
         async def platform_models(self, provider):
+            """No platform models."""
             return ()
 
     async def accept(*args, **kwargs):
+        """Accept any key without a live check."""
         return None
 
     monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
@@ -4197,3 +4202,20 @@ def test_the_api_refreshes_provider_model_lists_on_the_shared_window() -> None:
     from ge_core.ports.model_gateway import MODEL_LIST_REFRESH_SECONDS
 
     assert ApiSettings().catalog_refresh_seconds == MODEL_LIST_REFRESH_SECONDS
+
+
+def test_own_key_choices_keep_openrouters_bare_ids() -> None:
+    """Review of the own-key branch (P2): an OpenRouter own-key route offered
+    `openrouter/<id>`, which `ModelTarget` refuses; it offers the bare id now."""
+    from ge_api.schemas import AgentModelCatalogRead, ModelCatalogState
+    from ge_api.services.agents import _own_key_choices
+
+    catalog = AgentModelCatalogRead(
+        state=ModelCatalogState.GATEWAY_PROVEN,
+        choices=["openrouter/anthropic/claude-haiku-5.5", "anthropic/claude-haiku-5-5"],
+    )
+
+    assert _own_key_choices(catalog).choices == [
+        "anthropic/claude-haiku-5.5",
+        "anthropic/claude-haiku-5-5",
+    ]

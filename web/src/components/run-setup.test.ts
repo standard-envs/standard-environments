@@ -463,6 +463,24 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
     expect(resolveRunTargets(roster, ambiguous)).toEqual([]);
   });
 
+  it("lets a native pick its own key lists through, though an own-key route has it", () => {
+    // OpenRouter lists `openai/gpt-4.1` as OpenAI's own-key route does.
+    const shared = "openai/gpt-4.1";
+    const both = roster.map((row) => ({
+      ...row,
+      modelCatalog: { state: "credential_derived" as const, choices: [shared], freshness: "fresh" as const },
+      modelRoutes: (row.modelRoutes ?? []).map((route) => ({
+        ...route,
+        provider: "openai" as const,
+        catalog: { ...route.catalog, choices: [shared] },
+      })),
+    }));
+
+    expect(
+      runTargetRefusal(both, [{ harness: "aider", providerModelId: shared }]),
+    ).not.toBe("Select a credential for this OpenAI model.");
+  });
+
   it("names the provider whose key the model needs", () => {
     const anthropicModel = "anthropic/claude-haiku-5-5";
     const anthropic = roster.map((row) => ({
