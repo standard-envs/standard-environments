@@ -40,6 +40,7 @@
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-toggle]")) {
     button.hidden = false;
     apply(button, stored());
+    /** A click applies the mode the button names; anything but Light falls back to Dark. */
     button.addEventListener("click", () => apply(button, button.dataset.next === "light" ? "light" : "dark"));
   }
 </script>
