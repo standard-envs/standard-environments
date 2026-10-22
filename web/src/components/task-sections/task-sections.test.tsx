@@ -213,10 +213,16 @@ describe("TaskEnvironment", () => {
     show(<TaskEnvironment task={task()} />);
 
     expect(screen.getByText("ge-composed:abc123")).toBeInTheDocument();
-    expect(screen.getByText("1 connected")).toBeInTheDocument();
+    expect(screen.getByText("sheets")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /MCP servers/ }));
     expect(await screen.findByText("clock")).toBeInTheDocument();
     expect(screen.getByText("/usr/local/bin/ge-mcp clock")).toBeInTheDocument();
+  });
+
+  it("names each connected application, not just how many there are", () => {
+    show(<TaskEnvironment task={{ ...task(), apps: [{ id: "sheets", name: "sheets" }, { id: "gmail", name: "gmail" }] }} />);
+
+    expect(screen.getByText("sheets, gmail")).toBeInTheDocument();
   });
 
   it("reads the bundle URL only when the download is pressed", async () => {

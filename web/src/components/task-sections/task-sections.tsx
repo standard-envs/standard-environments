@@ -87,7 +87,7 @@ export function TaskEnvironment({ task }: { task: Task }) {
               <Fact label="Network" value={environment.networkMode ?? "—"} />
               <Fact label="Compute" value={`${environment.cpus ?? "—"} CPU · ${environment.memoryMb ?? "—"} MB`} />
               <Fact label="Storage" value={environment.storageMb ? `${environment.storageMb} MB` : "—"} />
-              <Fact label="Applications" value={task.apps.length ? `${task.apps.length} connected` : "None"} />
+              <Fact label="Applications" value={task.apps.length ? task.apps.map((app) => app.name).join(", ") : "None"} />
             </dl></Card.Content>
           </Card>
 
@@ -202,7 +202,7 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
 function ExplorerLoading() { return <div className={styles.loadingRows}>{[0, 1, 2, 3, 4].map((row) => <span key={row} style={{ width: `${88 - row * 7}%` }} />)}</div>; }
 
 /** The skeleton a lazy section shows until it is scrolled near. */
-export function TaskSectionPending() {
+function TaskSectionPending() {
   return <div className={styles.root}><div className={styles.workspace}><ExplorerLoading /></div></div>;
 }
 

@@ -88,6 +88,7 @@ export function PaneResizer({ rowRef, share, onShare, label, floors = DEFAULT_FL
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={share === null ? undefined : Math.round(share)}
+      aria-valuetext={share === null ? "default split" : undefined}
       title="Drag to resize the panes. Arrow keys resize; double-click or Enter resets."
       className="relative z-10 hidden touch-none cursor-col-resize bg-border hover:bg-accent focus-visible:bg-accent focus-visible:outline-none lg:block"
       onPointerDown={(event) => {

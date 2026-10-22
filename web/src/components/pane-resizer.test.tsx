@@ -100,3 +100,9 @@ it("publishes the column floors for the grid to read, saved share or not", () =>
   expect(row.style.getPropertyValue("--pane-floor-left")).toBe("360px");
   expect(row.style.getPropertyValue("--pane-floor-right")).toBe("400px");
 });
+
+it("tells assistive technology the split is the default before any is saved", () => {
+  render(<Row />);
+
+  expect(screen.getByRole("separator", { name: "Resize panes" })).toHaveAttribute("aria-valuetext", "default split");
+});
