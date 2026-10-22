@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalyzeControl } from "@/components/analyze-control";
@@ -22,9 +23,11 @@ import { SourceBrowser } from "@/components/source-browser";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
+import { fetchJob } from "@/data/client";
 import { fetchTaskBundleUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
-import { useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
+import { queryKeys, useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
+import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunCostsLabel } from "@/lib/retained-metrics";
 import { saveBlob } from "@/lib/download";
@@ -150,6 +153,14 @@ function SectionHeader({ label, detail }: { label: string; detail?: ReactNode })
   );
 }
 
+/** The open file's mode and content digest, as the bundle manifest records them. */
+function FileFacts({ mode, digest }: { mode: string | null; digest: string | null }) {
+  return <>
+    <span className="font-mono text-faint">{mode ?? "—"}</span>
+    {digest ? <span className="font-mono text-faint" title={digest}>{digest.slice(0, 13)}…</span> : null}
+  </>;
+}
+
 /** The bundle's files in the harness source browser, previewing one text file on demand. */
 export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUserId: string; initialFile?: string }) {
   const manifest = useTaskManifest(task.id, devUserId);
@@ -165,6 +176,7 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
   // Like the harness page, open on the instruction when no file was named.
   const path = picked ?? (tree.paths.includes("instruction.md") ? "instruction.md" : tree.paths[0]);
   const preview = useTaskFile(task.id, path ?? null, devUserId);
+  const entry = manifest.data?.find((item) => item.path === path);
   const content = preview.data?.content;
   /** Copy the previewed file's text. */
   async function copy(value: string) {
@@ -184,6 +196,7 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
           <SourceBrowser
             tree={tree}
             path={path}
+            details={entry ? <FileFacts mode={entry.mode} digest={entry.digest} /> : undefined}
             onSelect={(next) => { setPicked(next); setCopied(false); }}
             content={preview.data?.content}
             loading={Boolean(path) && preview.isPending}
@@ -379,13 +392,20 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
   const router = useRouter();
   const { identity, capabilities } = useIdentity();
   const [picked, setPicked] = useState<string>();
+  const mayLaunch = run.submittedBy === identity.userId || capabilities.isAdmin;
+  // A finished trial can belong to a job still running others; like the trial page, launch only once the job ends.
+  const job = useQuery({
+    queryKey: queryKeys.job(run.jobId ?? "", devUserId),
+    queryFn: () => fetchJob(run.jobId as string),
+    enabled: Boolean(run.jobId) && mayLaunch,
+    refetchInterval: (query) => query.state.data && !TERMINAL_JOB_STATUSES.has(query.state.data.status) ? 5000 : false,
+  });
   return (
     <div className={styles.runActions}>
       {run.jobId ? (
         <AnalyzeControl
           target={{ kind: "jobs", jobIds: [run.jobId] }}
-          // A running job may already list a trial; analyze only what has finished.
-          launchable={run.finishedAt !== null && (run.submittedBy === identity.userId || capabilities.isAdmin)}
+          launchable={mayLaunch && TERMINAL_JOB_STATUSES.has(job.data?.status ?? "")}
           picked={picked}
           onPick={setPicked}
           onView={(analysisId) => router.push(`/benchmarks/analyses/${analysisId}`)}

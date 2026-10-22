@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GateCheck, Task } from "@/contracts";
 import type { ManifestEntry, TaskRuns } from "@/data/dataset-client";
 import * as analysesApi from "@/data/analyses-client";
+import * as api from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
 import * as download from "@/lib/download";
 import * as trialStream from "@/data/trial-stream";
@@ -175,6 +176,11 @@ function analysis(analysisId: string, createdAt: string): analysesApi.Analysis {
   };
 }
 
+/** The run's job as `GET /jobs/{id}` maps it, in *status*. */
+function job(status: api.PlatformJob["status"]): api.PlatformJob {
+  return { id: JOB_ID, submittedBy: USER, submittedAt: "2026-08-22T11:59:00Z", kind: "harbor_run", status, environment: "gcpbatch", cancelRequestedAt: null, estimatedUsd: 0.2, trialIds: [], liveTrialIds: [] };
+}
+
 /** Lets GE analyze launch, as the analyses launch options allow it by default. */
 function stubLaunchOptions() {
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "run-analysis", version: "0.3.0", targets: ["round", "run_group", "jobs"], refusal: null });
@@ -188,6 +194,7 @@ function show(element: ReactElement) {
 
 beforeEach(() => {
   Object.defineProperty(Element.prototype, "getAnimations", { configurable: true, value: () => [] });
+  vi.spyOn(api, "fetchJob").mockResolvedValue(job("succeeded"));
 });
 
 afterEach(() => {
@@ -262,6 +269,16 @@ describe("TaskFiles", () => {
     await userEvent.click(screen.getByRole("button", { name: /task\.toml/ }));
     await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent('docker_image = "ge-composed:abc123"'));
     expect(file).toHaveBeenCalledWith(TASK_ID, "task.toml", expect.anything());
+  });
+
+  it("shows the open file's mode and content digest from the manifest", async () => {
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue([{ ...MANIFEST[0], mode: "0755" }, MANIFEST[1]]);
+    vi.spyOn(datasetApi, "fetchTaskFile").mockResolvedValue({ path: "instruction.md", content: "Reconcile every ledger entry.", digest: DIGEST, sizeBytes: 21, mode: "0755" });
+    show(<TaskFiles task={task()} devUserId={USER} />);
+
+    const preview = await screen.findByLabelText("Preview instruction.md");
+    expect(await within(preview).findByText("0755")).toBeInTheDocument();
+    expect(within(preview).getByText(`${DIGEST.slice(0, 13)}…`)).toHaveAttribute("title", DIGEST);
   });
 
   it("opens with a named file previewed", async () => {
@@ -446,9 +463,9 @@ describe("TaskRunsSection", () => {
     expect(fetched).toHaveBeenCalledWith({ kind: "jobs", jobIds: [JOB_ID] }, expect.anything());
   });
 
-  it("offers no GE analyze launch until the run has finished", async () => {
-    const running = { ...analyzable(USER).items[0], finishedAt: null };
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [running] });
+  it("offers no GE analyze launch while the run's job is still running, even once this trial has finished", async () => {
+    vi.spyOn(api, "fetchJob").mockResolvedValue(job("running"));
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
     vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis("a1", "2026-10-21T10:00:00Z")]);
     stubLaunchOptions();
     show(<TaskRunsSection task={task()} devUserId={USER} />);

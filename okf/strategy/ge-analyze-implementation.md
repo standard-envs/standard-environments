@@ -236,7 +236,7 @@ removed from Analyze.
 
 Task page runs (2026-10-22): each row of the task page's Runs section offers GE
 analyze on that run's job (`{kind: "jobs", jobIds: [job_id]}`) through the shared
-`AnalyzeControl`. Launch is offered on a finished run (a running job can already list a trial) to the run's submitter or an admin, the same rule
+`AnalyzeControl`. Launch is offered once the run's job has ended (read from `GET /jobs/{id}`, as the trial page does, since a finished trial can belong to a job still running others) to the run's submitter or an admin, the same rule
 as above; anyone who can read the run sees its earlier reports, picks one when there
 are several, and View analysis opens `/benchmarks/analyses/{id}`.
 

@@ -138,3 +138,17 @@
   status: pass
   method: "Read the changed sentences against workbench.tsx (definitionCapabilities passed to the author and criteria slots, the domain/category chips and the tag list) and authoring-client.ts's category/tags mapping; workbench-sections.test.tsx and authoring-client.test.ts cover them. The rest of the note was not re-read."
   details: "Review round 9: taxonomy restored to the task page; its definition is read-only."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T23:47:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx (RunActions' job-status query and launchable gate; FileFacts passed to SourceBrowser's details) and source-browser.tsx; task-sections.test.tsx covers both. The rest of each note was not re-read."
+  details: "Review round 10: GE analyze waits for the job to end; Files shows the open file's mode and digest."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T23:47:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx (RunActions' job-status query and launchable gate; FileFacts passed to SourceBrowser's details) and source-browser.tsx; task-sections.test.tsx covers both. The rest of each note was not re-read."
+  details: "Review round 10: GE analyze waits for the job to end; Files shows the open file's mode and digest."
