@@ -6,16 +6,20 @@ The server's own file watcher has gone deaf after fast-forwards and served old c
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 POLL_SECONDS = 2.0
+#: The flag that makes this script the guard of a server's process group (see `guard`).
+GUARD = "--guard"
 STOP_GRACE_SECONDS = 10.0
 #: Signals that arrived while a server was being stopped; None when none is.
 _held: list[int] | None = None
@@ -95,7 +99,13 @@ def serve(
         seen = head(cwd)
         if before:
             prepare(before, cwd)
-        server = subprocess.Popen(command, cwd=cwd, start_new_session=True)
+        # We hold the write end of the guard's stdin; it closes when we die.
+        server = subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), GUARD, *command],
+            cwd=cwd,
+            stdin=subprocess.PIPE,
+            start_new_session=True,
+        )
         try:
             while server.poll() is None:
                 sleep(POLL_SECONDS)
@@ -111,6 +121,48 @@ def serve(
             stop(server)
 
 
+def _end_group(child: subprocess.Popen[bytes]) -> None:
+    """SIGTERM this process group, then SIGKILL what is left, this guard included."""
+    os.killpg(0, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        child.wait(STOP_GRACE_SECONDS)
+    os.killpg(0, signal.SIGKILL)
+
+
+def _end_group_at_eof(child: subprocess.Popen[bytes]) -> None:
+    """End the group once the wrapper's pipe on our stdin closes, as when it dies."""
+    # Raw reads: a thread parked in sys.stdin's buffered reader aborts interpreter exit.
+    while os.read(0, 4096):
+        pass
+    _end_group(child)
+
+
+def _end_group_after_exit(child: subprocess.Popen[bytes]) -> None:
+    """Once the server's leader exits, end what it left holding our relay pipe."""
+    child.wait()
+    os.killpg(0, signal.SIGTERM)
+    time.sleep(STOP_GRACE_SECONDS)
+    os.killpg(0, signal.SIGKILL)
+
+
+def guard(command: Sequence[str]) -> int:
+    """Run *command* in this process group, relaying its output, and end the group once
+    the wrapper (our stdin) or the log reader (our stdout) has gone."""
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # Ignored only after the spawn: an ignored SIGTERM passes to the server via exec.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    for watch in (_end_group_at_eof, _end_group_after_exit):
+        threading.Thread(target=watch, args=(child,), daemon=True).start()
+    assert child.stdout is not None
+    while chunk := os.read(child.stdout.fileno(), 65536):
+        try:
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+        except BrokenPipeError:
+            _end_group(child)
+    return child.wait()
+
+
 def _leave(signum: int, _frame: object) -> None:
     """Turn a signal into an exit, so the server is stopped first; one that arrives
     during a stop waits for it, since cutting the stop short orphans the server."""
@@ -122,6 +174,8 @@ def _leave(signum: int, _frame: object) -> None:
 
 def main(argv: Sequence[str]) -> int:
     """Serve the command given on the command line from the current folder."""
+    if argv[:1] == [GUARD]:
+        return guard(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", help="a command to run ahead of every start")
     parser.add_argument("command", nargs=argparse.REMAINDER)

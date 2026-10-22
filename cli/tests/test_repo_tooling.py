@@ -2885,6 +2885,109 @@ def test_a_signalled_web_dev_wrapper_stops_its_server(
     assert not any(_alive(pid) for pid in pids)
 
 
+def _chatty_server(tmp_path: Path) -> tuple[list[str], Path]:
+    """A stand-in for next-server's logging: it writes a line every 50 ms and, like
+    Node, keeps running when a write fails on a closed pipe."""
+    tmp_path.mkdir(exist_ok=True)
+    log = tmp_path / "starts.log"
+    script = tmp_path / "chatty.py"
+    script.write_text(
+        "import os, signal, sys, time\n"
+        "signal.signal(signal.SIGPIPE, signal.SIG_IGN)\n"
+        f"open({str(log)!r}, 'a').write(f'{{os.getpid()}}\\n')\n"
+        "while True:\n"
+        "    try:\n"
+        "        os.write(1, b'GET /benchmarks 200\\n')\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "    time.sleep(0.05)\n"
+    )
+    return [sys.executable, str(script)], log
+
+
+def _gone(pids: list[int], seconds: float = 10.0) -> bool:
+    """Whether every pid has exited within *seconds*."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not any(_alive(pid) for pid in pids):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_killed_web_dev_wrapper_takes_its_server_with_it(tmp_path: Path) -> None:
+    """2026-10-21: a session's shell was killed with the wrapper in it, and the orphaned
+    next-server spun at 100% CPU on its dead log pipe until stopped by hand."""
+    command, log = _chatty_server(tmp_path)
+    script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
+    wrapper = subprocess.Popen(
+        [sys.executable, str(script), *command], cwd=tmp_path, stdout=subprocess.DEVNULL
+    )
+    (pids,) = _started(log, 1)
+
+    wrapper.kill()
+    wrapper.wait(timeout=15)
+
+    try:
+        assert _gone(pids)
+    finally:
+        for pid in pids:
+            if _alive(pid):
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_a_closed_log_pipe_stops_the_web_dev_server(tmp_path: Path) -> None:
+    """When the `tee` reading the server's log exits, the server stops instead of
+    retrying every write on a pipe nobody reads."""
+    command, log = _chatty_server(tmp_path)
+    script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
+    wrapper = subprocess.Popen(
+        [sys.executable, str(script), *command], cwd=tmp_path, stdout=subprocess.PIPE
+    )
+    (pids,) = _started(log, 1)
+    assert wrapper.stdout is not None
+
+    wrapper.stdout.close()
+
+    try:
+        assert _gone(pids)
+        wrapper.wait(timeout=15)
+    finally:
+        for pid in [*pids, wrapper.pid]:
+            if _alive(pid):
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_a_server_whose_leader_exits_is_ended_with_its_group(tmp_path: Path) -> None:
+    """Review of the guard: when pnpm exits while next-server still holds the log pipe,
+    the wrapper still sees the exit, as it did before the guard."""
+    tmp_path.mkdir(exist_ok=True)
+    log = tmp_path / "orphan.pid"
+    script = tmp_path / "leader.py"
+    script.write_text(
+        "import subprocess, sys\n"
+        "child = subprocess.Popen(['sleep', '60'])\n"
+        f"open({str(log)!r}, 'w').write(str(child.pid))\n"
+        "sys.exit(3)\n"
+    )
+    web_dev = _load_web_dev()
+
+    code = web_dev.serve(
+        [sys.executable, str(script)],
+        tmp_path,
+        head=lambda _cwd: "aaa",
+        sleep=lambda _s: time.sleep(0.05),
+    )
+
+    orphan = int(log.read_text())
+    try:
+        assert code == 3
+        assert _gone([orphan])
+    finally:
+        if _alive(orphan):
+            os.kill(orphan, signal.SIGKILL)
+
+
 def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> None:
     """`mise run web` is the one documented way to start the web dev server."""
     mise = tomllib.loads((Path(__file__).parents[2] / "mise.toml").read_text())

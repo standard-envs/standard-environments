@@ -1,0 +1,7 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/web-dev-orphan"
+  at: "2026-10-21T19:26:47Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against scripts/web_dev.py (serve starts the guard with start_new_session and a stdin pipe; guard relays output and calls _end_group on stdin EOF or BrokenPipeError); re-enacted the incident on :3090 by SIGKILLing the launcher's group, which left no worktree process and freed the port. Other sections were not re-read."
+  details: "Section 1's paragraph on the orphaned server now describes the --guard process that ends the server's group when web_dev.py or its log tee dies, and keeps the earlier hang as history."
