@@ -212,7 +212,6 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.comparison_reads import run_comparison_preparation
     from ge_api.services.display_preparation import run_display_preparation
-    from ge_api.services.score_projection import run_score_projection
     from ge_api.services.trace_metrics import refresh_stale_metrics
 
     stop = asyncio.Event()
@@ -272,19 +271,6 @@ async def serve(settings: WorkerSettings) -> None:
                 else None
             )
 
-            # The projector queues families first, then drains once the start-up
-            # refresh has queued its own, so each family re-projects once.
-            score_projection = (
-                asyncio.create_task(
-                    run_score_projection(
-                        sessionmaker,
-                        stop,
-                        after=asyncio.shield(trace_refresh) if trace_refresh else None,
-                    )
-                )
-                if "control" in queues
-                else None
-            )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
             consumers = {
@@ -292,7 +278,6 @@ async def serve(settings: WorkerSettings) -> None:
                 for name, task in (
                     ("comparison", comparison_preparation),
                     ("display", preparation),
-                    ("score", score_projection),
                 )
                 if task is not None
             }

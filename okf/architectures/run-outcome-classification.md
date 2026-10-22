@@ -1622,8 +1622,10 @@ details and validity; collecting agent usage does not make the grader complete.
 
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
 `job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
-families through its trials), and every grade a row in `trial_grades`, rebuilt per task family by the
-score projector (`okf/runbooks/worker-loop.md`, Stored score projection). Readers:
+families through its trials), and every grade a row in `trial_grades`. Since 2026-10-22 these
+rows are rebuilt inside the transaction that changes their sources, for the changed jobs' lineages
+only, so a commit and its scores land together (`okf/runbooks/worker-loop.md`, Stored score
+projection). Readers:
 `POST /runs/by-tasks` sums per-configuration totals and grade counts from these rows
 (`run-submission.md`, Read-only bulk task results). Since 2026-10-21 every leaderboard
 and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
@@ -1663,7 +1665,9 @@ The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-1
 1137), and leaderboards, comparison groups and rounds since 2026-10-21; catalog counters
 move in a later layer, after `ge-ingest score-projection-check` reports no differences.
 Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
-families, and the page says so, as the runs table does. Every reader (`score_state.py`'s
+families, and the page says so, as the runs table does. A family is updating while a migration's
+queue rows wait for `scripts/migrate.py`, and stale while a failed projection's rows wait for the
+family's next change; its writes still commit either way. Every reader (`score_state.py`'s
 `family_states`) reads that status before its first stored outcome, so a projection
 committing mid-read leaves the page saying "updating" rather than calling replaced scores
 current (PR 1140; a statement-order test per reader). A page showing "updating" also

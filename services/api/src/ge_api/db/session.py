@@ -110,6 +110,14 @@ def _forget_job_failures(session: Session, previous: SessionTransaction) -> None
         session.info.pop(_FAILED_KEY, None)
 
 
+@event.listens_for(Session, "before_commit")
+def _project_scores(session: Session) -> None:
+    """Project the scores this transaction changed, so they commit with the change."""
+    from ge_api.services.score_projection import project_on_commit
+
+    project_on_commit(session)
+
+
 @event.listens_for(Session, "after_commit")
 def _log_job_failures(session: Session) -> None:
     """The production job-failure alert counts these lines (infra/control-plane/dev)."""

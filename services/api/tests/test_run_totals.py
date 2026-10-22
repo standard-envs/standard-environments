@@ -13,7 +13,7 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_score_projection import _regrade
 
-from ge_api.db.tables import ScoreRefreshQueue, ScoreRefreshState
+from ge_api.db.tables import ScoreRefreshQueue
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, statement_log, status_read_first
@@ -152,10 +152,9 @@ async def test_queued_and_failed_families_are_flagged(client, session, users):
     assert (await _page(client, task, OWNER, 20))["scores_updating"] is True
 
     session.add(
-        ScoreRefreshState(
+        ScoreRefreshQueue(
             task_org=task.org,
             task_name=task.name,
-            attempts=5,
             failed_at=datetime.now(UTC),
             last_error="boom",
         )

@@ -513,49 +513,6 @@ def test_a_long_digit_run_classifies_in_linear_time():
     assert time.perf_counter() - started < 0.5
 
 
-def test_the_projection_version_covers_the_trace_projection_rules():
-    """`current_projection` and `revision_of` decide which traces count, and the
-    gateway payload key decides gateway usage, so both move the re-queue version."""
-    import hashlib
-
-    from ge_api.services import score_projection
-    from ge_api.services.results import GATEWAY_USAGE_KEY
-
-    sources = score_projection.projection_sources()
-    assert {"score_projection.py", "metric_registry.py", "trace_metrics.py"} <= {
-        path.name for path in sources
-    }
-    assert {"trace_tool_metrics.py", "results.py"} <= {path.name for path in sources}
-    expected = hashlib.sha256(
-        b"".join(path.read_bytes() for path in sources) + GATEWAY_USAGE_KEY.encode()
-    ).hexdigest()[:16]
-    assert expected == score_projection.projection_version()
-
-
-def test_the_projection_version_covers_every_module_the_projector_reads():
-    """Stored usage and eligibility come from helpers the projector imports, some
-    only through another helper, so each of them moves the re-queue version."""
-    from ge_api.services import score_projection
-
-    names = {path.name for path in score_projection.projection_sources()}
-    assert {
-        "dataset_leaderboard.py",
-        "leaderboard_usage.py",
-        "agent_receipts.py",
-        "trial_policy.py",
-    } <= names
-
-
-def test_the_projection_version_covers_ge_core_modules_the_projector_reads():
-    """`RETAINED_METRICS_KEY` and `MAX_METRIC_COUNT` live in ge_core, so a change there
-    moves the re-queue version like a service change does."""
-    from ge_api.services import score_projection
-    from ge_core.harbor import trajectory_metrics
-
-    sources = set(score_projection.projection_sources())
-    assert __import__("pathlib").Path(trajectory_metrics.__file__) in sources
-
-
 @pytest.mark.parametrize(
     "command", ['cat "$(touch marker.txt)"', "cat `rm -f x`", "cat <(rm a)"]
 )

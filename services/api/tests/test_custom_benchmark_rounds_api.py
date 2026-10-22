@@ -37,7 +37,6 @@ from ge_api.db.tables import (
     RunGroupTask,
     RunGroupTaskRevision,
     ScoreRefreshQueue,
-    ScoreRefreshState,
     Task,
     TaskDraft,
     Trial,
@@ -956,10 +955,9 @@ async def test_rounds_say_when_scores_are_updating_or_stale(
     assert (page["scores_updating"], page["scores_stale"]) == (True, False)
 
     session.add(
-        ScoreRefreshState(
+        ScoreRefreshQueue(
             task_org=tasks[1].org,
             task_name=tasks[1].name,
-            attempts=5,
             failed_at=datetime.now(UTC),
             last_error="RuntimeError: bad source row",
         )
