@@ -16,7 +16,7 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
-import { SourceBrowser } from "./source-browser";
+import { SourceBrowser } from "@/components/source-browser";
 import { SourceIntegration } from "./source-integration";
 
 /** Describe each source view without implying that an adapter is the original. */

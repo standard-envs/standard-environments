@@ -75,7 +75,7 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
 });
 
 /** Keep source selection, preview and raw download together without expanding the full repository. */
-export function SourceBrowser({ tree, path, onSelect, content, loading, error, rawUrl, copied, onCopy }: {
+export function SourceBrowser({ tree, path, onSelect, content, loading, error, rawUrl, onDownload, copied, onCopy }: {
   tree: SourceTree;
   path?: string;
   onSelect: (path: string) => void;
@@ -83,6 +83,8 @@ export function SourceBrowser({ tree, path, onSelect, content, loading, error, r
   loading: boolean;
   error: Error | null;
   rawUrl?: string;
+  /** Saves the whole file when there is no raw URL, from text the page already read. */
+  onDownload?: () => void;
   copied: boolean;
   onCopy: (value: string) => Promise<void>;
 }) {
@@ -93,7 +95,7 @@ export function SourceBrowser({ tree, path, onSelect, content, loading, error, r
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs">
           <span className="mr-auto break-all font-mono">{path}</span>
           {content !== undefined && <button onClick={/** Copy the full source text. */ () => void onCopy(content)}>{copied ? "Copied" : "Copy"}</button>}
-          {rawUrl && <a href={rawUrl}>Raw / download</a>}
+          {rawUrl ? <a href={rawUrl}>Raw / download</a> : onDownload ? <button type="button" onClick={onDownload}>Raw / download</button> : null}
         </div>
         {loading ? <p className="p-5 text-muted">Loading file…</p>
           : error ? <p role="alert" className="p-5 text-warn">{error.message}</p>

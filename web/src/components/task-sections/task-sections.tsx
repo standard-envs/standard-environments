@@ -17,8 +17,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
-import { SourceBrowser } from "@/app/(app)/harnesses/source-browser";
 import { AnalyzeControl } from "@/components/analyze-control";
+import { SourceBrowser } from "@/components/source-browser";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
@@ -27,8 +27,9 @@ import { useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunCostsLabel } from "@/lib/retained-metrics";
+import { saveBlob } from "@/lib/download";
 import { readTaskToml } from "@/lib/task-toml";
-import { taskPageHref } from "@/lib/task-links";
+import { taskPageHref, type TaskSection } from "@/lib/task-links";
 import { formatBytes, formatDuration } from "@/lib/utils";
 
 import styles from "./task-sections.module.css";
@@ -50,7 +51,7 @@ function useSeenOnce(root: RefObject<HTMLElement | null>, target: RefObject<HTML
 
 /** One labelled section of the task page; a lazy one mounts its body only once scrolled near. */
 export function TaskPageSection({ id, label, root, lazy = false, focused = false, children }: {
-  id: string;
+  id: TaskSection;
   label: string;
   /** The scrolling pane the section sits in. */
   root: RefObject<HTMLElement | null>;
@@ -110,6 +111,7 @@ export function TaskEnvironment({ task }: { task: Task }) {
 /** A download that asks for a fresh presigned bundle URL only when pressed. */
 function BundleDownload({ taskId, label, children }: { taskId: string; label: string; children: React.ReactNode }) {
   const [state, setState] = useState<"idle" | "loading" | "absent" | "failed">("idle");
+  /** Read a fresh presigned URL and open it, or say why there is none. */
   const download = async () => {
     setState("loading");
     try {
@@ -158,9 +160,7 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
   // Like the harness page, open on the instruction when no file was named.
   const path = picked ?? (tree.paths.includes("instruction.md") ? "instruction.md" : tree.paths[0]);
   const preview = useTaskFile(task.id, path ?? null, devUserId);
-  // The viewer previews 10,000 characters; this link opens the whole file already read.
-  const rawUrl = useMemo(() => preview.data ? URL.createObjectURL(new Blob([preview.data.content], { type: "text/plain;charset=utf-8" })) : undefined, [preview.data]);
-  useEffect(() => () => { if (rawUrl) URL.revokeObjectURL(rawUrl); }, [rawUrl]);
+  const content = preview.data?.content;
   /** Copy the previewed file's text. */
   async function copy(value: string) {
     setCopied(false);
@@ -183,7 +183,7 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
             content={preview.data?.content}
             loading={Boolean(path) && preview.isPending}
             error={preview.error}
-            rawUrl={rawUrl}
+            onDownload={content !== undefined && path ? () => saveBlob(path.slice(path.lastIndexOf("/") + 1), new Blob([content], { type: "text/plain;charset=utf-8" })) : undefined}
             copied={copied}
             onCopy={copy}
           />

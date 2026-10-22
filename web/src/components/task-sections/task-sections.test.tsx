@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement } from "react";
+import { StrictMode, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GateCheck, Task } from "@/contracts";
 import type { ManifestEntry, TaskRuns } from "@/data/dataset-client";
 import * as analysesApi from "@/data/analyses-client";
 import * as datasetApi from "@/data/dataset-client";
+import * as download from "@/lib/download";
 import * as trialStream from "@/data/trial-stream";
 
 import {
@@ -262,15 +263,27 @@ describe("TaskFiles", () => {
     await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent("[task]"));
   });
 
-  it("links the whole file when the preview stops at the viewer's limit", async () => {
+  it("saves the whole file when the preview stops at the viewer's limit", async () => {
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
     vi.spyOn(datasetApi, "fetchTaskFile").mockResolvedValue({ path: "instruction.md", content: "x".repeat(10_001), digest: DIGEST, sizeBytes: 10_001, mode: "0644" });
-    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:whole-file");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const saved = vi.spyOn(download, "saveBlob").mockImplementation(() => {});
     show(<TaskFiles task={task()} devUserId={USER} />);
 
-    expect(await screen.findByRole("link", { name: "Raw / download" })).toHaveAttribute("href", "blob:whole-file");
-    expect(await (created.mock.calls[0][0] as Blob).text()).toHaveLength(10_001);
+    await userEvent.click(await screen.findByRole("button", { name: "Raw / download" }));
+    expect(saved).toHaveBeenCalledWith("instruction.md", expect.any(Blob));
+    expect(await (saved.mock.calls[0][1] as Blob).text()).toHaveLength(10_001);
+  });
+
+  it("makes no object URL until Raw / download is pressed, under React's dev double render too", async () => {
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskFile").mockImplementation(async (_task, path) => ({ path, content: `# ${path}`, digest: DIGEST, sizeBytes: 8, mode: "0644" }));
+    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:unused");
+    show(<StrictMode><TaskFiles task={task()} devUserId={USER} /></StrictMode>);
+
+    await screen.findByRole("button", { name: "Raw / download" });
+    await userEvent.click(screen.getByRole("button", { name: /task\.toml/ }));
+    await waitFor(() => expect(screen.getByLabelText("Preview task.toml")).toHaveTextContent("# task.toml"));
+    expect(created).not.toHaveBeenCalled();
   });
 
   it("names the tree gap rather than showing an empty file list", async () => {
