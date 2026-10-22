@@ -13,7 +13,7 @@ function subscribeStorage(onChange: () => void) {
 }
 
 /** The left pane's saved share of a two-pane row, in percent; null keeps the page's default split. */
-export function usePaneShare(storageKey: string) {
+export function usePaneShare(storageKey: string, floors = DEFAULT_FLOORS) {
   const saved = useSyncExternalStore(subscribeStorage, () => {
     try {
       const stored = localStorage.getItem(storageKey);
@@ -37,8 +37,9 @@ export function usePaneShare(storageKey: string) {
     }
   }
 
-  /** The row's style: the `--pane-left` width its grid columns read, or none for the default. */
-  const style = share === null ? undefined : ({ "--pane-left": `${share}%` } as CSSProperties);
+  /** The row's style: the `--pane-left` width its grid columns read, or none for the default.
+      CSS caps it at whatever leaves the right pane its floor and the 1px divider, at any row width. */
+  const style = share === null ? undefined : ({ "--pane-left": `min(${share}%, calc(100% - ${floors.right + 1}px))` } as CSSProperties);
   return { share, setShare, style };
 }
 

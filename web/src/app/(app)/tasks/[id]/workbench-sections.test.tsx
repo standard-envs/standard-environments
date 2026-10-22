@@ -194,7 +194,7 @@ it("lets the reader resize the definition and run panes, keeping the split per b
 
   fireEvent.keyDown(separator, { key: "ArrowRight" });
 
-  expect(row.style.getPropertyValue("--pane-left")).toBe("52%");
+  expect(row.style.getPropertyValue("--pane-left")).toBe("min(52%, calc(100% - 401px))");
   expect(localStorage.getItem("ge.task-pane-share")).toBe("52");
   expect(row.className).toContain("var(--pane-left,1fr)");
 });

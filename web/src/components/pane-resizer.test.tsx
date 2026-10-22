@@ -47,7 +47,7 @@ it("drags the split to where the pointer is and saves it", () => {
   fireEvent.pointerMove(separator, { pointerId: 1, clientX: 700 });
   fireEvent.pointerUp(separator, { pointerId: 1, clientX: 700 });
 
-  expect(screen.getByTestId("row").style.getPropertyValue("--pane-left")).toBe("60%");
+  expect(screen.getByTestId("row").style.getPropertyValue("--pane-left")).toBe("min(60%, calc(100% - 401px))");
   expect(localStorage.getItem(KEY)).toBe("60");
   expect(separator).toHaveAttribute("aria-valuenow", "60");
 });
@@ -82,5 +82,13 @@ it("moves by arrow keys from the laid-out split, and resets on Enter and double-
 it("opens at the saved split", () => {
   localStorage.setItem(KEY, "55");
   render(<Row />);
-  expect(screen.getByTestId("row").style.getPropertyValue("--pane-left")).toBe("55%");
+  expect(screen.getByTestId("row").style.getPropertyValue("--pane-left")).toBe("min(55%, calc(100% - 401px))");
+});
+
+it("caps a saved share so the right pane keeps its floor however narrow the row gets", () => {
+  localStorage.setItem(KEY, "65");
+  render(<Row />);
+
+  // 65% of an 800px row would leave the right pane under its 400px floor; the cap holds it at the floor.
+  expect(screen.getByTestId("row").style.getPropertyValue("--pane-left")).toBe("min(65%, calc(100% - 401px))");
 });

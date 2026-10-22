@@ -54,6 +54,9 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
+
+/** The trial page's column floors: its grid's `minmax` minimums for each pane. */
+const TRIAL_PANE_FLOORS = { left: 360, right: 380 };
 import type { ModuleCapabilities } from "@/modules/types";
 import type { Transcript } from "@/contracts";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
@@ -107,7 +110,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const association = useTrialAssociation(trialId, identity.userId, apiTrial);
   const associatedTaskId = apiTrial ? association.data?.taskId ?? undefined : TASK_ID;
   const paneRow = useRef<HTMLDivElement>(null);
-  const panes = usePaneShare("ge.trial-pane-share");
+  const panes = usePaneShare("ge.trial-pane-share", TRIAL_PANE_FLOORS);
 
   const intents = useMemo(
     () => ({
@@ -289,7 +292,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
           share={panes.share}
           onShare={panes.setShare}
           label="Resize the transcript and grading panes"
-          floors={{ left: 360, right: 380 }}
+          floors={TRIAL_PANE_FLOORS}
         />
         <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0">
           {apiTrial ? (
