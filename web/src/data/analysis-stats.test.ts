@@ -135,15 +135,21 @@ describe("summarize", () => {
     expect(luna.passRate.mean).toBeCloseTo((1 + 0.5) / 2, 9);
   });
 
+  it("counts only the tasks the comparison used", () => {
+    // a is complete in both rounds on both sides; b ran only in round 0 on each side.
+    const rows = ["luna", "sol"].flatMap((m) => [execution(m, "a", 0, 1), execution(m, "a", 1, 0), execution(m, "b", 0, 1)]);
+    const [comparison] = summarize(rows).comparisons;
+    expect(comparison.sharedTasks).toBe(1);
+  });
+
   it("compares both configurations on one task set complete in every round on both sides", () => {
     // Baseline has easy in every round and hard only in round 0; candidate the reverse.
     const rows = [
       ...[0, 1, 2].map((r) => execution("luna", "easy", r, 1)), execution("luna", "hard", 0, 0),
       ...[0, 1, 2].map((r) => execution("sol", "hard", r, 0)), execution("sol", "easy", 0, 1),
     ];
-    const [comparison] = summarize(rows).comparisons;
-    // No task is complete on both sides, so there is nothing to compare rather than easy against hard.
-    expect(comparison.passRate.delta).toBeNull();
+    // No task is complete on both sides, so there is no comparison rather than easy against hard.
+    expect(summarize(rows).comparisons).toEqual([]);
   });
 
   it("counts a retried slot once, by its current attempt", () => {

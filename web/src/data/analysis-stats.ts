@@ -166,8 +166,8 @@ function byRound(executions: readonly ExecutionMetrics[], tasks?: ReadonlySet<st
 
 /** The tasks counted in every round, so a task dropped from one round cannot move that round's figure. */
 function completeTasks(executions: readonly ExecutionMetrics[], tasks?: ReadonlySet<string>): Set<string> {
-  const groups = byRound(executions, tasks);
-  return new Set([...new Set(groups.flat().map((r) => r.e.task_id))].filter((t) => groups.every((rs) => rs.some((r) => r.e.task_id === t))));
+  const groups = byRound(executions, tasks).map((rs) => new Set(rs.map((r) => r.e.task_id)));
+  return new Set([...new Set(groups.flatMap((ids) => [...ids]))].filter((t) => groups.every((ids) => ids.has(t))));
 }
 
 /** Per-round pass rates and mean rewards over the tasks counted in every round (within `tasks` when given). */
@@ -255,7 +255,7 @@ function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]
   });
 }
 
-/** Candidate − baseline for one pair, over the tasks both counted attempts on. */
+/** Candidate − baseline for one pair, over the tasks complete in every round on both sides. */
 export function compare(baseline: readonly ExecutionMetrics[], candidate: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE) {
   const ran = (rows: readonly ExecutionMetrics[]) => new Set(rounds(rows).map((r) => r.e.task_id));
   const [a, b] = [ran(baseline), ran(candidate)];
@@ -264,10 +264,10 @@ export function compare(baseline: readonly ExecutionMetrics[], candidate: readon
   const [onA, onB] = [completeTasks(baseline, shared), completeTasks(candidate, shared)];
   const common = new Set([...onA].filter((task) => onB.has(task)));
   const [x, y] = [perRound(baseline, passLine, common), perRound(candidate, passLine, common)];
-  return { sharedTasks: shared.size, passRate: welch(x.passRates, y.passRates), reward: welch(x.rewards, y.rewards) };
+  return { sharedTasks: common.size, passRate: welch(x.passRates, y.passRates), reward: welch(x.rewards, y.rewards) };
 }
 
-/** Every pair of configurations, in first-seen order, that shares at least one task. */
+/** Every pair of configurations, in first-seen order, with at least one task complete on both sides. */
 function compareAll(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): Comparison[] {
   const keys = [...configurations.keys()];
   return keys.flatMap((a, at) => keys.slice(at + 1).flatMap((b) => {
