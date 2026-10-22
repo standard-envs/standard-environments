@@ -675,6 +675,5 @@ async def experiment(
         github,
         row,
         proposal,
-        services.settings.identity.api_key_prefix,
         inputs,
     )

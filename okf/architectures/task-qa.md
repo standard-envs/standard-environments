@@ -671,10 +671,6 @@ batches, while My Tasks and ordinary collections read and release one task's inp
 at a time. Existing per-object integrity, schema and size checks remain. Complete
 picker metadata still grows with the selected tasks and instructions.
 
-Repository comparison preparation runs after authorization and cached-result lookup,
-through approved-byte checks, listing, overlay construction, difference reads and
-result creation, retaining file-worker cancellation draining; ordinary overlays keep
-their commit-before-stream behavior.
 Configure comparison runs for My Tasks and ordinary collections only: it freezes exact
 draft revisions and task IDs. Approved repository edits land in Prompts, so the card
 links to Prompts and its run launcher, and the route refuses repository proposals with

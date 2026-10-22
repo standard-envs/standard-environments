@@ -161,6 +161,14 @@ async def prompt_context(
     }
 
 
+def apply_refusal(path: str, context: dict[str, Any]) -> str:
+    """Why Apply cannot write *path*: unavailable for a reason, or not ticked."""
+    for item in context.get("unavailable_prompts", []):
+        if item["path"] == path:
+            return f"{path} cannot be edited in Task QA: {item['reason']}"
+    return f"{path} is not ticked in Prompts; tick it to apply"
+
+
 def with_prompt_paths(
     context: dict[str, Any], projected: dict[str, Any]
 ) -> dict[str, Any]:
@@ -484,9 +492,7 @@ async def approve_proposal(
     available = {item["path"]: item for item in inputs.discovery.files}
     for change in proposal.changes:
         if change["path"] not in context.get("editable_paths", []):
-            raise HTTPException(
-                409, f"{change['path']} is not ticked in Prompts; tick it to apply"
-            )
+            raise HTTPException(409, apply_refusal(change["path"], context))
         item = available.get(change["path"])
         if item != change["target"]:
             raise HTTPException(

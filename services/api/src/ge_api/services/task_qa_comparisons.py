@@ -159,7 +159,6 @@ async def prepare_experiment(
     github: GithubApp | None,
     row: TaskQaSession,
     proposal: TaskQaProposal,
-    key_prefix: str,
     inputs: PromptInputs | None,
 ) -> dict[str, Any]:
     """Freeze executable prompt arms for the existing reviewed comparison launcher."""

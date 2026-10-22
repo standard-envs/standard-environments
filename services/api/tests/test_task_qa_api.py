@@ -423,6 +423,10 @@ async def test_manual_private_benchmark_uses_task_drafts_without_github(
     route = await candidate(client, session, qa)
     approved = await client.post(route + "/approve", headers=as_user(ADMIN))
     assert approved.status_code == 200, approved.text
+    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["task_drafts"][str(task.task_id)]["expected_revision_id"]
+    assert "Return JSON" in prepared.json()["prompt_diffs"][0]["diff"]
 
 
 @pytest.mark.parametrize(
@@ -1279,3 +1283,64 @@ async def test_capacity_counts_only_visible_implicit_trials(session, qa, monkeyp
             Principal(user_id=trial.submitted_by, role=Role.CONTRIBUTOR),
         )
     assert error.value.status_code == 413
+
+
+async def test_comparison_freezes_prompt_revision_and_refuses_changed_judge(
+    client, session, qa
+):
+    """Runnable arms retain approved bytes and reject confounded comparisons."""
+    from copy import deepcopy
+
+    from fastapi import HTTPException
+
+    from ge_api.schemas import RunGroupComparisonSubmitRequest
+    from ge_api.services.task_qa_proposals import validate_experiment
+    from ge_core.ports.identity import Principal, Role
+
+    route = await candidate(client, session, qa)
+    assert (
+        await client.post(route + "/approve", headers=as_user(ADMIN))
+    ).status_code == 200
+    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
+    assert prepared.status_code == 200, prepared.text
+    spec = prepared.json()
+    task_id = qa[1]["task_ids"][0]
+    assert spec["affected_task_ids"] == [task_id]
+    assert spec["task_drafts"][task_id]["expected_revision_id"]
+    arm = {"agents": ["nop"], "sandbox": {"provider": "docker"}}
+    body = {
+        "custom_benchmark_id": str(uuid4()),
+        "idempotency_key": "qa-comparison",
+        "selection": {"mode": "subset", "task_ids": [task_id]},
+        "runs": [arm, {**arm, "task_drafts": spec["task_drafts"]}],
+    }
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    proposal_id = UUID(route.rsplit("/", 1)[1])
+    changed = deepcopy(body)
+    changed["runs"][1]["judge_credential_id"] = str(uuid4())
+    with pytest.raises(HTTPException, match="Keep model, judge"):
+        await validate_experiment(
+            session,
+            principal,
+            proposal_id,
+            RunGroupComparisonSubmitRequest.model_validate(changed),
+        )
+    changed = deepcopy(body)
+    changed["runs"][1]["task_drafts"][task_id]["expected_revision_id"] = str(uuid4())
+    with pytest.raises(HTTPException, match="frozen prompt revisions"):
+        await validate_experiment(
+            session,
+            principal,
+            proposal_id,
+            RunGroupComparisonSubmitRequest.model_validate(changed),
+        )
+    approved = await validate_experiment(
+        session,
+        principal,
+        proposal_id,
+        RunGroupComparisonSubmitRequest.model_validate(body),
+    )
+    assert (
+        approved.experiment["approved_request"]["runs"][1]["task_drafts"]
+        == spec["task_drafts"]
+    )

@@ -13,7 +13,9 @@ from test_task_qa_api import candidate
 from test_task_qa_api import qa as qa  # noqa: F401
 
 from ge_api.db.tables import Task, TaskDraft
+from ge_api.db.tables.task_qa import TaskQaProposal
 from ge_api.services.authoring import _stored_harbor_digest, create_or_resume_draft
+from ge_api.services.task_qa_comparisons import comparison_diffs
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 
@@ -103,3 +105,53 @@ async def approved_step_draft(request, client, session, qa, bundle_storage, tmp_
     assert approved.status_code == 200, approved.text
     draft = await session.get_one(TaskDraft, draft.draft_id, populate_existing=True)
     return task_id, draft.draft_id, draft.current_revision_id, route
+
+
+async def test_collection_comparison_refuses_nonexecutable_root_delta(
+    client, session, approved_step_draft
+):
+    """Freezing a whole revision must reject its unrelated root instruction edit."""
+    task_id, draft_id, revision_id, route = approved_step_draft
+    response = await client.post(route + "/experiment", headers=as_user(ADMIN))
+    assert response.status_code == 409, response.text
+    proposal = await session.get_one(
+        TaskQaProposal, UUID(route.rsplit("/", 1)[1]), populate_existing=True
+    )
+    assert proposal.experiment == {}
+    draft = await session.get_one(TaskDraft, draft_id, populate_existing=True)
+    assert draft.current_revision_id == revision_id
+    root = await client.get(
+        f"/drafts/{draft_id}/files/instruction.md", headers=as_user(ADMIN)
+    )
+    assert root.json()["content"] == "Keep this non-running root edit.\n"
+    reset = await client.put(
+        f"/drafts/{draft_id}/files/instruction.md",
+        headers=as_user(ADMIN),
+        json={"content": "Do the thing.\n", "expected_revision_id": str(revision_id)},
+    )
+    assert reset.status_code == 200, reset.text
+    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
+    assert prepared.status_code == 200, prepared.text
+    assert [diff["path"] for diff in prepared.json()["prompt_diffs"]] == [
+        f"{task_id}/steps/review/instruction.md"
+    ]
+
+
+async def test_comparison_diffs_exclude_nonexecutable_root_delta(
+    session, bundle_storage, approved_step_draft
+):
+    """Only base-declared instructions appear as runnable prompt differences."""
+    task_id, draft_id, revision_id, _ = approved_step_draft
+    diffs = await comparison_diffs(
+        session,
+        bundle_storage,
+        {
+            str(task_id): {
+                "draft_id": str(draft_id),
+                "expected_revision_id": str(revision_id),
+            }
+        },
+    )
+    assert [diff["path"] for diff in diffs] == [
+        f"{task_id}/steps/review/instruction.md"
+    ]

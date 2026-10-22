@@ -532,3 +532,19 @@ def test_collection_picks_have_no_file_count_cap() -> None:
 
     paths = [f"task-{index}/instruction.md" for index in range(300)]
     assert QaContext(editable_paths=paths).editable_paths == paths
+
+
+def test_apply_refusal_names_why_a_ticked_file_is_unavailable() -> None:
+    """A ticked file Task QA cannot edit gets its reason, not a request to tick it."""
+    from ge_api.services.task_qa_proposals import apply_refusal
+
+    context = {
+        "editable_paths": [REFERENCE],
+        "unavailable_prompts": [{"path": ORCHESTRATOR, "reason": "Changed upstream"}],
+    }
+    assert apply_refusal(ORCHESTRATOR, context) == (
+        f"{ORCHESTRATOR} cannot be edited in Task QA: Changed upstream"
+    )
+    assert apply_refusal(SECURITY, context) == (
+        f"{SECURITY} is not ticked in Prompts; tick it to apply"
+    )
