@@ -1,4 +1,4 @@
-/* Theme tokens: dark is the landing identity; light follows the device unless the header toggle pins one. */
+/* Theme tokens: dark is the landing identity and the default; light applies only when chosen in the header toggle. */
 :root {
   color-scheme: dark;
   --bg: #061121;
@@ -23,29 +23,6 @@
   color: var(--fg);
   background: var(--bg);
   scrollbar-color: var(--rule) var(--bg);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg: #f5f8f7;
-    --raised: #ffffff;
-    --fg: #0a1a2c;
-    --muted: #3e5061;
-    --blue: #155f84;
-    --lime: #4b6512;
-    --rule: #cfd9dd;
-    --frame: #6b8492;
-    --draft: #8a5a00;
-    --code-bg: #eaf0f1;
-    --landscape-opacity: .55;
-    --landscape-filter: invert(1) hue-rotate(180deg) saturate(1.4);
-    --series-1: #2a78d6;
-    --series-2: #d4561f;
-    --series-3: #14936a;
-    --grid: #dde5e8;
-    --mark-muted: #748894;
-  }
 }
 
 :root[data-theme="light"] {

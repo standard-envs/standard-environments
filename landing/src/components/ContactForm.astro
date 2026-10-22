@@ -39,7 +39,7 @@ const hints: Record<string, string> = {
     <textarea id="contact-message" name="message" rows="7" required aria-describedby="contact-message-error"></textarea>
     <p class="fieldError" id="contact-message-error"></p>
   </div>
-  {siteKey && <div class="cf-turnstile" data-sitekey={siteKey} data-theme="auto" data-size="flexible"></div>}
+  {siteKey && <div class="turnstileBox" data-turnstile data-sitekey={siteKey}></div>}
   <p class="fieldError" id="contact-check-error"></p>
   <div class="formActions">
     <button type="submit" disabled={!siteKey}>Send message</button>
@@ -47,12 +47,37 @@ const hints: Record<string, string> = {
   </div>
   <noscript><p class="formStatus">This form needs JavaScript for its spam check.</p></noscript>
 </form>
-{siteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
 <script>
   type Reply = { status: "sent" | "refused" | "retry" | "unavailable"; field?: string; message: string };
   const form = document.querySelector<HTMLFormElement>("[data-contact-form]");
   const wanted = new URLSearchParams(location.search).get("type");
   form?.querySelector<HTMLInputElement>(`input[name="type"][value="${CSS.escape(wanted ?? "")}"]`)?.click();
+
+  type Turnstile = { render(el: HTMLElement, options: object): string; remove(id: string): void; reset(id: string): void };
+  /** The Turnstile API once its script has loaded, or undefined before then. */
+  const turnstile = () => (window as unknown as { turnstile?: Turnstile }).turnstile;
+  const box = document.querySelector<HTMLElement>("[data-turnstile]");
+  let widgetId: string | undefined;
+
+  /** Renders the spam check in the page's current theme, replacing the one already shown. */
+  function renderCheck() {
+    const api = turnstile();
+    if (!box || !api) return;
+    if (widgetId !== undefined) api.remove(widgetId);
+    const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    widgetId = api.render(box, { sitekey: box.dataset.sitekey, theme, size: "flexible" });
+  }
+
+  if (box) {
+    // The callback exists before the loader, so an early load cannot miss it; render=explicit keeps the widget ID.
+    (window as unknown as { geTurnstileReady?: () => void }).geTurnstileReady = renderCheck;
+    const loader = document.createElement("script");
+    loader.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=geTurnstileReady";
+    loader.async = true;
+    document.head.append(loader);
+    // Turnstile reads its theme only when rendering, so a header toggle re-renders it.
+    document.addEventListener("ge-theme", renderCheck);
+  }
 
   /** Clears earlier field errors before a new attempt. */
   function clearErrors(f: HTMLFormElement) {
@@ -86,7 +111,7 @@ const hints: Record<string, string> = {
         input?.setAttribute("aria-invalid", "true");
         input?.focus();
       }
-      (window as unknown as { turnstile?: { reset(): void } }).turnstile?.reset();
+      if (widgetId !== undefined) turnstile()?.reset(widgetId);
       button.disabled = false;
     });
   }

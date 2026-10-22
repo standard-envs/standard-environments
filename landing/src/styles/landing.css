@@ -20,12 +20,12 @@ p { text-wrap: pretty; }
 .header nav { margin-left: auto; display: flex; align-items: center; gap: 28px; }
 .signIn { padding-left: 28px; border-left: 1px solid var(--rule); }
 .header nav a[aria-current="page"] { color: var(--blue); }
-.themeToggle { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--rule); border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; }
+.themeToggle { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid var(--frame); border-radius: 8px; background: transparent; color: var(--fg); font: inherit; white-space: nowrap; cursor: pointer; }
 .themeToggle[hidden] { display: none; }
 .themeToggle:hover { border-color: var(--blue); color: var(--blue); }
 .themeToggle:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
-.themeIcon { display: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.themeToggle[data-choice="system"] [data-icon="system"], .themeToggle[data-choice="light"] [data-icon="light"], .themeToggle[data-choice="dark"] [data-icon="dark"] { display: block; }
+.themeIcon { display: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.themeToggle[data-next="light"] [data-icon="light"], .themeToggle[data-next="dark"] [data-icon="dark"] { display: block; }
 .intro { padding: 34px 0 30px; }
 h1 { font-size: clamp(32px, 3.4vw, 50px); line-height: 1.08; font-weight: 650; letter-spacing: -.035em; }
 .intro p { margin-top: 14px; font-size: 18px; line-height: 1.55; }

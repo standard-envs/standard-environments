@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-landing-dark-default"
+  at: "2026-10-22T15:43:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for theme, light and dark: its public-site paragraph names the pages and routes the Worker serves, not the theme. Named only because landing/** changed; the rest of the note was not re-read."
+  details: "No text change: the theme default lives in landing/DESIGN.md, which this PR updates."
