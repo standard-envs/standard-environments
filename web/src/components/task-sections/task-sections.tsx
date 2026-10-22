@@ -177,7 +177,7 @@ function SearchResults({ entries, query, selectedPath, onSelectFile }: { entries
 
 /** The selected file's header, digest and text, or why it cannot be shown. */
 function FilePreview({ entry, preview, taskId, archived }: { entry: ManifestEntry | null; preview: ReturnType<typeof useTaskFile>; taskId: string; archived: boolean }) {
-  if (!entry) return <div className={styles.previewEmpty}><FileCode2 size={28} /><strong>Select a file to preview</strong><span>Text content is fetched from its verified GCS object only when you open it.</span></div>;
+  if (!entry) return <div className={styles.previewEmpty}><FileCode2 size={28} /><strong>Select a file to preview</strong></div>;
   return <section className={styles.previewPane} aria-label={`Preview ${entry.path}`}>
     <header className={styles.previewHeader}><div><FileCode2 size={15} /><span><strong>{entry.path}</strong><small>{fileKind(entry.path)} · {entry.mode ?? "—"} · {entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}</small></span></div>{archived ? <BundleDownload taskId={taskId} label="Download the bundle"><Download size={14} /> Bundle</BundleDownload> : null}</header>
     <div className={styles.previewDigest} title={entry.digest ?? undefined}>{entry.digest ?? "No content digest"}</div>

@@ -200,7 +200,7 @@ it("heads each section with its plain label and counts, as the instruction and c
   expect(await screen.findByText("1 files · 12 B")).toBeVisible();
   expect(await screen.findByText(/^2 runs · mean /)).toBeVisible();
   for (const label of ["Environment", "Files", "Runs", "Gate checks"]) expect(screen.getByText(label, { selector: ".section-label" })).toBeVisible();
-  for (const copy of [/Explore every artifact/, /Compare every visible run/, /Validity gate/, /Recorded per check/, /manifest verified/, /Runtime profile/, /^0[1-4]$/]) {
+  for (const copy of [/Explore every artifact/, /Compare every visible run/, /Validity gate/, /Recorded per check/, /manifest verified/, /Runtime profile/, /verified GCS object/, /^0[1-4]$/]) {
     expect(screen.queryByText(copy)).toBeNull();
   }
 });
