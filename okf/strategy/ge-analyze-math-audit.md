@@ -7,6 +7,7 @@ tags: [observability, evaluation]
 sources:
   - resource: "web/src/data/observability.ts"
   - resource: "web/src/data/run-observability.ts"
+  - resource: "web/src/data/analysis-stats.ts"
 related:
   - "okf/strategy/ge-analyze-implementation.md"
 depends_on: []
@@ -82,3 +83,29 @@ and coverage formulas. Shared tool-use fixtures cover code-mode and shell counts
 Recorded step order controls concatenation; a missing declared step keeps aggregate
 turns unavailable while retaining readable step counts. This change does not re-audit
 the historical amounts above or establish provider billing.
+
+## Evaluation statistics (2026-10-22)
+
+`analysis-stats.ts` feeds the export's summary files and the Compare runs reliability
+panel. Formulas:
+
+- pass@k per task is 1 − C(n−c, k)/C(n, k) (Chen et al. 2021), as a running product;
+  pass^k is C(c, k)/C(n, k) (Yao et al. 2025). A configuration's value is the mean over
+  its tasks, at one k: the fewest counted runs on any of its tasks.
+- Each round (one run group's repeat ordinal) yields one pass rate and one mean reward over the tasks it
+  counted; the estimate is the mean of rounds with sample SD (n − 1), SE = SD/√n and a 95%
+  Student's t interval at n − 1 degrees of freedom.
+- A comparison is Welch's t on the two sides' per-round values over shared tasks:
+  SE = √(s²a/na + s²b/nb), Welch–Satterthwaite degrees of freedom, 95% interval.
+- Judge consistency treats an agent output judged n ≥ 2 times as one example: flip rate is
+  the share with more than one verdict, pairwise disagreement averages 2s(n − s)/(n(n − 1))
+  for s passes, and pairwise delta averages the mean |difference| of repeat rewards. A
+  criterion's verdict is a pass at full marks on that criterion.
+- t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
+  (fractional df for Welch), with Acklam's normal quantile.
+
+Checked against scipy 1.14.1 in `analysis-stats.test.ts`: `stats.t.ppf(0.975, df)` at
+df 1, 2, 4, 9, 30, 1000 and 7.3 to three decimals, a three-round interval, and
+`ttest_ind(equal_var=False)` delta, df and interval. pass@k and pass^k are checked against
+closed-form binomials. The rounds are reruns, so their spread mixes agent and judge
+randomness; no re-judging run separates the two.

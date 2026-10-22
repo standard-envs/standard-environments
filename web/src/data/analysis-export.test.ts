@@ -59,7 +59,9 @@ const trial = {
 function serve(override: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(
     path.includes(`/jobs/${FAILED_JOB}`) ? { trial_ids: [], status: "failed", environment: "gcpbatch",
-      started_at: "2026-10-13T00:30:00Z", finished_at: "2026-10-13T00:31:30Z" }
+      started_at: "2026-10-13T00:30:00Z", finished_at: "2026-10-13T00:31:30Z",
+      // The snapshot's job read classifies placement_no_capacity through the retry registry.
+      failure_kind: "capacity_unavailable", failure_class: "system", graded_trial_of: null }
       : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", environment: "gcpbatch" }
         : path.includes("/tasks/") ? { org: "code-review-team", name: "vo-t02", digest: FAILED_TASK_DIGEST } : { ...trial, ...override },
   ), { status: 200 })));
@@ -85,11 +87,27 @@ function parse(text: string): string[][] {
 async function exported(includeCriterionText = false, override: Record<string, unknown> = {}) {
   serve(override);
   const report = await fetchRunObservability(GROUP, new AbortController().signal);
-  const files = buildExport([report], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "haiku", includeCriterionText });
+  const files = buildExport([report], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "haiku", includeCriterionText, passLine: 1 });
   /** The named CSV file's rows, keyed by its header. */
   const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
-  return { report, files, executions: table("executions.csv"), steps: table("steps.csv"), criteria: table("criteria.csv"), manifest: JSON.parse(files.find((f) => f.name === "manifest.json")!.content) };
+  return { report, files, executions: table("executions.csv"), steps: table("steps.csv"), criteria: table("criteria.csv"),
+    tasks: table("summary_tasks.csv"), configurations: table("summary_configurations.csv"), comparisons: table("comparisons.csv"),
+    manifest: JSON.parse(files.find((f) => f.name === "manifest.json")!.content) };
 }
+
+it("splits system failures from the agent's and marks originals, then summarizes without the system failure", async () => {
+  const { executions, tasks, configurations, comparisons, manifest } = await exported();
+  const [failed, scored] = executions;
+  expect([failed.failure_kind, failed.failure_class, failed.grading_kind]).toEqual(["capacity_unavailable", "system", ""]);
+  expect([scored.failure_kind, scored.failure_class, scored.grading_kind, scored.graded_trial_of]).toEqual(["", "", "original", ""]);
+  // The capacity failure is counted but left out of the rates; the one scored run misses the pass line of 1.
+  expect(tasks.map((t) => [t.task_id, t.runs, t.passes, t.system_failures, t.mean_reward])).toEqual([[FAILED_TASK, "0", "0", "1", ""], [TASK, "1", "0", "0", "0.2222"]]);
+  expect(configurations).toHaveLength(1);
+  expect(configurations[0]).toMatchObject({ runs: "1", rounds: "1", pass_rate_mean: "0", reward_mean: "0.2222", reward_ci_low: "", system_failures: "1", agent_failures: "0" });
+  expect(comparisons).toEqual([]);
+  expect(manifest.statistics.pass_line).toBe(1);
+  expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining(["summary_tasks.csv", "summary_configurations.csv", "comparisons.csv", "judge_consistency.csv"]));
+});
 
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {
   const { executions, report } = await exported();

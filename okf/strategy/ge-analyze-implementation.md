@@ -708,8 +708,9 @@ raw retained artifacts that do not override the projected outcome.
 Private (custom) benchmarks have an Export CSV action beside Refresh in the Metrics
 workspace; public dataset leaderboards have none. It exports the runs ticked in the
 run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
-`executions.csv`, `steps.csv`, `criteria.csv` and `manifest.json` (export time, run
-group ids, picker filter, `column_version` 1, and each file's columns and row count).
+`executions.csv`, `steps.csv`, `criteria.csv`, the four summary files below and
+`manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
+`statistics` pass line and method text, and each file's columns and row count).
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
 saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
@@ -769,6 +770,56 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
   column version 1; `gateway_requests` and `gateway_failed_requests` come from
   `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial
   (`scope: "job"`), so the counts are empty on trials of a job that ran more than one.
+
+### Evaluation statistics in the export and Compare runs
+
+`web/src/data/analysis-stats.ts` computes the statistics from the exported executions,
+grouped by `configurationKey`, with no dependency; it computes Student's t quantiles
+itself. The export writes four summary files:
+
+- `summary_tasks.csv`, one row per configuration and task: runs, passes, mean and SD
+  reward, pass@k, pass^k, failures by class and per-key reward means.
+- `summary_configurations.csv`, one row per configuration: mean pass rate and reward with
+  SD, SE and a 95% t interval over rounds, pass@1, pass@k, pass^k, `retry_gain` and
+  `consistency_gap`.
+- `comparisons.csv`, one row per pair of configurations that share a task: Welch delta,
+  SE, degrees of freedom, 95% interval and whether it excludes 0, for pass rate and reward.
+- `judge_consistency.csv`, one row per configuration: over agent outputs judged two or more
+  times (a trial and its regrades, grouped by `graded_trial_of`), verdict flip rate, mean
+  pairwise disagreement and mean pairwise delta for the reward, and flip rate and
+  disagreement per answer-key criterion. Reruns judge a new output each time, so these stay
+  empty until a trial is regraded; the reliability panel then shows the flip rate.
+
+The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
+each paired-change panel adds the Welch line for its two configurations. The export form
+and that panel each take a pass line, default 1 (full marks, matching Measurements).
+
+`executions.csv` gains `failure_kind`, `failure_class`, `grading_kind` and
+`graded_trial_of`, all read from the snapshot's job projection (`_project_jobs`).
+`failure_kind` (ge-core `retry_policy`) and `failure_class` (ge-core `metering.payer`)
+classify the job's own `failure_reason`. `graded_trial_of` is a regrade's root trial
+(`regrade_root_trial`). Rules that hide or relabel results in these statistics (all lanes):
+
+- A failure whose kind is a system kind, or a platform reason in the payer rule, is
+  `failure_class=system`, counted in `system_failures` and left out of every rate and mean.
+- Any other failed attempt, one with no recorded reason included, is the agent's and
+  counts as reward 0.
+- Ungraded attempts and regrades (`grading_kind=regrade`) are counted and left out of rates.
+  A grading replacement that rewrote its original trial row in place is the slot's only
+  record, so `graded_trial_of` stays empty for it and it counts.
+- An attempt a later retry replaced (its run-group lineage row is no longer current) is
+  counted in `retried` and left out of rates, so a retried slot counts once, by its current attempt.
+- A round is one run group's repeat ordinal, so exported run groups of one configuration
+  are separate rounds; an attempt with no recorded ordinal takes its order among the task's
+  attempts, where a regrade or a replaced attempt takes no place (its slot belongs to the row
+  that replaced it) and a left-out system failure or ungraded attempt keeps its place. Each round is one observation, so an interval needs two rounds and is empty below that
+  (the dashboard says "needs 2+ rounds"). Intervals are not clamped to [0, 1].
+- Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
+  tasks counted in every round; a task missing from one round (a system failure or an
+  ungraded attempt) is left out of them, and stays in the task rows and pass@k.
+- pass@k and pass^k use one k per configuration: its fewest counted runs on any task.
+- A comparison uses only the tasks counted in every round on both sides, the same set for
+  each, so it cannot set one side's easy task against the other's hard one.
 
 `configurationKey` keys an indexed execution on its requested target
 (`requestedTarget`, `run-observability.ts`): the launch target's harness, version,
