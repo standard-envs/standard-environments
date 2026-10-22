@@ -96,3 +96,10 @@
   status: unknown
   method: "Dependency-only: run-observability.ts only dropped its local reward/reward_dimension schema extension, which now lives on trialWireSchema with the same types; searched the note for reward_dimension and trialSchema, neither describes it. The note was not re-read."
   details: "Named because run-observability.ts changed; no metric or arithmetic changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T20:02:31Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against task-sections.tsx RunsWorkspace and RunsTable (retainedRunCostsLabel, retainedCostLabel); 'shows retained partial cost estimates' in task-sections.test.tsx covers it. The rest of the note was not re-read."
+  details: "Cost labels: the sentence names the task page's Runs section instead of the two removed task inspectors."
